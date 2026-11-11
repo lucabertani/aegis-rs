@@ -1,0 +1,79 @@
+# Vendored copy of keepass 0.17.0 (MIT), corrected for Aegis. See VENDORED.md for the origin
+# and the full list of changes relative to upstream. Every dependency is pinned exactly to the
+# version used by the KDBX spike (spikes/kdbx/Cargo.lock).
+[package]
+name = "keepass"
+description = "KeePass .kdbx database file parser (vendored and patched copy for Aegis)"
+keywords = ["keepass", "kdbx", "kdb", "password"]
+categories = ["parser-implementations", "security"]
+
+edition = "2018"
+rust-version = "1.89"
+
+homepage = "https://github.com/sseemayer/keepass-rs"
+repository = "https://github.com/sseemayer/keepass-rs"
+documentation = "https://docs.rs/keepass"
+
+version = "0.17.0"
+authors = ["Stefan Seemayer <stefan@seemayer.de>"]
+license = "MIT"
+publish = false
+
+readme = "README.md"
+
+[features]
+# Aegis always writes KDBX 4.1, so the save path is on by default here (upstream: off by default).
+default = ["save_kdbx4"]
+save_kdbx4 = []
+serialization = ["chrono/serde"]
+
+[dependencies]
+thiserror = "=2.0.21"
+
+# encoding and parsing
+byteorder = "=1.5.0"
+flate2 = "=1.1.11"
+base64 = "=0.23.1"
+serde = { version = "=1.0.229", features = ["derive"] }
+quick-xml = { version = "=0.42.0", features = ["serialize"] }
+hex-literal = "=1.1.0"
+secrecy = "=0.10.3"
+chrono = { version = "=0.4.45", default-features = false, features = [
+    "serde",
+    "clock",
+    "std",
+] }
+
+# cryptography (the "zeroize" features only switch on zeroize-on-drop of key schedules and
+# hash buffers inside these crates; they add no crate to the tree)
+rust-argon2 = "=3.0.0"
+sha2 = { version = "=0.11.1", features = ["zeroize"] }
+aes = { version = "=0.9.4", features = ["zeroize"] }
+hmac = { version = "=0.13.0", features = ["zeroize"] }
+salsa20 = { version = "=0.11.0", features = ["zeroize"] }
+chacha20 = { version = "=0.10.2", features = ["zeroize"] }
+cipher = { version = "=0.5.2", features = ["block-padding", "alloc", "zeroize"] }
+twofish = { version = "=0.8.0", features = ["zeroize"] }
+cbc = { version = "=0.2.1", features = ["zeroize"] }
+
+uuid = { version = "=1.29.2", features = ["v4", "serde"] }
+indexmap = { version = "=2.14.2", features = ["serde"] }
+hex = { version = "=0.4.3" }
+hybrid-array = { version = "=0.4.15", features = ["zeroize"] }
+getrandom = { version = "=0.4.3", features = ["std"] }
+zeroize = { version = "=1.9.1", features = ["zeroize_derive"] }
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(tarpaulin_include)'] }
+missing_docs = "warn"
+rust_2018_idioms = "warn"
+
+[lints.clippy]
+indexing_slicing = "deny"
+missing_panics_doc = "deny"
+unwrap_used = "deny"
+expect_used = "deny"
+cast_lossless = "deny"
+# Aegis: upstream also enables `clippy::cargo` (warn). Dropped: here it only reports duplicate
+# versions in the dependency tree (base64 0.22 via rust-argon2, syn 2 and 3 via proc-macro crates),
+# which this crate cannot fix, and `-D warnings` would turn them into errors.

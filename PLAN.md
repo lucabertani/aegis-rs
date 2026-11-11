@@ -7,13 +7,13 @@ Password manager personale su archivio `.kdbx`: app desktop nativa in Rust + est
 
 ## Stato attuale
 
-- **Fase corrente:** Fase 0 in corso (via libera dell'utente ricevuto il 2026-11-11).
+- **Fase corrente:** Fase 1 in corso (ripresa il 2026-11-11, D36 decisa).
 - **GUI scelta dall'utente (D33): Slint 1.18.1 con renderer software.** La crate GUI si chiama `ui-slint`.
-- **FERMO su richiesta dell'utente (2026-11-11, doveva spegnere).** Fase 0 conclusa. Nessun subagent in esecuzione, tutto committato.
-- **Alla ripresa:** serve la risposta alla domanda 36 (come usare la libreria `keepass`, vedi `docs/kdbx-spike.md`). Poi parte la Fase 1 dallo step 1.1. Lo step 1.9 è già fatto.
+- **KDBX (D36):** copia nostra corretta di `keepass` 0.17.0 in `vendor/keepass` (step 1.0), usata da `crates/core`.
+- **Prossimo:** step 1.1 (1.0 chiuso). Le domande 37–42 non bloccano: in attesa di risposta vale il comportamento attuale.
 - **Non più necessario:** prototipo a due processi (tre candidati rispettano V2 nello stesso processo). **Escluso:** variante `gpui-fast` (fork di un mese; ribaltabile dall'utente).
 - **Uso di memcheck:** `cargo run --release -p memcheck -- run <exe> --label <nome> --header` (protocollo completo, chiude ciò che ha avviato); `... -- attach --name KeePassXC.exe --no-scroll --no-minimize` (sola lettura). I prototipi devono trattare la riduzione a icona (`SC_MINIMIZE`) come "vai in tray e rilascia la UI".
-- **In sospeso:** nulla. Tutte le 32 domande hanno risposta (vedi *Decisioni prese*).
+- **In sospeso:** domande 37–42 (dettagli della copia di `keepass`), non bloccanti.
 
 ---
 
@@ -126,7 +126,8 @@ Obiettivo: trovare il framework con **la grafica migliore tra quelli che stanno 
 
 | ID | Step | Modello | Dipende | Accettazione | Stato |
 |----|------|---------|---------|--------------|-------|
-| 1.1 | Apertura KDBX 4 con password e/o key file; modello in memoria compatto; segreti azzerati al rilascio | opus | 0.7 | Test su db con KDF e cifrari diversi | ⬜ |
+| 1.0 | Copia di `keepass` 0.17.0 in `vendor/keepass` (MIT, licenza e provenienza conservate) e correzioni (D36): azzeramento dei buffer intermedi con segreti, back-reference degli allegati ricostruite all'apertura, ordine della cronologia, tolleranza e conservazione degli elementi sconosciuti, scrittura dei file 4.0 come 4.1 esplicita, via `totp`/`url` | opus | 0.7, D36 | Test della libreria verdi + test nuovi per ogni correzione; round-trip su tutti i db di `testdata/` | ✅ |
+| 1.1 | Apertura KDBX 4 con password e/o key file; modello in memoria compatto; segreti azzerati al rilascio | opus | 1.0 | Test su db con KDF e cifrari diversi | ⬜ |
 | 1.2 | Salvataggio atomico (file temporaneo + rename); rilevamento modifica esterna del file | opus | 1.1 | Interruzione a metà scrittura: db mai corrotto | ⬜ |
 | 1.3 | Creazione db nuovo; cambio master password / key file; modifica impostazioni di cifratura | opus | 1.2 | File risultante apribile da KeePassXC | ⬜ |
 | 1.4 | CRUD entry e gruppi; cestino; cronologia modifiche | sonnet | 1.1 | Test unitari | ⬜ |
@@ -273,6 +274,7 @@ Obiettivo: trovare il framework con **la grafica migliore tra quelli che stanno 
 | D33 | Framework GUI | **Slint 1.18.1 con renderer software**, scelto dall'utente sul confronto misurato (11,0 MB aperta, 2,8 MB in tray). Renderer fissato esplicitamente nel codice, mai quello predefinito. Conseguenze accettate: niente ombre, albero dei gruppi da costruire, UI scritta nel linguaggio `.slint` |
 | D34 | Licenza Slint | Licenza gratuita "royalty-free": l'app deve mostrare "About Slint" in una schermata Informazioni (step 4.6) |
 | D35 | Dipendenze extra | `getrandom` approvata come sorgente di casualità |
+| D36 | Libreria KDBX | **Opzione C**: copia nostra di `keepass` 0.17.0 nel repository, corretta (azzeramento segreti, allegati, elementi sconosciuti). Dati dell'utente: db con meno di 500 entry, allegati pochi e piccoli (< 1 MB in totale) |
 | D31 | Modelli subagent | Approvata: `sonnet` default, `haiku` boilerplate, `opus` parti critiche |
 | D32 | Linguaggio estensione | TypeScript + esbuild |
 
@@ -280,11 +282,16 @@ Obiettivo: trovare il framework con **la grafica migliore tra quelli che stanno 
 
 ## Domande aperte
 
-Le nuove domande vanno aggiunte qui, numerate da 37 in poi.
+Le nuove domande vanno aggiunte qui, numerate da 43 in poi.
 
 | # | Domanda | Raccomandazione | Blocca |
 |---|---------|-----------------|--------|
-| 36 | **Libreria per il formato KDBX.** Lo spike (`docs/kdbx-spike.md`) mostra che `keepass` 0.17.0 legge e scrive file compatibili con KeePassXC, ma ha difetti: tiene tutti gli allegati in RAM, lascia copie in chiaro dei segreti in memoria dopo la chiusura, non scrive il formato 4.0 (solo 4.1), rifiuta file con elementi che non conosce, e ha un caso di perdita silenziosa di un allegato condiviso (aggirabile). Opzioni: **(A)** usarla così com'è; **(B)** usarla con le correzioni esterne note; **(C)** farne una copia nostra corretta (azzeramento segreti, allegati, tolleranza agli elementi sconosciuti); **(D)** scrivere da zero il nostro lettore/scrittore KDBX. Per decidere servono anche: quante entry ha circa il tuo db, e se contiene allegati grandi. | → da discutere alla ripresa; il subagent suggerisce (B), l'orchestratore propende per (C) o (D) perché "nessun segreto residuo dopo il blocco" e "allegati non in RAM" sono requisiti del piano (1.1, 1.6) che (B) non soddisfa | 1.1 e tutta la Fase 1 |
+| 37 | Campi d'intestazione sconosciuti: oggi vengono riscritti nel file; KeePass e KeePassXC li scartano. Tenerli o scartarli? | → tenerli (nessuna perdita di dati) | — |
+| 38 | Un elemento XML sconosciuto che contiene un valore protetto fa rifiutare l'apertura del file (non si può né decifrare né riscrivere correttamente). Va bene, o si preferisce aprire scartandolo? | → rifiutare l'apertura (mai perdere dati in silenzio) | — |
+| 39 | I file KDBX 3.1 si aprono ma non si salvano (D8: solo KDBX 4). Convertirli a 4.1 al salvataggio, come già avviene per i 4.0? | → sì, ma chiedendo conferma nell'app | 1.2 |
+| 40 | La funzione di unione ("merge") della libreria è stata tolta (incompleta in origine e incompatibile con l'ordine corretto della cronologia). D7 prevede ricarica o domanda, non unione. Va bene così? | → sì | 2.7 |
+| 41 | Dati personalizzati, icone personalizzate e oggetti eliminati cambiano ancora ordine nel file a ogni salvataggio (nessuna perdita, solo file diversi byte per byte). Rendere stabile anche questo? | → sì, allo step 1.5 | — |
+| 42 | Residui in memoria non eliminati dalla copia corretta: (a) i valori **non protetti** (titoli, username, URL, note) non vengono azzerati; (b) la libreria Argon2 non azzera i propri blocchi (derivati dalla chiave, non in chiaro). Accettare, o investire altro lavoro (parser XML diverso, Argon2 corretto)? | → accettare (a); valutare (b) allo step 3.5 | — |
 
 ---
 
@@ -307,3 +314,5 @@ Le nuove domande vanno aggiunte qui, numerate da 37 in poi.
 | 2026-11-11 | — | Risposte | D34: licenza Slint royalty-free con schermata "About Slint". D35: `getrandom` approvata. Nessuna domanda aperta. |
 | 2026-11-11 | 0.7 | ✅ | `docs/kdbx-spike.md`, codice in `spikes/kdbx/`, db di prova in `testdata/` (7 generati con la libreria, 4 con `keepassxc-cli` 2.8.0; password in `testdata/README.md`). Libreria `keepass` 0.17.0 (MIT, rilasciata 2026-10-19, nessun `unsafe`, 73 dipendenze; 4 versioni in 5 settimane → fissare la versione esatta). **Funziona:** apertura con password / key file / entrambi; scrittura KDBX 4.1 accettata da `keepassxc-cli` con allegati identici al byte; salvataggio su qualsiasi `Write` (quindi salvataggio atomico fattibile). **Numeri:** ~2 KiB di RAM per entry (5.000 entry ≈ 10 MiB); i 64 MiB di Argon2 sono un picco restituito subito; apertura 60–150 ms e salvataggio 60–160 ms con parametri KDF leggeri. **Difetti:** non scrive KDBX 4.0 (va forzato 4.1); tutti gli allegati restano in RAM; segreti in chiaro sullo heap e copie residue dopo il rilascio (password dell'entry, master password, allegato); un elemento XML sconosciuto in un gruppo o un campo d'intestazione sconosciuto fa fallire l'apertura; altrove gli elementi sconosciuti vengono scartati in silenzio al salvataggio; eliminando una di due entry che condividono un allegato lo si perde per entrambe (evitabile chiamando `remove_unused_attachments()` subito dopo l'apertura); ordine della cronologia invertito; differenze cosmetiche (separatore dei tag, frazioni di secondo). **Non verificato:** db con Argon2 scritto interamente da KeePassXC; altri client (KeePass 2.x, KeePassDX, interfaccia di KeePassXC); il test sugli elementi sconosciuti è stato fatto su una copia modificata della libreria. Aperta la domanda 36. |
 | 2026-11-11 | — | Pausa | L'utente ha chiesto di fermarsi alla fine dello step 0.7. Nessun subagent in esecuzione. Ripresa: domanda 36, poi step 1.1. |
+| 2026-11-11 | — | Ripresa | L'utente ha risposto alla domanda 36: opzione C (D36), db < 500 entry, allegati < 1 MB. Aggiunto lo step 1.0 (copia corretta della libreria) prima dell'1.1. |
+| 2026-11-11 | 1.0 | ✅ | `vendor/keepass`: copia di `keepass` 0.17.0 (checksum verificato, modifiche elencate in `VENDORED.md`). Corretti: azzeramento dei buffer intermedi (nuovo `src/secure.rs`, compressione riscritta, pulizia dello stack dopo apertura/salvataggio); allegati condivisi; ordine della cronologia; campi d'intestazione ed elementi XML sconosciuti conservati (figli diretti di `KeePassFile`, `Meta`, `Root`, `Group`, `Entry`; negli elementi più interni vengono ancora scartati, elenco in `VENDORED.md`); file 4.0 salvati come 4.1 con `save_upgrades_format()`; campi dell'entry in ordine stabile (`IndexMap`). Tolti `totp`, strumenti CLI, challenge-response, merge: 101 → 60 crate. **Residui di segreti dopo il rilascio (scansione della memoria, debug e release): 0** per password dell'entry, master password, allegato, hash della password, chiave composta (prima: 1 / 0 / 3–4 / 1 / 0). Non eliminati: valori non protetti, blocchi interni di Argon2, percorso KDB. Test: 74 della libreria + 8 regressioni (tutte falliscono sull'originale) + 15 round-trip + 1 igiene; `keepassxc-cli` 2.8.0 accetta tutti i file riscritti. Non verificato: interfaccia di KeePassXC, KeePass 2.x e client mobili. Gate rieseguiti dall'orchestratore. Due db di prova nuovi in `testdata/`. Aperte le domande 37–42, non bloccanti. |

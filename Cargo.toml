@@ -11,6 +11,7 @@ members = [
     "crates/aegis",
     "crates/nm-host",
     "tools/memcheck",
+    "vendor/keepass",
 ]
 
 [workspace.package]

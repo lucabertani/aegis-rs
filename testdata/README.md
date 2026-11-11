@@ -40,6 +40,13 @@ Password for all `xc-ref-*` files except the key-file one: `spike-ref-pw`.
 | `xc-ref-aes.kdbx` | KDBX **4.1**, AES-KDF (18.75 M rounds) | same import, then CLI edits: `mkdir Work/Projects`, `add` an entry, `edit` it twice (3 versions -> history), `attachment-import` two attachments (29 B text, 100 KiB random), `add` + `rm` an entry (lands in the Recycle Bin). |
 | `xc-ref-argon2.kdbx` | KDBX **4.1**, Argon2id 64 MiB / 2 / 2 | `keepassxc-cli` cannot choose Argon2 itself, so the starting shell was an empty Argon2id database written by the crate (`kdbx-spike empty`); KeePassXC then merged `xc-ref-v40.kdbx` into it and ran the same CLI edits as above, rewriting the whole file. Authored by KeePassXC except for the initial shell. |
 | `xc-ref-keyfile.kdbx` | KDBX **3.1**, AES-KDF, password `spike-ref-kf` + `spike.keyx` | `keepassxc-cli db-create -p --set-key-file spike.keyx`. This is the CLI's default format. Empty database. |
+| `xc-ref-shared.kdbx` | KDBX **4.1**, AES-KDF (18.75 M rounds), password `spike-ref-pw` | Added in step 1.0 (`vendor/keepass` regression test for shared attachments): a copy of `xc-ref-aes.kdbx`, then `keepassxc-cli attachment-import xc-ref-shared.kdbx "TOTP entry" shared.txt att-small.txt`. KeePassXC stores identical attachments once, so `TOTP entry`/`shared.txt` and `Work/Projects/CLI entry v3`/`small.txt` (and its history versions) point at the same pooled binary. |
+
+## Written by the vendored crate (`vendor/keepass`, step 1.0)
+
+| file | password | how it was made |
+|---|---|---|
+| `aegis-unknown.kdbx` | `aegis-unknown-pw` | `cargo test -p keepass -- --ignored make_unknown_fixture` (see `vendor/keepass/src/format/xml_db/unknown.rs`): KDBX 4.1, AES-256, ChaCha20, GZip, AES-KDF 10,000 rounds. Holds XML elements no KeePass version defines (`Future*`) under `KeePassFile`, `Meta`, `Root`, two groups, an entry and its history version, plus an outer and an inner header field with the unused id 0x7e. Upstream keepass 0.17.0 cannot open it; `keepassxc-cli` 2.8.0 opens it (it skips the unknown parts) and shows the entry `e1` with password `secret`. |
 
 Not creatable with the CLI (so only present through the XML import): TOTP, tags, custom fields, expiry, history of
 the seed entry, custom icon. A real Argon2 database authored end-to-end by KeePassXC was not possible without the GUI.

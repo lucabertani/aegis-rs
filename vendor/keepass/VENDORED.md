@@ -1,0 +1,228 @@
+# Vendored `keepass` 0.17.0 (Aegis copy)
+
+Corrected copy of the `keepass` crate used by Aegis (decision D36, step 1.0 of `PLAN.md`). The
+upstream crate is MIT licensed; `LICENSE` is upstream's, unchanged. Every change made here is
+listed below, so that upstream fixes can be ported and this list can be checked against a diff.
+In the code, changed behaviour is marked with comments starting with `Aegis:` (plain removals of
+feature-gated code and mechanical follow-ups, such as `remove` -> `shift_remove`, are not).
+
+## Origin
+
+| | |
+|---|---|
+| crate | `keepass` 0.17.0 (crates.io), published 2026-10-19 |
+| repository | <https://github.com/sseemayer/keepass-rs> |
+| upstream commit | `26cb076aa5cbbe36e175326dfdaf5a19799c4085` (from the archive's `.cargo_vcs_info.json`, which marks the published tree `dirty`) |
+| checksum | sha256 `8025344cf174f72cccbac2a99640a8d1e82cf46922d57e06a45a32e49edfed16` of `keepass-0.17.0.crate`, the same as in `spikes/kdbx/Cargo.lock` (verified before extracting) |
+| vendored | 2026-11-11, extracted from the registry archive (not from `spikes/kdbx/extras`) |
+| version string | left at `0.17.0`, `publish = false` |
+
+To see the full difference: extract `keepass-0.17.0.crate` and `diff -r` its `src/` with `src/` here.
+
+## Files
+
+- Kept unchanged: `LICENSE`, `README.md` (still describes the removed `utilities` binaries; it is
+  also the crate-level rustdoc via `include_str!`).
+- Not kept: `Cargo.toml.orig`, the registry-normalized `Cargo.toml`, `.cargo_vcs_info.json`,
+  `Cargo.lock` (the workspace lock applies).
+- Removed: `src/bin/*` (10 `kp-*` tools, feature `utilities`), `src/db/otp.rs` (feature `totp`),
+  `src/key/yubikey.rs` (feature `challenge_response`), `src/db/merge.rs` (feature `_merge`).
+- Added: `src/secure.rs`, `src/format/xml_db/unknown.rs`, `tests/regressions.rs`,
+  `tests/round_trip.rs`, `tests/hygiene.rs`, this file.
+
+## `Cargo.toml` (hand-written from upstream's `Cargo.toml.orig`)
+
+- Every dependency pinned to `=x.y.z`, the versions resolved in `spikes/kdbx/Cargo.lock`.
+- `default = ["save_kdbx4"]` (upstream: no default features). Aegis always needs the save path.
+- Features removed: `totp` (deps `totp-lite`, `url`, `base32`; `url` pulls ICU, ~40 crates;
+  Aegis implements TOTP in step 1.7), `utilities` (`anyhow`, `clap`, `rpassword`, the bins),
+  `challenge_response` (`challenge_response`/`nusb`, `sha1`; YubiKey is out of scope in
+  `PLAN.md`), `_merge` (see below). `serialization` kept, but without `serde_json`, which only the
+  removed bins used: `serialization = ["chrono/serde"]`.
+- Dependency removed: `block-modes` (declared upstream, never used by the source).
+- wasm32-only dependencies removed (`js-sys`, `getrandom/wasm_js`, `uuid/js`): Aegis targets
+  Windows and macOS.
+- Dev-dependencies removed (`rustfmt`, `tempfile`, `rand`, `test-with`): they serve upstream's
+  integration tests, which are not in the published crate.
+- `zeroize` features switched on in `sha2`, `hmac`, `aes`, `salsa20`, `chacha20`, `cipher`,
+  `twofish`, `cbc`, `hybrid-array` (zeroize-on-drop of hash buffers, key schedules and
+  `GenericArray`). They add no crate to the tree (`zeroize` was already a dependency).
+- `indexmap` and `zeroize` were already upstream dependencies; no new dependency was added.
+- Lints: upstream's `[lints]` kept (not the workspace lints), except the `clippy::cargo` group,
+  dropped because it only reports duplicate versions in the tree (`base64` 0.22 via
+  `rust-argon2`, `syn` 2 and 3 via proc-macro crates), which this crate cannot fix and
+  `-D warnings` would turn into errors.
+
+## Changes, by the defect they fix
+
+### 1. Secret hygiene (zeroizing intermediate buffers)
+
+New module `src/secure.rs`: `reserve` (grows a `Zeroizing<Vec<u8>>` by hand, zeroizing the old
+block), `read_to_end`, `SecretWriter` (`io::Write`), `SecretString` (`fmt::Write`), `into_string`
+(decrypted bytes -> `String` without a copy), `wipe` (zeroize an unprotected attachment copy),
+`scrubbed` (runs the work in its own, never-inlined frame, then overwrites 64 KiB of stack below
+the caller).
+
+- `key/mod.rs`: `KeyElement` is `Zeroizing<Vec<u8>>`. Key-file parsing reads borrowed XML events
+  (no scratch buffer), keeps the key text in `Zeroizing<String>`, strips whitespace without
+  intermediate strings (same result as upstream's `trim().replace(..)` chain), decodes hex/base64
+  into zeroized buffers. The password hash is zeroized after use. `with_keyfile` reads with
+  `secure::read_to_end`. `DatabaseKey`'s `Debug` is written by hand and redacts password and key
+  file (upstream derived it and printed both).
+- `crypt/kdf.rs`: AES-KDF intermediate blocks and the Argon2 output zeroized.
+- `crypt/ciphers.rs`: `Cipher::decrypt` returns `Zeroizing<Vec<u8>>`; AES/Twofish keys stored in
+  `Zeroizing`; the derived Salsa20/ChaCha20 inner-stream keys zeroized after the cipher is built.
+  (Twofish `decrypt` still returns the buffer with its padding, as upstream; KDB relies on it.)
+- `format/hmac_block_stream.rs`: per-block HMAC keys zeroized.
+- `compression.rs`: rewritten on flate2's raw `Compress`/`Decompress` with hand-written gzip
+  framing (header with FEXTRA/FNAME/FCOMMENT/FHCRC accepted; CRC32 and ISIZE checked as
+  `GzDecoder` does). Decompression is one `Finish` call into a buffer sized from ISIZE, so
+  miniz_oxide decodes straight into it instead of through its internal 32 KiB window (retried with
+  a bigger buffer if ISIZE lies). After compressing, `Compress::reset()` zero-fills miniz_oxide's
+  dictionary, LZ code buffer and output staging buffer. Both outputs are `Zeroizing` and never
+  reallocate unzeroized. Output format unchanged (single-member gzip, level 6); the header bytes
+  differ (mtime 0, OS 255).
+- `format/kdbx4/parse.rs`: composite key, transformed key, master key, HMAC keys `Zeroizing`;
+  decrypted and decompressed payload `Zeroizing`; the XML is moved down inside the payload buffer
+  (`drain`) instead of copied (`xml.to_vec()` upstream); inner random stream key `Zeroizing`.
+  `decrypt_kdbx4` returns a struct (`DecryptedKdbx4`) instead of a tuple.
+- `format/kdbx4/dump.rs`: same for the save path; payload built in a pre-sized `SecretWriter`;
+  unprotected attachment copies wiped after writing; intermediates dropped as soon as used.
+- `format/kdbx3.rs`, `format/kdb.rs`: key material `Zeroizing`; KDBX 3 block assembly pre-sized
+  and `Zeroizing`.
+- `format/xml_db/mod.rs`: the XML is serialized into a `SecretString` (upstream:
+  `to_string_with_root(..).as_bytes().to_vec()`); header attachments are moved into the database,
+  not cloned (`parse_xml` takes them by value).
+- `format/xml_db/entry.rs`: decrypted protected values become their `String` without the
+  `String::from_utf8_lossy(..).to_string()` copy (lossy conversion kept for invalid UTF-8).
+- `format/xml_db/meta.rs`: KDBX 3 `Meta/Binaries` intermediates `Zeroizing`.
+- `db/open.rs`, `db/save.rs`: `parse`, `get_xml` and `save` run inside `secure::scrubbed`; the
+  `DatabaseKey` is dropped inside the scrubbed frame.
+
+Measured with `tests/hygiene.rs` (see "Tests"): no copy of the master password, an entry
+password, a protected attachment, the password hash or the composite key after dropping the
+database and the key, debug and release builds. Known residue, not fixed here:
+
+- Unprotected values (`Value::Unprotected`: titles, user names, URLs, notes, unprotected
+  attachments) are not zeroized when the database is dropped, and serde/quick-xml make unzeroized
+  copies of them (and of the base64 ciphertext of protected values) while parsing and
+  serializing. Fixing it means a `Drop` on `Value` (breaks moving data out of it) and a parser that
+  does not go through serde.
+- `rust-argon2` neither zeroizes its memory blocks nor its pre-hash (both derived from the
+  composite key, not plaintext). With the usual >= 512 KiB memory the blocks are released to the
+  OS on free; small memory settings leave them in the heap. Needs a patched or different Argon2
+  crate.
+- When the caller builds `DatabaseKey` from a string literal, an optimized build may materialize
+  the literal in the caller's stack frame (observed in release: one copy). Not reachable from
+  this crate; an application passes runtime buffers.
+- KDB (KeePass 1) parsing was only given zeroized key derivation; its payload walk was not audited.
+
+### 2. Attachment back-references (spike §4.2)
+
+- `db/types/mod.rs`: `Database::rebuild_attachment_refs` (the first half of
+  `remove_unused_attachments`, which now calls it) and `Database::refresh_attachment_refs(id)`
+  (recount one attachment's users from the entries and their history; remove it only if none).
+- `format/xml_db/mod.rs`: `parse_xml` rebuilds the back-references after reading.
+- `db/types/entry.rs`: `EntryMut::remove`, `remove_attachment_by_name`, `remove_attachment_by_id`
+  and the replace branch of `add_attachment` call `refresh_attachment_refs` instead of trusting
+  the back-reference set. Behaviour changes: removing an attachment from the current version keeps
+  it while a history version still uses it (upstream dropped the references of the history
+  versions too and deleted it); replacing an attachment by name no longer removes other names of
+  the same entry that point at the old one.
+- `db/types/entry.rs` (`Drop for EntryTrack`): the new history snapshot gets back-references
+  `(entry, Some(index))` to its attachments and custom icon (upstream added none).
+
+### 3. History order (spike §4.4)
+
+- `db/types/history.rs`: `History::add_entry` appends (upstream: `insert(0, ..)`), so history
+  stays oldest first as KeePass/KeePassXC write it and positions of existing versions never move.
+
+### 4. Unknown elements and header fields (spike §4.3)
+
+- `format/kdbx4/parse.rs`, `dump.rs`, `mod.rs`: outer and inner header fields with an unknown id
+  are kept (`Database::unknown_header_fields`, `pub(crate)`) and written back before the end
+  marker (outer: after the public custom data; inner: after the binaries). The outer comment field
+  (id 1), dropped upstream, is kept the same way. Upstream: error, file unopenable.
+- `format/kdbx3.rs`: unknown KDBX 3 header ids are skipped (upstream: error). KDBX 3 is never
+  written, so nothing is preserved.
+- `format/xml_db/unknown.rs` (new): before serde sees the XML, unknown direct children of
+  `KeePassFile`, `Meta`, `Root`, `Group` and `Entry` (history versions too) are cut out as raw XML
+  and stored on their owner (`Group::unknown_xml`, `Entry::unknown_xml`,
+  `Database::unknown_xml`, all `pub(crate)`). On save each owner writes them back as its last
+  children (placeholder element `AegisUnknownXml`, replaced after serialization). An unknown
+  element containing `Protected="True"` makes the open fail
+  (`ParseXmlError::UnknownElement(UnknownXmlError::Protected)`): its value is encrypted at a
+  position of the inner stream this crate cannot account for.
+- `format/xml_db/{mod,meta,group,entry}.rs`: the placeholder field on the XML structs; the new
+  error variant `ParseXmlError::UnknownElement`.
+
+Still tolerated but **dropped on save** (as upstream):
+- unknown children of `Times`, `String` (entry field), `Binary` (entry attachment reference),
+  `AutoType`, `Association`, `History` (anything that is not an `Entry`), `CustomData` and its
+  `Item`, `MemoryProtection`, `CustomIcons` and its `Icon`, `Binaries` and its `Binary`,
+  `DeletedObjects` and its `DeletedObject`;
+- unknown attributes on any element (e.g. on `Value`);
+- `Meta/HeaderHash` (KDBX 3), on purpose: it is a hash of the old header and would be wrong (and
+  rejected by KeePass) in the rewritten file.
+
+### 5. KDBX 4.0 files
+
+- `db/save.rs`: `save` writes KDBX 4.1 for a database whose `config.version` is 4.0 or 4.1
+  (upstream refused anything but 4.1). New `Database::save_version()` (the version `save`
+  writes, or `UnsupportedVersion`) and `Database::save_upgrades_format()` (true for 4.0), with doc
+  comments on `save`. KDB, KDBX 2/3 and 4.x > 4.1 are still refused; converting a KDBX 3
+  database needs `config.version = KDB4(1)` set by the caller. `config.version` is not changed by
+  `save` (it takes `&self`).
+- `format/kdbx4/dump.rs`: uses `save_version()` instead of the hard `KDB4(1)` check.
+
+### 6. Dependency diet
+
+See `Cargo.toml` above. Code removed with the features: `db/otp.rs`, `key/yubikey.rs`,
+`db/merge.rs`, `src/bin/*`, the `challenge_response`/`utilities`/`totp` blocks in `key/mod.rs`,
+`crypt/mod.rs` (`calculate_hmac_sha1`), `kdbx4/parse.rs`, `kdbx4/dump.rs`, `kdbx4/mod.rs`
+(`test_with_challenge_response`), `error.rs`, `lib.rs`, `db/mod.rs`.
+
+`_merge` was removed rather than adapted: its history merge builds and expects newest-first
+history (`merge_history`, `entries.first()` as "latest", `assert_history_ordered`), which fix 3
+inverts, and upstream marks it unfinished (`TODO: attachments and custom_icons_id`, issue #336).
+KDB and KDBX 3 reading are kept.
+
+### 7. Field order
+
+- `db/types/entry.rs`: `Entry::fields` is an `IndexMap<String, Value<String>>` (upstream
+  `HashMap`; public type change), `Entry::attachments` (`pub(crate)`) too. Fields keep the file
+  order, new fields go last, saves are deterministic. `IndexMap` equality ignores order, so
+  `Database ==` is unchanged. Removals inside the crate use `shift_remove`. Callers using
+  `fields.remove(..)` get indexmap's deprecation warning (it is `swap_remove`).
+- `format/kdb.rs`: the KDB field map follows.
+- Not changed (order still varies between saves): `custom_data` of entries, groups and meta
+  (`HashMap`), custom icons and deleted objects in the file (`HashMap` in `Database`).
+
+## Other changes
+
+- `lib.rs`: crate-level `#![allow(clippy::new_without_default, clippy::derivable_impls)]` (the
+  workspace's newer clippy flags unchanged upstream code: `EntryId::new`, `GroupId::new`,
+  `AutoType`'s `Default`) and `#![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used))]`
+  (upstream tests in `crypt/kdf.rs` and `format/xml_db/tags.rs` use them without a local allow).
+- `db/mod.rs` `test_xml`: reads `../../testdata/xc-ref-v40.kdbx` (upstream's
+  `tests/resources/` is not shipped in the crate).
+- `db/types/meta.rs` test literal and `format/xml_db/mod.rs` test call updated for the new field
+  / signature.
+
+## Tests
+
+- Upstream unit tests: all kept and passing (58), except those of removed features: 33 in
+  `db::merge::merge_tests`, 7 in `db::otp::kdbx4_otp_tests`, and
+  `kdbx4_tests::test_with_challenge_response` (never compiled without `challenge_response`).
+- New unit tests: `secure` (4), `compression` (4), `format::xml_db::unknown` (6, plus the
+  `#[ignore]`d fixture generator `make_unknown_fixture`), `kdbx4_tests::test_unknown_header_fields_round_trip`,
+  `entry::tests::history_snapshot_references_its_attachment_and_icon`.
+- `tests/regressions.rs`: one test per fixed defect, upstream public API only; all 8 fail against
+  pristine 0.17.0 and pass here.
+- `tests/round_trip.rs`: open -> save -> reopen -> `==` for every `.kdbx` in `testdata/` (one test
+  per file; `AEGIS_RT_OUT=<dir>` also writes the rewritten files), plus the `save_version` API.
+- `tests/hygiene.rs` (Windows only): scans the process's private read-write memory for copies of
+  the secrets after each stage of a save/open/drop cycle; asserts zero copies after the drops.
+  `cargo test -p keepass --test hygiene -- --nocapture` prints the table.
+- Fixtures added to `testdata/` (see its README): `xc-ref-shared.kdbx` (KeePassXC, one binary
+  shared by two entries), `aegis-unknown.kdbx` (unknown header fields and XML elements).
