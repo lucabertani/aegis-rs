@@ -15,3 +15,8 @@ extension/dist/
 
 .vscode/
 .idea/
+
+# Spike build outputs
+spikes/*/target*/
+spikes/*/dist/*.exe
+spikes/*/dist/*.log

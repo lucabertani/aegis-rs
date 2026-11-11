@@ -1,0 +1,28 @@
+[package]
+name = "gui-slint"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+# Own empty workspace: must not join the root workspace.
+[workspace]
+
+[features]
+default = []
+software = ["slint/renderer-software"]
+skia-software = ["slint/renderer-skia"]
+femtovg = ["slint/renderer-femtovg"]
+
+[dependencies]
+slint = { version = "=1.18.1", default-features = false, features = ["std", "backend-winit", "compat-1-2", "system-tray", "unstable-winit-030"] }
+windows = { version = "=0.62.2", features = ["Win32_Foundation", "Win32_System_Threading", "Win32_System_Memory", "Win32_System_SystemInformation"] }
+
+[build-dependencies]
+slint-build = "=1.18.1"
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = true

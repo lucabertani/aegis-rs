@@ -1,0 +1,284 @@
+import { ListView } from "std-widgets.slint";
+
+export struct Row { title: string, user: string, url: string, modified: string }
+export struct Node { label: string, depth: int, expanded: bool, has-children: bool }
+
+global Pal {
+    out property <color> bg: #1e1f22;
+    out property <color> panel: #2b2d30;
+    out property <color> border: #3c3f41;
+    out property <color> text: #dfe1e5;
+    out property <color> dim: #9da0a8;
+    out property <color> accent: #3574f0;
+}
+
+component ToolButton inherits Rectangle {
+    in property <string> glyph;
+    callback clicked;
+    width: 32px;
+    height: 32px;
+    border-radius: 4px;
+    background: ta.has-hover ? Pal.border : transparent;
+    Text {
+        text: root.glyph;
+        font-family: "Segoe Fluent Icons";
+        font-size: 16px;
+        color: Pal.text;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    ta := TouchArea { clicked => { root.clicked(); } }
+}
+
+component Field inherits Rectangle {
+    in property <string> label;
+    in property <string> value;
+    height: 46px;
+    VerticalLayout {
+        spacing: 2px;
+        Text { text: root.label; color: Pal.dim; font-size: 11px; }
+        Text { text: root.value; color: Pal.text; font-size: 13px; overflow: elide; }
+    }
+}
+
+export component MainWindow inherits Window {
+    title: "Aegis spike — slint";
+    preferred-width: 1200px;
+    preferred-height: 760px;
+    min-width: 700px;
+    min-height: 400px;
+    background: Pal.bg;
+    default-font-family: "Segoe UI";
+    default-font-size: 13px;
+
+    in property <[Row]> rows;
+    in property <[Node]> nodes;
+    in-out property <int> selected: 0;
+    in-out property <int> selected-node: 0;
+    in-out property <bool> show-pw: false;
+    in property <string> d-title;
+    in property <string> d-user;
+    in property <string> d-url;
+    in property <string> d-pw;
+    in property <string> d-notes;
+    property <length> avail: list-area.width - 24px;
+    property <length> c1: root.avail * 0.25;
+    property <length> c2: root.avail * 0.24;
+    property <length> c3: root.avail * 0.35;
+    property <length> c4: root.avail * 0.16;
+    callback search-changed(string);
+    callback select-row(int);
+    callback toggle-node(int);
+
+    VerticalLayout {
+        // toolbar
+        Rectangle {
+            height: 44px;
+            background: Pal.panel;
+            Rectangle { y: parent.height - 1px; height: 1px; background: Pal.border; }
+            HorizontalLayout {
+                padding-left: 8px;
+                padding-right: 10px;
+                spacing: 4px;
+                for g in ["\u{E710}", "\u{E70F}", "\u{E74D}", "\u{E8C8}", "\u{E72E}"]: VerticalLayout {
+                    alignment: center;
+                    ToolButton { glyph: g; }
+                }
+                Rectangle { horizontal-stretch: 1; }
+                VerticalLayout {
+                    alignment: center;
+                    Rectangle {
+                        width: 280px;
+                        height: 28px;
+                        background: Pal.bg;
+                        border-width: 1px;
+                        border-color: search.has-focus ? Pal.accent : Pal.border;
+                        border-radius: 4px;
+                        search := TextInput {
+                            x: 8px;
+                            width: parent.width - 16px;
+                            color: Pal.text;
+                            font-size: 13px;
+                            vertical-alignment: center;
+                            single-line: true;
+                            selection-background-color: Pal.accent;
+                            edited => { root.search-changed(self.text); }
+                        }
+                        if search.text == "": Text {
+                            x: 8px;
+                            text: "Search…";
+                            color: Pal.dim;
+                            vertical-alignment: center;
+                            height: parent.height;
+                        }
+                    }
+                }
+            }
+        }
+        HorizontalLayout {
+            // group tree
+            Rectangle {
+                width: 220px;
+                background: Pal.panel;
+                Rectangle { x: parent.width - 1px; width: 1px; background: Pal.border; }
+                VerticalLayout {
+                    padding-top: 6px;
+                    alignment: start;
+                    for n[i] in root.nodes: Rectangle {
+                        height: 28px;
+                        background: i == root.selected-node ? Pal.accent : (nta.has-hover ? Pal.border : transparent);
+                        nta := TouchArea { clicked => { root.selected-node = i; } }
+                        Text {
+                            x: 6px + n.depth * 18px;
+                            width: 16px;
+                            text: n.has-children ? (n.expanded ? "\u{E70D}" : "\u{E76C}") : "";
+                            font-family: "Segoe Fluent Icons";
+                            font-size: 10px;
+                            color: Pal.dim;
+                            vertical-alignment: center;
+                            horizontal-alignment: center;
+                        }
+                        if n.has-children: TouchArea {
+                            x: 0px;
+                            width: 24px + n.depth * 18px;
+                            clicked => { root.toggle-node(i); }
+                        }
+                        Text {
+                            x: 28px + n.depth * 18px;
+                            text: n.label;
+                            color: Pal.text;
+                            vertical-alignment: center;
+                        }
+                    }
+                }
+            }
+            // entry list
+            list-area := FocusScope {
+                horizontal-stretch: 1;
+                key-pressed(e) => {
+                    if e.text == Key.UpArrow && root.selected > 0 {
+                        root.select-row(root.selected - 1);
+                        root.ensure-visible();
+                        return accept;
+                    }
+                    if e.text == Key.DownArrow && root.selected < root.rows.length - 1 {
+                        root.select-row(root.selected + 1);
+                        root.ensure-visible();
+                        return accept;
+                    }
+                    reject
+                }
+                VerticalLayout {
+                    Rectangle {
+                        height: 28px;
+                        background: Pal.panel;
+                        Rectangle { y: parent.height - 1px; height: 1px; background: Pal.border; }
+                        Text { x: 10px; width: root.c1 - 8px; text: "Title"; color: Pal.dim; vertical-alignment: center; }
+                        Text { x: 10px + root.c1; width: root.c2 - 8px; text: "Username"; color: Pal.dim; vertical-alignment: center; }
+                        Text { x: 10px + root.c1 + root.c2; width: root.c3 - 8px; text: "URL"; color: Pal.dim; vertical-alignment: center; }
+                        Text { x: 10px + root.c1 + root.c2 + root.c3; width: root.c4 - 8px; text: "Modified"; color: Pal.dim; vertical-alignment: center; }
+                    }
+                    lv := ListView {
+                        for r[i] in root.rows: Rectangle {
+                            height: 28px;
+                            background: i == root.selected ? Pal.accent : (rta.has-hover ? Pal.panel : transparent);
+                            rta := TouchArea {
+                                clicked => { root.select-row(i); list-area.focus(); }
+                            }
+                            Text { x: 10px; width: root.c1 - 8px; text: r.title; color: Pal.text; vertical-alignment: center; overflow: elide; }
+                            Text { x: 10px + root.c1; width: root.c2 - 8px; text: r.user; color: i == root.selected ? Pal.text : Pal.dim; vertical-alignment: center; overflow: elide; }
+                            Text { x: 10px + root.c1 + root.c2; width: root.c3 - 8px; text: r.url; color: i == root.selected ? Pal.text : Pal.dim; vertical-alignment: center; overflow: elide; }
+                            Text { x: 10px + root.c1 + root.c2 + root.c3; width: root.c4 - 8px; text: r.modified; color: i == root.selected ? Pal.text : Pal.dim; vertical-alignment: center; overflow: elide; }
+                        }
+                    }
+                }
+            }
+            // details
+            Rectangle {
+                width: 340px;
+                background: Pal.panel;
+                Rectangle { x: 0px; width: 1px; background: Pal.border; }
+                VerticalLayout {
+                    padding: 16px;
+                    spacing: 10px;
+                    alignment: start;
+                    Field { label: "Title"; value: root.d-title; }
+                    Field { label: "Username"; value: root.d-user; }
+                    Field { label: "URL"; value: root.d-url; }
+                    VerticalLayout {
+                        spacing: 2px;
+                        Text { text: "Password"; color: Pal.dim; font-size: 11px; }
+                        Rectangle {
+                            height: 30px;
+                            background: Pal.bg;
+                            border-width: 1px;
+                            border-color: Pal.border;
+                            border-radius: 4px;
+                            TextInput {
+                                x: 8px;
+                                width: parent.width - 44px;
+                                text: root.d-pw;
+                                read-only: true;
+                                input-type: root.show-pw ? InputType.text : InputType.password;
+                                color: Pal.text;
+                                vertical-alignment: center;
+                            }
+                            Text {
+                                x: parent.width - 30px;
+                                width: 26px;
+                                text: root.show-pw ? "\u{ED1A}" : "\u{E7B3}";
+                                font-family: "Segoe Fluent Icons";
+                                font-size: 14px;
+                                color: Pal.dim;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                                TouchArea { clicked => { root.show-pw = !root.show-pw; } }
+                            }
+                        }
+                    }
+                    VerticalLayout {
+                        spacing: 2px;
+                        Text { text: "Notes"; color: Pal.dim; font-size: 11px; }
+                        Rectangle {
+                            height: 120px;
+                            background: Pal.bg;
+                            border-width: 1px;
+                            border-color: Pal.border;
+                            border-radius: 4px;
+                            Text {
+                                x: 8px;
+                                y: 6px;
+                                width: parent.width - 16px;
+                                height: parent.height - 12px;
+                                text: root.d-notes;
+                                color: Pal.text;
+                                wrap: word-wrap;
+                                vertical-alignment: top;
+                                overflow: elide;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // keep the selected row inside the viewport (row height 28px)
+    public function ensure-visible() {
+        if root.selected * 28px < -lv.content-y {
+            lv.content-y = -root.selected * 28px;
+        } else if (root.selected + 1) * 28px > -lv.content-y + lv.visible-height {
+            lv.content-y = -((root.selected + 1) * 28px - lv.visible-height);
+        }
+    }
+    init => { list-area.focus(); }
+}
+
+export component Tray inherits SystemTrayIcon {
+    callback activated;
+    in property <image> tray-icon;
+    icon: root.tray-icon;
+    tooltip: "Aegis spike — slint";
+    visible: true;
+    clicked => { root.activated(); }
+}
