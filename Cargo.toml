@@ -9,6 +9,7 @@ members = [
     "crates/ui-null",
     "crates/aegis",
     "crates/nm-host",
+    "tools/memcheck",
 ]
 
 [workspace.package]
