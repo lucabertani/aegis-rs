@@ -2,7 +2,8 @@
 //!
 //! Builds a database protected by a password **and** a key file, opens it through the public
 //! API with credentials built at run time, reads the entry password through the secret
-//! accessor, then drops/locks everything and scans this process's committed, private,
+//! accessor, saves it to disk through `VaultFile` (atomic save with verification, which
+//! decrypts the new file a second time), then drops/locks everything and scans this process's committed, private,
 //! read-write memory (heap and stacks, not the executable image) for copies of the master
 //! password, the entry password and the key-file content.
 //!
@@ -28,7 +29,7 @@
 
 use std::{ffi::c_void, hint::black_box};
 
-use aegis_core::vault::{Credentials, Vault};
+use aegis_core::vault::{Credentials, SaveOptions, Vault, VaultFile};
 use keepass::{
     config::{DatabaseConfig, KdfConfig},
     db::fields,
@@ -68,6 +69,23 @@ const PAGE_READWRITE: u32 = 0x04;
 
 fn shifted(s: &[u8]) -> Vec<u8> {
     s.iter().map(|b| b.wrapping_add(1)).collect()
+}
+
+/// Number of non-overlapping occurrences of the (shifted) pattern in `bytes`.
+fn count_in(bytes: &[u8], pattern: &[u8]) -> usize {
+    let first = pattern[0].wrapping_sub(1);
+    let n = pattern.len();
+    let mut total = 0;
+    let mut i = 0;
+    while i + n <= bytes.len() {
+        if bytes[i] == first && (1..n).all(|k| bytes[i + k].wrapping_add(1) == pattern[k]) {
+            total += 1;
+            i += n;
+        } else {
+            i += 1;
+        }
+    }
+    total
 }
 
 /// Number of non-overlapping occurrences of the (shifted) pattern in private RW memory.
@@ -123,6 +141,14 @@ impl Needles {
             master_pw: shifted(b"MASTERPW-2297"),
             key_file: shifted(b"KEYFILE-9153-padding-padding-padding"),
         }
+    }
+
+    fn counts_in(&self, bytes: &[u8]) -> [usize; 3] {
+        [
+            count_in(bytes, &self.entry_pw),
+            count_in(bytes, &self.master_pw),
+            count_in(bytes, &self.key_file),
+        ]
     }
 
     fn counts(&self) -> [usize; 3] {
@@ -208,11 +234,44 @@ fn no_secret_left_in_memory_after_lock() {
     drop(file);
     report("after drop(file buffer)");
 
+    // open from disk, save to disk (temporary file, read back, decrypted again to verify,
+    // renamed over the target), then lock
+    let dir = std::env::temp_dir().join(format!("aegis-core-hygiene-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("hygiene.kdbx");
+    std::fs::write(&path, database_file()).unwrap();
+    report("database file written to disk");
+    let mut vault_file = VaultFile::open(&path, credentials()).unwrap();
+    report("VaultFile::open (vault alive)");
+    let options = SaveOptions::default();
+    assert!(options.verify, "verification is on by default");
+    vault_file.save(options).unwrap();
+    report("after save with verification (vault alive)");
+    // the saved file (byte for byte the temporary file, which the save compared) is ciphertext
+    let on_disk = std::fs::read(&path).unwrap();
+    let in_file = needles.counts_in(&on_disk);
+    drop(on_disk);
+    vault_file.lock();
+    report("after save, then lock()");
+    let names: Vec<_> = std::fs::read_dir(&dir)
+        .unwrap()
+        .map(|e| e.unwrap().file_name())
+        .collect();
+    assert_eq!(names, ["hygiene.kdbx"], "no temporary file left");
+    std::fs::remove_dir_all(&dir).unwrap();
+    report("after removing the file");
+
     println!("| stage | entry password | master password | key file |");
     println!("|---|---|---|---|");
     for (stage, c) in &rows {
         println!("| {} | {} | {} | {} |", stage, c[0], c[1], c[2]);
     }
+    println!(
+        "| (in the saved file's bytes) | {} | {} | {} |",
+        in_file[0], in_file[1], in_file[2]
+    );
+    assert_eq!(in_file, [0; 3], "the saved file holds no plaintext secret");
 
     let at = |stage: &str| rows.iter().find(|(s, _)| *s == stage).unwrap().1;
     // sanity: the scan does find live secrets
@@ -228,11 +287,17 @@ fn no_secret_left_in_memory_after_lock() {
         at("after open (vault alive, holds credentials)")[2] >= 1,
         "scan finds the held key file"
     );
+    assert!(
+        at("after save with verification (vault alive)")[1] >= 1,
+        "scan finds the credentials held across the save"
+    );
     for stage in [
         "after lock()",
         "second open, drop(vault) then drop(secret)",
         "after failed open (wrong key file)",
         "after drop(file buffer)",
+        "after save, then lock()",
+        "after removing the file",
     ] {
         assert_eq!(at(stage), [0; 3], "secrets left in memory: {stage}");
     }

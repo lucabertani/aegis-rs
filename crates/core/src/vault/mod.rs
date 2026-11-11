@@ -14,20 +14,36 @@
 //! Only KDBX 4.0 and 4.1 files are opened (decision D8). KeePass 1, KDBX 2/3 and newer KDBX 4.x
 //! files are refused with [`Error::UnsupportedVersion`] before any key derivation.
 //!
+//! Saving: [`Vault::save_to`] encrypts the database into any writer, with the credentials it
+//! was opened with; files are always written as KDBX 4.1. A `Vault` has no notion of a file, so
+//! it works purely in memory. [`VaultFile`] binds a vault to a path: it saves atomically
+//! (temporary file in the same directory, flushed to disk, read back and verified, then renamed
+//! over the target) and remembers a fingerprint of the file as it last read or wrote it, to tell
+//! when another program changed it ([`VaultFile::disk_state`]) and to refuse overwriting such a
+//! change unless asked to.
+//!
 //! No type of the KDBX backend appears in this API.
 
+mod atomic;
 mod credentials;
 mod error;
+mod file;
 mod model;
 mod secret;
 mod settings;
 
-use std::{fmt, fs::File, io::Read, path::Path};
+use std::{
+    fmt,
+    fs::File,
+    io::{Read, Write},
+    path::Path,
+};
 
 use keepass::config::DatabaseVersion;
 
 pub use credentials::Credentials;
 pub use error::{Detail, Error};
+pub use file::{Check, DiskState, SaveOptions, VaultFile};
 pub use model::{
     AttachmentInfo, CustomIconId, EntryId, EntryTimes, EntryView, FieldInfo, GroupId, GroupView,
     IconRef, Metadata, Timestamp,
@@ -175,7 +191,9 @@ impl Vault {
         Self::open(&data, credentials)
     }
 
-    /// Reads the file at `path` and opens it as [`Vault::open`] does.
+    /// Reads the file at `path` and opens it as [`Vault::open`] does. The returned vault does
+    /// not remember the path; use [`VaultFile::open`] to save back to the file and to notice
+    /// changes made to it by other programs.
     ///
     /// # Errors
     ///
@@ -190,15 +208,39 @@ impl Vault {
         drop(self);
     }
 
-    /// The KDBX version of the file that was opened.
+    /// The KDBX version of the file that was opened, or [`KdbxVersion::V4_1`] once the vault
+    /// has been saved successfully.
     pub fn format_version(&self) -> KdbxVersion {
         self.version
     }
 
     /// True when saving would write a newer format than the file has (today: a KDBX 4.0 file is
-    /// written as 4.1, the only version Aegis writes).
+    /// written as 4.1, the only version Aegis writes). False after a successful save.
     pub fn save_upgrades_format(&self) -> bool {
         self.db.save_upgrades_format()
+    }
+
+    /// Encrypts the database with the credentials it was opened with and writes it to `out` as
+    /// a KDBX 4.1 file, then flushes `out`. New random seeds and IVs are drawn for every save, so
+    /// two saves of the same content differ byte for byte; the key derivation runs once (about
+    /// as long as opening).
+    ///
+    /// On success the vault reports [`KdbxVersion::V4_1`] and
+    /// [`save_upgrades_format`](Self::save_upgrades_format) is false. On error nothing about the
+    /// vault changes, but `out` may hold part of a file: this method is not atomic. To save to a
+    /// file, use [`VaultFile::save`], which never leaves a partial file in place of the target.
+    ///
+    /// Only ciphertext is written to `out`; plaintext and key material stay in wiped buffers.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Write`] when `out` fails; [`Error::Serialize`] when the KDBX backend cannot
+    /// encode the database.
+    pub fn save_to(&mut self, out: &mut dyn Write) -> Result<(), Error> {
+        self.write_to(out)?;
+        out.flush().map_err(Error::Write)?;
+        self.mark_written();
+        Ok(())
     }
 
     /// The encryption, compression and key-derivation settings of the file.
@@ -252,10 +294,45 @@ impl Vault {
         self.db.num_entries()
     }
 
-    /// The credentials the database was opened with (for saving, in later steps).
-    #[allow(dead_code)] // used by the save path (step 1.2)
-    pub(crate) fn credentials(&self) -> &Credentials {
-        &self.credentials
+    /// Writes the encrypted database to `out` without changing the vault.
+    pub(crate) fn write_to(&self, out: &mut dyn Write) -> Result<(), Error> {
+        let key = self.credentials.database_key().map_err(Error::Write)?;
+        self.db.save(out, key).map_err(error::from_save_error)
+    }
+
+    /// Records that the database is now stored in the format the backend writes (KDBX 4.1).
+    pub(crate) fn mark_written(&mut self) {
+        if let Ok(version) = self.db.save_version() {
+            self.db.config.version = version;
+            self.version = KdbxVersion::V4_1;
+        }
+    }
+
+    /// Checks that `data` (a file this vault just wrote) is a KDBX 4.1 file that opens with
+    /// this vault's credentials and holds exactly this vault's database. Runs the key derivation
+    /// once.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Verify`] with the reason.
+    pub(crate) fn verify_written(&self, data: &[u8]) -> Result<(), Error> {
+        let verify = |what: &str| Error::Verify(Detail::new(what));
+        match detect_format(data) {
+            Ok(FileFormat::Kdbx(KdbxVersion::V4_1)) => {}
+            Ok(other) => return Err(verify(&format!("written as {other}, expected KDBX 4.1"))),
+            Err(err) => return Err(verify(&format!("unrecognised header: {err}"))),
+        }
+        let key = self.credentials.database_key().map_err(Error::Write)?;
+        let mut reopened = keepass::Database::parse(data, key)
+            .map_err(|err| Error::Verify(Detail::from_source(err)))?;
+        // the file is 4.1; the vault may still say 4.0 until the save is committed
+        reopened.config.version = self.db.config.version.clone();
+        if reopened != self.db {
+            return Err(verify(
+                "the file does not read back as the database that was saved",
+            ));
+        }
+        Ok(())
     }
 
     fn root_group(&self) -> &keepass::db::Group {

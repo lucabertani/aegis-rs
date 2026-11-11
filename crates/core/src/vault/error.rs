@@ -2,14 +2,22 @@
 
 use std::{fmt, io};
 
-use keepass::error::{
-    DatabaseFormatError, DatabaseKeyError, DatabaseOpenError, Kdbx4OpenError, ParseXmlError,
-    UnknownXmlError,
+use keepass::{
+    db::DatabaseSaveError,
+    error::{
+        DatabaseFormatError, DatabaseKeyError, DatabaseOpenError, Kdbx4OpenError, ParseXmlError,
+        UnknownXmlError,
+    },
 };
 
-use super::FileFormat;
+use super::{DiskState, FileFormat};
 
-/// Reasons a database cannot be opened.
+/// Reasons a database cannot be opened or saved.
+///
+/// Every save error leaves the file on disk as it was: the save variants
+/// ([`Serialize`](Self::Serialize), [`Write`](Self::Write), [`Verify`](Self::Verify),
+/// [`Replace`](Self::Replace), [`ChangedOnDisk`](Self::ChangedOnDisk)) are only returned before
+/// the target file is replaced.
 #[derive(Debug)]
 #[non_exhaustive]
 pub enum Error {
@@ -33,6 +41,27 @@ pub enum Error {
     /// The file is damaged or incomplete (truncated, corrupted header or payload, malformed
     /// content).
     Corrupt(Detail),
+    /// Saving: the database could not be turned into a KDBX file (encryption, serialization or
+    /// random-number failure in the KDBX backend). Nothing was written.
+    Serialize(Detail),
+    /// Saving: writing, flushing or reading back the new file failed (disk full, directory not
+    /// writable, device error). The target file is untouched and the temporary file removed
+    /// (if removing it failed too, the next save to the same path removes it).
+    Write(io::Error),
+    /// Saving: the new file was written but could not be read back as the same database, so it
+    /// did not replace the target. Points at a bug or at faulty storage, never at the
+    /// credentials.
+    Verify(Detail),
+    /// Saving: the new file was written and verified, but could not take the place of the
+    /// target: the target is read-only, or another program holds it open without allowing it to
+    /// be replaced (a sync client, another password manager), or the directory forbids it. The
+    /// target is untouched; retrying later may work.
+    Replace(io::Error),
+    /// Saving: the file on disk is not the one this handle last read or wrote (or its state
+    /// could not be checked), so it was not overwritten. The caller decides whether to reload or
+    /// to save again with
+    /// [`SaveOptions::overwrite_external_changes`](super::SaveOptions::overwrite_external_changes).
+    ChangedOnDisk(DiskState),
 }
 
 impl fmt::Display for Error {
@@ -52,6 +81,22 @@ impl fmt::Display for Error {
                 f.write_str("the database contains data this version cannot keep intact")
             }
             Self::Corrupt(_) => f.write_str("the database file is damaged or incomplete"),
+            Self::Serialize(_) => f.write_str("the database could not be encoded for saving"),
+            Self::Write(_) => f.write_str("the database file could not be written"),
+            Self::Verify(_) => {
+                f.write_str("the saved database could not be read back, so it was not kept")
+            }
+            Self::Replace(_) => {
+                f.write_str("the database file could not be replaced (read-only or in use)")
+            }
+            Self::ChangedOnDisk(state) => match state {
+                DiskState::Unchanged => f.write_str("the database file was not overwritten"),
+                DiskState::Changed => {
+                    f.write_str("the database file was changed by another program")
+                }
+                DiskState::Missing => f.write_str("the database file was deleted or moved"),
+                DiskState::Unreadable(_) => f.write_str("the database file cannot be checked"),
+            },
         }
     }
 }
@@ -59,8 +104,11 @@ impl fmt::Display for Error {
 impl std::error::Error for Error {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
-            Self::Io(inner) => Some(inner),
-            Self::UnsupportedContent(detail) | Self::Corrupt(detail) => Some(detail),
+            Self::Io(inner) | Self::Write(inner) | Self::Replace(inner) => Some(inner),
+            Self::UnsupportedContent(detail)
+            | Self::Corrupt(detail)
+            | Self::Serialize(detail)
+            | Self::Verify(detail) => Some(detail),
             _ => None,
         }
     }
@@ -88,7 +136,7 @@ impl Detail {
         }
     }
 
-    fn from_source(source: impl std::error::Error + Send + Sync + 'static) -> Self {
+    pub(crate) fn from_source(source: impl std::error::Error + Send + Sync + 'static) -> Self {
         Self {
             message: source.to_string(),
             source: Some(Box::new(source)),
@@ -134,6 +182,14 @@ pub(crate) fn from_open_error(err: DatabaseOpenError) -> Error {
     }
 }
 
+/// Maps an error of the KDBX backend's save path. I/O errors come from the destination writer.
+pub(crate) fn from_save_error(err: DatabaseSaveError) -> Error {
+    match err {
+        DatabaseSaveError::Io(inner) => Error::Write(inner),
+        other => Error::Serialize(Detail::from_source(other)),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -151,5 +207,24 @@ mod tests {
             std::error::Error::source(&corrupt).map(ToString::to_string),
             Some("bad block".to_owned())
         );
+        for state in [
+            DiskState::Unchanged,
+            DiskState::Changed,
+            DiskState::Missing,
+            DiskState::Unreadable(io::ErrorKind::PermissionDenied),
+        ] {
+            assert!(!Error::ChangedOnDisk(state).to_string().is_empty());
+        }
+        let replace = Error::Replace(io::Error::from(io::ErrorKind::PermissionDenied));
+        assert!(replace.to_string().contains("replaced"));
+        assert!(std::error::Error::source(&replace).is_some());
+        assert!(matches!(
+            from_save_error(DatabaseSaveError::Io(io::Error::other("full"))),
+            Error::Write(_)
+        ));
+        assert!(matches!(
+            from_save_error(DatabaseSaveError::UnsupportedVersion),
+            Error::Serialize(_)
+        ));
     }
 }

@@ -1,0 +1,372 @@
+//! A vault bound to a file: atomic save and detection of changes made by other programs.
+
+use std::{
+    fmt, io,
+    path::{Path, PathBuf},
+    time::SystemTime,
+};
+
+use sha2::{Digest, Sha256};
+
+use super::{
+    Credentials, Error, Vault,
+    atomic::{Fs, Stat, StdFs, TempFile},
+};
+
+/// The state of the database file on disk compared with the file as this handle last read or
+/// wrote it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum DiskState {
+    /// The file is the one this handle last read or wrote.
+    Unchanged,
+    /// Something else is at the path: different content, another database, a directory, or (for
+    /// a handle that has not written its path yet) any file at all.
+    Changed,
+    /// Nothing is at the path any more (deleted, moved or renamed away).
+    Missing,
+    /// The file exists but could not be examined (no permission, or another program holds it
+    /// open exclusively). Checking again later may give a different answer.
+    Unreadable(io::ErrorKind),
+}
+
+/// How thoroughly [`VaultFile::disk_state`] looks at the file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Check {
+    /// Size and modification time first; the content is hashed only when the size is the same
+    /// but the time differs. Costs one metadata query when nothing happened. Cannot see a change
+    /// that keeps the size and the modification time (a same-size write within the timestamp
+    /// granularity of the file system, or a tool that restores the time).
+    Quick,
+    /// Always hashes the content (SHA-256 of the whole file, a few milliseconds for a
+    /// database of a few MB). Sees every change of content.
+    Full,
+}
+
+/// Options of [`VaultFile::save`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct SaveOptions {
+    /// Before the new file replaces the old one, decrypt it again with the vault's credentials
+    /// and compare it with the database in memory. Doubles the save time (one more key
+    /// derivation, about as long as opening the database). On by default; with it off the file
+    /// is still read back and compared byte for byte with what was written.
+    pub verify: bool,
+    /// Save even when the file on disk changed since this handle last read or wrote it (or
+    /// cannot be checked, or, for a path this handle has not written yet, already exists). Off
+    /// by default: the save fails with [`Error::ChangedOnDisk`].
+    pub overwrite_external_changes: bool,
+}
+
+impl Default for SaveOptions {
+    fn default() -> Self {
+        Self {
+            verify: true,
+            overwrite_external_changes: false,
+        }
+    }
+}
+
+/// What this handle knows about the file it last read or wrote.
+#[derive(Clone, Copy)]
+struct Fingerprint {
+    len: u64,
+    modified: Option<SystemTime>,
+    sha256: [u8; 32],
+}
+
+impl Fingerprint {
+    fn new(stat: Stat, data: &[u8]) -> Self {
+        Self {
+            len: stat.len,
+            modified: stat.modified,
+            sha256: Sha256::digest(data).into(),
+        }
+    }
+}
+
+/// A [`Vault`] together with the file it is saved to.
+///
+/// The handle remembers the file as it last read or wrote it (size, modification time and a
+/// SHA-256 hash of the content), so that it can tell when another program changed it
+/// ([`disk_state`](Self::disk_state)) and refuse to overwrite such a change
+/// ([`save`](Self::save)). It never watches the file by itself, never reloads and never merges:
+/// the caller decides (decision D7).
+///
+/// Dropping the handle, or calling [`lock`](Self::lock), releases the vault as [`Vault::lock`]
+/// does.
+pub struct VaultFile {
+    vault: Vault,
+    path: PathBuf,
+    /// `None` until the handle has read or written `path`.
+    baseline: Option<Fingerprint>,
+}
+
+impl VaultFile {
+    /// Reads and opens the database at `path`, as [`Vault::open`] does, and remembers the file.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Io`] if the file cannot be read, otherwise as [`Vault::open`].
+    pub fn open(path: &Path, credentials: Credentials) -> Result<Self, Error> {
+        Self::open_with(&StdFs, path, credentials)
+    }
+
+    /// Binds an in-memory vault (a new database, or one to "save as") to `path`, which this
+    /// handle has not read or written yet. The first [`save`](Self::save) creates the file; if a
+    /// file already exists there, it is only replaced with
+    /// [`SaveOptions::overwrite_external_changes`].
+    pub fn new(vault: Vault, path: &Path) -> Self {
+        Self {
+            vault,
+            path: path.to_path_buf(),
+            baseline: None,
+        }
+    }
+
+    /// The path the vault is saved to.
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    /// The vault.
+    pub fn vault(&self) -> &Vault {
+        &self.vault
+    }
+
+    /// The vault, for changes (the editing methods arrive with step 1.4).
+    pub fn vault_mut(&mut self) -> &mut Vault {
+        &mut self.vault
+    }
+
+    /// Gives up the binding to the file and returns the vault.
+    pub fn into_vault(self) -> Vault {
+        self.vault
+    }
+
+    /// Releases the vault and its credentials. Same as dropping the handle.
+    pub fn lock(self) {
+        drop(self);
+    }
+
+    /// Compares the file on disk with the file as this handle last read or wrote it. Cheap with
+    /// [`Check::Quick`] when nothing happened (see [`Check`]); never [`DiskState::Changed`]
+    /// right after this handle's own successful open or save.
+    ///
+    /// A handle made with [`VaultFile::new`] that has not saved yet reports
+    /// [`DiskState::Missing`] when nothing is at its path and [`DiskState::Changed`] when
+    /// something is.
+    ///
+    /// Takes `&mut self` because, when the content turns out unchanged although the
+    /// modification time moved (a sync tool touching the file), the new time is remembered so
+    /// that the next quick check is cheap again.
+    pub fn disk_state(&mut self, check: Check) -> DiskState {
+        disk_state(&StdFs, &self.path, self.baseline.as_mut(), check)
+    }
+
+    /// Saves the vault to its file atomically: the file on disk is either the old one or the
+    /// complete, verified new one, never anything in between (see [`SaveOptions`] and the
+    /// module documentation).
+    ///
+    /// Steps: unless overwriting is forced, check that the file is unchanged on disk
+    /// ([`Check::Full`]); refuse a read-only target; create a temporary file in the same
+    /// directory (removing leftovers of earlier crashed saves); encrypt the vault into it; flush
+    /// and `sync_all`; read it back and compare; optionally decrypt and compare
+    /// ([`SaveOptions::verify`]); check the file on disk again right before replacing; rename
+    /// the temporary file over the target.
+    ///
+    /// On success the handle remembers the new file (so [`disk_state`](Self::disk_state) says
+    /// [`DiskState::Unchanged`]) and the vault reports KDBX 4.1. On error the target file is
+    /// byte for byte what it was, the temporary file is removed, and the handle is unchanged.
+    ///
+    /// Window not covered: another program writing the file between the last check and the
+    /// rename (a few milliseconds) is overwritten. Avoiding it needs file locking that other
+    /// KeePass clients do not honour.
+    ///
+    /// # Errors
+    ///
+    /// - [`Error::ChangedOnDisk`]: the file changed since it was last read or written, or
+    ///   cannot be checked (not with `overwrite_external_changes`);
+    /// - [`Error::Replace`]: the target is read-only or held open by another program, or the
+    ///   rename was refused;
+    /// - [`Error::Write`]: the temporary file could not be created, written, synced or read
+    ///   back (directory not writable, disk full, ...);
+    /// - [`Error::Verify`]: the written file does not read back as the vault;
+    /// - [`Error::Serialize`]: the vault could not be encoded.
+    pub fn save(&mut self, options: SaveOptions) -> Result<(), Error> {
+        self.save_with(&StdFs, options)
+    }
+
+    /// Saves the vault to `path` as [`save`](Self::save) does and, on success, binds the handle
+    /// to `path`. On error the handle keeps its old path. A `path` other than the current one
+    /// counts as not yet written: an existing file there is only replaced with
+    /// [`SaveOptions::overwrite_external_changes`] (the caller has asked the user).
+    ///
+    /// # Errors
+    ///
+    /// As [`save`](Self::save).
+    pub fn save_as(&mut self, path: &Path, options: SaveOptions) -> Result<(), Error> {
+        self.save_as_with(&StdFs, path, options)
+    }
+
+    pub(crate) fn open_with(
+        fs: &dyn Fs,
+        path: &Path,
+        credentials: Credentials,
+    ) -> Result<Self, Error> {
+        let (data, stat) = fs.read_with_stat(path)?;
+        let vault = Vault::open(&data, credentials)?;
+        Ok(Self {
+            vault,
+            path: path.to_path_buf(),
+            baseline: Some(Fingerprint::new(stat, &data)),
+        })
+    }
+
+    pub(crate) fn save_with(&mut self, fs: &dyn Fs, options: SaveOptions) -> Result<(), Error> {
+        let path = self.path.clone();
+        let mut baseline = self.baseline;
+        let written = write_file(fs, &self.vault, &path, baseline.as_mut(), options)?;
+        self.commit(path, written);
+        Ok(())
+    }
+
+    pub(crate) fn save_as_with(
+        &mut self,
+        fs: &dyn Fs,
+        path: &Path,
+        options: SaveOptions,
+    ) -> Result<(), Error> {
+        if path == self.path {
+            return self.save_with(fs, options);
+        }
+        let written = write_file(fs, &self.vault, path, None, options)?;
+        self.commit(path.to_path_buf(), written);
+        Ok(())
+    }
+
+    fn commit(&mut self, path: PathBuf, written: Fingerprint) {
+        self.path = path;
+        self.baseline = Some(written);
+        self.vault.mark_written();
+        // Hook for step 1.4: once the vault tracks unsaved edits, clear that flag here (and
+        // only here: a save to an arbitrary writer with `Vault::save_to` is not a save of the
+        // file).
+    }
+}
+
+impl fmt::Debug for VaultFile {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("VaultFile")
+            .field("path", &self.path)
+            .field("vault", &self.vault)
+            .finish_non_exhaustive()
+    }
+}
+
+/// See [`VaultFile::disk_state`]. With `baseline` `None` (nothing read or written yet): missing
+/// is expected, anything at the path is a change.
+fn disk_state(
+    fs: &dyn Fs,
+    path: &Path,
+    baseline: Option<&mut Fingerprint>,
+    check: Check,
+) -> DiskState {
+    let stat = match fs.stat(path) {
+        Ok(stat) => stat,
+        Err(err) => return state_of_error(&err),
+    };
+    let Some(baseline) = baseline else {
+        return DiskState::Changed;
+    };
+    if !stat.is_file || stat.len != baseline.len {
+        return DiskState::Changed;
+    }
+    if check == Check::Quick && stat.modified.is_some() && stat.modified == baseline.modified {
+        return DiskState::Unchanged;
+    }
+    let data = match fs.read(path) {
+        Ok(data) => data,
+        Err(err) => return state_of_error(&err),
+    };
+    let sha256: [u8; 32] = Sha256::digest(&data).into();
+    if sha256 != baseline.sha256 {
+        return DiskState::Changed;
+    }
+    // same content; remember the time it has now (`stat` was taken before the read, so if the
+    // file changed in between, the next check sees a time that differs and hashes again)
+    if data.len() as u64 == stat.len {
+        baseline.modified = stat.modified;
+    }
+    DiskState::Unchanged
+}
+
+fn state_of_error(err: &io::Error) -> DiskState {
+    match err.kind() {
+        io::ErrorKind::NotFound => DiskState::Missing,
+        kind => DiskState::Unreadable(kind),
+    }
+}
+
+/// Fails with [`Error::ChangedOnDisk`] unless the target is as `baseline` says (or, without a
+/// baseline, absent).
+fn ensure_unchanged(
+    fs: &dyn Fs,
+    target: &Path,
+    baseline: Option<&mut Fingerprint>,
+) -> Result<(), Error> {
+    let expected_missing = baseline.is_none();
+    match disk_state(fs, target, baseline, Check::Full) {
+        DiskState::Unchanged => Ok(()),
+        DiskState::Missing if expected_missing => Ok(()),
+        state => Err(Error::ChangedOnDisk(state)),
+    }
+}
+
+/// The save procedure of [`VaultFile::save`]; returns the fingerprint of the new file.
+fn write_file(
+    fs: &dyn Fs,
+    vault: &Vault,
+    target: &Path,
+    mut baseline: Option<&mut Fingerprint>,
+    options: SaveOptions,
+) -> Result<Fingerprint, Error> {
+    let check = !options.overwrite_external_changes;
+    // fail fast, before the key derivation
+    if check {
+        ensure_unchanged(fs, target, baseline.as_deref_mut())?;
+    }
+    if matches!(fs.stat(target), Ok(stat) if stat.readonly) {
+        return Err(Error::Replace(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "the database file is read-only",
+        )));
+    }
+
+    let mut temp = TempFile::create(fs, target).map_err(Error::Write)?;
+    // ciphertext only: no need to wipe this buffer
+    let mut data = Vec::new();
+    vault.write_to(&mut data)?;
+    temp.write_synced(&data).map_err(Error::Write)?;
+
+    let back = temp.read_back().map_err(Error::Write)?;
+    if back != data {
+        return Err(Error::Verify(super::Detail::new(
+            "the temporary file does not read back as written",
+        )));
+    }
+    if options.verify {
+        vault.verify_written(&back)?;
+    }
+    drop(back);
+    let stat = temp.stat().map_err(Error::Write)?;
+
+    // narrow the window for a change made while encrypting and verifying
+    if check {
+        ensure_unchanged(fs, target, baseline)?;
+    }
+    temp.commit(target).map_err(Error::Replace)?;
+    Ok(Fingerprint::new(stat, &data))
+}
+
+#[cfg(test)]
+#[path = "file_tests.rs"]
+mod tests;

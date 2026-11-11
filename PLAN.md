@@ -7,13 +7,14 @@ Password manager personale su archivio `.kdbx`: app desktop nativa in Rust + est
 
 ## Stato attuale
 
-- **Fase corrente:** Fase 1 in corso (ripresa il 2026-11-11, D36 decisa).
+- **Fase corrente:** Fase 1 in corso.
 - **GUI scelta dall'utente (D33): Slint 1.18.1 con renderer software.** La crate GUI si chiama `ui-slint`.
-- **KDBX (D36):** copia nostra corretta di `keepass` 0.17.0 in `vendor/keepass` (step 1.0), usata da `crates/core`.
-- **Prossimo:** step 1.2 (1.0 e 1.1 chiusi); in parallelo la parte pura dell'1.7 (algoritmo TOTP, modulo separato). Le domande 37–49 non bloccano: in attesa di risposta vale il comportamento attuale.
+- **KDBX (D36):** copia nostra corretta di `keepass` 0.17.0 in `vendor/keepass`, usata da `crates/core` (`aegis_core::vault`).
+- **FERMO su richiesta dell'utente (2026-11-11 sera, si riprende il giorno dopo).** Chiusi 1.0, 1.1, 1.2 e la parte pura dell'1.7. Nessun subagent in esecuzione, tutto committato.
+- **Alla ripresa:** spiegare meglio all'utente la domanda 49 (non l'ha capita); chiedere conferma dell'interpretazione di D37; poi step 1.3 e 1.4 (toccano entrambi `vault/`: uno alla volta, oppure 1.4 insieme a 1.10 che è separato). Le domande aperte non bloccano: in attesa di risposta vale il comportamento attuale.
 - **Non più necessario:** prototipo a due processi (tre candidati rispettano V2 nello stesso processo). **Escluso:** variante `gpui-fast` (fork di un mese; ribaltabile dall'utente).
 - **Uso di memcheck:** `cargo run --release -p memcheck -- run <exe> --label <nome> --header` (protocollo completo, chiude ciò che ha avviato); `... -- attach --name KeePassXC.exe --no-scroll --no-minimize` (sola lettura). I prototipi devono trattare la riduzione a icona (`SC_MINIMIZE`) come "vai in tray e rilascia la UI".
-- **In sospeso:** domande 37–49, non bloccanti.
+- **In sospeso:** domande 37–44, 46–59, non bloccanti.
 
 ---
 
@@ -128,12 +129,12 @@ Obiettivo: trovare il framework con **la grafica migliore tra quelli che stanno 
 |----|------|---------|---------|--------------|-------|
 | 1.0 | Copia di `keepass` 0.17.0 in `vendor/keepass` (MIT, licenza e provenienza conservate) e correzioni (D36): azzeramento dei buffer intermedi con segreti, back-reference degli allegati ricostruite all'apertura, ordine della cronologia, tolleranza e conservazione degli elementi sconosciuti, scrittura dei file 4.0 come 4.1 esplicita, via `totp`/`url` | opus | 0.7, D36 | Test della libreria verdi + test nuovi per ogni correzione; round-trip su tutti i db di `testdata/` | ✅ |
 | 1.1 | Apertura KDBX 4 con password e/o key file; modello in memoria compatto; segreti azzerati al rilascio | opus | 1.0 | Test su db con KDF e cifrari diversi | ✅ |
-| 1.2 | Salvataggio atomico (file temporaneo + rename); rilevamento modifica esterna del file | opus | 1.1 | Interruzione a metà scrittura: db mai corrotto | ⬜ |
+| 1.2 | Salvataggio atomico (file temporaneo + rename); rilevamento modifica esterna del file | opus | 1.1 | Interruzione a metà scrittura: db mai corrotto | ✅ |
 | 1.3 | Creazione db nuovo; cambio master password / key file; modifica impostazioni di cifratura | opus | 1.2 | File risultante apribile da KeePassXC | ⬜ |
 | 1.4 | CRUD entry e gruppi; cestino; cronologia modifiche | sonnet | 1.1 | Test unitari | ⬜ |
 | 1.5 | Campi personalizzati, tag, scadenza, note, icone standard e personalizzate | sonnet | 1.4 | Compatibilità verificata con KeePassXC | ⬜ |
 | 1.6 | Allegati, caricati in memoria solo su richiesta | sonnet | 1.4 | RAM a regime invariata con db pieno di allegati | ⬜ |
-| 1.7 | TOTP: RFC 6238, `otpauth://`, SHA1/256/512, 6–8 cifre, periodo variabile; stesso formato di KeePassXC | sonnet | 1.4 | Vettori RFC; codici identici a KeePassXC | ⬜ |
+| 1.7 | TOTP: RFC 6238, `otpauth://`, SHA1/256/512, 6–8 cifre, periodo variabile; stesso formato di KeePassXC | sonnet | 1.4 | Vettori RFC; codici identici a KeePassXC | 🔄 algoritmo e URI fatti (`aegis_core::totp`); manca l'aggancio alle entry (aggiunta/rimozione), dopo 1.4 |
 | 1.8 | Indice di ricerca in memoria con ranking | sonnet | 1.4 | < 5 ms su 5.000 entry | ⬜ |
 | 1.9 | Generatore di password | haiku | — | Test | ✅ |
 | 1.10 | Corrispondenza URL → entry per l'estensione (regola da D20) | sonnet | 1.4, D20 | Test su sottodomini, porte, percorsi | ⬜ |
@@ -275,6 +276,7 @@ Obiettivo: trovare il framework con **la grafica migliore tra quelli che stanno 
 | D34 | Licenza Slint | Licenza gratuita "royalty-free": l'app deve mostrare "About Slint" in una schermata Informazioni (step 4.6) |
 | D35 | Dipendenze extra | `getrandom` approvata come sorgente di casualità |
 | D36 | Libreria KDBX | **Opzione C**: copia nostra di `keepass` 0.17.0 nel repository, corretta (azzeramento segreti, allegati, elementi sconosciuti). Dati dell'utente: db con meno di 500 entry, allegati pochi e piccoli (< 1 MB in totale) |
+| D37 | Campo `otp` nell'interfaccia | Nascosto dall'elenco dei campi personalizzati: il TOTP si vede solo nella sua sezione (risposta "ok" alla domanda 45; **interpretazione dell'orchestratore, da confermare**) |
 | D31 | Modelli subagent | Approvata: `sonnet` default, `haiku` boilerplate, `opus` parti critiche |
 | D32 | Linguaggio estensione | TypeScript + esbuild |
 
@@ -282,7 +284,7 @@ Obiettivo: trovare il framework con **la grafica migliore tra quelli che stanno 
 
 ## Domande aperte
 
-Le nuove domande vanno aggiunte qui, numerate da 50 in poi.
+Le nuove domande vanno aggiunte qui, numerate da 60 in poi.
 
 | # | Domanda | Raccomandazione | Blocca |
 |---|---------|-----------------|--------|
@@ -294,11 +296,20 @@ Le nuove domande vanno aggiunte qui, numerate da 50 in poi.
 | 42 | Residui in memoria non eliminati dalla copia corretta: (a) i valori **non protetti** (titoli, username, URL, note) non vengono azzerati; (b) la libreria Argon2 non azzera i propri blocchi (derivati dalla chiave, non in chiaro). Accettare, o investire altro lavoro (parser XML diverso, Argon2 corretto)? | → accettare (a); valutare (b) allo step 3.5 | — |
 | 43 | Un file KDBX 4.x più recente di 4.1 (oggi non esiste) viene rifiutato. Aprirlo in sola lettura invece? | → tenere il rifiuto | — |
 | 44 | Titolo, username, URL e note vengono mostrati come testo normale anche se il db li marca come protetti. Va bene? | → sì | — |
-| 45 | Il campo `otp` compare nell'elenco dei campi personalizzati. Nasconderlo nell'interfaccia (il TOTP ha già la sua sezione)? | → decidere allo step 4.4 | 4.4 |
 | 46 | Un file che non dice se il cestino è attivo viene trattato come "attivo" (come fa KeePass). Va bene? | → sì | — |
 | 47 | Dopo un'apertura fallita le credenziali vengono cancellate dalla memoria e l'interfaccia le richiede. Va bene? | → sì | — |
 | 48 | Un file vuoto o troncato sotto i 12 byte viene segnalato come "danneggiato" e non come "non è un file KeePass". Va bene? | → sì | — |
 | 49 | A db sbloccato l'app tiene in memoria password e key file originali (azzerati al blocco), perché servono a ogni salvataggio. Cosa custodire su disco per l'avvio già sbloccato (D10) si decide allo step 3.5 | → decidere allo step 3.5 | 3.5 |
+| 50 | Salvataggio su file di sola lettura: oggi viene rifiutato, anche forzando. Togliere l'attributo e salvare? | → rifiutare e spiegarlo nell'interfaccia | — |
+| 51 | File bloccato da un altro programma al momento del salvataggio: oggi errore immediato, senza nuovi tentativi nel core. Va bene che riprovi l'app? | → sì, l'app riprova qualche volta e poi avvisa | 2.2 |
+| 52 | File illeggibile al momento del salvataggio (tenuto in esclusiva da un altro programma): trattato come "modificato su disco", forzabile. Va bene? | → sì | — |
+| 53 | I file temporanei di Aegis rimasti accanto al db vengono rimossi al salvataggio successivo, anche se appartenessero a un'altra istanza di Aegis che sta salvando (il suo salvataggio fallirebbe, senza corrompere nulla). Va bene? | → sì (D9: un db alla volta) | — |
+| 54 | Il file salvato non eredita i permessi espliciti, l'attributo "nascosto" né la data di creazione del vecchio file (su Windows prende i permessi della cartella). Va bene? | → sì | — |
+| 55 | Percorso del db che è un collegamento simbolico: il salvataggio sostituisce il collegamento con un file normale. Gestirlo? | → sì, risolvere il collegamento prima di salvare (piccola aggiunta) | — |
+| 56 | Ogni salvataggio viene verificato riaprendo il file appena scritto prima di sostituire l'originale: è più sicuro ma raddoppia il tempo (con un db reale circa 2 s invece di 1). Tenere la verifica sempre attiva? | → sì | — |
+| 57 | Resta una finestra di pochi millisecondi in cui una scrittura di un altro programma, tra l'ultimo controllo e la sostituzione, verrebbe sovrascritta. Chiuderla richiederebbe un blocco del file che gli altri programmi non rispettano. Accettare? | → sì | — |
+| 58 | TOTP Steam senza `digits` nell'URI: usiamo 5 caratteri (come Steam vero), KeePassXC ne darebbe 6. KeePassXC scrive sempre `digits=5`, quindi riguarda solo URI scritti a mano. Va bene? | → sì | — |
+| 59 | TOTP: KeePassXC accetta anche codici fuori da 6–8 cifre e `period=0`; noi li rifiutiamo (come da piano). Un'entry così creata altrove non mostrerebbe il codice. Allinearsi a KeePassXC? | → sì, accettare in lettura ciò che accetta KeePassXC | 4.5 |
 
 ---
 
@@ -324,3 +335,6 @@ Le nuove domande vanno aggiunte qui, numerate da 50 in poi.
 | 2026-11-11 | — | Ripresa | L'utente ha risposto alla domanda 36: opzione C (D36), db < 500 entry, allegati < 1 MB. Aggiunto lo step 1.0 (copia corretta della libreria) prima dell'1.1. |
 | 2026-11-11 | 1.0 | ✅ | `vendor/keepass`: copia di `keepass` 0.17.0 (checksum verificato, modifiche elencate in `VENDORED.md`). Corretti: azzeramento dei buffer intermedi (nuovo `src/secure.rs`, compressione riscritta, pulizia dello stack dopo apertura/salvataggio); allegati condivisi; ordine della cronologia; campi d'intestazione ed elementi XML sconosciuti conservati (figli diretti di `KeePassFile`, `Meta`, `Root`, `Group`, `Entry`; negli elementi più interni vengono ancora scartati, elenco in `VENDORED.md`); file 4.0 salvati come 4.1 con `save_upgrades_format()`; campi dell'entry in ordine stabile (`IndexMap`). Tolti `totp`, strumenti CLI, challenge-response, merge: 101 → 60 crate. **Residui di segreti dopo il rilascio (scansione della memoria, debug e release): 0** per password dell'entry, master password, allegato, hash della password, chiave composta (prima: 1 / 0 / 3–4 / 1 / 0). Non eliminati: valori non protetti, blocchi interni di Argon2, percorso KDB. Test: 74 della libreria + 8 regressioni (tutte falliscono sull'originale) + 15 round-trip + 1 igiene; `keepassxc-cli` 2.8.0 accetta tutti i file riscritti. Non verificato: interfaccia di KeePassXC, KeePass 2.x e client mobili. Gate rieseguiti dall'orchestratore. Due db di prova nuovi in `testdata/`. Aperte le domande 37–42, non bloccanti. |
 | 2026-11-11 | 1.1 | ✅ | `aegis_core::vault`: `Credentials` (password e/o key file, azzerate al rilascio), `Vault::open` / `open_reader` / `open_path`, `lock()`, viste in sola lettura su gruppi, entry e metadati, impostazioni di cifratura come dati semplici, accesso ai segreti separato (`password()`, `field_secret()` → `SecretString` azzerata al rilascio). Nessun tipo di `keepass`, `chrono` o `uuid` nell'API pubblica. Il db della libreria resta in memoria dietro l'handle, senza secondo modello (db dell'utente < 500 entry). Solo KDBX 4.0/4.1: 3.x e KDB rifiutati con errore specifico prima di derivare la chiave. Errori distinti per credenziali sbagliate, file danneggiato, versione non supportata, I/O. **Residui dopo `lock()` (debug e release): 0** per master password, password dell'entry, key file. 52 test + 1 di igiene; provati AES-KDF, Argon2d/id, AES-256, ChaCha20, Twofish, flussi interni Salsa20/ChaCha20, key file da solo, file 4.0. Aggiunte alla copia di `keepass`: sei accessori in sola lettura (`VENDORED.md` §8). Gate rieseguiti dall'orchestratore. Aperte le domande 43–49, non bloccanti; riformulata la 39. |
+| 2026-11-11 | 1.2 | ✅ | `Vault::save_to` (in memoria) e nuovo `VaultFile` (db + percorso + impronta del file): `open`, `save`, `save_as`, `disk_state(Quick/Full)`. Salvataggio atomico: file temporaneo nella stessa cartella, `sync_all`, rilettura byte per byte, verifica riaprendo con le stesse credenziali e confronto col db in memoria, poi `rename` (su Windows `std::fs::rename` sostituisce il file esistente in modo atomico: letto nel sorgente di std 1.99.1 e provato sulla macchina; nessuna chiamata Win32 nel core). Rilevamento modifiche: dimensione + data + SHA-256; il salvataggio rifiuta (`ChangedOnDisk`) se il file è cambiato, salvo forzatura. **Prove di interruzione:** scrittura troncata in circa 60 punti (intestazione, payload, ultimi byte), errori di flush / sync / rilettura / rename, crash simulato con temporanei rimasti: in tutti i casi il file originale resta identico e apribile. Tempi (release): salvataggio 66–221 ms senza verifica, 127–427 ms con verifica (una derivazione della chiave in più). Residui dopo salvataggio e `lock()`: 0. `keepassxc-cli` apre i file salvati (4.0 → 4.1 compreso), output identico. Non provati davvero: cartella resa non scrivibile coi permessi, percorsi Unix, collegamenti simbolici. Tracciamento "modifiche non salvate" rimandato all'1.4. 113 test nel core. Gate rieseguiti dall'orchestratore. Domande 50–57. |
+| 2026-11-11 | 1.7 | 🔄 parte pura | Anticipata rispetto al piano perché indipendente dall'1.4: `aegis_core::totp` (`TotpConfig`: `parse` di URI `otpauth://` o segreto base32, `to_uri`, `code_at`, `next_code_at`, `seconds_remaining`). SHA-1/256/512, 6–8 cifre, periodo variabile, variante Steam. URI non modificati restituiti identici byte per byte, parametri sconosciuti conservati. Segreti azzerati al rilascio. 34 test: tutti i vettori RFC 6238 e RFC 4226; sei confronti con `keepassxc-cli` 2.8.0 (stesso codice allo stesso istante, Steam compreso) fissati in un test. Nuova dipendenza: `sha1` 0.11.0 (già approvata in D26), nessun'altra crate aggiunta. Manca: aggancio alle entry. Domande 58–59. |
+| 2026-11-11 | — | Risposte e pausa | Domanda 45: "ok" → D37 (interpretazione da confermare). Domanda 49: l'utente non l'ha capita, da rispiegare. L'utente ha chiesto di fermarsi dopo 1.2 e 1.7. |

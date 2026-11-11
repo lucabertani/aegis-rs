@@ -16,6 +16,9 @@ workspace = true
 # no chrono/uuid type appears in the public API. Same versions as vendor/keepass.
 chrono = { version = "=0.4.45", default-features = false }
 getrandom = "=0.4.3"
+hmac = { version = "=0.13.0", features = ["zeroize"] }
 keepass = { path = "../../vendor/keepass" }
+sha1 = { version = "=0.11.0", default-features = false, features = ["zeroize"] }
+sha2 = { version = "=0.11.1", default-features = false, features = ["zeroize"] }
 uuid = { version = "=1.29.2", default-features = false }
 zeroize = "=1.9.1"
