@@ -8,8 +8,8 @@ Password manager personale su archivio `.kdbx`: app desktop nativa in Rust + est
 ## Stato attuale
 
 - **Fase corrente:** Fase 0 in corso (via libera dell'utente ricevuto il 2026-11-11).
-- **Fermo su 0.6:** confronto presentato all'utente (`docs/gui-spike.md`), **in attesa della sua scelta del framework**. Non partire con nient'altro prima. Opzioni sul tavolo: Slint renderer software, Slint Skia su CPU, iced tiny-skia; oppure un secondo prototipo GPUI con `gpui-pre` + gpui-component 0.9.1 prima di decidere.
-- **Dopo la scelta:** 0.7 (spike KDBX), poi Fase 1 e 2.1.
+- **GUI scelta dall'utente (D33): Slint 1.18.1 con renderer software.** La crate GUI si chiama `ui-slint`.
+- **In corso:** 0.7 (spike KDBX) e 1.9 (generatore password) su subagent in parallelo. Poi Fase 1 dal punto 1.1.
 - **Non più necessario:** prototipo a due processi (tre candidati rispettano V2 nello stesso processo). **Escluso:** variante `gpui-fast` (fork di un mese; ribaltabile dall'utente).
 - **Uso di memcheck:** `cargo run --release -p memcheck -- run <exe> --label <nome> --header` (protocollo completo, chiude ciò che ha avviato); `... -- attach --name KeePassXC.exe --no-scroll --no-minimize` (sola lettura). I prototipi devono trattare la riduzione a icona (`SC_MINIMIZE`) come "vai in tray e rilascia la UI".
 - **In sospeso:** nulla. Tutte le 32 domande hanno risposta (vedi *Decisioni prese*).
@@ -53,7 +53,7 @@ aegis/
 │  │               #   custodia chiave, Windows Hello. Indipendente dal framework grafico
 │  ├─ app/         # logica applicativa senza UI: stato, comandi, impostazioni, blocco automatico, traduzioni
 │  ├─ ui-api/      # CONTRATTO tra app e GUI (vedi 2.1)
-│  ├─ ui-<nome>/   # implementazione GUI col framework scelto nella Fase 0 (sostituibile)
+│  ├─ ui-slint/    # implementazione GUI: Slint 1.18.1, renderer software (sostituibile)
 │  ├─ ui-null/     # implementazione GUI finta, senza finestre, usata dai test
 │  ├─ aegis/       # eseguibile: collega app + platform + una ui-*
 │  └─ nm-host/     # eseguibile minuscolo: ponte native messaging (stdio) <-> app (named pipe)
@@ -118,8 +118,8 @@ Obiettivo: trovare il framework con **la grafica migliore tra quelli che stanno 
 | 0.3 | `tools/memcheck`: applica il protocollo di misura a un eseguibile qualsiasi, produce una tabella | sonnet | 0.1 | Provato su KeePassXC in esecuzione (sola lettura) | ✅ |
 | 0.4 | **Prototipi**: la schermata di prova in ogni candidato, in `spikes/gui-<nome>/`. Un subagent per candidato, in parallelo; per i framework con più renderer, una variante per renderer | sonnet ×3 | 0.2 | Ogni prototipo compila, si avvia, va in tray e torna | ✅ |
 | 0.5 | **Misura e confronto**: memcheck su tutti i prototipi e su KeePassXC, screenshot di ognuno | sonnet | 0.3, 0.4 | `docs/gui-spike.md`: tabella numeri + screenshot + licenze + note sulla facilità di sviluppo | ✅ |
-| 0.6 | **Decisione dell'utente**: l'orchestratore presenta una tabella di riepilogo (numeri, screenshot, pro e contro) e **si ferma**. Il framework lo sceglie l'utente, non l'orchestratore; nessuno step successivo parte prima della sua scelta. Se nessuno rispetta V2 si discute R2 | — | 0.5 | Scelta scritta in *Decisioni prese* | ⛔ in attesa dell'utente |
-| 0.7 | **Spike KDBX**: apertura/salvataggio di db di test, RAM a regime e di picco, tempo di sblocco | sonnet | 0.1, D26 | Round-trip senza perdita di dati; numeri nel Log | ⬜ |
+| 0.6 | **Decisione dell'utente**: l'orchestratore presenta una tabella di riepilogo (numeri, screenshot, pro e contro) e **si ferma**. Il framework lo sceglie l'utente, non l'orchestratore; nessuno step successivo parte prima della sua scelta. Se nessuno rispetta V2 si discute R2 | — | 0.5 | Scelta scritta in *Decisioni prese* | ✅ |
+| 0.7 | **Spike KDBX**: apertura/salvataggio di db di test, RAM a regime e di picco, tempo di sblocco | sonnet | 0.1, D26 | Round-trip senza perdita di dati; numeri nel Log | 🔄 |
 
 ### Fase 1 — Core (`crates/core`)
 
@@ -133,7 +133,7 @@ Obiettivo: trovare il framework con **la grafica migliore tra quelli che stanno 
 | 1.6 | Allegati, caricati in memoria solo su richiesta | sonnet | 1.4 | RAM a regime invariata con db pieno di allegati | ⬜ |
 | 1.7 | TOTP: RFC 6238, `otpauth://`, SHA1/256/512, 6–8 cifre, periodo variabile; stesso formato di KeePassXC | sonnet | 1.4 | Vettori RFC; codici identici a KeePassXC | ⬜ |
 | 1.8 | Indice di ricerca in memoria con ranking | sonnet | 1.4 | < 5 ms su 5.000 entry | ⬜ |
-| 1.9 | Generatore di password | haiku | — | Test | ⬜ |
+| 1.9 | Generatore di password | haiku | — | Test | 🔄 |
 | 1.10 | Corrispondenza URL → entry per l'estensione (regola da D20) | sonnet | 1.4, D20 | Test su sottodomini, porte, percorsi | ⬜ |
 
 ### Fase 2 — Logica applicativa e contratto GUI (`crates/app`, `ui-api`, `ui-null`)
@@ -159,7 +159,7 @@ Obiettivo: trovare il framework con **la grafica migliore tra quelli che stanno 
 | 3.5 | Custodia della chiave del db legata all'account Windows; avvio già sbloccato senza richieste (D10) | opus | 2.2 | Chiave mai in chiaro su disco; disattivabile; ripiego su master password | ⬜ |
 | 3.6 | Windows Hello come conferma, dove richiesto (D11, D25) | opus | 3.5, D11, D25 | — | ⬜ |
 
-### Fase 4 — GUI (`crates/ui-<nome>`, framework scelto in 0.6)
+### Fase 4 — GUI (`crates/ui-slint`: Slint 1.18.1, renderer software)
 
 | ID | Step | Modello | Dipende | Accettazione | Stato |
 |----|------|---------|---------|--------------|-------|
@@ -269,6 +269,7 @@ Obiettivo: trovare il framework con **la grafica migliore tra quelli che stanno 
 | D28 | Lingua | Italiano e inglese |
 | D29 | Pacchetto Windows | Singolo `.exe` portabile che si registra da solo |
 | D30 | Git | Repository git, un commit per ogni step chiuso |
+| D33 | Framework GUI | **Slint 1.18.1 con renderer software**, scelto dall'utente sul confronto misurato (11,0 MB aperta, 2,8 MB in tray). Renderer fissato esplicitamente nel codice, mai quello predefinito. Conseguenze accettate: niente ombre, albero dei gruppi da costruire, UI scritta nel linguaggio `.slint` |
 | D31 | Modelli subagent | Approvata: `sonnet` default, `haiku` boilerplate, `opus` parti critiche |
 | D32 | Linguaggio estensione | TypeScript + esbuild |
 
@@ -276,7 +277,11 @@ Obiettivo: trovare il framework con **la grafica migliore tra quelli che stanno 
 
 ## Domande aperte
 
-Nessuna. Le nuove domande che emergono durante il lavoro vanno aggiunte qui, numerate da 33 in poi.
+Le nuove domande vanno aggiunte qui, numerate da 35 in poi.
+
+| # | Domanda | Raccomandazione | Blocca |
+|---|---------|-----------------|--------|
+| 34 | Licenza Slint. Due modi gratuiti: (a) licenza "royalty-free": nessun obbligo sul tuo codice, ma l'app deve mostrare la dicitura "About Slint" in una schermata Informazioni; (b) GPL-3.0: se un giorno distribuisci l'app, tutto il codice va pubblicato sotto GPL-3.0. Per uso solo personale non cambia nulla nell'immediato. | → (a) | 4.6 (schermata Informazioni), 8.1 |
 
 ---
 
@@ -294,3 +299,4 @@ Nessuna. Le nuove domande che emergono durante il lavoro vanno aggiunte qui, num
 | 2026-11-11 | 0.2 | ✅ | `docs/gui-research.md`. Rosa: **Slint 1.18.1**, **GPUI** (via gpui-component / "GPUI Kit" 0.9.1), **iced 0.14 + tiny-skia**. Dati di terzi, nessuno misurato da noi: i renderer GPU sforano quasi tutti (Slint FemtoVG 33–61 MB, iced/egui/Makepad > 120 MB); GPUI 19,0 MB a finestra nascosta e 24,8 sotto carico; Slint col renderer software 14–22 MB. Da Slint 1.18 il renderer Skia predefinito su Windows usa DX12 e supera i 150 MB: il renderer va sempre fissato esplicitamente. Slint non ha un widget albero; GPUI sì. Slint dichiara che la memoria non viene restituita dopo la distruzione della UI. **Rischio GPUI:** non è pubblicato su crates.io dal produttore in versione aggiornata; i pacchetti correnti passano da snapshot comunitari (`gpui-pre`) con versione bloccata — provenienza da verificare nel prototipo. Licenze: Slint GPL-3.0 oppure gratuita con schermata "About" obbligatoria; GPUI Apache-2.0; iced MIT. |
 | 2026-11-11 | 0.4 | ✅ | Tre prototipi della stessa schermata (`spikes/SPEC.md`) in `spikes/gui-slint` (3 varianti di renderer), `spikes/gui-iced`, `spikes/gui-gpui`. Tutti compilano, mostrano il layout completo, vanno in tray e tornano (ripristino provato solo via timer, non con clic reale). Smentite della ricerca: Slint **restituisce** quasi tutta la memoria alla distruzione della UI coi renderer CPU; l'eseguibile Slint software è 8,7 MB, non 3,5–4; gpui-component recente **non** è usabile col GPUI ufficiale; `QuitMode::Explicit` non esiste in GPUI 0.2.2. GPUI: usato il pacchetto ufficiale Zed 0.2.2 + gpui-component 0.5.1; `gpui-pre` (snapshot ripubblicato dal manutentore di gpui-component) non provato. |
 | 2026-11-11 | 0.5 | ✅ | `docs/gui-spike.md`. Numeri nella sezione *Esito Fase 0*. Slint software e iced rimisurati dall'orchestratore: valori confermati (11,0 / 2,8 MB e 15,1 / 4,3 MB). Screenshot visti dall'orchestratore: resa molto simile tra i tre. KeePassXC non rimisurato col protocollo completo (non più necessario: i candidati CPU stanno sotto i 20 MB). Limite della prova: i prototipi non hanno db, indice di ricerca né server per il browser, che nell'app vera aggiungono qualche MB. |
+| 2026-11-11 | 0.6 | ✅ | L'utente ha scelto **Slint con renderer software** (D33). Aperta la domanda 34 sulla licenza Slint, non bloccante fino alla Fase 4. |
