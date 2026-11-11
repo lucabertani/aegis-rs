@@ -133,7 +133,7 @@ Obiettivo: trovare il framework con **la grafica migliore tra quelli che stanno 
 | 1.6 | Allegati, caricati in memoria solo su richiesta | sonnet | 1.4 | RAM a regime invariata con db pieno di allegati | ⬜ |
 | 1.7 | TOTP: RFC 6238, `otpauth://`, SHA1/256/512, 6–8 cifre, periodo variabile; stesso formato di KeePassXC | sonnet | 1.4 | Vettori RFC; codici identici a KeePassXC | ⬜ |
 | 1.8 | Indice di ricerca in memoria con ranking | sonnet | 1.4 | < 5 ms su 5.000 entry | ⬜ |
-| 1.9 | Generatore di password | haiku | — | Test | 🔄 |
+| 1.9 | Generatore di password | haiku | — | Test | ✅ |
 | 1.10 | Corrispondenza URL → entry per l'estensione (regola da D20) | sonnet | 1.4, D20 | Test su sottodomini, porte, percorsi | ⬜ |
 
 ### Fase 2 — Logica applicativa e contratto GUI (`crates/app`, `ui-api`, `ui-null`)
@@ -300,3 +300,4 @@ Le nuove domande vanno aggiunte qui, numerate da 35 in poi.
 | 2026-11-11 | 0.4 | ✅ | Tre prototipi della stessa schermata (`spikes/SPEC.md`) in `spikes/gui-slint` (3 varianti di renderer), `spikes/gui-iced`, `spikes/gui-gpui`. Tutti compilano, mostrano il layout completo, vanno in tray e tornano (ripristino provato solo via timer, non con clic reale). Smentite della ricerca: Slint **restituisce** quasi tutta la memoria alla distruzione della UI coi renderer CPU; l'eseguibile Slint software è 8,7 MB, non 3,5–4; gpui-component recente **non** è usabile col GPUI ufficiale; `QuitMode::Explicit` non esiste in GPUI 0.2.2. GPUI: usato il pacchetto ufficiale Zed 0.2.2 + gpui-component 0.5.1; `gpui-pre` (snapshot ripubblicato dal manutentore di gpui-component) non provato. |
 | 2026-11-11 | 0.5 | ✅ | `docs/gui-spike.md`. Numeri nella sezione *Esito Fase 0*. Slint software e iced rimisurati dall'orchestratore: valori confermati (11,0 / 2,8 MB e 15,1 / 4,3 MB). Screenshot visti dall'orchestratore: resa molto simile tra i tre. KeePassXC non rimisurato col protocollo completo (non più necessario: i candidati CPU stanno sotto i 20 MB). Limite della prova: i prototipi non hanno db, indice di ricerca né server per il browser, che nell'app vera aggiungono qualche MB. |
 | 2026-11-11 | 0.6 | ✅ | L'utente ha scelto **Slint con renderer software** (D33). Aperta la domanda 34 sulla licenza Slint, non bloccante fino alla Fase 4. |
+| 2026-11-11 | 1.9 | ✅ | `aegis_core::pwgen`: `generate(&Options) -> Result<Password, Error>` e `entropy_bits`. Opzioni: lunghezza, minuscole, maiuscole, cifre, simboli, esclusione caratteri ambigui, almeno un carattere per classe. Estrazione senza distorsione (rejection sampling) e rimescolamento Fisher–Yates; password e buffer azzerati al rilascio. Dipendenze: `getrandom` 0.4.3 (non nell'elenco di D26, segnalata all'utente), `zeroize` 1.9.1. 20 test. Codice rivisto dall'orchestratore. |

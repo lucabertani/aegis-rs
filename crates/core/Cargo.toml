@@ -10,3 +10,7 @@ path = "src/lib.rs"
 
 [lints]
 workspace = true
+
+[dependencies]
+getrandom = "=0.4.3"
+zeroize = "=1.9.1"
