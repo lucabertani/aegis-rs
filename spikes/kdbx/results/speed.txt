@@ -1,0 +1,7 @@
+../../testdata/small-argon2id.kdbx: size=6 KiB open=60 ms (kdf~59, decrypt+inflate w/o parse=58, xml-parse~2) save_mem=62 ms atomic_save_disk=66 ms
+../../testdata/small-aes.kdbx: size=6 KiB open=75 ms (kdf~75, decrypt+inflate w/o parse=74, xml-parse~1) save_mem=73 ms atomic_save_disk=77 ms
+../../testdata/medium-argon2id.kdbx: size=2402 KiB open=76 ms (kdf~58, decrypt+inflate w/o parse=66, xml-parse~11) save_mem=132 ms atomic_save_disk=140 ms
+../../testdata/medium-aes.kdbx: size=2402 KiB open=90 ms (kdf~71, decrypt+inflate w/o parse=81, xml-parse~9) save_mem=140 ms atomic_save_disk=149 ms
+../../testdata/large-argon2id.kdbx: size=358 KiB open=135 ms (kdf~59, decrypt+inflate w/o parse=68, xml-parse~67) save_mem=153 ms atomic_save_disk=150 ms
+../../testdata/large-aes.kdbx: size=358 KiB open=147 ms (kdf~73, decrypt+inflate w/o parse=79, xml-parse~68) save_mem=155 ms atomic_save_disk=164 ms
+../../testdata/small-keyfile.kdbx: size=6 KiB open=60 ms (kdf~61, decrypt+inflate w/o parse=59, xml-parse~1) save_mem=62 ms atomic_save_disk=64 ms

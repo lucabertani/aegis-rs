@@ -1,0 +1,9 @@
+##### medium-argon2id (strip attachments)
+| stage | private WS KiB | commit KiB | peak WS KiB | peak commit KiB |
+|---|---|---|---|---|
+| start | 540 | 848 | 4980 | 860 |
+| after open (74 ms, 499 entries, 4 attachments) | 4616 | 5220 | 73256 | 69056 |
+| attachment payloads dropped (2348 KiB freed) | 2168 | 2572 | 73256 | 69056 |
+| after drop(db) | 892 | 1292 | 73256 | 69056 |
+
+summary: baseline_pws=540 KiB, steady_after_open_pws=4616 KiB (+4076), peak_ws=73256 KiB (+68276), peak_commit=69056 KiB (+68196), final_pws=892 KiB

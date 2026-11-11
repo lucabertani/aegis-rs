@@ -9,7 +9,8 @@ Password manager personale su archivio `.kdbx`: app desktop nativa in Rust + est
 
 - **Fase corrente:** Fase 0 in corso (via libera dell'utente ricevuto il 2026-11-11).
 - **GUI scelta dall'utente (D33): Slint 1.18.1 con renderer software.** La crate GUI si chiama `ui-slint`.
-- **In corso:** 0.7 (spike KDBX) e 1.9 (generatore password) su subagent in parallelo. Poi Fase 1 dal punto 1.1.
+- **FERMO su richiesta dell'utente (2026-11-11, doveva spegnere).** Fase 0 conclusa. Nessun subagent in esecuzione, tutto committato.
+- **Alla ripresa:** serve la risposta alla domanda 36 (come usare la libreria `keepass`, vedi `docs/kdbx-spike.md`). Poi parte la Fase 1 dallo step 1.1. Lo step 1.9 è già fatto.
 - **Non più necessario:** prototipo a due processi (tre candidati rispettano V2 nello stesso processo). **Escluso:** variante `gpui-fast` (fork di un mese; ribaltabile dall'utente).
 - **Uso di memcheck:** `cargo run --release -p memcheck -- run <exe> --label <nome> --header` (protocollo completo, chiude ciò che ha avviato); `... -- attach --name KeePassXC.exe --no-scroll --no-minimize` (sola lettura). I prototipi devono trattare la riduzione a icona (`SC_MINIMIZE`) come "vai in tray e rilascia la UI".
 - **In sospeso:** nulla. Tutte le 32 domande hanno risposta (vedi *Decisioni prese*).
@@ -119,7 +120,7 @@ Obiettivo: trovare il framework con **la grafica migliore tra quelli che stanno 
 | 0.4 | **Prototipi**: la schermata di prova in ogni candidato, in `spikes/gui-<nome>/`. Un subagent per candidato, in parallelo; per i framework con più renderer, una variante per renderer | sonnet ×3 | 0.2 | Ogni prototipo compila, si avvia, va in tray e torna | ✅ |
 | 0.5 | **Misura e confronto**: memcheck su tutti i prototipi e su KeePassXC, screenshot di ognuno | sonnet | 0.3, 0.4 | `docs/gui-spike.md`: tabella numeri + screenshot + licenze + note sulla facilità di sviluppo | ✅ |
 | 0.6 | **Decisione dell'utente**: l'orchestratore presenta una tabella di riepilogo (numeri, screenshot, pro e contro) e **si ferma**. Il framework lo sceglie l'utente, non l'orchestratore; nessuno step successivo parte prima della sua scelta. Se nessuno rispetta V2 si discute R2 | — | 0.5 | Scelta scritta in *Decisioni prese* | ✅ |
-| 0.7 | **Spike KDBX**: apertura/salvataggio di db di test, RAM a regime e di picco, tempo di sblocco | sonnet | 0.1, D26 | Round-trip senza perdita di dati; numeri nel Log | 🔄 |
+| 0.7 | **Spike KDBX**: apertura/salvataggio di db di test, RAM a regime e di picco, tempo di sblocco | sonnet | 0.1, D26 | Round-trip senza perdita di dati; numeri nel Log | ✅ |
 
 ### Fase 1 — Core (`crates/core`)
 
@@ -279,7 +280,11 @@ Obiettivo: trovare il framework con **la grafica migliore tra quelli che stanno 
 
 ## Domande aperte
 
-Nessuna. Le nuove domande vanno aggiunte qui, numerate da 35 in poi.
+Le nuove domande vanno aggiunte qui, numerate da 37 in poi.
+
+| # | Domanda | Raccomandazione | Blocca |
+|---|---------|-----------------|--------|
+| 36 | **Libreria per il formato KDBX.** Lo spike (`docs/kdbx-spike.md`) mostra che `keepass` 0.17.0 legge e scrive file compatibili con KeePassXC, ma ha difetti: tiene tutti gli allegati in RAM, lascia copie in chiaro dei segreti in memoria dopo la chiusura, non scrive il formato 4.0 (solo 4.1), rifiuta file con elementi che non conosce, e ha un caso di perdita silenziosa di un allegato condiviso (aggirabile). Opzioni: **(A)** usarla così com'è; **(B)** usarla con le correzioni esterne note; **(C)** farne una copia nostra corretta (azzeramento segreti, allegati, tolleranza agli elementi sconosciuti); **(D)** scrivere da zero il nostro lettore/scrittore KDBX. Per decidere servono anche: quante entry ha circa il tuo db, e se contiene allegati grandi. | → da discutere alla ripresa; il subagent suggerisce (B), l'orchestratore propende per (C) o (D) perché "nessun segreto residuo dopo il blocco" e "allegati non in RAM" sono requisiti del piano (1.1, 1.6) che (B) non soddisfa | 1.1 e tutta la Fase 1 |
 
 ---
 
@@ -300,3 +305,5 @@ Nessuna. Le nuove domande vanno aggiunte qui, numerate da 35 in poi.
 | 2026-11-11 | 0.6 | ✅ | L'utente ha scelto **Slint con renderer software** (D33). Aperta la domanda 34 sulla licenza Slint, non bloccante fino alla Fase 4. |
 | 2026-11-11 | 1.9 | ✅ | `aegis_core::pwgen`: `generate(&Options) -> Result<Password, Error>` e `entropy_bits`. Opzioni: lunghezza, minuscole, maiuscole, cifre, simboli, esclusione caratteri ambigui, almeno un carattere per classe. Estrazione senza distorsione (rejection sampling) e rimescolamento Fisher–Yates; password e buffer azzerati al rilascio. Dipendenze: `getrandom` 0.4.3 (non nell'elenco di D26, segnalata all'utente), `zeroize` 1.9.1. 20 test. Codice rivisto dall'orchestratore. |
 | 2026-11-11 | — | Risposte | D34: licenza Slint royalty-free con schermata "About Slint". D35: `getrandom` approvata. Nessuna domanda aperta. |
+| 2026-11-11 | 0.7 | ✅ | `docs/kdbx-spike.md`, codice in `spikes/kdbx/`, db di prova in `testdata/` (7 generati con la libreria, 4 con `keepassxc-cli` 2.8.0; password in `testdata/README.md`). Libreria `keepass` 0.17.0 (MIT, rilasciata 2026-10-19, nessun `unsafe`, 73 dipendenze; 4 versioni in 5 settimane → fissare la versione esatta). **Funziona:** apertura con password / key file / entrambi; scrittura KDBX 4.1 accettata da `keepassxc-cli` con allegati identici al byte; salvataggio su qualsiasi `Write` (quindi salvataggio atomico fattibile). **Numeri:** ~2 KiB di RAM per entry (5.000 entry ≈ 10 MiB); i 64 MiB di Argon2 sono un picco restituito subito; apertura 60–150 ms e salvataggio 60–160 ms con parametri KDF leggeri. **Difetti:** non scrive KDBX 4.0 (va forzato 4.1); tutti gli allegati restano in RAM; segreti in chiaro sullo heap e copie residue dopo il rilascio (password dell'entry, master password, allegato); un elemento XML sconosciuto in un gruppo o un campo d'intestazione sconosciuto fa fallire l'apertura; altrove gli elementi sconosciuti vengono scartati in silenzio al salvataggio; eliminando una di due entry che condividono un allegato lo si perde per entrambe (evitabile chiamando `remove_unused_attachments()` subito dopo l'apertura); ordine della cronologia invertito; differenze cosmetiche (separatore dei tag, frazioni di secondo). **Non verificato:** db con Argon2 scritto interamente da KeePassXC; altri client (KeePass 2.x, KeePassDX, interfaccia di KeePassXC); il test sugli elementi sconosciuti è stato fatto su una copia modificata della libreria. Aperta la domanda 36. |
+| 2026-11-11 | — | Pausa | L'utente ha chiesto di fermarsi alla fine dello step 0.7. Nessun subagent in esecuzione. Ripresa: domanda 36, poi step 1.1. |

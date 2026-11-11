@@ -1,0 +1,27 @@
+OK   new db + full feature save/reopen == original  -- both sides normalised with Database::remove_unused_attachments() (in-memory db also lacks history back-refs); raw comparison equal: false
+FAIL attachment back-references populated after open  -- NOT rebuilt by open(): any removal of an entry/attachment can delete a shared binary (see sharedtest)
+OK   custom fields protected/unprotected kept
+OK   tags / expiry / override url / colours
+OK   history (2 revisions, passwords)  -- newest history item has index 0 in the Vec
+OK   attachments protected flag kept
+OK   AutoType settings + associations
+OK   custom data entry/group/meta
+OK   built-in icon + custom icon (group)
+OK   group fields (notes, tags, autotype flags, expanded, expiry)
+OK   recycle bin + DeletedObjects  -- move-to-bin must be written by the app (no helper); track_changes().remove() = hard delete + DeletedObjects
+OK   public custom data (outer header 12)
+OK   TOTP parse + code (otpauth URI)  -- feature `totp`; code for t=59 computed
+OK   open/save with password only
+OK   open/save with key file only
+OK   open/save with password + key file
+OK   change master key (re-save with other DatabaseKey)  -- DatabaseKey is not stored in Database; it is passed to every save()
+OK   change KDF -> AES-KDF 100k
+OK   change KDF -> Argon2d 8 MiB
+OK   change KDF -> Argon2id 8 MiB
+OK   change ciphers outer=ChaCha20 inner=ChaCha20 compression=None
+OK   change ciphers outer=Twofish inner=Salsa20 compression=GZip
+OK   change ciphers outer=AES256 inner=Plain compression=GZip
+OK   timestamp precision  -- wrote 2027-01-15 08:00:00.123456789, read back 2027-01-15 08:00:00: sub-second part is dropped (KDBX stores whole seconds)
+FAIL deterministic field order in saved XML  -- 5 distinct orders over 5 saves (fields are a HashMap)
+OK   save of KDBX 4.0 database (as opened)  -- Some("save: Unsupported database version")
+OK   save of KDBX 3.x database  -- Some("save: Unsupported database version")

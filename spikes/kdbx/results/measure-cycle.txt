@@ -1,0 +1,16 @@
+##### large-argon2id (open/drop x4)
+| stage | private WS KiB | commit KiB | peak WS KiB | peak commit KiB |
+|---|---|---|---|---|
+| start | 544 | 848 | 4984 | 860 |
+| after open (143 ms, 5000 entries, 0 attachments) | 10536 | 11064 | 71216 | 67004 |
+| after drop #1 | 1740 | 2152 | 71216 | 67004 |
+| after open #2 | 10564 | 11116 | 72820 | 68296 |
+| after drop #2 | 2008 | 2408 | 72820 | 68296 |
+| after open #3 | 10700 | 11276 | 73088 | 68552 |
+| after drop #3 | 1532 | 2360 | 73088 | 68552 |
+| after open #4 | 11096 | 11700 | 73088 | 68552 |
+| after drop #4 | 1608 | 2232 | 73088 | 68552 |
+| after HeapCompact | 1604 | 2220 | 73088 | 68552 |
+| after trim working set | 72 | 2220 | 73088 | 68552 |
+
+summary: baseline_pws=544 KiB, steady_after_open_pws=10536 KiB (+9992), peak_ws=73088 KiB (+68104), peak_commit=68552 KiB (+67692), final_pws=116 KiB

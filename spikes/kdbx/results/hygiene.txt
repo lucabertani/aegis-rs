@@ -1,0 +1,9 @@
+| stage | entry password copies | master password copies | attachment copies |
+|---|---|---|---|
+| start | 0 | 0 | 0 |
+| db built in memory (live db) | 1 | 0 | 1 |
+| after save (db alive, key consumed) | 1 | 1 | 3 |
+| after drop(db) | 0 | 1 | 2 |
+| after open (db2 alive) | 2 | 2 | 5 |
+| after drop(db2) | 1 | 2 | 4 |
+| after drop(file buffer) | 1 | 2 | 4 |

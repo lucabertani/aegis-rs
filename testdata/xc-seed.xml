@@ -1,0 +1,161 @@
+<?xml version="1.0" encoding="utf-8" standalone="yes"?>
+<KeePassFile>
+	<Meta>
+		<Generator>KeePassXC</Generator>
+		<DatabaseName>Aegis KDBX spike reference</DatabaseName>
+		<DatabaseDescription>Throwaway test data</DatabaseDescription>
+		<DefaultUserName>spike-user</DefaultUserName>
+		<MaintenanceHistoryDays>365</MaintenanceHistoryDays>
+		<Color>#3574F0</Color>
+		<MemoryProtection>
+			<ProtectTitle>False</ProtectTitle>
+			<ProtectUserName>False</ProtectUserName>
+			<ProtectPassword>True</ProtectPassword>
+			<ProtectURL>False</ProtectURL>
+			<ProtectNotes>False</ProtectNotes>
+		</MemoryProtection>
+		<CustomIcons>
+			<Icon>
+				<UUID>q83vEjRWeJCrze8SNFZ4kA==</UUID>
+				<Data>iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==</Data>
+			</Icon>
+		</CustomIcons>
+		<RecycleBinEnabled>True</RecycleBinEnabled>
+		<HistoryMaxItems>10</HistoryMaxItems>
+		<HistoryMaxSize>6291456</HistoryMaxSize>
+		<CustomData>
+			<Item><Key>spike-meta-key</Key><Value>spike-meta-value</Value></Item>
+			<Item><Key>KPXC_DECRYPTION_TIME_PREFERENCE</Key><Value>100</Value></Item>
+		</CustomData>
+	</Meta>
+	<Root>
+		<Group>
+			<UUID>AAAAAAAAAAAAAAAAAAAAAQ==</UUID>
+			<Name>Root</Name>
+			<Notes>root notes</Notes>
+			<IconID>48</IconID>
+			<IsExpanded>True</IsExpanded>
+			<DefaultAutoTypeSequence></DefaultAutoTypeSequence>
+			<EnableAutoType>null</EnableAutoType>
+			<EnableSearching>null</EnableSearching>
+			<CustomData><Item><Key>group-key</Key><Value>group-value</Value></Item></CustomData>
+			<Entry>
+				<UUID>AAAAAAAAAAAAAAAAAAAAAg==</UUID>
+				<IconID>0</IconID>
+				<ForegroundColor>#FF0000</ForegroundColor>
+				<BackgroundColor>#00FF00</BackgroundColor>
+				<OverrideURL>cmd://firefox {URL}</OverrideURL>
+				<Tags>alpha;beta;spike</Tags>
+				<Times>
+					<CreationTime>2026-01-01T10:00:00Z</CreationTime>
+					<LastModificationTime>2026-02-01T10:00:00Z</LastModificationTime>
+					<LastAccessTime>2026-02-01T10:00:00Z</LastAccessTime>
+					<ExpiryTime>2027-03-04T05:06:07Z</ExpiryTime>
+					<Expires>True</Expires>
+					<UsageCount>7</UsageCount>
+					<LocationChanged>2026-01-01T10:00:00Z</LocationChanged>
+				</Times>
+				<String><Key>Title</Key><Value>TOTP entry</Value></String>
+				<String><Key>UserName</Key><Value>totp-user</Value></String>
+				<String><Key>Password</Key><Value ProtectInMemory="True">totp-secret-pw</Value></String>
+				<String><Key>URL</Key><Value>https://totp.example.com</Value></String>
+				<String><Key>Notes</Key><Value>line1&#10;line2 with unicode: àèìòù €</Value></String>
+				<String><Key>otp</Key><Value ProtectInMemory="True">otpauth://totp/Example:alice@example.com?secret=JBSWY3DPEHPK3PXP&amp;issuer=Example&amp;period=30&amp;digits=6&amp;algorithm=SHA1</Value></String>
+				<String><Key>Custom plain</Key><Value>plain custom value</Value></String>
+				<String><Key>Custom secret</Key><Value ProtectInMemory="True">protected custom value</Value></String>
+				<String><Key>Empty field</Key><Value></Value></String>
+				<AutoType>
+					<Enabled>True</Enabled>
+					<DataTransferObfuscation>1</DataTransferObfuscation>
+					<DefaultSequence>{USERNAME}{TAB}{PASSWORD}{ENTER}</DefaultSequence>
+					<Association><Window>*Example*</Window><KeystrokeSequence>{PASSWORD}{ENTER}</KeystrokeSequence></Association>
+				</AutoType>
+				<CustomData><Item><Key>entry-key</Key><Value>entry-value</Value></Item></CustomData>
+			</Entry>
+			<Entry>
+				<UUID>AAAAAAAAAAAAAAAAAAAAAw==</UUID>
+				<IconID>0</IconID>
+				<CustomIconUUID>q83vEjRWeJCrze8SNFZ4kA==</CustomIconUUID>
+				<Tags>icon</Tags>
+				<Times>
+					<CreationTime>2026-01-01T10:00:00Z</CreationTime>
+					<LastModificationTime>2026-03-01T10:00:00Z</LastModificationTime>
+					<LastAccessTime>2026-03-01T10:00:00Z</LastAccessTime>
+					<ExpiryTime>2026-01-01T10:00:00Z</ExpiryTime>
+					<Expires>False</Expires>
+					<UsageCount>0</UsageCount>
+					<LocationChanged>2026-01-01T10:00:00Z</LocationChanged>
+				</Times>
+				<String><Key>Title</Key><Value>Custom icon entry</Value></String>
+				<String><Key>UserName</Key><Value>icon-user</Value></String>
+				<String><Key>Password</Key><Value ProtectInMemory="True">icon-pw</Value></String>
+				<AutoType><Enabled>False</Enabled><DataTransferObfuscation>0</DataTransferObfuscation></AutoType>
+				<History>
+					<Entry>
+						<UUID>AAAAAAAAAAAAAAAAAAAAAw==</UUID>
+						<IconID>0</IconID>
+						<Times>
+							<CreationTime>2026-01-01T10:00:00Z</CreationTime>
+							<LastModificationTime>2026-02-01T10:00:00Z</LastModificationTime>
+							<LastAccessTime>2026-02-01T10:00:00Z</LastAccessTime>
+							<ExpiryTime>2026-01-01T10:00:00Z</ExpiryTime>
+							<Expires>False</Expires>
+							<UsageCount>0</UsageCount>
+							<LocationChanged>2026-01-01T10:00:00Z</LocationChanged>
+						</Times>
+						<String><Key>Title</Key><Value>Custom icon entry (old)</Value></String>
+						<String><Key>UserName</Key><Value>icon-user</Value></String>
+						<String><Key>Password</Key><Value ProtectInMemory="True">icon-pw-old</Value></String>
+						<AutoType><Enabled>True</Enabled><DataTransferObfuscation>0</DataTransferObfuscation></AutoType>
+					</Entry>
+				</History>
+			</Entry>
+			<Group>
+				<UUID>AAAAAAAAAAAAAAAAAAAABA==</UUID>
+				<Name>Nested level 1</Name>
+				<Notes>nested notes</Notes>
+				<IconID>5</IconID>
+				<Times>
+					<CreationTime>2026-01-01T10:00:00Z</CreationTime>
+					<LastModificationTime>2026-01-01T10:00:00Z</LastModificationTime>
+					<LastAccessTime>2026-01-01T10:00:00Z</LastAccessTime>
+					<ExpiryTime>2026-01-01T10:00:00Z</ExpiryTime>
+					<Expires>False</Expires>
+					<UsageCount>0</UsageCount>
+					<LocationChanged>2026-01-01T10:00:00Z</LocationChanged>
+				</Times>
+				<IsExpanded>False</IsExpanded>
+				<DefaultAutoTypeSequence>{PASSWORD}{ENTER}</DefaultAutoTypeSequence>
+				<EnableAutoType>False</EnableAutoType>
+				<EnableSearching>True</EnableSearching>
+				<Group>
+					<UUID>AAAAAAAAAAAAAAAAAAAABQ==</UUID>
+					<Name>Nested level 2</Name>
+					<IconID>6</IconID>
+					<IsExpanded>True</IsExpanded>
+					<EnableAutoType>null</EnableAutoType>
+					<EnableSearching>null</EnableSearching>
+					<Entry>
+						<UUID>AAAAAAAAAAAAAAAAAAAABg==</UUID>
+						<IconID>1</IconID>
+						<Times>
+							<CreationTime>2026-01-01T10:00:00Z</CreationTime>
+							<LastModificationTime>2026-01-01T10:00:00Z</LastModificationTime>
+							<LastAccessTime>2026-01-01T10:00:00Z</LastAccessTime>
+							<ExpiryTime>2026-01-01T10:00:00Z</ExpiryTime>
+							<Expires>False</Expires>
+							<UsageCount>0</UsageCount>
+							<LocationChanged>2026-01-01T10:00:00Z</LocationChanged>
+						</Times>
+						<String><Key>Title</Key><Value>Deep entry</Value></String>
+						<String><Key>UserName</Key><Value>deep-user</Value></String>
+						<String><Key>Password</Key><Value ProtectInMemory="True">deep-pw</Value></String>
+					</Entry>
+				</Group>
+			</Group>
+		</Group>
+		<DeletedObjects>
+			<DeletedObject><UUID>AAAAAAAAAAAAAAAAAAAACQ==</UUID><DeletionTime>2026-04-01T10:00:00Z</DeletionTime></DeletedObject>
+		</DeletedObjects>
+	</Root>
+</KeePassFile>

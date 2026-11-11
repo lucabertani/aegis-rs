@@ -1,0 +1,10 @@
+[unknown element at KeePassFile top] parse OK; entries=2 ; unknown text survives on re-serialise: false
+[unknown element in Meta] parse OK; entries=2 ; unknown text survives on re-serialise: false
+[unknown element in Root (before Group)] parse OK; entries=2 ; unknown text survives on re-serialise: false
+[unknown element in Group, before child groups/entries] PARSE ERROR: Error parsing XML inside KDBX: unknown variant `FutureGroupThing`, expected `Group` or `Entry`
+[unknown element in Group, after child entries] PARSE ERROR: Error parsing XML inside KDBX: unknown variant `FutureGroupThing`, expected `Group` or `Entry`
+[unknown element in Entry (start)] parse OK; entries=2 ; unknown text survives on re-serialise: false
+[unknown element in Entry (end)] parse OK; entries=2 ; unknown text survives on re-serialise: false
+[unknown element in Times] parse OK; entries=2 ; unknown text survives on re-serialise: false
+[unknown attribute on Value] parse OK; entries=2 ; unknown text survives on re-serialise: false
+[unknown element in String] parse OK; entries=2 ; unknown text survives on re-serialise: false

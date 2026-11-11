@@ -1,0 +1,2 @@
+loaded: 4 history items in Vec order: ["2026-11-11 17:12:13 / xcuser", "2026-11-11 17:12:14 / xcuser2", "2026-11-11 17:12:16 / xcuser2", "2026-11-11 17:12:16 / xcuser2"]
+after one edit_tracking (new snapshot = previous state of entry): 5 history items in Vec order: ["2026-11-11 17:12:17 / xcuser2", "2026-11-11 17:12:13 / xcuser", "2026-11-11 17:12:14 / xcuser2", "2026-11-11 17:12:16 / xcuser2", "2026-11-11 17:12:16 / xcuser2"]

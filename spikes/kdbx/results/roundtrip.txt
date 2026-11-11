@@ -1,0 +1,565 @@
+== ../../testdata/xc-ref-v40.kdbx (3383 bytes)
+original header:
+  version 4.0
+  field 2 cipher 31c1f2e6bf714350be5805216afc5aff
+  field 3 compression 1
+  field 4 master seed [32]
+  field 7 IV [16]
+  field 11 KDF params
+    vd R = 19354838 (type 0x5)
+    vd $UUID = bytes[16] (type 0x42)
+  field 0 END
+opened: version=KDBX4.0 entries=3 groups=3 attachments=0 icons=1 deleted_objects=1
+config: outer=AES256 inner=ChaCha20 comp=GZip kdf=Aes { rounds: 19354838 }
+SAVE (as opened, version KDBX4.0) FAILED: Unsupported database version
+--- (retry forcing config.version = 4.1) ---
+== ../../testdata/xc-ref-v40.kdbx (3383 bytes)
+original header:
+  version 4.0
+  field 2 cipher 31c1f2e6bf714350be5805216afc5aff
+  field 3 compression 1
+  field 4 master seed [32]
+  field 7 IV [16]
+  field 11 KDF params
+    vd R = 19354838 (type 0x5)
+    vd $UUID = bytes[16] (type 0x42)
+  field 0 END
+opened: version=KDBX4.0 entries=3 groups=3 attachments=0 icons=1 deleted_objects=1
+config: outer=AES256 inner=ChaCha20 comp=GZip kdf=Aes { rounds: 19354838 }
+SAVE (as opened, version KDBX4.0) FAILED: Unsupported database version
+save OK after forcing config.version = KDB4(1) (original was a different minor)
+saved 2947 bytes -> target/rt-out/xc-ref-v40.rt.kdbx
+saved header:
+  version 4.1
+  field 2 cipher 31c1f2e6bf714350be5805216afc5aff
+  field 3 compression 1
+  field 7 IV [16]
+  field 4 master seed [32]
+  field 11 KDF params
+    vd R = 19354838 (type 0x5)
+    vd $UUID = bytes[16] (type 0x42)
+  field 0 END
+reopened saved file; Database == original-parse: true
+counts after: entries=3 groups=3 attachments=0 icons=1 deleted_objects=1
+(empty elements like <Tags></Tags> are ignored in this comparison)
+inner XML: before 11187 bytes / 186 leaf lines, after 9096 bytes / 189 leaf lines
+lines only in ORIGINAL (dropped/changed): 4
+lines only in SAVED (added/changed): 7
+   - Entry:AAAAAAAAAAAAAAAAAAAAAg== | /KeePassFile/Root/Group/Entry/Tags |  = alpha,beta,spike
+   - Entry:AAAAAAAAAAAAAAAAAAAAAw== | /KeePassFile/Root/Group/Entry/IconID |  = 0
+   - Group:AAAAAAAAAAAAAAAAAAAABA== | /KeePassFile/Root/Group/Group/EnableAutoType |  = false
+   - Group:AAAAAAAAAAAAAAAAAAAABA== | /KeePassFile/Root/Group/Group/EnableSearching |  = true
+   + Entry:AAAAAAAAAAAAAAAAAAAAAg== | /KeePassFile/Root/Group/Entry/QualityCheck |  = True
+   + Entry:AAAAAAAAAAAAAAAAAAAAAg== | /KeePassFile/Root/Group/Entry/Tags |  = alpha;beta;spike
+   + Entry:AAAAAAAAAAAAAAAAAAAAAw== | /KeePassFile/Root/Group/Entry/QualityCheck |  = True
+   + Entry:AAAAAAAAAAAAAAAAAAAAAw==>History#0 | /KeePassFile/Root/Group/Entry/History/Entry/QualityCheck |  = True
+   + Entry:AAAAAAAAAAAAAAAAAAAABg== | /KeePassFile/Root/Group/Group/Group/Entry/QualityCheck |  = True
+   + Group:AAAAAAAAAAAAAAAAAAAABA== | /KeePassFile/Root/Group/Group/EnableAutoType |  = False
+   + Group:AAAAAAAAAAAAAAAAAAAABA== | /KeePassFile/Root/Group/Group/EnableSearching |  = True
+Meta child order before: ["Generator", "DatabaseName", "DatabaseNameChanged", "DatabaseDescription", "DatabaseDescriptionChanged", "DefaultUserName", "DefaultUserNameChanged", "MaintenanceHistoryDays", "Color", "MasterKeyChanged", "MasterKeyChangeRec", "MasterKeyChangeForce", "MemoryProtection", "CustomIcons", "RecycleBinEnabled", "RecycleBinUUID", "RecycleBinChanged", "EntryTemplatesGroup", "EntryTemplatesGroupChanged", "LastSelectedGroup", "LastTopVisibleGroup", "HistoryMaxItems", "HistoryMaxSize", "SettingsChanged", "CustomData"]
+Meta child order after : ["Generator", "DatabaseName", "DatabaseNameChanged", "DatabaseDescription", "DatabaseDescriptionChanged", "DefaultUserName", "DefaultUserNameChanged", "MaintenanceHistoryDays", "Color", "MasterKeyChanged", "MasterKeyChangeRec", "MasterKeyChangeForce", "MemoryProtection", "CustomIcons", "RecycleBinEnabled", "RecycleBinUUID", "RecycleBinChanged", "EntryTemplatesGroup", "EntryTemplatesGroupChanged", "LastSelectedGroup", "LastTopVisibleGroup", "HistoryMaxItems", "HistoryMaxSize", "SettingsChanged", "CustomData"]
+
+== ../../testdata/xc-ref-aes.kdbx (107143 bytes)
+original header:
+  version 4.1
+  field 2 cipher 31c1f2e6bf714350be5805216afc5aff
+  field 3 compression 1
+  field 4 master seed [32]
+  field 7 IV [16]
+  field 11 KDF params
+    vd R = 18750000 (type 0x5)
+    vd $UUID = bytes[16] (type 0x42)
+  field 0 END
+opened: version=KDBX4.1 entries=5 groups=6 attachments=2 icons=1 deleted_objects=1
+config: outer=AES256 inner=ChaCha20 comp=GZip kdf=Aes { rounds: 18750000 }
+saved 106531 bytes -> target/rt-out/xc-ref-aes.rt.kdbx
+saved header:
+  version 4.1
+  field 2 cipher 31c1f2e6bf714350be5805216afc5aff
+  field 3 compression 1
+  field 7 IV [16]
+  field 4 master seed [32]
+  field 11 KDF params
+    vd R = 18750000 (type 0x5)
+    vd $UUID = bytes[16] (type 0x42)
+  field 0 END
+reopened saved file; Database == original-parse: true
+counts after: entries=5 groups=6 attachments=2 icons=1 deleted_objects=1
+(empty elements like <Tags></Tags> are ignored in this comparison)
+inner XML: before 21134 bytes / 361 leaf lines, after 16049 bytes / 370 leaf lines
+lines only in ORIGINAL (dropped/changed): 6
+lines only in SAVED (added/changed): 15
+   - Entry:AAAAAAAAAAAAAAAAAAAAAg== | /KeePassFile/Root/Group/Entry/Tags |  = alpha,beta,spike
+   - Entry:AAAAAAAAAAAAAAAAAAAAAw== | /KeePassFile/Root/Group/Entry/IconID |  = 0
+   - Group:AAAAAAAAAAAAAAAAAAAABA== | /KeePassFile/Root/Group/Group/EnableAutoType |  = false
+   - Group:AAAAAAAAAAAAAAAAAAAABA== | /KeePassFile/Root/Group/Group/EnableSearching |  = true
+   - Group:Bpxo4aQETXCik2LPIWGNXQ== | /KeePassFile/Root/Group/Group/EnableAutoType |  = false
+   - Group:Bpxo4aQETXCik2LPIWGNXQ== | /KeePassFile/Root/Group/Group/EnableSearching |  = false
+   + Entry:AAAAAAAAAAAAAAAAAAAAAg== | /KeePassFile/Root/Group/Entry/QualityCheck |  = True
+   + Entry:AAAAAAAAAAAAAAAAAAAAAg== | /KeePassFile/Root/Group/Entry/Tags |  = alpha;beta;spike
+   + Entry:AAAAAAAAAAAAAAAAAAAAAw== | /KeePassFile/Root/Group/Entry/QualityCheck |  = True
+   + Entry:AAAAAAAAAAAAAAAAAAAAAw==>History#0 | /KeePassFile/Root/Group/Entry/History/Entry/QualityCheck |  = True
+   + Entry:AAAAAAAAAAAAAAAAAAAABg== | /KeePassFile/Root/Group/Group/Group/Entry/QualityCheck |  = True
+   + Entry:CkRaGQS5SPGKL/kZpus2uA== | /KeePassFile/Root/Group/Group/Entry/QualityCheck |  = True
+   + Entry:PMV4pHSlTvKpcg7BxuoipQ== | /KeePassFile/Root/Group/Group/Group/Entry/QualityCheck |  = True
+   + Entry:PMV4pHSlTvKpcg7BxuoipQ==>History#0 | /KeePassFile/Root/Group/Group/Group/Entry/History/Entry/QualityCheck |  = True
+   + Entry:PMV4pHSlTvKpcg7BxuoipQ==>History#1 | /KeePassFile/Root/Group/Group/Group/Entry/History/Entry/QualityCheck |  = True
+   + Entry:PMV4pHSlTvKpcg7BxuoipQ==>History#2 | /KeePassFile/Root/Group/Group/Group/Entry/History/Entry/QualityCheck |  = True
+   + Entry:PMV4pHSlTvKpcg7BxuoipQ==>History#3 | /KeePassFile/Root/Group/Group/Group/Entry/History/Entry/QualityCheck |  = True
+   + Group:AAAAAAAAAAAAAAAAAAAABA== | /KeePassFile/Root/Group/Group/EnableAutoType |  = False
+   + Group:AAAAAAAAAAAAAAAAAAAABA== | /KeePassFile/Root/Group/Group/EnableSearching |  = True
+   + Group:Bpxo4aQETXCik2LPIWGNXQ== | /KeePassFile/Root/Group/Group/EnableAutoType |  = False
+   + Group:Bpxo4aQETXCik2LPIWGNXQ== | /KeePassFile/Root/Group/Group/EnableSearching |  = False
+Meta child order before: ["Generator", "DatabaseName", "DatabaseNameChanged", "DatabaseDescription", "DatabaseDescriptionChanged", "DefaultUserName", "DefaultUserNameChanged", "MaintenanceHistoryDays", "Color", "MasterKeyChanged", "MasterKeyChangeRec", "MasterKeyChangeForce", "MemoryProtection", "CustomIcons", "RecycleBinEnabled", "RecycleBinUUID", "RecycleBinChanged", "EntryTemplatesGroup", "EntryTemplatesGroupChanged", "LastSelectedGroup", "LastTopVisibleGroup", "HistoryMaxItems", "HistoryMaxSize", "SettingsChanged", "CustomData"]
+Meta child order after : ["Generator", "DatabaseName", "DatabaseNameChanged", "DatabaseDescription", "DatabaseDescriptionChanged", "DefaultUserName", "DefaultUserNameChanged", "MaintenanceHistoryDays", "Color", "MasterKeyChanged", "MasterKeyChangeRec", "MasterKeyChangeForce", "MemoryProtection", "CustomIcons", "RecycleBinEnabled", "RecycleBinUUID", "RecycleBinChanged", "EntryTemplatesGroup", "EntryTemplatesGroupChanged", "LastSelectedGroup", "LastTopVisibleGroup", "HistoryMaxItems", "HistoryMaxSize", "SettingsChanged", "CustomData"]
+--- (retry forcing config.version = 4.1) ---
+== ../../testdata/xc-ref-aes.kdbx (107143 bytes)
+original header:
+  version 4.1
+  field 2 cipher 31c1f2e6bf714350be5805216afc5aff
+  field 3 compression 1
+  field 4 master seed [32]
+  field 7 IV [16]
+  field 11 KDF params
+    vd R = 18750000 (type 0x5)
+    vd $UUID = bytes[16] (type 0x42)
+  field 0 END
+opened: version=KDBX4.1 entries=5 groups=6 attachments=2 icons=1 deleted_objects=1
+config: outer=AES256 inner=ChaCha20 comp=GZip kdf=Aes { rounds: 18750000 }
+saved 106531 bytes -> target/rt-out/xc-ref-aes.rt.kdbx
+saved header:
+  version 4.1
+  field 2 cipher 31c1f2e6bf714350be5805216afc5aff
+  field 3 compression 1
+  field 7 IV [16]
+  field 4 master seed [32]
+  field 11 KDF params
+    vd R = 18750000 (type 0x5)
+    vd $UUID = bytes[16] (type 0x42)
+  field 0 END
+reopened saved file; Database == original-parse: true
+counts after: entries=5 groups=6 attachments=2 icons=1 deleted_objects=1
+(empty elements like <Tags></Tags> are ignored in this comparison)
+inner XML: before 21134 bytes / 361 leaf lines, after 16049 bytes / 370 leaf lines
+lines only in ORIGINAL (dropped/changed): 6
+lines only in SAVED (added/changed): 15
+   - Entry:AAAAAAAAAAAAAAAAAAAAAg== | /KeePassFile/Root/Group/Entry/Tags |  = alpha,beta,spike
+   - Entry:AAAAAAAAAAAAAAAAAAAAAw== | /KeePassFile/Root/Group/Entry/IconID |  = 0
+   - Group:AAAAAAAAAAAAAAAAAAAABA== | /KeePassFile/Root/Group/Group/EnableAutoType |  = false
+   - Group:AAAAAAAAAAAAAAAAAAAABA== | /KeePassFile/Root/Group/Group/EnableSearching |  = true
+   - Group:Bpxo4aQETXCik2LPIWGNXQ== | /KeePassFile/Root/Group/Group/EnableAutoType |  = false
+   - Group:Bpxo4aQETXCik2LPIWGNXQ== | /KeePassFile/Root/Group/Group/EnableSearching |  = false
+   + Entry:AAAAAAAAAAAAAAAAAAAAAg== | /KeePassFile/Root/Group/Entry/QualityCheck |  = True
+   + Entry:AAAAAAAAAAAAAAAAAAAAAg== | /KeePassFile/Root/Group/Entry/Tags |  = alpha;beta;spike
+   + Entry:AAAAAAAAAAAAAAAAAAAAAw== | /KeePassFile/Root/Group/Entry/QualityCheck |  = True
+   + Entry:AAAAAAAAAAAAAAAAAAAAAw==>History#0 | /KeePassFile/Root/Group/Entry/History/Entry/QualityCheck |  = True
+   + Entry:AAAAAAAAAAAAAAAAAAAABg== | /KeePassFile/Root/Group/Group/Group/Entry/QualityCheck |  = True
+   + Entry:CkRaGQS5SPGKL/kZpus2uA== | /KeePassFile/Root/Group/Group/Entry/QualityCheck |  = True
+   + Entry:PMV4pHSlTvKpcg7BxuoipQ== | /KeePassFile/Root/Group/Group/Group/Entry/QualityCheck |  = True
+   + Entry:PMV4pHSlTvKpcg7BxuoipQ==>History#0 | /KeePassFile/Root/Group/Group/Group/Entry/History/Entry/QualityCheck |  = True
+   + Entry:PMV4pHSlTvKpcg7BxuoipQ==>History#1 | /KeePassFile/Root/Group/Group/Group/Entry/History/Entry/QualityCheck |  = True
+   + Entry:PMV4pHSlTvKpcg7BxuoipQ==>History#2 | /KeePassFile/Root/Group/Group/Group/Entry/History/Entry/QualityCheck |  = True
+   + Entry:PMV4pHSlTvKpcg7BxuoipQ==>History#3 | /KeePassFile/Root/Group/Group/Group/Entry/History/Entry/QualityCheck |  = True
+   + Group:AAAAAAAAAAAAAAAAAAAABA== | /KeePassFile/Root/Group/Group/EnableAutoType |  = False
+   + Group:AAAAAAAAAAAAAAAAAAAABA== | /KeePassFile/Root/Group/Group/EnableSearching |  = True
+   + Group:Bpxo4aQETXCik2LPIWGNXQ== | /KeePassFile/Root/Group/Group/EnableAutoType |  = False
+   + Group:Bpxo4aQETXCik2LPIWGNXQ== | /KeePassFile/Root/Group/Group/EnableSearching |  = False
+Meta child order before: ["Generator", "DatabaseName", "DatabaseNameChanged", "DatabaseDescription", "DatabaseDescriptionChanged", "DefaultUserName", "DefaultUserNameChanged", "MaintenanceHistoryDays", "Color", "MasterKeyChanged", "MasterKeyChangeRec", "MasterKeyChangeForce", "MemoryProtection", "CustomIcons", "RecycleBinEnabled", "RecycleBinUUID", "RecycleBinChanged", "EntryTemplatesGroup", "EntryTemplatesGroupChanged", "LastSelectedGroup", "LastTopVisibleGroup", "HistoryMaxItems", "HistoryMaxSize", "SettingsChanged", "CustomData"]
+Meta child order after : ["Generator", "DatabaseName", "DatabaseNameChanged", "DatabaseDescription", "DatabaseDescriptionChanged", "DefaultUserName", "DefaultUserNameChanged", "MaintenanceHistoryDays", "Color", "MasterKeyChanged", "MasterKeyChangeRec", "MasterKeyChangeForce", "MemoryProtection", "CustomIcons", "RecycleBinEnabled", "RecycleBinUUID", "RecycleBinChanged", "EntryTemplatesGroup", "EntryTemplatesGroupChanged", "LastSelectedGroup", "LastTopVisibleGroup", "HistoryMaxItems", "HistoryMaxSize", "SettingsChanged", "CustomData"]
+
+== ../../testdata/xc-ref-argon2.kdbx (108181 bytes)
+original header:
+  version 4.1
+  field 2 cipher 31c1f2e6bf714350be5805216afc5aff
+  field 3 compression 1
+  field 4 master seed [32]
+  field 7 IV [16]
+  field 11 KDF params
+    vd I = 2 (type 0x5)
+    vd M = 67108864 (type 0x5)
+    vd P = 2 (type 0x4)
+    vd V = 19 (type 0x4)
+    vd $UUID = bytes[16] (type 0x42)
+  field 0 END
+opened: version=KDBX4.1 entries=5 groups=36 attachments=2 icons=1 deleted_objects=0
+config: outer=AES256 inner=ChaCha20 comp=GZip kdf=Argon2id { iterations: 2, memory: 67108864, parallelism: 2, version: Version13 }
+saved 107457 bytes -> target/rt-out/xc-ref-argon2.rt.kdbx
+saved header:
+  version 4.1
+  field 2 cipher 31c1f2e6bf714350be5805216afc5aff
+  field 3 compression 1
+  field 7 IV [16]
+  field 4 master seed [32]
+  field 11 KDF params
+    vd M = 67108864 (type 0x5)
+    vd P = 2 (type 0x4)
+    vd V = 19 (type 0x4)
+    vd I = 2 (type 0x5)
+    vd $UUID = bytes[16] (type 0x42)
+  field 0 END
+reopened saved file; Database == original-parse: true
+counts after: entries=5 groups=36 attachments=2 icons=1 deleted_objects=0
+(empty elements like <Tags></Tags> are ignored in this comparison)
+inner XML: before 42027 bytes / 770 leaf lines, after 32389 bytes / 779 leaf lines
+lines only in ORIGINAL (dropped/changed): 6
+lines only in SAVED (added/changed): 15
+   - Entry:AAAAAAAAAAAAAAAAAAAAAg== | /KeePassFile/Root/Group/Entry/Tags |  = alpha,beta,spike
+   - Entry:AAAAAAAAAAAAAAAAAAAAAw== | /KeePassFile/Root/Group/Entry/IconID |  = 0
+   - Group:AAAAAAAAAAAAAAAAAAAABA== | /KeePassFile/Root/Group/Group/EnableAutoType |  = false
+   - Group:AAAAAAAAAAAAAAAAAAAABA== | /KeePassFile/Root/Group/Group/EnableSearching |  = true
+   - Group:swHHzTqpQwqU4QGKcP+jOg== | /KeePassFile/Root/Group/Group/EnableAutoType |  = false
+   - Group:swHHzTqpQwqU4QGKcP+jOg== | /KeePassFile/Root/Group/Group/EnableSearching |  = false
+   + Entry:AAAAAAAAAAAAAAAAAAAAAg== | /KeePassFile/Root/Group/Entry/QualityCheck |  = True
+   + Entry:AAAAAAAAAAAAAAAAAAAAAg== | /KeePassFile/Root/Group/Entry/Tags |  = alpha;beta;spike
+   + Entry:AAAAAAAAAAAAAAAAAAAAAw== | /KeePassFile/Root/Group/Entry/QualityCheck |  = True
+   + Entry:AAAAAAAAAAAAAAAAAAAAAw==>History#0 | /KeePassFile/Root/Group/Entry/History/Entry/QualityCheck |  = True
+   + Entry:AAAAAAAAAAAAAAAAAAAABg== | /KeePassFile/Root/Group/Group/Group/Entry/QualityCheck |  = True
+   + Entry:kuJVG/aTQbW40iywcqX9FA== | /KeePassFile/Root/Group/Group/Entry/QualityCheck |  = True
+   + Entry:uu+Pk3HWQkanifYn5sTxAg== | /KeePassFile/Root/Group/Group/Group/Entry/QualityCheck |  = True
+   + Entry:uu+Pk3HWQkanifYn5sTxAg==>History#0 | /KeePassFile/Root/Group/Group/Group/Entry/History/Entry/QualityCheck |  = True
+   + Entry:uu+Pk3HWQkanifYn5sTxAg==>History#1 | /KeePassFile/Root/Group/Group/Group/Entry/History/Entry/QualityCheck |  = True
+   + Entry:uu+Pk3HWQkanifYn5sTxAg==>History#2 | /KeePassFile/Root/Group/Group/Group/Entry/History/Entry/QualityCheck |  = True
+   + Entry:uu+Pk3HWQkanifYn5sTxAg==>History#3 | /KeePassFile/Root/Group/Group/Group/Entry/History/Entry/QualityCheck |  = True
+   + Group:AAAAAAAAAAAAAAAAAAAABA== | /KeePassFile/Root/Group/Group/EnableAutoType |  = False
+   + Group:AAAAAAAAAAAAAAAAAAAABA== | /KeePassFile/Root/Group/Group/EnableSearching |  = True
+   + Group:swHHzTqpQwqU4QGKcP+jOg== | /KeePassFile/Root/Group/Group/EnableAutoType |  = False
+   + Group:swHHzTqpQwqU4QGKcP+jOg== | /KeePassFile/Root/Group/Group/EnableSearching |  = False
+Meta child order before: ["Generator", "DatabaseName", "DatabaseNameChanged", "DatabaseDescription", "DatabaseDescriptionChanged", "DefaultUserName", "DefaultUserNameChanged", "MaintenanceHistoryDays", "Color", "MasterKeyChanged", "MasterKeyChangeRec", "MasterKeyChangeForce", "MemoryProtection", "CustomIcons", "RecycleBinEnabled", "RecycleBinUUID", "RecycleBinChanged", "EntryTemplatesGroup", "EntryTemplatesGroupChanged", "LastSelectedGroup", "LastTopVisibleGroup", "HistoryMaxItems", "HistoryMaxSize", "SettingsChanged", "CustomData"]
+Meta child order after : ["Generator", "DatabaseName", "DatabaseNameChanged", "DatabaseDescriptionChanged", "DefaultUserNameChanged", "MaintenanceHistoryDays", "MasterKeyChanged", "MasterKeyChangeRec", "MasterKeyChangeForce", "MemoryProtection", "CustomIcons", "RecycleBinEnabled", "RecycleBinUUID", "RecycleBinChanged", "EntryTemplatesGroup", "EntryTemplatesGroupChanged", "LastSelectedGroup", "LastTopVisibleGroup", "HistoryMaxItems", "HistoryMaxSize", "SettingsChanged", "CustomData"]
+--- (retry forcing config.version = 4.1) ---
+== ../../testdata/xc-ref-argon2.kdbx (108181 bytes)
+original header:
+  version 4.1
+  field 2 cipher 31c1f2e6bf714350be5805216afc5aff
+  field 3 compression 1
+  field 4 master seed [32]
+  field 7 IV [16]
+  field 11 KDF params
+    vd I = 2 (type 0x5)
+    vd M = 67108864 (type 0x5)
+    vd P = 2 (type 0x4)
+    vd V = 19 (type 0x4)
+    vd $UUID = bytes[16] (type 0x42)
+  field 0 END
+opened: version=KDBX4.1 entries=5 groups=36 attachments=2 icons=1 deleted_objects=0
+config: outer=AES256 inner=ChaCha20 comp=GZip kdf=Argon2id { iterations: 2, memory: 67108864, parallelism: 2, version: Version13 }
+saved 107457 bytes -> target/rt-out/xc-ref-argon2.rt.kdbx
+saved header:
+  version 4.1
+  field 2 cipher 31c1f2e6bf714350be5805216afc5aff
+  field 3 compression 1
+  field 7 IV [16]
+  field 4 master seed [32]
+  field 11 KDF params
+    vd P = 2 (type 0x4)
+    vd I = 2 (type 0x5)
+    vd M = 67108864 (type 0x5)
+    vd V = 19 (type 0x4)
+    vd $UUID = bytes[16] (type 0x42)
+  field 0 END
+reopened saved file; Database == original-parse: true
+counts after: entries=5 groups=36 attachments=2 icons=1 deleted_objects=0
+(empty elements like <Tags></Tags> are ignored in this comparison)
+inner XML: before 42027 bytes / 770 leaf lines, after 32389 bytes / 779 leaf lines
+lines only in ORIGINAL (dropped/changed): 6
+lines only in SAVED (added/changed): 15
+   - Entry:AAAAAAAAAAAAAAAAAAAAAg== | /KeePassFile/Root/Group/Entry/Tags |  = alpha,beta,spike
+   - Entry:AAAAAAAAAAAAAAAAAAAAAw== | /KeePassFile/Root/Group/Entry/IconID |  = 0
+   - Group:AAAAAAAAAAAAAAAAAAAABA== | /KeePassFile/Root/Group/Group/EnableAutoType |  = false
+   - Group:AAAAAAAAAAAAAAAAAAAABA== | /KeePassFile/Root/Group/Group/EnableSearching |  = true
+   - Group:swHHzTqpQwqU4QGKcP+jOg== | /KeePassFile/Root/Group/Group/EnableAutoType |  = false
+   - Group:swHHzTqpQwqU4QGKcP+jOg== | /KeePassFile/Root/Group/Group/EnableSearching |  = false
+   + Entry:AAAAAAAAAAAAAAAAAAAAAg== | /KeePassFile/Root/Group/Entry/QualityCheck |  = True
+   + Entry:AAAAAAAAAAAAAAAAAAAAAg== | /KeePassFile/Root/Group/Entry/Tags |  = alpha;beta;spike
+   + Entry:AAAAAAAAAAAAAAAAAAAAAw== | /KeePassFile/Root/Group/Entry/QualityCheck |  = True
+   + Entry:AAAAAAAAAAAAAAAAAAAAAw==>History#0 | /KeePassFile/Root/Group/Entry/History/Entry/QualityCheck |  = True
+   + Entry:AAAAAAAAAAAAAAAAAAAABg== | /KeePassFile/Root/Group/Group/Group/Entry/QualityCheck |  = True
+   + Entry:kuJVG/aTQbW40iywcqX9FA== | /KeePassFile/Root/Group/Group/Entry/QualityCheck |  = True
+   + Entry:uu+Pk3HWQkanifYn5sTxAg== | /KeePassFile/Root/Group/Group/Group/Entry/QualityCheck |  = True
+   + Entry:uu+Pk3HWQkanifYn5sTxAg==>History#0 | /KeePassFile/Root/Group/Group/Group/Entry/History/Entry/QualityCheck |  = True
+   + Entry:uu+Pk3HWQkanifYn5sTxAg==>History#1 | /KeePassFile/Root/Group/Group/Group/Entry/History/Entry/QualityCheck |  = True
+   + Entry:uu+Pk3HWQkanifYn5sTxAg==>History#2 | /KeePassFile/Root/Group/Group/Group/Entry/History/Entry/QualityCheck |  = True
+   + Entry:uu+Pk3HWQkanifYn5sTxAg==>History#3 | /KeePassFile/Root/Group/Group/Group/Entry/History/Entry/QualityCheck |  = True
+   + Group:AAAAAAAAAAAAAAAAAAAABA== | /KeePassFile/Root/Group/Group/EnableAutoType |  = False
+   + Group:AAAAAAAAAAAAAAAAAAAABA== | /KeePassFile/Root/Group/Group/EnableSearching |  = True
+   + Group:swHHzTqpQwqU4QGKcP+jOg== | /KeePassFile/Root/Group/Group/EnableAutoType |  = False
+   + Group:swHHzTqpQwqU4QGKcP+jOg== | /KeePassFile/Root/Group/Group/EnableSearching |  = False
+Meta child order before: ["Generator", "DatabaseName", "DatabaseNameChanged", "DatabaseDescription", "DatabaseDescriptionChanged", "DefaultUserName", "DefaultUserNameChanged", "MaintenanceHistoryDays", "Color", "MasterKeyChanged", "MasterKeyChangeRec", "MasterKeyChangeForce", "MemoryProtection", "CustomIcons", "RecycleBinEnabled", "RecycleBinUUID", "RecycleBinChanged", "EntryTemplatesGroup", "EntryTemplatesGroupChanged", "LastSelectedGroup", "LastTopVisibleGroup", "HistoryMaxItems", "HistoryMaxSize", "SettingsChanged", "CustomData"]
+Meta child order after : ["Generator", "DatabaseName", "DatabaseNameChanged", "DatabaseDescriptionChanged", "DefaultUserNameChanged", "MaintenanceHistoryDays", "MasterKeyChanged", "MasterKeyChangeRec", "MasterKeyChangeForce", "MemoryProtection", "CustomIcons", "RecycleBinEnabled", "RecycleBinUUID", "RecycleBinChanged", "EntryTemplatesGroup", "EntryTemplatesGroupChanged", "LastSelectedGroup", "LastTopVisibleGroup", "HistoryMaxItems", "HistoryMaxSize", "SettingsChanged", "CustomData"]
+
+== ../../testdata/xc-ref-keyfile.kdbx (1774 bytes)
+original header:
+  version 3.1
+  (header dump only implemented for KDBX 4)
+opened: version=KDBX3.1 entries=0 groups=1 attachments=0 icons=0 deleted_objects=0
+config: outer=AES256 inner=Salsa20 comp=GZip kdf=Aes { rounds: 19354838 }
+SAVE (as opened, version KDBX3.1) FAILED: Unsupported database version
+save OK after forcing config.version = KDB4(1) (original was a different minor)
+saved 1667 bytes -> target/rt-out/xc-ref-keyfile.rt.kdbx
+saved header:
+  version 4.1
+  field 2 cipher 31c1f2e6bf714350be5805216afc5aff
+  field 3 compression 1
+  field 7 IV [16]
+  field 4 master seed [32]
+  field 11 KDF params
+    vd R = 19354838 (type 0x5)
+    vd $UUID = bytes[16] (type 0x42)
+  field 0 END
+reopened saved file; Database == original-parse: true
+counts after: entries=0 groups=1 attachments=0 icons=0 deleted_objects=0
+(empty elements like <Tags></Tags> are ignored in this comparison)
+inner XML: before 3323 bytes / 41 leaf lines, after 2764 bytes / 40 leaf lines
+lines only in ORIGINAL (dropped/changed): 1
+lines only in SAVED (added/changed): 0
+   -  | /KeePassFile/Meta/HeaderHash |  = wSdJMXzoCinJhv8YLvpkaqnjyrzVugRdn1atqCOe+Q4=
+Meta child order before: ["Generator", "HeaderHash", "DatabaseName", "DatabaseNameChanged", "DatabaseDescription", "DatabaseDescriptionChanged", "DefaultUserName", "DefaultUserNameChanged", "MaintenanceHistoryDays", "Color", "MasterKeyChanged", "MasterKeyChangeRec", "MasterKeyChangeForce", "MemoryProtection", "CustomIcons", "RecycleBinEnabled", "RecycleBinUUID", "RecycleBinChanged", "EntryTemplatesGroup", "EntryTemplatesGroupChanged", "LastSelectedGroup", "LastTopVisibleGroup", "HistoryMaxItems", "HistoryMaxSize", "Binaries", "CustomData"]
+Meta child order after : ["Generator", "DatabaseNameChanged", "DatabaseDescriptionChanged", "DefaultUserNameChanged", "MaintenanceHistoryDays", "MasterKeyChanged", "MasterKeyChangeRec", "MasterKeyChangeForce", "MemoryProtection", "CustomIcons", "RecycleBinEnabled", "RecycleBinUUID", "RecycleBinChanged", "EntryTemplatesGroup", "EntryTemplatesGroupChanged", "LastSelectedGroup", "LastTopVisibleGroup", "HistoryMaxItems", "HistoryMaxSize", "CustomData"]
+== ../../testdata/small-argon2id.kdbx (6625 bytes)
+original header:
+  version 4.1
+  field 2 cipher 31c1f2e6bf714350be5805216afc5aff
+  field 3 compression 1
+  field 7 IV [16]
+  field 4 master seed [32]
+  field 11 KDF params
+    vd I = 2 (type 0x5)
+    vd V = 19 (type 0x4)
+    vd P = 2 (type 0x4)
+    vd M = 67108864 (type 0x5)
+    vd $UUID = bytes[16] (type 0x42)
+  field 0 END
+opened: version=KDBX4.1 entries=50 groups=31 attachments=0 icons=0 deleted_objects=0
+config: outer=AES256 inner=ChaCha20 comp=GZip kdf=Argon2id { iterations: 2, memory: 67108864, parallelism: 2, version: Version13 }
+saved 6625 bytes -> target/rt-out/small-argon2id.rt.kdbx
+saved header:
+  version 4.1
+  field 2 cipher 31c1f2e6bf714350be5805216afc5aff
+  field 3 compression 1
+  field 7 IV [16]
+  field 4 master seed [32]
+  field 11 KDF params
+    vd P = 2 (type 0x4)
+    vd I = 2 (type 0x5)
+    vd V = 19 (type 0x4)
+    vd M = 67108864 (type 0x5)
+    vd $UUID = bytes[16] (type 0x42)
+  field 0 END
+reopened saved file; Database == original-parse: true
+counts after: entries=50 groups=31 attachments=0 icons=0 deleted_objects=0
+(empty elements like <Tags></Tags> are ignored in this comparison)
+inner XML: before 60835 bytes / 1487 leaf lines, after 60835 bytes / 1487 leaf lines
+lines only in ORIGINAL (dropped/changed): 0
+lines only in SAVED (added/changed): 0
+Meta child order before: ["Generator", "DatabaseName", "CustomIcons", "CustomData"]
+Meta child order after : ["Generator", "DatabaseName", "CustomIcons", "CustomData"]
+== ../../testdata/small-aes.kdbx (6547 bytes)
+original header:
+  version 4.1
+  field 2 cipher 31c1f2e6bf714350be5805216afc5aff
+  field 3 compression 1
+  field 7 IV [16]
+  field 4 master seed [32]
+  field 11 KDF params
+    vd R = 6000000 (type 0x5)
+    vd $UUID = bytes[16] (type 0x42)
+  field 0 END
+opened: version=KDBX4.1 entries=50 groups=31 attachments=0 icons=0 deleted_objects=0
+config: outer=AES256 inner=ChaCha20 comp=GZip kdf=Aes { rounds: 6000000 }
+saved 6531 bytes -> target/rt-out/small-aes.rt.kdbx
+saved header:
+  version 4.1
+  field 2 cipher 31c1f2e6bf714350be5805216afc5aff
+  field 3 compression 1
+  field 7 IV [16]
+  field 4 master seed [32]
+  field 11 KDF params
+    vd R = 6000000 (type 0x5)
+    vd $UUID = bytes[16] (type 0x42)
+  field 0 END
+reopened saved file; Database == original-parse: true
+counts after: entries=50 groups=31 attachments=0 icons=0 deleted_objects=0
+(empty elements like <Tags></Tags> are ignored in this comparison)
+inner XML: before 60835 bytes / 1487 leaf lines, after 60835 bytes / 1487 leaf lines
+lines only in ORIGINAL (dropped/changed): 0
+lines only in SAVED (added/changed): 0
+Meta child order before: ["Generator", "DatabaseName", "CustomIcons", "CustomData"]
+Meta child order after : ["Generator", "DatabaseName", "CustomIcons", "CustomData"]
+== ../../testdata/medium-argon2id.kdbx (2459985 bytes)
+original header:
+  version 4.1
+  field 2 cipher 31c1f2e6bf714350be5805216afc5aff
+  field 3 compression 1
+  field 7 IV [16]
+  field 4 master seed [32]
+  field 11 KDF params
+    vd M = 67108864 (type 0x5)
+    vd I = 2 (type 0x5)
+    vd V = 19 (type 0x4)
+    vd P = 2 (type 0x4)
+    vd $UUID = bytes[16] (type 0x42)
+  field 0 END
+opened: version=KDBX4.1 entries=499 groups=32 attachments=4 icons=1 deleted_objects=1
+config: outer=AES256 inner=ChaCha20 comp=GZip kdf=Argon2id { iterations: 2, memory: 67108864, parallelism: 2, version: Version13 }
+saved 2460993 bytes -> target/rt-out/medium-argon2id.rt.kdbx
+saved header:
+  version 4.1
+  field 2 cipher 31c1f2e6bf714350be5805216afc5aff
+  field 3 compression 1
+  field 7 IV [16]
+  field 4 master seed [32]
+  field 11 KDF params
+    vd P = 2 (type 0x4)
+    vd M = 67108864 (type 0x5)
+    vd V = 19 (type 0x4)
+    vd I = 2 (type 0x5)
+    vd $UUID = bytes[16] (type 0x42)
+  field 0 END
+reopened saved file; Database == original-parse: true
+counts after: entries=499 groups=32 attachments=4 icons=1 deleted_objects=1
+(empty elements like <Tags></Tags> are ignored in this comparison)
+inner XML: before 605524 bytes / 14875 leaf lines, after 605524 bytes / 14875 leaf lines
+lines only in ORIGINAL (dropped/changed): 0
+lines only in SAVED (added/changed): 0
+Meta child order before: ["Generator", "DatabaseName", "CustomIcons", "RecycleBinEnabled", "RecycleBinUUID", "CustomData"]
+Meta child order after : ["Generator", "DatabaseName", "CustomIcons", "RecycleBinEnabled", "RecycleBinUUID", "CustomData"]
+== ../../testdata/medium-aes.kdbx (2459955 bytes)
+original header:
+  version 4.1
+  field 2 cipher 31c1f2e6bf714350be5805216afc5aff
+  field 3 compression 1
+  field 7 IV [16]
+  field 4 master seed [32]
+  field 11 KDF params
+    vd R = 6000000 (type 0x5)
+    vd $UUID = bytes[16] (type 0x42)
+  field 0 END
+opened: version=KDBX4.1 entries=499 groups=32 attachments=4 icons=1 deleted_objects=1
+config: outer=AES256 inner=ChaCha20 comp=GZip kdf=Aes { rounds: 6000000 }
+saved 2461075 bytes -> target/rt-out/medium-aes.rt.kdbx
+saved header:
+  version 4.1
+  field 2 cipher 31c1f2e6bf714350be5805216afc5aff
+  field 3 compression 1
+  field 7 IV [16]
+  field 4 master seed [32]
+  field 11 KDF params
+    vd R = 6000000 (type 0x5)
+    vd $UUID = bytes[16] (type 0x42)
+  field 0 END
+reopened saved file; Database == original-parse: true
+counts after: entries=499 groups=32 attachments=4 icons=1 deleted_objects=1
+(empty elements like <Tags></Tags> are ignored in this comparison)
+inner XML: before 605524 bytes / 14875 leaf lines, after 605524 bytes / 14875 leaf lines
+lines only in ORIGINAL (dropped/changed): 0
+lines only in SAVED (added/changed): 0
+Meta child order before: ["Generator", "DatabaseName", "CustomIcons", "RecycleBinEnabled", "RecycleBinUUID", "CustomData"]
+Meta child order after : ["Generator", "DatabaseName", "CustomIcons", "RecycleBinEnabled", "RecycleBinUUID", "CustomData"]
+== ../../testdata/large-argon2id.kdbx (367601 bytes)
+original header:
+  version 4.1
+  field 2 cipher 31c1f2e6bf714350be5805216afc5aff
+  field 3 compression 1
+  field 7 IV [16]
+  field 4 master seed [32]
+  field 11 KDF params
+    vd P = 2 (type 0x4)
+    vd I = 2 (type 0x5)
+    vd M = 67108864 (type 0x5)
+    vd V = 19 (type 0x4)
+    vd $UUID = bytes[16] (type 0x42)
+  field 0 END
+opened: version=KDBX4.1 entries=5000 groups=31 attachments=0 icons=0 deleted_objects=0
+config: outer=AES256 inner=ChaCha20 comp=GZip kdf=Argon2id { iterations: 2, memory: 67108864, parallelism: 2, version: Version13 }
+saved 368113 bytes -> target/rt-out/large-argon2id.rt.kdbx
+saved header:
+  version 4.1
+  field 2 cipher 31c1f2e6bf714350be5805216afc5aff
+  field 3 compression 1
+  field 7 IV [16]
+  field 4 master seed [32]
+  field 11 KDF params
+    vd P = 2 (type 0x4)
+    vd V = 19 (type 0x4)
+    vd M = 67108864 (type 0x5)
+    vd I = 2 (type 0x5)
+    vd $UUID = bytes[16] (type 0x42)
+  field 0 END
+reopened saved file; Database == original-parse: true
+counts after: entries=5000 groups=31 attachments=0 icons=0 deleted_objects=0
+(empty elements like <Tags></Tags> are ignored in this comparison)
+inner XML: before 4639810 bytes / 111773 leaf lines, after 4639810 bytes / 111773 leaf lines
+lines only in ORIGINAL (dropped/changed): 0
+lines only in SAVED (added/changed): 0
+Meta child order before: ["Generator", "DatabaseName", "CustomIcons", "CustomData"]
+Meta child order after : ["Generator", "DatabaseName", "CustomIcons", "CustomData"]
+== ../../testdata/large-aes.kdbx (367571 bytes)
+original header:
+  version 4.1
+  field 2 cipher 31c1f2e6bf714350be5805216afc5aff
+  field 3 compression 1
+  field 7 IV [16]
+  field 4 master seed [32]
+  field 11 KDF params
+    vd R = 6000000 (type 0x5)
+    vd $UUID = bytes[16] (type 0x42)
+  field 0 END
+opened: version=KDBX4.1 entries=5000 groups=31 attachments=0 icons=0 deleted_objects=0
+config: outer=AES256 inner=ChaCha20 comp=GZip kdf=Aes { rounds: 6000000 }
+saved 368467 bytes -> target/rt-out/large-aes.rt.kdbx
+saved header:
+  version 4.1
+  field 2 cipher 31c1f2e6bf714350be5805216afc5aff
+  field 3 compression 1
+  field 7 IV [16]
+  field 4 master seed [32]
+  field 11 KDF params
+    vd R = 6000000 (type 0x5)
+    vd $UUID = bytes[16] (type 0x42)
+  field 0 END
+reopened saved file; Database == original-parse: true
+counts after: entries=5000 groups=31 attachments=0 icons=0 deleted_objects=0
+(empty elements like <Tags></Tags> are ignored in this comparison)
+inner XML: before 4639810 bytes / 111773 leaf lines, after 4639810 bytes / 111773 leaf lines
+lines only in ORIGINAL (dropped/changed): 0
+lines only in SAVED (added/changed): 0
+Meta child order before: ["Generator", "DatabaseName", "CustomIcons", "CustomData"]
+Meta child order after : ["Generator", "DatabaseName", "CustomIcons", "CustomData"]
+== ../../testdata/small-keyfile.kdbx (6625 bytes)
+original header:
+  version 4.1
+  field 2 cipher 31c1f2e6bf714350be5805216afc5aff
+  field 3 compression 1
+  field 7 IV [16]
+  field 4 master seed [32]
+  field 11 KDF params
+    vd I = 2 (type 0x5)
+    vd P = 2 (type 0x4)
+    vd V = 19 (type 0x4)
+    vd M = 67108864 (type 0x5)
+    vd $UUID = bytes[16] (type 0x42)
+  field 0 END
+opened: version=KDBX4.1 entries=50 groups=31 attachments=0 icons=0 deleted_objects=0
+config: outer=AES256 inner=ChaCha20 comp=GZip kdf=Argon2id { iterations: 2, memory: 67108864, parallelism: 2, version: Version13 }
+saved 6641 bytes -> target/rt-out/small-keyfile.rt.kdbx
+saved header:
+  version 4.1
+  field 2 cipher 31c1f2e6bf714350be5805216afc5aff
+  field 3 compression 1
+  field 7 IV [16]
+  field 4 master seed [32]
+  field 11 KDF params
+    vd V = 19 (type 0x4)
+    vd I = 2 (type 0x5)
+    vd M = 67108864 (type 0x5)
+    vd P = 2 (type 0x4)
+    vd $UUID = bytes[16] (type 0x42)
+  field 0 END
+reopened saved file; Database == original-parse: true
+counts after: entries=50 groups=31 attachments=0 icons=0 deleted_objects=0
+(empty elements like <Tags></Tags> are ignored in this comparison)
+inner XML: before 60835 bytes / 1487 leaf lines, after 60835 bytes / 1487 leaf lines
+lines only in ORIGINAL (dropped/changed): 0
+lines only in SAVED (added/changed): 0
+Meta child order before: ["Generator", "DatabaseName", "CustomIcons", "CustomData"]
+Meta child order after : ["Generator", "DatabaseName", "CustomIcons", "CustomData"]

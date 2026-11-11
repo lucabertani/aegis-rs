@@ -20,3 +20,5 @@ extension/dist/
 spikes/*/target*/
 spikes/*/dist/*.exe
 spikes/*/dist/*.log
+!testdata/**/*.key
+!testdata/**/*.keyx

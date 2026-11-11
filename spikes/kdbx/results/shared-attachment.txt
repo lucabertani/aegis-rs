@@ -1,0 +1,19 @@
+### naive: remove entry right after open
+attachments in pool: 2
+  attachment 0 -> back-references after open: 0
+  attachment 1 -> back-references after open: 0
+after removing 'CLI entry v3': attachments in pool: 0
+
+Attachments:
+  small.txt (0 B)
+### with Database::remove_unused_attachments() after open
+attachments in pool: 2
+  attachment 0 -> back-references after open: 0
+  attachment 1 -> back-references after open: 0
+remove_unused_attachments() removed 0; back-references now:
+  attachment 0 -> back-references: 3
+  attachment 1 -> back-references: 1
+after removing 'CLI entry v3': attachments in pool: 1
+
+Attachments:
+  small.txt (29 B)

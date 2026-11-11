@@ -1,0 +1,90 @@
+##### small-argon2id
+| stage | private WS KiB | commit KiB | peak WS KiB | peak commit KiB |
+|---|---|---|---|---|
+| start | 552 | 864 | 4992 | 876 |
+| after open (64 ms, 50 entries, 0 attachments) | 832 | 1144 | 70860 | 66656 |
+| light view built (50 rows), db still alive | 832 | 1144 | 70860 | 66656 |
+| after drop(db), view kept | 748 | 1060 | 70860 | 66656 |
+| after drop(view) | 732 | 1064 | 70860 | 66656 |
+| after HeapCompact | 728 | 1060 | 70860 | 66656 |
+| after trim working set | 76 | 1060 | 70860 | 66656 |
+
+summary: baseline_pws=552 KiB, steady_after_open_pws=832 KiB (+280), peak_ws=70860 KiB (+65868), peak_commit=66656 KiB (+65780), final_pws=124 KiB
+
+##### small-aes
+| stage | private WS KiB | commit KiB | peak WS KiB | peak commit KiB |
+|---|---|---|---|---|
+| start | 544 | 852 | 4984 | 864 |
+| after open (85 ms, 50 entries, 0 attachments) | 828 | 1136 | 6008 | 1232 |
+| light view built (50 rows), db still alive | 828 | 1136 | 6008 | 1232 |
+| after drop(db), view kept | 744 | 1052 | 6008 | 1232 |
+| after drop(view) | 720 | 1040 | 6008 | 1232 |
+| after HeapCompact | 716 | 1036 | 6008 | 1232 |
+| after trim working set | 76 | 1036 | 6008 | 1232 |
+
+summary: baseline_pws=544 KiB, steady_after_open_pws=828 KiB (+284), peak_ws=6008 KiB (+1024), peak_commit=1232 KiB (+368), final_pws=120 KiB
+
+##### medium-argon2id
+| stage | private WS KiB | commit KiB | peak WS KiB | peak commit KiB |
+|---|---|---|---|---|
+| start | 544 | 852 | 4984 | 864 |
+| after open (78 ms, 499 entries, 4 attachments) | 4604 | 5200 | 73256 | 69056 |
+| light view built (499 rows), db still alive | 4688 | 5284 | 73256 | 69056 |
+| after drop(db), view kept | 1104 | 2268 | 73256 | 69056 |
+| after drop(view) | 888 | 1284 | 73256 | 69056 |
+| after HeapCompact | 876 | 1272 | 73256 | 69056 |
+| after trim working set | 80 | 1272 | 73256 | 69056 |
+
+summary: baseline_pws=544 KiB, steady_after_open_pws=4604 KiB (+4060), peak_ws=73256 KiB (+68272), peak_commit=69056 KiB (+68192), final_pws=124 KiB
+
+##### medium-aes
+| stage | private WS KiB | commit KiB | peak WS KiB | peak commit KiB |
+|---|---|---|---|---|
+| start | 548 | 860 | 4988 | 868 |
+| after open (96 ms, 499 entries, 4 attachments) | 4624 | 5228 | 18728 | 15452 |
+| light view built (499 rows), db still alive | 4676 | 5304 | 18728 | 15452 |
+| after drop(db), view kept | 1084 | 1484 | 18728 | 15452 |
+| after drop(view) | 880 | 1280 | 18728 | 15452 |
+| after HeapCompact | 868 | 1268 | 18728 | 15452 |
+| after trim working set | 80 | 1268 | 18728 | 15452 |
+
+summary: baseline_pws=548 KiB, steady_after_open_pws=4624 KiB (+4076), peak_ws=18728 KiB (+13740), peak_commit=15452 KiB (+14584), final_pws=132 KiB
+
+##### large-argon2id
+| stage | private WS KiB | commit KiB | peak WS KiB | peak commit KiB |
+|---|---|---|---|---|
+| start | 548 | 852 | 4988 | 864 |
+| after open (135 ms, 5000 entries, 0 attachments) | 10460 | 10992 | 71216 | 67004 |
+| light view built (5000 rows), db still alive | 11416 | 12208 | 71216 | 67004 |
+| after drop(db), view kept | 3152 | 4616 | 71216 | 67004 |
+| after drop(view) | 1844 | 2264 | 71216 | 67004 |
+| after HeapCompact | 1852 | 2260 | 71216 | 67004 |
+| after trim working set | 72 | 2260 | 71216 | 67004 |
+
+summary: baseline_pws=548 KiB, steady_after_open_pws=10460 KiB (+9912), peak_ws=71216 KiB (+66228), peak_commit=67004 KiB (+66140), final_pws=120 KiB
+
+##### large-aes
+| stage | private WS KiB | commit KiB | peak WS KiB | peak commit KiB |
+|---|---|---|---|---|
+| start | 540 | 852 | 4980 | 864 |
+| after open (153 ms, 5000 entries, 0 attachments) | 10536 | 11092 | 23252 | 19312 |
+| light view built (5000 rows), db still alive | 11492 | 12280 | 23252 | 19312 |
+| after drop(db), view kept | 2968 | 4476 | 23252 | 19312 |
+| after drop(view) | 1856 | 3092 | 23252 | 19312 |
+| after HeapCompact | 1856 | 3092 | 23252 | 19312 |
+| after trim working set | 84 | 3092 | 23252 | 19312 |
+
+summary: baseline_pws=540 KiB, steady_after_open_pws=10536 KiB (+9996), peak_ws=23252 KiB (+18272), peak_commit=19312 KiB (+18448), final_pws=128 KiB
+
+##### small-keyfile
+| stage | private WS KiB | commit KiB | peak WS KiB | peak commit KiB |
+|---|---|---|---|---|
+| start | 540 | 852 | 4980 | 864 |
+| after open (61 ms, 50 entries, 0 attachments) | 820 | 1132 | 70912 | 66648 |
+| light view built (50 rows), db still alive | 820 | 1132 | 70912 | 66648 |
+| after drop(db), view kept | 740 | 1052 | 70912 | 66648 |
+| after drop(view) | 716 | 1040 | 70912 | 66648 |
+| after HeapCompact | 712 | 1036 | 70912 | 66648 |
+| after trim working set | 80 | 1036 | 70912 | 66648 |
+
+summary: baseline_pws=540 KiB, steady_after_open_pws=820 KiB (+280), peak_ws=70912 KiB (+65932), peak_commit=66648 KiB (+65784), final_pws=128 KiB
