@@ -1,0 +1,276 @@
+# PLAN — Aegis
+
+Password manager personale su archivio `.kdbx`: app desktop nativa in Rust + estensione per Firefox, Chrome ed Edge.
+
+> **Questo file è il contesto di ripresa.** Chi riprende il lavoro legge nell'ordine: *Stato attuale* → *Decisioni prese* → *Domande aperte* → *Log* → primo step non completato.
+> Va aggiornato a ogni step concluso (stato nella tabella + riga nel Log).
+
+## Stato attuale
+
+- **Fase corrente:** Fase 0 in corso (via libera dell'utente ricevuto il 2026-11-11).
+- **Prossimo passo:** 0.2 (ricerca GUI) e 0.3 (memcheck) in corso su subagent; poi 0.4 (prototipi).
+- **In sospeso:** nulla. Tutte le 32 domande hanno risposta (vedi *Decisioni prese*).
+
+---
+
+## 1. Vincoli non negoziabili
+
+| # | Vincolo | Come viene verificato |
+|---|---------|-----------------------|
+| V1 | RAM a finestra aperta e db aperto ≤ **21,1 MB**, cioè il valore misurato per KeePassXC sulla macchina dell'utente (obiettivo iniziale: 20 MB) | `tools/memcheck`, a ogni step che tocca la UI |
+| V2 | RAM ridotta a icona ≤ **5 MB** su Windows (su macOS sono accettati MB in più) | Idem |
+| V3 | UI **100% nativa**, niente webview/Electron/Tauri | Nessuna dipendenza web nel `Cargo.lock` |
+| V4 | **Velocità** prioritaria | Budget: avvio a freddo < 150 ms, popup di ricerca visibile < 50 ms dalla shortcut, ricerca < 5 ms per tasto. Da ricalibrare sui numeri della Fase 0 |
+| V5 | Rust | — |
+| V6 | Windows prima, macOS dopo, **con la stessa UI** | Core e UI indipendenti dall'OS; codice specifico solo in `platform` |
+| V7 | Nessun plagio di KeePassXC | Nessun codice, asset, icona o testo copiato; solo ispirazione sulle interazioni |
+| V8 | **GUI completamente slegata e intercambiabile** | Vedi §2.1; verificato da test automatici |
+
+**Metrica RAM ufficiale:** colonna "Memoria" di Gestione attività = working set privato. Il picco di circa un secondo allo sblocco del db (Argon2) è accettato e non conta.
+
+Fuori scope: YubiKey/hardware key, agente SSH, e ogni funzione di KeePassXC non richiesta.
+
+### Rischi
+
+- **R1 — Il working set privato non è un valore stabile.** Windows lo riduce quando un processo è inattivo. KeePassXC a 21,1 MB aveva 94,6 MB allocati. Per questo memcheck misura con un protocollo fisso (§Fase 0) e rimisura KeePassXC con lo stesso protocollo, così il confronto è alla pari.
+- **R2 — 5 MB a icona con un framework grafico.** Non è detto che un framework restituisca la memoria quando la finestra viene distrutta. La Fase 0 lo misura per ogni candidato. Se nessuno ci arriva, l'alternativa da sottoporre all'utente è separare un processo residente minuscolo (db, tray, shortcut, ponte browser) dal processo della finestra, avviato su richiesta.
+- **R3 — Passkey via estensione** funziona sostituendo `navigator.credentials` nella pagina. È la tecnica comune dei password manager, ma alcuni siti che pretendono un autenticatore specifico possono rifiutarla.
+- **R4 — Avvio già sbloccato senza richieste (D10).** Chiunque usi la sessione Windows dell'utente già sbloccata ha accesso al db. Scelta consapevole dell'utente.
+
+---
+
+## 2. Architettura
+
+```
+aegis/
+├─ crates/
+│  ├─ core/        # kdbx, modello, CRUD, TOTP, ricerca, passkey (crypto WebAuthn). Nessun codice OS o UI
+│  ├─ ipc/         # protocollo app <-> estensione
+│  ├─ platform/    # trait + impl per OS: tray, shortcut globale, autostart, auto-type, appunti,
+│  │               #   custodia chiave, Windows Hello. Indipendente dal framework grafico
+│  ├─ app/         # logica applicativa senza UI: stato, comandi, impostazioni, blocco automatico, traduzioni
+│  ├─ ui-api/      # CONTRATTO tra app e GUI (vedi 2.1)
+│  ├─ ui-<nome>/   # implementazione GUI col framework scelto nella Fase 0 (sostituibile)
+│  ├─ ui-null/     # implementazione GUI finta, senza finestre, usata dai test
+│  ├─ aegis/       # eseguibile: collega app + platform + una ui-*
+│  └─ nm-host/     # eseguibile minuscolo: ponte native messaging (stdio) <-> app (named pipe)
+├─ extension/      # estensione Manifest V3, sorgente unico per Firefox / Chrome / Edge
+├─ spikes/         # prototipi usa-e-getta della Fase 0
+├─ tools/memcheck/ # misura RAM e tempi, usato come gate
+├─ docs/
+└─ PLAN.md
+```
+
+### 2.1 GUI intercambiabile (V8)
+
+- `ui-api` definisce **tutto** ciò che passa tra logica e interfaccia: strutture di stato da mostrare (lista entry, dettaglio, risultati di ricerca, impostazioni, dialoghi) e azioni che la UI può inviare (seleziona, modifica, copia, digita, cerca…). Solo dati semplici, nessun tipo del framework grafico.
+- Una crate `ui-*` dipende **solo** da `ui-api` e dal proprio framework. Non vede `core`, `platform`, `ipc`. Non contiene logica: disegna lo stato e inoltra le azioni.
+- Tray, shortcut globale, auto-type e appunti stanno in `platform`, non nella GUI: cambiare framework non li tocca.
+- La scelta della GUI è una feature di compilazione dell'eseguibile `aegis`. Sostituire la GUI = scrivere una nuova crate `ui-*`, nient'altro.
+- **Verifica automatica:** (1) un test controlla il grafo delle dipendenze e fallisce se una `ui-*` importa altro; (2) tutta la logica applicativa è testata attraverso `ui-null`, quindi funziona per costruzione senza alcun framework.
+
+### 2.2 Dialogo app ↔ estensione
+
+Native Messaging standard dei browser. Il browser avvia `nm-host`, che inoltra i messaggi all'app via named pipe locale. Nessuna porta di rete. Ogni browser viene approvato una volta nell'app; poi nessuna conferma per sito (D24).
+
+### 2.3 Librerie candidate
+
+`keepass` (KDBX 4), RustCrypto (`argon2`, `aes`, `chacha20`, `hmac`, `sha1`/`sha2`, `p256`), `zeroize`, `windows`, `ciborium`, `serde`. Uso approvato (D26); se lo spike 0.7 mostra che `keepass` consuma troppo, si torna a chiedere all'utente.
+
+---
+
+## 3. Orchestrazione
+
+- **Orchestratore:** Fable 5.2 (sessione principale). Non scrive codice di feature: scompone, lancia i subagent, revisiona il diff, esegue i gate, aggiorna PLAN.md.
+- **Esecutori:** un subagent per step, col modello in tabella (assegnazione approvata, D31).
+  - `haiku` — boilerplate, scaffolding, configurazioni
+  - `sonnet` — default per implementazione e ricerca
+  - `opus` — step dove un errore compromette segreti o integrità del db
+- **Regole per ogni step:**
+  1. Il subagent riceve: obiettivo, file toccabili, criteri di accettazione, vincoli V1–V8, decisioni pertinenti.
+  2. Gate di chiusura: `cargo build --release`, `cargo clippy -- -D warnings`, `cargo test`, più `memcheck` per gli step con UI.
+  3. Se `memcheck` sfora V1/V2 lo step non è chiuso.
+  4. A step chiuso: stato `✅` in tabella e riga nel Log (data, step, cosa è stato fatto, numeri RAM/tempi, deviazioni).
+  5. Un dubbio emerso durante uno step diventa una nuova domanda numerata qui, mai una scelta autonoma.
+- **Il `Passwords.kdbx` reale non viene mai toccato:** solo db generati apposta in `testdata/`.
+
+Legenda stato: `⬜` da fare · `🔄` in corso · `✅` fatto · `⛔` bloccato
+
+---
+
+## 4. Step
+
+### Fase 0 — Scelta della GUI su misure reali (gate dell'intero progetto)
+
+Obiettivo: trovare il framework con **la grafica migliore tra quelli che stanno entro V1**, misurando e non stimando. Nessun framework viene adottato prima della decisione dell'utente allo step 0.6.
+
+**Protocollo di misura (uguale per tutti, KeePassXC incluso):** build release; working set privato, working set totale e memoria allocata rilevati (a) 5 s dopo l'avvio, (b) dopo 30 s di inattività a finestra aperta, (c) subito dopo uno scorrimento automatico della lista, (d) dopo 30 s ridotto a icona. Più tempo di avvio a freddo e dimensione dell'eseguibile. Valore che conta per V1: il peggiore tra (a), (b), (c). Per V2: (d).
+
+**Schermata di prova (uguale per tutti):** tema scuro; albero gruppi a sinistra, lista virtuale di 2.000 entry finte al centro, pannello dettagli a destra, barra con campo di ricerca e pulsanti con icone; riduzione a icona nella tray con rilascio della UI.
+
+| ID | Step | Modello | Dipende | Accettazione | Stato |
+|----|------|---------|---------|--------------|-------|
+| 0.1 | `git init`, workspace Cargo, struttura cartelle, profilo release, lint | haiku | — | Build vuota verde | ✅ |
+| 0.2 | **Ricerca GUI** (subagent con accesso web): rosa di 3–4 candidati, **GPUI e Slint obbligatori**, più eventuali altri validi (es. iced, egui, Freya, Makepad). Per ciascuno: renderer disponibili (GPU/software), supporto Windows e macOS, tema scuro, lista virtuale, IME e accessibilità, licenza, maturità, possibilità di rilasciare la UI in tray | sonnet | — | `docs/gui-research.md` con fonti; nessun codice | 🔄 |
+| 0.3 | `tools/memcheck`: applica il protocollo di misura a un eseguibile qualsiasi, produce una tabella | sonnet | 0.1 | Provato su KeePassXC in esecuzione (sola lettura) | 🔄 |
+| 0.4 | **Prototipi**: la schermata di prova in ogni candidato, in `spikes/gui-<nome>/`. Un subagent per candidato, in parallelo; per i framework con più renderer, una variante per renderer | sonnet ×N | 0.2 | Ogni prototipo compila, si avvia, va in tray e torna | ⬜ |
+| 0.5 | **Misura e confronto**: memcheck su tutti i prototipi e su KeePassXC, screenshot di ognuno | sonnet | 0.3, 0.4 | `docs/gui-spike.md`: tabella numeri + screenshot + licenze + note sulla facilità di sviluppo | ⬜ |
+| 0.6 | **Decisione dell'utente**: l'orchestratore presenta il confronto e propone il candidato con la grafica migliore entro V1; l'utente sceglie. Se nessuno rispetta V2 si discute R2 | — | 0.5 | Scelta scritta in *Decisioni prese* | ⬜ |
+| 0.7 | **Spike KDBX**: apertura/salvataggio di db di test, RAM a regime e di picco, tempo di sblocco | sonnet | 0.1, D26 | Round-trip senza perdita di dati; numeri nel Log | ⬜ |
+
+### Fase 1 — Core (`crates/core`)
+
+| ID | Step | Modello | Dipende | Accettazione | Stato |
+|----|------|---------|---------|--------------|-------|
+| 1.1 | Apertura KDBX 4 con password e/o key file; modello in memoria compatto; segreti azzerati al rilascio | opus | 0.7 | Test su db con KDF e cifrari diversi | ⬜ |
+| 1.2 | Salvataggio atomico (file temporaneo + rename); rilevamento modifica esterna del file | opus | 1.1 | Interruzione a metà scrittura: db mai corrotto | ⬜ |
+| 1.3 | Creazione db nuovo; cambio master password / key file; modifica impostazioni di cifratura | opus | 1.2 | File risultante apribile da KeePassXC | ⬜ |
+| 1.4 | CRUD entry e gruppi; cestino; cronologia modifiche | sonnet | 1.1 | Test unitari | ⬜ |
+| 1.5 | Campi personalizzati, tag, scadenza, note, icone standard e personalizzate | sonnet | 1.4 | Compatibilità verificata con KeePassXC | ⬜ |
+| 1.6 | Allegati, caricati in memoria solo su richiesta | sonnet | 1.4 | RAM a regime invariata con db pieno di allegati | ⬜ |
+| 1.7 | TOTP: RFC 6238, `otpauth://`, SHA1/256/512, 6–8 cifre, periodo variabile; stesso formato di KeePassXC | sonnet | 1.4 | Vettori RFC; codici identici a KeePassXC | ⬜ |
+| 1.8 | Indice di ricerca in memoria con ranking | sonnet | 1.4 | < 5 ms su 5.000 entry | ⬜ |
+| 1.9 | Generatore di password | haiku | — | Test | ⬜ |
+| 1.10 | Corrispondenza URL → entry per l'estensione (regola da D20) | sonnet | 1.4, D20 | Test su sottodomini, porte, percorsi | ⬜ |
+
+### Fase 2 — Logica applicativa e contratto GUI (`crates/app`, `ui-api`, `ui-null`)
+
+| ID | Step | Modello | Dipende | Accettazione | Stato |
+|----|------|---------|---------|--------------|-------|
+| 2.1 | `ui-api`: stato e azioni per finestra principale, sblocco, editor, popup di ricerca, impostazioni, dialoghi | opus | 0.6, 1.4 | Revisione dell'orchestratore; nessun tipo di framework | ⬜ |
+| 2.2 | `app`: macchina a stati (bloccato / sbloccato / in tray), comandi, coda di salvataggio | sonnet | 2.1 | Testato via `ui-null` | ⬜ |
+| 2.3 | `ui-null` + test del grafo delle dipendenze (V8) | sonnet | 2.1 | Il test fallisce se una `ui-*` importa `core`/`platform` | ⬜ |
+| 2.4 | Impostazioni persistenti: avvio con Windows, avvio a icona, X riduce a icona, minimizza in tray, shortcut, tempi | haiku | 2.2 | — | ⬜ |
+| 2.5 | Traduzioni italiano / inglese, cambio lingua dalle impostazioni | haiku | 2.2 | Nessuna stringa visibile fuori dal catalogo | ⬜ |
+| 2.6 | Blocco automatico per inattività: configurabile, default 15 min, max 999 (resto da D11) | sonnet | 2.2, D11 | Test con orologio simulato | ⬜ |
+| 2.7 | File modificato su disco: ricarica automatica se non ci sono modifiche locali, altrimenti chiede | sonnet | 2.2, 1.2 | Test | ⬜ |
+
+### Fase 3 — Servizi di sistema Windows (`crates/platform`)
+
+| ID | Step | Modello | Dipende | Accettazione | Stato |
+|----|------|---------|---------|--------------|-------|
+| 3.1 | Icona nella tray con menu; avvio con Windows | sonnet | 2.2 | — | ⬜ |
+| 3.2 | Shortcut globale configurabile (default `Ctrl+Shift+Spazio`) | sonnet | 2.2 | — | ⬜ |
+| 3.3 | Auto-type nella finestra che aveva il focus prima del popup | sonnet | 3.2 | Prova su browser, terminale, app native | ⬜ |
+| 3.4 | Appunti: copia esclusa dalla cronologia di Windows, cancellazione automatica (tempo da D17) | sonnet | 2.2, D17 | — | ⬜ |
+| 3.5 | Custodia della chiave del db legata all'account Windows; avvio già sbloccato senza richieste (D10) | opus | 2.2 | Chiave mai in chiaro su disco; disattivabile; ripiego su master password | ⬜ |
+| 3.6 | Windows Hello come conferma, dove richiesto (D11, D25) | opus | 3.5, D11, D25 | — | ⬜ |
+
+### Fase 4 — GUI (`crates/ui-<nome>`, framework scelto in 0.6)
+
+| ID | Step | Modello | Dipende | Accettazione | Stato |
+|----|------|---------|---------|--------------|-------|
+| 4.1 | Tema scuro e chiaro, componenti di base, icone | sonnet | 2.1 | memcheck V1 | ⬜ |
+| 4.2 | Finestra principale: gruppi / lista / dettagli, tutto navigabile da tastiera | sonnet | 4.1 | memcheck V1 | ⬜ |
+| 4.3 | Schermata di sblocco, apertura e creazione db, impostazioni di cifratura | sonnet | 4.1, 1.3 | — | ⬜ |
+| 4.4 | Editor entry completo (campi, tag, scadenza, allegati, icone, cronologia) + generatore | sonnet | 4.2 | — | ⬜ |
+| 4.5 | TOTP: codice con conto alla rovescia, aggiunta, rimozione | sonnet | 4.4, 1.7 | — | ⬜ |
+| 4.6 | Finestra impostazioni | sonnet | 4.1, 2.4 | — | ⬜ |
+| 4.7 | **Popup di ricerca rapida**. `Invio` non fa nulla. `Ctrl+1` digita username, `Ctrl+Shift+1` lo copia; `Ctrl+2` / `Ctrl+Shift+2` password; `Ctrl+3` / `Ctrl+Shift+3` TOTP. Scorciatoie sempre visibili nel popup | sonnet | 4.1, 3.2, 3.3 | Popup entro il budget V4 | ⬜ |
+| 4.8 | Modalità tray a basso consumo: UI rilasciata, memoria restituita | opus | 4.2, 3.1 | memcheck V2 | ⬜ |
+
+### Fase 5 — Ponte app ↔ browser
+
+| ID | Step | Modello | Dipende | Accettazione | Stato |
+|----|------|---------|---------|--------------|-------|
+| 5.1 | Protocollo `ipc`: messaggi, versioni, associazione del browser, cifratura della sessione | opus | 1.10 | `docs/protocol.md` + test | ⬜ |
+| 5.2 | Server named pipe nell'app, attivo anche in tray | sonnet | 5.1, 2.2 | memcheck V2 con client connesso | ⬜ |
+| 5.3 | `nm-host`: ponte stdio ↔ pipe | sonnet | 5.1 | Eseguibile < 300 KB | ⬜ |
+| 5.4 | Registrazione native messaging per Firefox, Chrome, Edge + approvazione del browser nell'app | sonnet | 5.2, 5.3 | — | ⬜ |
+
+### Fase 6 — Estensione (`extension/`) — priorità Firefox, poi Chrome ed Edge
+
+| ID | Step | Modello | Dipende | Accettazione | Stato |
+|----|------|---------|---------|--------------|-------|
+| 6.1 | Scaffolding Manifest V3, build, connessione al native host | haiku | 5.3, D32 | Ping/pong con l'app da Firefox | ⬜ |
+| 6.2 | Rilevamento campi username/password: pagine dinamiche, iframe, login in due passaggi | sonnet | 6.1 | Suite di pagine di prova locali | ⬜ |
+| 6.3 | Iconcina nel campo + menu a tendina; con una sola corrispondenza compila direttamente | sonnet | 6.2 | UI isolata dalla pagina | ⬜ |
+| 6.4 | Compilazione compatibile con React / Vue / Angular | sonnet | 6.3 | Pagine di prova | ⬜ |
+| 6.5 | Popup dell'estensione: stato connessione, db bloccato (comportamento da D23), entry del sito | sonnet | 6.1, D23 | — | ⬜ |
+| 6.6 | Proposta di salvataggio di nuove credenziali e di aggiornamento della password cambiata | sonnet | 6.4 | — | ⬜ |
+| 6.7 | Compilazione del TOTP nei campi del secondo fattore | sonnet | 6.4 | — | ⬜ |
+| 6.8 | Revisione di sicurezza: phishing per dominio, iframe di altra origine, permessi minimi | opus | 6.6 | Report + correzioni | ⬜ |
+| 6.9 | Verifica completa su Chrome ed Edge | sonnet | 6.8 | Stesse pagine di prova | ⬜ |
+
+### Fase 7 — Passkey
+
+| ID | Step | Modello | Dipende | Accettazione | Stato |
+|----|------|---------|---------|--------------|-------|
+| 7.1 | Autenticatore WebAuthn nel core: chiavi ES256, registrazione, asserzione; salvataggio negli stessi campi di KeePassXC | opus | 1.4 | Verificato contro una libreria relying-party; passkey leggibili da KeePassXC e viceversa | ⬜ |
+| 7.2 | Messaggi `ipc` per creazione e uso passkey | sonnet | 7.1, 5.1 | — | ⬜ |
+| 7.3 | Estensione: intercetta `navigator.credentials.create/get`; quando un sito crea una passkey la salva nell'app; se l'utente rifiuta passa all'autenticatore di sistema | opus | 7.2, 6.1 | webauthn.io + siti reali, su Firefox e Chrome | ⬜ |
+| 7.4 | App: conferma a ogni creazione/uso (modalità da D25) | sonnet | 7.2, D25 | — | ⬜ |
+| 7.5 | GUI: elenco passkey, dettaglio, eliminazione | sonnet | 7.1, 4.4 | — | ⬜ |
+
+### Fase 8 — Distribuzione Windows
+
+| ID | Step | Modello | Dipende | Accettazione | Stato |
+|----|------|---------|---------|--------------|-------|
+| 8.1 | Pacchetto Windows (forma da D29), registrazione native host e avvio automatico | sonnet | 5.4, D29 | Installazione su macchina pulita | ⬜ |
+| 8.2 | Estensione: pacchetto per caricamento locale su Chrome/Edge; firma privata Firefox con l'account dell'utente (da configurare insieme) | haiku | 6.9 | — | ⬜ |
+| 8.3 | Verifica finale V1–V8 con numeri nel Log | sonnet | tutto | — | ⬜ |
+
+### Fase 9 — macOS (rimandata)
+
+| ID | Step | Modello | Dipende | Accettazione | Stato |
+|----|------|---------|---------|--------------|-------|
+| 9.1 | Build della stessa GUI su macOS + misure RAM; definizione del tetto macOS con l'utente | sonnet | 8.3 | Numeri reali | ⬜ |
+| 9.2 | `platform` macOS: menu bar, shortcut, avvio al login, Touch ID / Apple Watch, Keychain, auto-type, appunti | opus | 9.1 | — | ⬜ |
+| 9.3 | Native messaging e pacchetto macOS (firma, notarizzazione) | sonnet | 9.2 | — | ⬜ |
+
+---
+
+## Decisioni prese
+
+| # | Tema | Decisione |
+|---|------|-----------|
+| D1 | Toolkit grafico | **UI unica** per tutti gli OS, tramite framework. Candidati da verificare: GPUI e Slint (più eventuali altri). Scelta su misure reali nella Fase 0. GUI slegata e intercambiabile (V8) |
+| D2 | Aspetto | Grafica moderna al livello di KeePassXC, **tema scuro obbligatorio** |
+| D3 | Metrica RAM | Colonna "Memoria" di Gestione attività (working set privato). Tetto a finestra aperta = valore di KeePassXC |
+| D4 | Picco allo sblocco | Accettato |
+| D5 | A icona | Il db resta sbloccato in memoria. Su macOS accettati MB in più, se ne riparla in Fase 9 |
+| D6 | Compatibilità | Il file resta pienamente utilizzabile da KeePassXC e app mobili; TOTP e passkey negli stessi campi |
+| D7 | File modificato su disco | Ricarica automatica se non ci sono modifiche locali, altrimenti chiede |
+| D8 | Formato | Solo KDBX 4; key file supportato |
+| D9 | Db aperti | Uno alla volta |
+| D10 | Avvio | Il db si sblocca **da solo, senza richieste**, in quanto l'utente ha già fatto l'accesso a Windows |
+| D11 | Blocco automatico | Tempo di inattività configurabile: default 15 min, max 999. Blocco anche al blocco schermo di Windows e alla sospensione. Sblocco con Windows Hello, master password come ripiego |
+| D12 | Funzioni entry | **Tutte**: campi personalizzati, allegati, tag, scadenza, cronologia, cestino, icone personalizzate, note |
+| D13 | Gestione db | Creazione db nuovo, modifica impostazioni di cifratura, cambio master password |
+| D14 | Shortcut globale | `Ctrl+Shift+Spazio`, configurabile |
+| D15 | Tasti nel popup | `Invio` non fa nulla (sicurezza). `Ctrl+1` / `Ctrl+2` / `Ctrl+3` digitano username / password / TOTP; con `Shift` copiano |
+| D16 | Suggerimenti nel popup | Il popup propone in cima le entry che corrispondono alla finestra attiva |
+| D17 | Appunti | Svuotati 15 s dopo la copia, tempo configurabile |
+| D18 | Browser | Firefox (priorità assoluta), Chrome, Edge |
+| D19 | Distribuzione estensione | Firefox: firma privata con l'account dell'utente, da impostare più avanti. Chrome/Edge: caricamento locale |
+| D20 | Corrispondenza sito → entry | Stesso dominio registrabile (`login.example.com` combacia con `example.com`); più URL per la stessa entry |
+| D21 | "Import" passkey | Quando un sito crea una passkey, l'estensione la intercetta e la salva nell'app |
+| D22 | Estensione, extra | Propone salvataggio nuove credenziali, propone aggiornamento password, compila il TOTP |
+| D23 | Db bloccato dal browser | Cliccando l'iconcina nel sito, l'estensione fa comparire la richiesta di sblocco dell'app |
+| D24 | Conferme per sito | Nessuna: basta l'approvazione una tantum del browser |
+| D25 | Ambito passkey | Solo nel browser tramite estensione; provider di sistema di Windows 11 eventualmente in seguito. Conferma con Windows Hello a ogni uso di una passkey |
+| D26 | Librerie | Approvate quelle in §2.3, incluso `keepass` per il formato KDBX |
+| D27 | Nome | Aegis |
+| D28 | Lingua | Italiano e inglese |
+| D29 | Pacchetto Windows | Singolo `.exe` portabile che si registra da solo |
+| D30 | Git | Repository git, un commit per ogni step chiuso |
+| D31 | Modelli subagent | Approvata: `sonnet` default, `haiku` boilerplate, `opus` parti critiche |
+| D32 | Linguaggio estensione | TypeScript + esbuild |
+
+---
+
+## Domande aperte
+
+Nessuna. Le nuove domande che emergono durante il lavoro vanno aggiunte qui, numerate da 33 in poi.
+
+---
+
+## Log
+
+| Data | Step | Esito | Note |
+|------|------|-------|------|
+| 2026-11-11 | — | Piano creato | Cartella vuota, toolchain presente: rustc/cargo 1.99.1. Nessun repository git. |
+| 2026-11-11 | — | Misura di riferimento | KeePassXC sulla macchina dell'utente, finestra aperta, stato di inattività non controllato: working set privato **21,1 MB** (= colonna "Memoria" di Gestione attività), working set totale 66,6 MB, memoria privata allocata 94,6 MB, picco 135,8 MB. La stima iniziale dell'orchestratore ("60–150 MB") valeva per memoria allocata e working set totale, non per la metrica dell'utente. Da rimisurare col protocollo della Fase 0. |
+| 2026-11-11 | — | Risposte dell'utente integrate | Vedi *Decisioni prese*. Cambi rispetto alla prima versione del piano: abbandonato Win32 puro a favore di un framework con UI unica; aggiunto V8 (GUI intercambiabile) con crate `ui-api` / `ui-*` / `ui-null`; V1 portato al tetto di KeePassXC; Fase 0 riscritta come ricerca + prototipi + misure delegati a subagent, con decisione finale dell'utente; aggiunti creazione db, cambio cifratura, traduzioni IT/EN, icone personalizzate. Restano 10 domande aperte. Nessun codice scritto. |
+| 2026-11-11 | — | Domande chiuse | L'utente ha confermato tutte le raccomandazioni per D11 (parte restante), D16, D17, D20, D23, D25, D26, D29, D30, D32. Nessuna domanda aperta. In attesa del via libera per la Fase 0. |
+| 2026-11-11 | 0.1 | ✅ | Repository git (branch `main`), workspace Cargo con 8 crate vuote (`core`, `ipc`, `platform`, `app`, `ui-api`, `ui-null`, `aegis`, `nm-host`), profilo release (opt 3, LTO fat, panic abort, strip), lint di workspace, `.gitignore` che esclude i `.kdbx` fuori da `testdata/`. Build, clippy `-D warnings` e test verdi. Nessuna dipendenza esterna. Nessuna deviazione. |

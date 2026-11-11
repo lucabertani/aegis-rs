@@ -1,0 +1,17 @@
+/target
+**/target
+
+# Real password databases must never be committed; generated test ones may.
+*.kdbx
+!testdata/**/*.kdbx
+*.key
+*.keyx
+
+node_modules/
+extension/dist/
+
+# Root-level screenshots only.
+/*.png
+
+.vscode/
+.idea/
