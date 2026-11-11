@@ -168,7 +168,7 @@ Obiettivo: trovare il framework con **la grafica migliore tra quelli che stanno 
 | 4.3 | Schermata di sblocco, apertura e creazione db, impostazioni di cifratura | sonnet | 4.1, 1.3 | — | ⬜ |
 | 4.4 | Editor entry completo (campi, tag, scadenza, allegati, icone, cronologia) + generatore | sonnet | 4.2 | — | ⬜ |
 | 4.5 | TOTP: codice con conto alla rovescia, aggiunta, rimozione | sonnet | 4.4, 1.7 | — | ⬜ |
-| 4.6 | Finestra impostazioni | sonnet | 4.1, 2.4 | — | ⬜ |
+| 4.6 | Finestra impostazioni e schermata Informazioni con "About Slint" (D34) | sonnet | 4.1, 2.4 | — | ⬜ |
 | 4.7 | **Popup di ricerca rapida**. `Invio` non fa nulla. `Ctrl+1` digita username, `Ctrl+Shift+1` lo copia; `Ctrl+2` / `Ctrl+Shift+2` password; `Ctrl+3` / `Ctrl+Shift+3` TOTP. Scorciatoie sempre visibili nel popup | sonnet | 4.1, 3.2, 3.3 | Popup entro il budget V4 | ⬜ |
 | 4.8 | Modalità tray a basso consumo: UI rilasciata, memoria restituita | opus | 4.2, 3.1 | memcheck V2 | ⬜ |
 
@@ -270,6 +270,8 @@ Obiettivo: trovare il framework con **la grafica migliore tra quelli che stanno 
 | D29 | Pacchetto Windows | Singolo `.exe` portabile che si registra da solo |
 | D30 | Git | Repository git, un commit per ogni step chiuso |
 | D33 | Framework GUI | **Slint 1.18.1 con renderer software**, scelto dall'utente sul confronto misurato (11,0 MB aperta, 2,8 MB in tray). Renderer fissato esplicitamente nel codice, mai quello predefinito. Conseguenze accettate: niente ombre, albero dei gruppi da costruire, UI scritta nel linguaggio `.slint` |
+| D34 | Licenza Slint | Licenza gratuita "royalty-free": l'app deve mostrare "About Slint" in una schermata Informazioni (step 4.6) |
+| D35 | Dipendenze extra | `getrandom` approvata come sorgente di casualità |
 | D31 | Modelli subagent | Approvata: `sonnet` default, `haiku` boilerplate, `opus` parti critiche |
 | D32 | Linguaggio estensione | TypeScript + esbuild |
 
@@ -277,11 +279,7 @@ Obiettivo: trovare il framework con **la grafica migliore tra quelli che stanno 
 
 ## Domande aperte
 
-Le nuove domande vanno aggiunte qui, numerate da 35 in poi.
-
-| # | Domanda | Raccomandazione | Blocca |
-|---|---------|-----------------|--------|
-| 34 | Licenza Slint. Due modi gratuiti: (a) licenza "royalty-free": nessun obbligo sul tuo codice, ma l'app deve mostrare la dicitura "About Slint" in una schermata Informazioni; (b) GPL-3.0: se un giorno distribuisci l'app, tutto il codice va pubblicato sotto GPL-3.0. Per uso solo personale non cambia nulla nell'immediato. | → (a) | 4.6 (schermata Informazioni), 8.1 |
+Nessuna. Le nuove domande vanno aggiunte qui, numerate da 35 in poi.
 
 ---
 
@@ -301,3 +299,4 @@ Le nuove domande vanno aggiunte qui, numerate da 35 in poi.
 | 2026-11-11 | 0.5 | ✅ | `docs/gui-spike.md`. Numeri nella sezione *Esito Fase 0*. Slint software e iced rimisurati dall'orchestratore: valori confermati (11,0 / 2,8 MB e 15,1 / 4,3 MB). Screenshot visti dall'orchestratore: resa molto simile tra i tre. KeePassXC non rimisurato col protocollo completo (non più necessario: i candidati CPU stanno sotto i 20 MB). Limite della prova: i prototipi non hanno db, indice di ricerca né server per il browser, che nell'app vera aggiungono qualche MB. |
 | 2026-11-11 | 0.6 | ✅ | L'utente ha scelto **Slint con renderer software** (D33). Aperta la domanda 34 sulla licenza Slint, non bloccante fino alla Fase 4. |
 | 2026-11-11 | 1.9 | ✅ | `aegis_core::pwgen`: `generate(&Options) -> Result<Password, Error>` e `entropy_bits`. Opzioni: lunghezza, minuscole, maiuscole, cifre, simboli, esclusione caratteri ambigui, almeno un carattere per classe. Estrazione senza distorsione (rejection sampling) e rimescolamento Fisher–Yates; password e buffer azzerati al rilascio. Dipendenze: `getrandom` 0.4.3 (non nell'elenco di D26, segnalata all'utente), `zeroize` 1.9.1. 20 test. Codice rivisto dall'orchestratore. |
+| 2026-11-11 | — | Risposte | D34: licenza Slint royalty-free con schermata "About Slint". D35: `getrandom` approvata. Nessuna domanda aperta. |
