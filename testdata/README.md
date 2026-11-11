@@ -48,6 +48,26 @@ Password for all `xc-ref-*` files except the key-file one: `spike-ref-pw`.
 |---|---|---|
 | `aegis-unknown.kdbx` | `aegis-unknown-pw` | `cargo test -p keepass -- --ignored make_unknown_fixture` (see `vendor/keepass/src/format/xml_db/unknown.rs`): KDBX 4.1, AES-256, ChaCha20, GZip, AES-KDF 10,000 rounds. Holds XML elements no KeePass version defines (`Future*`) under `KeePassFile`, `Meta`, `Root`, two groups, an entry and its history version, plus an outer and an inner header field with the unused id 0x7e. Upstream keepass 0.17.0 cannot open it; `keepassxc-cli` 2.8.0 opens it (it skips the unknown parts) and shows the entry `e1` with password `secret`. |
 
+## Generated at test time (not stored here)
+
+The files above all use AES-256 outer encryption and ChaCha20 inner encryption, and none is
+opened by a key file alone. `crates/core/src/vault/tests.rs` covers the rest by writing small
+databases in memory with the vendored crate (helper `generated`; one entry `gen entry` with a
+protected `PIN` and a 5-byte attachment), then opening them through `aegis_core::vault`:
+
+| test | outer cipher | inner stream | KDF | key |
+|---|---|---|---|---|
+| `ciphers_and_kdfs_not_in_testdata` | ChaCha20 | Salsa20 | Argon2**d** 8 MiB / 2 / 2 | password `gen-master` |
+| `ciphers_and_kdfs_not_in_testdata` | Twofish | ChaCha20 | Argon2id 8 MiB / 2 / 2 | password `gen-master` |
+| `ciphers_and_kdfs_not_in_testdata` | Twofish | none (plain) | AES-KDF 1,000 rounds | password `gen-master` |
+| `ciphers_and_kdfs_not_in_testdata` | ChaCha20 | ChaCha20 | AES-KDF 1,000 rounds | password `gen-master` |
+| `uncompressed_database` | AES-256, no compression | ChaCha20 | AES-KDF 1,000 rounds | password `gen-master` |
+| `key_file_only` | AES-256 | ChaCha20 | AES-KDF 1,000 rounds | `spike.keyx` alone; a "bare" (hashed) key file alone |
+| `empty_password_is_a_password` | AES-256 | ChaCha20 | AES-KDF 1,000 rounds | empty password `""` |
+
+`crates/core/tests/hygiene.rs` likewise writes its own database (password + bare key file, needle
+values) in memory. These databases are read only by the vendored crate and Aegis, not by KeePassXC.
+
 Not creatable with the CLI (so only present through the XML import): TOTP, tags, custom fields, expiry, history of
 the seed entry, custom icon. A real Argon2 database authored end-to-end by KeePassXC was not possible without the GUI.
 

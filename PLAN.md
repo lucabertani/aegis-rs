@@ -10,10 +10,10 @@ Password manager personale su archivio `.kdbx`: app desktop nativa in Rust + est
 - **Fase corrente:** Fase 1 in corso (ripresa il 2026-11-11, D36 decisa).
 - **GUI scelta dall'utente (D33): Slint 1.18.1 con renderer software.** La crate GUI si chiama `ui-slint`.
 - **KDBX (D36):** copia nostra corretta di `keepass` 0.17.0 in `vendor/keepass` (step 1.0), usata da `crates/core`.
-- **Prossimo:** step 1.1 (1.0 chiuso). Le domande 37–42 non bloccano: in attesa di risposta vale il comportamento attuale.
+- **Prossimo:** step 1.2 (1.0 e 1.1 chiusi); in parallelo la parte pura dell'1.7 (algoritmo TOTP, modulo separato). Le domande 37–49 non bloccano: in attesa di risposta vale il comportamento attuale.
 - **Non più necessario:** prototipo a due processi (tre candidati rispettano V2 nello stesso processo). **Escluso:** variante `gpui-fast` (fork di un mese; ribaltabile dall'utente).
 - **Uso di memcheck:** `cargo run --release -p memcheck -- run <exe> --label <nome> --header` (protocollo completo, chiude ciò che ha avviato); `... -- attach --name KeePassXC.exe --no-scroll --no-minimize` (sola lettura). I prototipi devono trattare la riduzione a icona (`SC_MINIMIZE`) come "vai in tray e rilascia la UI".
-- **In sospeso:** domande 37–42 (dettagli della copia di `keepass`), non bloccanti.
+- **In sospeso:** domande 37–49, non bloccanti.
 
 ---
 
@@ -127,7 +127,7 @@ Obiettivo: trovare il framework con **la grafica migliore tra quelli che stanno 
 | ID | Step | Modello | Dipende | Accettazione | Stato |
 |----|------|---------|---------|--------------|-------|
 | 1.0 | Copia di `keepass` 0.17.0 in `vendor/keepass` (MIT, licenza e provenienza conservate) e correzioni (D36): azzeramento dei buffer intermedi con segreti, back-reference degli allegati ricostruite all'apertura, ordine della cronologia, tolleranza e conservazione degli elementi sconosciuti, scrittura dei file 4.0 come 4.1 esplicita, via `totp`/`url` | opus | 0.7, D36 | Test della libreria verdi + test nuovi per ogni correzione; round-trip su tutti i db di `testdata/` | ✅ |
-| 1.1 | Apertura KDBX 4 con password e/o key file; modello in memoria compatto; segreti azzerati al rilascio | opus | 1.0 | Test su db con KDF e cifrari diversi | ⬜ |
+| 1.1 | Apertura KDBX 4 con password e/o key file; modello in memoria compatto; segreti azzerati al rilascio | opus | 1.0 | Test su db con KDF e cifrari diversi | ✅ |
 | 1.2 | Salvataggio atomico (file temporaneo + rename); rilevamento modifica esterna del file | opus | 1.1 | Interruzione a metà scrittura: db mai corrotto | ⬜ |
 | 1.3 | Creazione db nuovo; cambio master password / key file; modifica impostazioni di cifratura | opus | 1.2 | File risultante apribile da KeePassXC | ⬜ |
 | 1.4 | CRUD entry e gruppi; cestino; cronologia modifiche | sonnet | 1.1 | Test unitari | ⬜ |
@@ -282,16 +282,23 @@ Obiettivo: trovare il framework con **la grafica migliore tra quelli che stanno 
 
 ## Domande aperte
 
-Le nuove domande vanno aggiunte qui, numerate da 43 in poi.
+Le nuove domande vanno aggiunte qui, numerate da 50 in poi.
 
 | # | Domanda | Raccomandazione | Blocca |
 |---|---------|-----------------|--------|
 | 37 | Campi d'intestazione sconosciuti: oggi vengono riscritti nel file; KeePass e KeePassXC li scartano. Tenerli o scartarli? | → tenerli (nessuna perdita di dati) | — |
 | 38 | Un elemento XML sconosciuto che contiene un valore protetto fa rifiutare l'apertura del file (non si può né decifrare né riscrivere correttamente). Va bene, o si preferisce aprire scartandolo? | → rifiutare l'apertura (mai perdere dati in silenzio) | — |
-| 39 | I file KDBX 3.1 si aprono ma non si salvano (D8: solo KDBX 4). Convertirli a 4.1 al salvataggio, come già avviene per i 4.0? | → sì, ma chiedendo conferma nell'app | 1.2 |
+| 39 | I file KDBX 3.1 (e precedenti) vengono rifiutati all'apertura con un errore specifico (D8: solo KDBX 4). Offrire in futuro la conversione a 4.1? | → no per ora: si convertono con KeePassXC | — |
 | 40 | La funzione di unione ("merge") della libreria è stata tolta (incompleta in origine e incompatibile con l'ordine corretto della cronologia). D7 prevede ricarica o domanda, non unione. Va bene così? | → sì | 2.7 |
 | 41 | Dati personalizzati, icone personalizzate e oggetti eliminati cambiano ancora ordine nel file a ogni salvataggio (nessuna perdita, solo file diversi byte per byte). Rendere stabile anche questo? | → sì, allo step 1.5 | — |
 | 42 | Residui in memoria non eliminati dalla copia corretta: (a) i valori **non protetti** (titoli, username, URL, note) non vengono azzerati; (b) la libreria Argon2 non azzera i propri blocchi (derivati dalla chiave, non in chiaro). Accettare, o investire altro lavoro (parser XML diverso, Argon2 corretto)? | → accettare (a); valutare (b) allo step 3.5 | — |
+| 43 | Un file KDBX 4.x più recente di 4.1 (oggi non esiste) viene rifiutato. Aprirlo in sola lettura invece? | → tenere il rifiuto | — |
+| 44 | Titolo, username, URL e note vengono mostrati come testo normale anche se il db li marca come protetti. Va bene? | → sì | — |
+| 45 | Il campo `otp` compare nell'elenco dei campi personalizzati. Nasconderlo nell'interfaccia (il TOTP ha già la sua sezione)? | → decidere allo step 4.4 | 4.4 |
+| 46 | Un file che non dice se il cestino è attivo viene trattato come "attivo" (come fa KeePass). Va bene? | → sì | — |
+| 47 | Dopo un'apertura fallita le credenziali vengono cancellate dalla memoria e l'interfaccia le richiede. Va bene? | → sì | — |
+| 48 | Un file vuoto o troncato sotto i 12 byte viene segnalato come "danneggiato" e non come "non è un file KeePass". Va bene? | → sì | — |
+| 49 | A db sbloccato l'app tiene in memoria password e key file originali (azzerati al blocco), perché servono a ogni salvataggio. Cosa custodire su disco per l'avvio già sbloccato (D10) si decide allo step 3.5 | → decidere allo step 3.5 | 3.5 |
 
 ---
 
@@ -316,3 +323,4 @@ Le nuove domande vanno aggiunte qui, numerate da 43 in poi.
 | 2026-11-11 | — | Pausa | L'utente ha chiesto di fermarsi alla fine dello step 0.7. Nessun subagent in esecuzione. Ripresa: domanda 36, poi step 1.1. |
 | 2026-11-11 | — | Ripresa | L'utente ha risposto alla domanda 36: opzione C (D36), db < 500 entry, allegati < 1 MB. Aggiunto lo step 1.0 (copia corretta della libreria) prima dell'1.1. |
 | 2026-11-11 | 1.0 | ✅ | `vendor/keepass`: copia di `keepass` 0.17.0 (checksum verificato, modifiche elencate in `VENDORED.md`). Corretti: azzeramento dei buffer intermedi (nuovo `src/secure.rs`, compressione riscritta, pulizia dello stack dopo apertura/salvataggio); allegati condivisi; ordine della cronologia; campi d'intestazione ed elementi XML sconosciuti conservati (figli diretti di `KeePassFile`, `Meta`, `Root`, `Group`, `Entry`; negli elementi più interni vengono ancora scartati, elenco in `VENDORED.md`); file 4.0 salvati come 4.1 con `save_upgrades_format()`; campi dell'entry in ordine stabile (`IndexMap`). Tolti `totp`, strumenti CLI, challenge-response, merge: 101 → 60 crate. **Residui di segreti dopo il rilascio (scansione della memoria, debug e release): 0** per password dell'entry, master password, allegato, hash della password, chiave composta (prima: 1 / 0 / 3–4 / 1 / 0). Non eliminati: valori non protetti, blocchi interni di Argon2, percorso KDB. Test: 74 della libreria + 8 regressioni (tutte falliscono sull'originale) + 15 round-trip + 1 igiene; `keepassxc-cli` 2.8.0 accetta tutti i file riscritti. Non verificato: interfaccia di KeePassXC, KeePass 2.x e client mobili. Gate rieseguiti dall'orchestratore. Due db di prova nuovi in `testdata/`. Aperte le domande 37–42, non bloccanti. |
+| 2026-11-11 | 1.1 | ✅ | `aegis_core::vault`: `Credentials` (password e/o key file, azzerate al rilascio), `Vault::open` / `open_reader` / `open_path`, `lock()`, viste in sola lettura su gruppi, entry e metadati, impostazioni di cifratura come dati semplici, accesso ai segreti separato (`password()`, `field_secret()` → `SecretString` azzerata al rilascio). Nessun tipo di `keepass`, `chrono` o `uuid` nell'API pubblica. Il db della libreria resta in memoria dietro l'handle, senza secondo modello (db dell'utente < 500 entry). Solo KDBX 4.0/4.1: 3.x e KDB rifiutati con errore specifico prima di derivare la chiave. Errori distinti per credenziali sbagliate, file danneggiato, versione non supportata, I/O. **Residui dopo `lock()` (debug e release): 0** per master password, password dell'entry, key file. 52 test + 1 di igiene; provati AES-KDF, Argon2d/id, AES-256, ChaCha20, Twofish, flussi interni Salsa20/ChaCha20, key file da solo, file 4.0. Aggiunte alla copia di `keepass`: sei accessori in sola lettura (`VENDORED.md` §8). Gate rieseguiti dall'orchestratore. Aperte le domande 43–49, non bloccanti; riformulata la 39. |

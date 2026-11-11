@@ -198,6 +198,23 @@ KDB and KDBX 3 reading are kept.
 - Not changed (order still varies between saves): `custom_data` of entries, groups and meta
   (`HashMap`), custom icons and deleted objects in the file (`HashMap` in `Database`).
 
+### 8. Read accessors for `aegis-core` (step 1.1)
+
+Additive, read-only; no behaviour change. `aegis_core::vault` hands out views that borrow from
+the database for as long as it lives, and `EntryRef`/`GroupRef` only lend the entry or group for
+their own lifetime (their `Deref` borrows the ref), so text could not be returned without
+copying it.
+
+- `db/types/mod.rs`: `Database::get_entry(id) -> Option<&Entry>`, `Database::get_group(id) ->
+  Option<&Group>`, `Database::get_attachment(id) -> Option<&Attachment>`.
+- `db/types/entry.rs`: `Entry::parent_id() -> GroupId`, `Entry::attachment_ids() -> impl
+  Iterator<Item = (&str, AttachmentId)>` (getters for the `pub(crate)` fields `parent`,
+  `attachments`).
+- `db/types/group.rs`: `Group::parent_id() -> Option<GroupId>` (getter for `parent`).
+- `error.rs`: re-exports `UnknownXmlError` (already the payload of the public
+  `ParseXmlError::UnknownElement`, but unnameable), so a caller can tell its `Protected` case
+  (refused on purpose) from a malformed file.
+
 ## Other changes
 
 - `lib.rs`: crate-level `#![allow(clippy::new_without_default, clippy::derivable_impls)]` (the

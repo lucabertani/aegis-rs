@@ -13,7 +13,9 @@ pub use crate::{
         kdbx3::{Kdbx3OpenError, Kdbx3OuterHeaderError},
         kdbx4::{Kdbx4InnerHeaderError, Kdbx4OpenError, Kdbx4OuterHeaderError},
         variant_dictionary::VariantDictionaryError,
-        xml_db::ParseXmlError,
+        // Aegis: `UnknownXmlError` re-exported so callers can tell its `Protected` case (a file
+        // this crate refuses on purpose) from a malformed file
+        xml_db::{unknown::UnknownXmlError, ParseXmlError},
         DatabaseVersionParseError,
     },
     key::{DatabaseKeyError, ParseXmlKeyFileError},

@@ -413,4 +413,23 @@ impl Database {
             .contains_key(&id)
             .then(move || GroupMut::new(self, id))
     }
+
+    /// Aegis: the entry with the given ID, borrowed for as long as the database. Unlike
+    /// [Database::entry], whose [EntryRef] only lends the entry for its own lifetime, this lets
+    /// a caller keep `&str` views of the entry's fields without copying them.
+    pub fn get_entry(&self, id: EntryId) -> Option<&Entry> {
+        self.entries.get(&id)
+    }
+
+    /// Aegis: the group with the given ID, borrowed for as long as the database (see
+    /// [Database::get_entry]).
+    pub fn get_group(&self, id: GroupId) -> Option<&Group> {
+        self.groups.get(&id)
+    }
+
+    /// Aegis: the attachment with the given ID, borrowed for as long as the database (see
+    /// [Database::get_entry]).
+    pub fn get_attachment(&self, id: AttachmentId) -> Option<&Attachment> {
+        self.attachments.get(&id)
+    }
 }

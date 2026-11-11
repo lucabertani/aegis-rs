@@ -12,5 +12,10 @@ path = "src/lib.rs"
 workspace = true
 
 [dependencies]
+# chrono and uuid are only used internally to read the backend's timestamps and identifiers;
+# no chrono/uuid type appears in the public API. Same versions as vendor/keepass.
+chrono = { version = "=0.4.45", default-features = false }
 getrandom = "=0.4.3"
+keepass = { path = "../../vendor/keepass" }
+uuid = { version = "=1.29.2", default-features = false }
 zeroize = "=1.9.1"

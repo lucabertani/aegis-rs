@@ -174,6 +174,12 @@ impl Group {
     pub fn icon(&self) -> Option<&Icon> {
         self.icon.as_ref()
     }
+
+    /// Aegis: the identifier of the parent group, `None` for the root (read-only accessor for the
+    /// crate-private field; [GroupRef::parent] needs a [GroupRef]).
+    pub fn parent_id(&self) -> Option<GroupId> {
+        self.parent
+    }
 }
 
 /// Immutable reference to a [Group]. Implements [Deref] to [&Group][Group].

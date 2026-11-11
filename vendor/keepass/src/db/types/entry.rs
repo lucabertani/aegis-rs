@@ -144,6 +144,18 @@ impl Entry {
         self.icon.as_ref()
     }
 
+    /// Aegis: the identifier of the group that contains this entry (read-only accessor for the
+    /// crate-private field; [EntryRef::parent] needs an [EntryRef]).
+    pub fn parent_id(&self) -> GroupId {
+        self.parent
+    }
+
+    /// Aegis: the (name, attachment ID) pairs of this entry, in file order (read-only accessor
+    /// for the crate-private map; [EntryRef::attachments_named] needs an [EntryRef]).
+    pub fn attachment_ids(&self) -> impl Iterator<Item = (&str, AttachmentId)> + '_ {
+        self.attachments.iter().map(|(name, id)| (name.as_str(), *id))
+    }
+
     /// Get a field by name, taking care of unprotecting Protected values automatically
     pub fn get(&self, key: &str) -> Option<&str> {
         self.fields.get(key).map(|v| v.as_str())
