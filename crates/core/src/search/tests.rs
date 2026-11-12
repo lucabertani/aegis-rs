@@ -337,7 +337,11 @@ fn vault_deleted_entry_goes_to_the_bin_and_out_of_results() {
         .create_entry(root, &EntryFields::new().title("Keep gone"))
         .unwrap();
     vault.delete_entry(gone).unwrap();
+    // the bin has searching switched off, so `build` does not index it (step 1.5)
     let index = SearchIndex::build(&vault);
+    assert_eq!(index.len(), 1);
+    assert_eq!(ids(&find(&index, "keep")), vec![keep]);
+    let index = SearchIndex::build_with(&vault, |_| true);
     assert_eq!(index.len(), 2);
     assert_eq!(ids(&find(&index, "keep")), vec![keep]);
     let with_bin = SearchOptions {
@@ -405,6 +409,196 @@ fn rebuild_sees_changes() {
     index.rebuild(&vault);
     assert!(find(&index, "newcomer").is_empty());
     assert_eq!(find(&index, "renamed").len(), 1);
+}
+
+// ---- searching switched off in a group (step 1.5) -------------------------------------------
+
+/// A vault read from a database made with the backend directly, to set what `Vault` has no
+/// operation for: the `EnableSearching` flag of groups and the memory protection of the fields.
+fn vault_from(db: &keepass::Database) -> Vault {
+    let mut file = Vec::new();
+    db.save(&mut file, keepass::DatabaseKey::new().with_password("pw"))
+        .unwrap();
+    Vault::open(&file, Credentials::new().with_password("pw")).unwrap()
+}
+
+fn backend() -> keepass::Database {
+    let mut config = keepass::config::DatabaseConfig::default();
+    config.kdf_config = keepass::config::KdfConfig::Aes { rounds: 1_000 };
+    keepass::Database::with_config(config)
+}
+
+fn add_titled(group: &mut keepass::db::GroupMut<'_>, title: &str) {
+    group.add_entry().edit(|entry| {
+        entry.set_unprotected(keepass::db::fields::TITLE, title);
+    });
+}
+
+#[test]
+fn build_leaves_out_groups_with_searching_off() {
+    let mut db = backend();
+    let (off, inherits, on_again) = {
+        let mut root = db.root_mut();
+        add_titled(&mut root, "needle in root");
+        let mut off = root.add_group();
+        off.name = "off".to_owned();
+        off.enable_searching = Some(false);
+        add_titled(&mut off, "needle in off");
+        let off_id = off.id();
+        let mut inherits = off.add_group();
+        inherits.name = "inherits".to_owned();
+        add_titled(&mut inherits, "needle in inherits");
+        let inherits_id = inherits.id();
+        let mut on_again = off.add_group();
+        on_again.name = "on again".to_owned();
+        on_again.enable_searching = Some(true);
+        add_titled(&mut on_again, "needle in on again");
+        (off_id, inherits_id, on_again.id())
+    };
+    let vault = vault_from(&db);
+    // the effective value, as the views report it
+    assert!(vault.root().searching_enabled());
+    for (group, expected) in [(off, false), (inherits, false), (on_again, true)] {
+        let id = crate::vault::GroupId::from_bytes(group.uuid().into_bytes());
+        assert_eq!(vault.group(id).unwrap().searching_enabled(), expected);
+    }
+    let index = SearchIndex::build(&vault);
+    let titles = |query: &str| -> Vec<String> {
+        let mut found: Vec<String> = find(&index, query)
+            .iter()
+            .map(|hit| vault.entry(hit.id).unwrap().title().to_owned())
+            .collect();
+        found.sort();
+        found
+    };
+    assert_eq!(titles("needle"), ["needle in on again", "needle in root"]);
+    assert_eq!(
+        index.len(),
+        2,
+        "the entries of groups with searching off are not indexed"
+    );
+    // `build_with` decides for itself
+    let everything = SearchIndex::build_with(&vault, |_| true);
+    assert_eq!(find(&everything, "needle").len(), 4);
+    let only_effective = SearchIndex::build_with(&vault, |group| group.searching_enabled());
+    assert_eq!(find(&only_effective, "needle").len(), 2);
+}
+
+#[test]
+fn the_recycle_bin_made_by_the_vault_is_not_indexed_by_build() {
+    let mut vault = new_vault();
+    let root = vault.root().id();
+    let kept = vault
+        .create_entry(root, &EntryFields::new().title("kept gadget"))
+        .unwrap();
+    let gone = vault
+        .create_entry(root, &EntryFields::new().title("gone gadget"))
+        .unwrap();
+    vault.delete_entry(gone).unwrap();
+    let bin = vault.metadata().recycle_bin().unwrap();
+    assert!(!vault.group(bin).unwrap().searching_enabled());
+    let index = SearchIndex::build(&vault);
+    assert_eq!(ids(&find(&index, "gadget")), [kept]);
+    // asking for the bin's entries needs an index that has them
+    let with_bin = SearchIndex::build_with(&vault, |_| true);
+    let options = SearchOptions {
+        include_recycle_bin: true,
+        ..SearchOptions::default()
+    };
+    assert_eq!(with_bin.search("gadget", &options).len(), 2);
+}
+
+#[test]
+fn searching_off_on_the_root_is_inherited_by_everything() {
+    let mut db = backend();
+    {
+        let mut root = db.root_mut();
+        root.enable_searching = Some(false);
+        add_titled(&mut root, "needle");
+        let mut child = root.add_group();
+        add_titled(&mut child, "needle child");
+    }
+    let vault = vault_from(&db);
+    assert!(SearchIndex::build(&vault).is_empty());
+}
+
+// ---- protected standard fields (step 1.5) ---------------------------------------------------
+
+#[test]
+fn standard_fields_marked_protected_are_not_indexed() {
+    use keepass::db::{MemoryProtection, fields};
+    let mut db = backend();
+    db.meta.memory_protection = Some(MemoryProtection {
+        protect_title: false,
+        protect_username: true,
+        protect_password: true,
+        protect_url: true,
+        protect_notes: true,
+    });
+    db.root_mut().add_entry().edit(|entry| {
+        entry.set_unprotected(fields::TITLE, "Visible title");
+        entry.set_protected(fields::USERNAME, "secretuser".to_owned());
+        entry.set_protected(fields::URL, "https://secret-host.example".to_owned());
+        entry.set_protected(fields::NOTES, "secretnotes line".to_owned());
+        entry.set_protected(fields::PASSWORD, "secretpassword".to_owned());
+        entry.set_unprotected("Plain field", "plainvalue");
+    });
+    db.root_mut().add_entry().edit(|entry| {
+        // the same kind of text in unprotected fields is indexed
+        entry.set_unprotected(fields::TITLE, "Open title");
+        entry.set_unprotected(fields::USERNAME, "openuser");
+        entry.set_unprotected(fields::URL, "https://open-host.example");
+        entry.set_unprotected(fields::NOTES, "opennotes line");
+    });
+    let vault = vault_from(&db);
+    let protected = vault
+        .entries()
+        .find(|e| e.title() == "Visible title")
+        .unwrap();
+    assert!(!protected.title_protected());
+    assert!(
+        protected.username_protected() && protected.url_protected() && protected.notes_protected()
+    );
+    // the views still return the text (decision D40)
+    assert_eq!(protected.username(), "secretuser");
+    let index = SearchIndex::build(&vault);
+    let found = |query: &str| find(&index, query).len();
+    assert_eq!(found("visible"), 1, "the title is not protected");
+    assert_eq!(found("plainvalue"), 1);
+    for secret in ["secretuser", "secret-host", "secretnotes", "secretpassword"] {
+        assert_eq!(found(secret), 0, "{secret} must not be searchable");
+        assert!(
+            !index.raw_text().contains(secret),
+            "{secret} is in the index"
+        );
+    }
+    for open in ["openuser", "open-host", "opennotes"] {
+        assert_eq!(found(open), 1, "{open} is searchable");
+    }
+}
+
+#[test]
+fn a_protected_title_is_not_indexed_either() {
+    use keepass::db::{MemoryProtection, fields};
+    let mut db = backend();
+    db.meta.memory_protection = Some(MemoryProtection {
+        protect_title: true,
+        protect_username: false,
+        protect_password: true,
+        protect_url: false,
+        protect_notes: false,
+    });
+    db.root_mut().add_entry().edit(|entry| {
+        entry.set_protected(fields::TITLE, "hidden title".to_owned());
+        entry.set_unprotected(fields::USERNAME, "someone");
+    });
+    let vault = vault_from(&db);
+    let index = SearchIndex::build(&vault);
+    assert!(find(&index, "hidden").is_empty());
+    assert!(!index.raw_text().contains("hidden"));
+    // the entry is still there, found by its other fields
+    assert_eq!(find(&index, "someone").len(), 1);
+    assert_eq!(index.len(), 1);
 }
 
 // ---- secrets --------------------------------------------------------------------------------

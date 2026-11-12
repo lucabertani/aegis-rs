@@ -1,5 +1,7 @@
 use std::collections::HashMap;
 
+use indexmap::IndexMap;
+
 use base64::{engine::general_purpose as base64_engine, Engine as _};
 use thiserror::Error;
 
@@ -87,7 +89,7 @@ impl Entry {
         self,
         mut target: crate::db::EntryMut<'_>,
         attachments: &HashMap<crate::db::AttachmentId, crate::db::Attachment>,
-        custom_icons: &HashMap<crate::db::CustomIconId, crate::db::CustomIcon>,
+        custom_icons: &IndexMap<crate::db::CustomIconId, crate::db::CustomIcon>,
         inner_decryptor: &mut dyn Cipher,
     ) -> Result<(), UnprotectError> {
         target.icon = if let Some(ci) = self.custom_icon_uuid.and_then(|ci| {

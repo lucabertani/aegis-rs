@@ -1,12 +1,13 @@
 //! Shared (de)serialization of the `<Tags>` element used by both entry and group XML.
 //!
-//! KeePass stores tags as a delimited string. The canonical delimiter used by KeePass
-//! when writing the XML is `;`, but readers should also accept `,` and tab on
+//! KeePass stores tags as a delimited string. KeePass writes `;`, KeePassXC 2.8.0 writes `,`
+//! (`Entry::tags()`) and Aegis follows KeePassXC (see `VENDORED.md`); readers accept `;`, `,` and tab on
 //! read. Centralizing this here keeps entry and group behavior in lockstep.
 
-/// Canonical tag delimiter used when writing tags into the KeePass XML.
+/// Aegis: tag delimiter used when writing tags into the XML. `,` as KeePassXC 2.8.0 writes it
+/// (upstream: `;`, which KeePass writes; both are read).
 #[cfg(feature = "save_kdbx4")]
-pub const TAG_DELIMITER: &str = ";";
+pub const TAG_DELIMITER: &str = ",";
 
 /// Delimiters accepted when parsing a `<Tags>` element value.
 pub const TAG_DELIMITERS: &str = ";,\t";
@@ -80,10 +81,10 @@ mod tests {
 
     #[cfg(feature = "save_kdbx4")]
     #[test]
-    fn join_uses_canonical_delimiter() {
+    fn join_uses_the_keepassxc_delimiter() {
         assert_eq!(
             join_tags(&["a".into(), "b".into(), "c".into()]),
-            Some("a;b;c".into())
+            Some("a,b,c".into())
         );
     }
 

@@ -39,9 +39,17 @@
 //! # Scope
 //!
 //! Entries in the recycle bin are left out of results unless [`SearchOptions::include_recycle_bin`]
-//! is set. Expired entries are included. A group's `EnableSearching` flag is **not** exposed by
-//! the vault's views, so [`SearchIndex::build`] ignores it; [`SearchIndex::build_with`] takes a
-//! predicate that decides, per group, whether its entries are indexed.
+//! is set. Expired entries are included. [`SearchIndex::build`] leaves out the entries of the
+//! groups that have searching switched off (`EnableSearching`, inherited from the parent when the
+//! group does not say, as KeePassXC resolves it: [`GroupView::searching_enabled`]), which is the
+//! case of the recycle bin that KeePassXC and Aegis create, so by default that bin is not
+//! indexed at all; [`SearchIndex::build_with`] takes a predicate that decides, per group, whether
+//! its entries are indexed (`|_| true` indexes everything, the bin included, which
+//! [`SearchOptions::include_recycle_bin`] can then show).
+//!
+//! A standard field (title, user name, URL, notes) that the database marks as protected is not
+//! indexed, like the value of a protected custom field: its text is not searchable and does not
+//! take part in the order of results.
 
 mod fold;
 #[cfg(test)]
@@ -190,10 +198,11 @@ pub struct SearchIndex {
 }
 
 impl SearchIndex {
-    /// Indexes every entry of `vault`, the recycle bin's included (see
-    /// [`SearchOptions::include_recycle_bin`]).
+    /// Indexes the entries of `vault` except those of groups with searching switched off
+    /// ([`GroupView::searching_enabled`]); the recycle bin's entries are indexed only when the
+    /// bin has searching on (see [`SearchOptions::include_recycle_bin`]).
     pub fn build(vault: &Vault) -> Self {
-        Self::build_with(vault, |_| true)
+        Self::build_with(vault, |group| group.searching_enabled())
     }
 
     /// Like [`build`](Self::build), but indexes only the entries of the groups for which
@@ -215,14 +224,14 @@ impl SearchIndex {
             if searchable(&group) {
                 for entry in group.entries() {
                     let text = EntryText {
-                        title: entry.title(),
-                        username: entry.username(),
-                        url: entry.url(),
-                        notes: entry.notes(),
+                        title: unless(entry.title_protected(), entry.title()),
+                        username: unless(entry.username_protected(), entry.username()),
+                        url: unless(entry.url_protected(), entry.url()),
+                        notes: unless(entry.notes_protected(), entry.notes()),
                         tags: entry.tags(),
                         custom: entry
                             .custom_fields()
-                            .filter(|field| !is_totp_field(field.name))
+                            .filter(|field| !field.is_totp())
                             .map(|field| {
                                 let value = if field.protected {
                                     None
@@ -438,11 +447,9 @@ fn tier(field: &str, term: &str) -> u32 {
     if inside { 30 } else { 0 }
 }
 
-/// Fields that hold TOTP settings or seeds: never indexed, protected or not.
-fn is_totp_field(name: &str) -> bool {
-    ["otp", "totp seed", "totp settings"]
-        .iter()
-        .any(|totp| name.eq_ignore_ascii_case(totp))
+/// The text of a standard field, or nothing when the database marks the field as protected.
+fn unless(protected: bool, text: &str) -> &str {
+    if protected { "" } else { text }
 }
 
 #[derive(Default)]

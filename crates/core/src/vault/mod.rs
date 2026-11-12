@@ -48,14 +48,37 @@
 //! the vault (replaced ones kept in the history until it is cleared, deleted entries, deleted
 //! versions) are wiped when freed.
 //!
+//! Beyond the five standard fields (see `custom.rs`, `icons.rs`, `dbsettings.rs`): custom fields
+//! ([`Vault::add_custom_field`], [`Vault::set_custom_field_value`],
+//! [`Vault::rename_custom_field`], [`Vault::delete_custom_field`],
+//! [`Vault::set_custom_field_protected`]; [`FieldInfo::is_totp`] marks the TOTP ones, which are
+//! ordinary fields in the file), tags ([`Vault::set_tags`], [`Vault::add_tag`],
+//! [`Vault::remove_tag`], [`Vault::all_tags`]; as KeePassXC 2.8.0 keeps them), the expiry date
+//! ([`Vault::set_expiry`], [`EntryView::is_expired_at`]: the caller supplies the instant), standard
+//! and custom icons ([`Vault::set_entry_icon`], [`Vault::set_group_icon`],
+//! [`Vault::add_custom_icon`], [`Vault::delete_custom_icon`], [`Vault::custom_icons`]) and the
+//! settings of the database ([`Vault::set_name`], [`Vault::set_description`],
+//! [`Vault::set_default_username`], [`Vault::set_recycle_bin_enabled`],
+//! [`Vault::set_history_max_items`], [`Vault::set_history_max_size`]). They follow the rules of
+//! the editing operations above: a real change marks the vault as modified (a change of an entry
+//! also goes to its history), a call that would change nothing returns `false`, a refused one
+//! changes nothing.
+//!
+//! What the vault writes is in a stable order: saving a database again without changing it writes
+//! the same XML (the keys, salts and IVs apart), because the parts that were unordered in the
+//! backend (custom data, custom icons, deleted objects) keep the order they have.
+//!
 //! No type of the KDBX backend appears in this API.
 
 mod atomic;
 mod credentials;
+mod custom;
+mod dbsettings;
 mod edit;
 mod error;
 mod file;
 mod history;
+mod icons;
 mod model;
 mod options;
 mod secret;
@@ -74,6 +97,7 @@ pub use credentials::{Credentials, KeyFile};
 pub use edit::{Deletion, EditError, EntryFields, Removed};
 pub use error::{Detail, Error};
 pub use file::{Check, DiskState, SaveOptions, VaultFile};
+pub use icons::{CustomIconView, IconUsage, STANDARD_ICON_COUNT};
 pub use model::{
     AttachmentInfo, CustomIconId, EntryId, EntryTimes, EntryView, FieldInfo, GroupId, GroupView,
     IconRef, Metadata, Timestamp, VersionView,
@@ -637,3 +661,11 @@ mod create_tests;
 #[cfg(test)]
 #[path = "step11_tests.rs"]
 mod step11_tests;
+
+#[cfg(test)]
+#[path = "step15_tests.rs"]
+mod step15_tests;
+
+#[cfg(test)]
+#[path = "step15_interop_tests.rs"]
+mod step15_interop_tests;

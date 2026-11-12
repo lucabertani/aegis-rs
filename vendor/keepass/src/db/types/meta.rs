@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use indexmap::IndexMap;
 
 use chrono::NaiveDateTime;
 use uuid::Uuid;
@@ -79,7 +79,7 @@ pub struct Meta {
     pub settings_changed: Option<NaiveDateTime>,
 
     /// Additional custom data fields
-    pub custom_data: HashMap<String, CustomDataItem>,
+    pub custom_data: IndexMap<String, CustomDataItem>,
 }
 
 /// Database memory protection settings

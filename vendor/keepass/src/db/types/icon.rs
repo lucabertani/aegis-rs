@@ -221,7 +221,7 @@ impl CustomIconMut<'_> {
             }
         });
 
-        self.database.custom_icons.remove(&id);
+        self.database.custom_icons.shift_remove(&id);
     }
 }
 

@@ -195,8 +195,8 @@ KDB and KDBX 3 reading are kept.
   `Database ==` is unchanged. Removals inside the crate use `shift_remove`. Callers using
   `fields.remove(..)` get indexmap's deprecation warning (it is `swap_remove`).
 - `format/kdb.rs`: the KDB field map follows.
-- Not changed (order still varies between saves): `custom_data` of entries, groups and meta
-  (`HashMap`), custom icons and deleted objects in the file (`HashMap` in `Database`).
+- `custom_data` of entries, groups and meta, custom icons and deleted objects were still
+  `HashMap`s here (their order varied between saves); fixed in step 1.5, see §11.
 
 ### 8. Read accessors for `aegis-core` (step 1.1)
 
@@ -294,3 +294,43 @@ when the file is read, whoever wrote it.
 - Tests: `key::key_tests::xml_v2_check_code_is_verified_like_keepassxc` (table checked against
   `keepassxc-cli`), `tests/regressions.rs::key_file_with_a_wrong_check_code_is_refused` (fails on
   pristine 0.17.0).
+
+## 11. Stable order, tags and icons for `aegis-core` (step 1.5, decision D41)
+
+Public type changes (callers using only `insert` / `get` / iteration are unaffected; `fields.remove`
+style calls need `shift_remove`, as in §7):
+
+- `db/types/entry.rs`, `group.rs`, `meta.rs`: `custom_data` is an `IndexMap<String, CustomDataItem>`
+  (upstream `HashMap`), in `format/xml_db/meta.rs` the conversions follow.
+- `db/types/mod.rs`: `Database::custom_icons` (`pub(crate)`) and `Database::deleted_objects`
+  (`pub`) are `IndexMap`s. Removing an icon uses `shift_remove` (`db/types/icon.rs`) so the others
+  keep their order.
+- `format/variant_dictionary.rs`: `VariantDictionary` wraps an `IndexMap` (the header's public
+  custom data, and the KDF parameters, kept their order only by luck).
+- Effect: reading a file and writing it again no longer reshuffles these parts; the XML written is
+  the same, except what is random by construction (seeds, IVs, the inner stream key that encrypts
+  protected values). Attachments were already written by increasing identifier, entries and groups
+  in tree order. Not changed: `Database::entries`, `groups`, `attachments` (flat lookup maps that
+  are never written in their own order).
+- Test: `tests/regressions.rs::custom_data_icons_and_deleted_objects_keep_their_order` (fails on
+  0.17.0: the XML of a database saved again after being read differs) and, in `aegis-core`,
+  `step15_tests::saving_twice_writes_the_same_xml`.
+
+Behaviour change:
+
+- `format/xml_db/tags.rs`: tags are written joined by `,` (`TAG_DELIMITER`; upstream `;`), as
+  KeePassXC 2.8.0 writes them (`Entry::tags()` joins with `,`). `;`, `,` and tab are all still
+  read. Test: `tests/regressions.rs::tags_are_written_with_the_keepassxc_separator` (fails on
+  0.17.0) and the updated unit test `join_uses_the_keepassxc_delimiter`.
+
+Additions (no behaviour change for existing callers):
+
+- `db/types/mod.rs`: `Database::get_custom_icon(id) -> Option<&CustomIcon>`,
+  `Database::custom_icons_ordered() -> impl Iterator<Item = &CustomIcon>` and
+  `Database::add_custom_icon(data, name, modified) -> CustomIconId`, which returns the existing
+  icon instead of adding one when the bytes are already there (KeePassXC's `findCustomIcon`).
+  `CustomIconId::new` and `from_uuid` are `pub(crate)`, so an icon can only be created here.
+- `db/types/entry.rs`: `EntryMut::historical(index)` is `pub` (upstream `pub(crate)`), to put the
+  default icon on history versions when their custom icon is deleted.
+
+Test counts: 2 new regression tests (13 in `tests/regressions.rs`), one unit test renamed.

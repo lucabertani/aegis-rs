@@ -12,6 +12,8 @@ pub(crate) mod value;
 
 use std::collections::{HashMap, HashSet};
 
+use indexmap::IndexMap;
+
 pub use attachment::{Attachment, AttachmentId, AttachmentMut, AttachmentRef};
 pub use autotype::{AutoType, AutoTypeAssociation, DataTransferObfuscation};
 pub use color::{Color, ParseColorError};
@@ -49,7 +51,7 @@ pub struct Database {
     pub(crate) attachments: HashMap<AttachmentId, Attachment>,
 
     /// All custom icons in the database, stored in a flat HashMap
-    pub(crate) custom_icons: HashMap<CustomIconId, CustomIcon>,
+    pub(crate) custom_icons: IndexMap<CustomIconId, CustomIcon>,
 
     /// All entries in the database, stored in a flat HashMap
     pub(crate) entries: HashMap<EntryId, Entry>,
@@ -58,7 +60,7 @@ pub struct Database {
     pub(crate) groups: HashMap<GroupId, Group>,
 
     /// References to previously-deleted objects and their deletion times.
-    pub deleted_objects: HashMap<Uuid, Option<NaiveDateTime>>,
+    pub deleted_objects: IndexMap<Uuid, Option<NaiveDateTime>>,
 
     /// Aegis: elements under `KeePassFile`, `Meta` and `Root` this crate does not model, as raw
     /// XML, written back on save (see `format::xml_db::unknown`)
@@ -115,10 +117,10 @@ impl Database {
             meta: Meta::default(),
             root: root_id,
             attachments: HashMap::new(),
-            custom_icons: HashMap::new(),
+            custom_icons: IndexMap::new(),
             entries: HashMap::new(),
             groups,
-            deleted_objects: HashMap::new(),
+            deleted_objects: IndexMap::new(),
             unknown_xml: Default::default(),
             unknown_header_fields: Default::default(),
         }
@@ -135,10 +137,10 @@ impl Database {
             meta: Meta::default(),
             root: root_id,
             attachments: HashMap::new(),
-            custom_icons: HashMap::new(),
+            custom_icons: IndexMap::new(),
             entries: HashMap::new(),
             groups,
-            deleted_objects: HashMap::new(),
+            deleted_objects: IndexMap::new(),
             unknown_xml: Default::default(),
             unknown_header_fields: Default::default(),
         }
@@ -464,5 +466,46 @@ impl Database {
     /// [Database::get_entry]).
     pub fn get_attachment(&self, id: AttachmentId) -> Option<&Attachment> {
         self.attachments.get(&id)
+    }
+
+    /// Aegis: the custom icon with the given ID, borrowed for as long as the database (see
+    /// [Database::get_entry]).
+    pub fn get_custom_icon(&self, id: CustomIconId) -> Option<&CustomIcon> {
+        self.custom_icons.get(&id)
+    }
+
+    /// Aegis: every custom icon, in file order (the order of `Meta/CustomIcons`; a new icon goes
+    /// last). [Database::iter_all_custom_icons] gives the same order, but its items only lend
+    /// the icon for their own lifetime.
+    pub fn custom_icons_ordered(&self) -> impl Iterator<Item = &CustomIcon> + '_ {
+        self.custom_icons.values()
+    }
+
+    /// Aegis: adds a custom icon to the database, used by nothing yet, as the last one, and
+    /// returns its ID. Nothing is checked about `data` (it is stored as given). If an icon
+    /// with the same `data` exists, nothing is added and its ID is returned instead, as
+    /// KeePassXC does (`Metadata::findCustomIcon`).
+    pub fn add_custom_icon(
+        &mut self,
+        data: Vec<u8>,
+        name: Option<String>,
+        modified: Option<NaiveDateTime>,
+    ) -> CustomIconId {
+        if let Some(existing) = self.custom_icons.values().find(|icon| icon.data == data) {
+            return existing.id;
+        }
+        let id = CustomIconId::new();
+        self.custom_icons.insert(
+            id,
+            CustomIcon {
+                id,
+                entries: HashSet::new(),
+                groups: HashSet::new(),
+                name,
+                last_modification_time: modified,
+                data,
+            },
+        );
+        id
     }
 }

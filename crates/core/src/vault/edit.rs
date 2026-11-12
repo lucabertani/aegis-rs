@@ -25,7 +25,7 @@ use std::fmt;
 
 use keepass::db::{self as kp, AutoType, Times, Value, fields};
 
-use super::{EntryId, GroupId, Vault, model::in_recycle_bin};
+use super::{CustomIconId, EntryId, GroupId, Vault, model::in_recycle_bin};
 
 /// Name of the recycle bin group Aegis creates (KeePassXC's English name).
 const RECYCLE_BIN_NAME: &str = "Recycle Bin";
@@ -63,9 +63,38 @@ pub enum EditError {
     /// line feed and carriage return, or U+FFFE / U+FFFF). It would make the saved file
     /// unreadable for KeePassXC, so it is refused instead of being stored or silently changed.
     InvalidText {
-        /// Which text: a field name (`Title`, `UserName`, `Password`, `URL`, `Notes`) or
-        /// `group name`.
+        /// Which text: a field name (`Title`, `UserName`, `Password`, `URL`, `Notes`),
+        /// `group name`, `field name`, `custom field value`, `tag`, `database name`,
+        /// `database description` or `default user name`.
         field: &'static str,
+    },
+    /// The entry has no custom field with this name.
+    FieldNotFound(EntryId),
+    /// A custom field name that is empty or only white space.
+    EmptyFieldName,
+    /// The name is one of the five standard fields (`Title`, `UserName`, `Password`, `URL`,
+    /// `Notes`), which are not custom fields: they are changed with
+    /// [`Vault::update_entry`].
+    StandardFieldName,
+    /// The entry already has a field with this name.
+    DuplicateFieldName,
+    /// A tag that is empty or only white space.
+    EmptyTag,
+    /// A tag holding `,`, `;` or a tab, which separate tags in the file.
+    TagWithSeparator,
+    /// An instant outside the years 1 to 9999.
+    InvalidTimestamp,
+    /// There is no custom icon with this identifier.
+    IconNotFound(CustomIconId),
+    /// A standard icon number that does not exist (the standard icons are numbered from 0 to
+    /// [`STANDARD_ICON_COUNT`](super::STANDARD_ICON_COUNT) - 1).
+    InvalidStandardIcon(usize),
+    /// Custom icon data that is empty or is not a PNG image (no PNG signature).
+    InvalidIconData,
+    /// A number outside what KeePassXC can store for this setting.
+    ValueOutOfRange {
+        /// Which setting.
+        what: &'static str,
     },
 }
 
@@ -89,6 +118,23 @@ impl fmt::Display for EditError {
                     "the {field} contains a character a KeePass file cannot hold"
                 )
             }
+            Self::FieldNotFound(id) => write!(f, "entry {id} has no custom field with this name"),
+            Self::EmptyFieldName => f.write_str("a custom field needs a name"),
+            Self::StandardFieldName => f.write_str(
+                "Title, UserName, Password, URL and Notes are standard fields, not custom fields",
+            ),
+            Self::DuplicateFieldName => f.write_str("the entry already has a field with this name"),
+            Self::EmptyTag => f.write_str("a tag cannot be empty"),
+            Self::TagWithSeparator => {
+                f.write_str("a tag cannot contain a comma, a semicolon or a tab")
+            }
+            Self::InvalidTimestamp => f.write_str("the time is outside the years 1 to 9999"),
+            Self::IconNotFound(id) => write!(f, "there is no custom icon {id}"),
+            Self::InvalidStandardIcon(number) => {
+                write!(f, "there is no standard icon number {number}")
+            }
+            Self::InvalidIconData => f.write_str("the icon is empty or is not a PNG image"),
+            Self::ValueOutOfRange { what } => write!(f, "the {what} is out of range"),
         }
     }
 }
@@ -241,7 +287,7 @@ fn current<'e>(entry: &'e kp::Entry, name: &str) -> &'e str {
 /// (an XML parser ignores whitespace-only text), so keeping it in memory would make the saved
 /// file read back differently from the vault and the verification of the save would refuse it.
 /// A protected value is stored encrypted and keeps every character.
-fn stored_text(text: &str, protected: bool) -> &str {
+pub(super) fn stored_text(text: &str, protected: bool) -> &str {
     if !protected
         && text
             .chars()
@@ -255,7 +301,7 @@ fn stored_text(text: &str, protected: bool) -> &str {
 
 /// A field value holding what [`stored_text`] says for `text`. A copy of exactly the right size,
 /// so that a protected value is never reallocated and no stray copy is left in the heap.
-fn value(text: &str, protected: bool) -> Value<String> {
+pub(super) fn value(text: &str, protected: bool) -> Value<String> {
     let text = stored_text(text, protected);
     let mut owned = String::with_capacity(text.len());
     owned.push_str(text);
@@ -274,7 +320,7 @@ impl Vault {
         self.unsaved = true;
     }
 
-    fn entry_key(&self, id: EntryId) -> Result<kp::EntryId, EditError> {
+    pub(super) fn entry_key(&self, id: EntryId) -> Result<kp::EntryId, EditError> {
         let key = id.to_kp();
         self.db
             .get_entry(key)
@@ -282,7 +328,7 @@ impl Vault {
             .ok_or(EditError::EntryNotFound(id))
     }
 
-    fn group_key(&self, id: GroupId) -> Result<kp::GroupId, EditError> {
+    pub(super) fn group_key(&self, id: GroupId) -> Result<kp::GroupId, EditError> {
         let key = id.to_kp();
         self.db
             .get_group(key)
@@ -291,7 +337,7 @@ impl Vault {
     }
 
     /// Whether a new field of the entry is stored protected, by the database's setting.
-    fn protect_new(&self, name: &str) -> bool {
+    pub(super) fn protect_new(&self, name: &str) -> bool {
         let protection = self.db.meta.memory_protection.clone().unwrap_or_default();
         match name {
             fields::TITLE => protection.protect_title,
@@ -303,13 +349,13 @@ impl Vault {
         }
     }
 
-    fn recycle_bin_enabled(&self) -> bool {
+    pub(super) fn recycle_bin_enabled(&self) -> bool {
         self.db.meta.recyclebin_enabled.unwrap_or(true)
     }
 
     /// Sets the modification and access times of a group to `now` (KeePassXC does it whenever
     /// something about the group changes).
-    fn touch_group(&mut self, id: kp::GroupId, now: chrono::NaiveDateTime) {
+    pub(super) fn touch_group(&mut self, id: kp::GroupId, now: chrono::NaiveDateTime) {
         if let Some(mut group) = self.db.group_mut(id) {
             group.times.last_modification = Some(now);
             group.times.last_access = Some(now);

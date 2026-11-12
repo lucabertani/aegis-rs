@@ -1,5 +1,7 @@
 use std::collections::HashMap;
 
+use indexmap::IndexMap;
+
 use serde::{Deserialize, Serialize};
 
 #[cfg(feature = "save_kdbx4")]
@@ -86,7 +88,7 @@ impl Group {
         self,
         mut target: crate::db::GroupMut<'_>,
         attachments: &HashMap<crate::db::AttachmentId, crate::db::Attachment>,
-        custom_icons: &HashMap<crate::db::CustomIconId, crate::db::CustomIcon>,
+        custom_icons: &IndexMap<crate::db::CustomIconId, crate::db::CustomIcon>,
         inner_decryptor: &mut dyn Cipher,
     ) -> Result<(), UnprotectError> {
         target.name = self.name;

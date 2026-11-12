@@ -1,4 +1,6 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
+
+use indexmap::IndexMap;
 
 use serde::{Deserialize, Serialize};
 
@@ -299,8 +301,8 @@ impl CustomData {
     }
 }
 
-impl From<HashMap<String, crate::db::CustomDataItem>> for CustomData {
-    fn from(db: HashMap<String, crate::db::CustomDataItem>) -> Self {
+impl From<IndexMap<String, crate::db::CustomDataItem>> for CustomData {
+    fn from(db: IndexMap<String, crate::db::CustomDataItem>) -> Self {
         let items = db
             .into_iter()
             .map(|(key, item)| {
@@ -324,7 +326,7 @@ impl From<HashMap<String, crate::db::CustomDataItem>> for CustomData {
     }
 }
 
-impl From<CustomData> for HashMap<String, crate::db::CustomDataItem> {
+impl From<CustomData> for IndexMap<String, crate::db::CustomDataItem> {
     fn from(cd: CustomData) -> Self {
         cd.items
             .into_iter()

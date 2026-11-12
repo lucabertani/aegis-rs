@@ -12,6 +12,11 @@
 //! (recycle bin first, then from the bin): each old password must be gone from memory as soon as
 //! the vault lets go of it, while the vault is still alive, and nothing may remain after `lock()`.
 //!
+//! Step 1.5 paths: a protected custom field whose value is replaced, deleted or made unprotected
+//! (the replaced and deleted values wait in the entry history until it is cleared, then must be
+//! gone from memory while the vault is alive; the plain copy of a field made unprotected on
+//! purpose is accepted residue like every unprotected value, and is not looked for after `lock()`).
+//!
 //! Step 1.3 paths: changing the master key of an open vault (the old password and key file must
 //! be gone right after the change, the new ones after the save and `lock()`), and creating a
 //! new database on disk with `VaultFile::create` (gone after `lock()`).
@@ -58,6 +63,11 @@ const NEW_KEY_FILE: &[u8] = b"Qx8$wVrT-needle-NEWKEYFILE-8830-padding-padding-pa
 /// Entry passwords set by the editing operations (step 1.4).
 const SECOND_PW: &str = "Qx8$wVrT-needle-SECONDPW-3318";
 const THIRD_PW: &str = "Qx8$wVrT-needle-THIRDPW-5920";
+/// Values of custom fields set by the editing operations of step 1.5.
+const FIELD_OLD: &str = "Qx8$wVrT-needle-FIELDOLD-1182";
+const FIELD_NEW: &str = "Qx8$wVrT-needle-FIELDNEW-7741";
+const FIELD_DEL: &str = "Qx8$wVrT-needle-FIELDDEL-3095";
+const FIELD_UNP: &str = "Qx8$wVrT-needle-FIELDUNP-5528";
 
 #[repr(C)]
 #[allow(non_snake_case)]
@@ -153,11 +163,16 @@ struct Needles {
     new_key_file: Vec<u8>,
     second_pw: Vec<u8>,
     third_pw: Vec<u8>,
+    field_old: Vec<u8>,
+    field_new: Vec<u8>,
+    field_del: Vec<u8>,
+    field_unp: Vec<u8>,
 }
 
 /// Columns: entry password, master password, key file, new master password, new key file,
-/// second entry password, third entry password.
-type Counts = [usize; 7];
+/// second entry password, third entry password, then the custom field values of step 1.5
+/// (replaced, its replacement, deleted, made unprotected).
+type Counts = [usize; 11];
 
 impl Needles {
     fn new() -> Self {
@@ -165,6 +180,10 @@ impl Needles {
         Needles {
             second_pw: shifted(b"SECONDPW-3318"),
             third_pw: shifted(b"THIRDPW-5920"),
+            field_old: shifted(b"FIELDOLD-1182"),
+            field_new: shifted(b"FIELDNEW-7741"),
+            field_del: shifted(b"FIELDDEL-3095"),
+            field_unp: shifted(b"FIELDUNP-5528"),
             entry_pw: shifted(b"ENTRYPW-6604"),
             master_pw: shifted(b"MASTERPW-2297"),
             key_file: shifted(b"KEYFILE-9153-padding-padding-padding"),
@@ -182,6 +201,10 @@ impl Needles {
             count_in(bytes, &self.new_key_file),
             count_in(bytes, &self.second_pw),
             count_in(bytes, &self.third_pw),
+            count_in(bytes, &self.field_old),
+            count_in(bytes, &self.field_new),
+            count_in(bytes, &self.field_del),
+            count_in(bytes, &self.field_unp),
         ]
     }
 
@@ -194,6 +217,10 @@ impl Needles {
             count(&self.new_key_file),
             count(&self.second_pw),
             count(&self.third_pw),
+            count(&self.field_old),
+            count(&self.field_new),
+            count(&self.field_del),
+            count(&self.field_unp),
         ]
     }
 }
@@ -419,32 +446,90 @@ fn no_secret_left_in_memory_after_lock() {
     vault_file.lock();
     report("1.4: after the edited save, lock()");
 
+    // step 1.5: custom fields. A protected value lives in a box that is wiped when freed; the
+    // history keeps the replaced and deleted ones until it is cleared or trimmed.
+    let add_field = |vault: &mut Vault, id, name: &str, text: &str| {
+        let text = Zeroizing::new(black_box(text).to_string());
+        vault.add_custom_field(id, name, &text, true).unwrap();
+    };
+    let mut vault_file = VaultFile::open(&path_for_edit(&dir), credentials()).unwrap();
+    let entry = vault_file.vault().entries().next().unwrap().id();
+    let vault = vault_file.vault_mut();
+    add_field(vault, entry, "Replaced", FIELD_OLD);
+    report("1.5: protected custom field added (vault alive)");
+    let new = Zeroizing::new(black_box(FIELD_NEW).to_string());
+    vault
+        .set_custom_field_value(entry, "Replaced", &new)
+        .unwrap();
+    drop(new);
+    report("1.5: value replaced, the old one in the history (vault alive)");
+    vault.clear_history(entry).unwrap();
+    report("1.5: history cleared after the replacement (vault alive)");
+    vault.delete_custom_field(entry, "Replaced").unwrap();
+    report("1.5: field deleted, its value in the history (vault alive)");
+    vault.clear_history(entry).unwrap();
+    report("1.5: history cleared after the deletion (vault alive)");
+    add_field(vault, entry, "Deleted", FIELD_DEL);
+    vault.clear_history(entry).unwrap();
+    vault.delete_custom_field(entry, "Deleted").unwrap();
+    vault.clear_history(entry).unwrap();
+    report("1.5: second field added, deleted, history cleared (vault alive)");
+    add_field(vault, entry, "Unprotected", FIELD_UNP);
+    vault.clear_history(entry).unwrap();
+    report("1.5: third field added (vault alive)");
+    vault
+        .set_custom_field_protected(entry, "Unprotected", false)
+        .unwrap();
+    report("1.5: third field made unprotected, the protected copy in the history (vault alive)");
+    vault.clear_history(entry).unwrap();
+    report("1.5: history cleared after the field was made unprotected (vault alive)");
+    vault_file.save(SaveOptions::default()).unwrap();
+    let on_disk = std::fs::read(vault_file.path()).unwrap();
+    let in_edited_file = needles.counts_in(&on_disk);
+    drop(on_disk);
+    vault_file.lock();
+    report("1.5: after the save, lock()");
+
     std::fs::remove_dir_all(&dir).unwrap();
     report("1.3: after removing the files");
 
-    println!(
-        "| stage | entry password | master password | key file | new master password | new key file | second password | third password |"
-    );
-    println!("|---|---|---|---|---|---|---|---|");
+    let header = [
+        "entry password",
+        "master password",
+        "key file",
+        "new master password",
+        "new key file",
+        "second password",
+        "third password",
+        "field (replaced)",
+        "field (replacement)",
+        "field (deleted)",
+        "field (unprotected)",
+    ];
+    println!("| stage | {} |", header.join(" | "));
+    println!("|---|{}", "---|".repeat(header.len()));
+    let line = |label: &str, c: &Counts| {
+        let cells: Vec<String> = c.iter().map(ToString::to_string).collect();
+        println!("| {} | {} |", label, cells.join(" | "));
+    };
     for (stage, c) in &rows {
-        println!(
-            "| {} | {} | {} | {} | {} | {} | {} | {} |",
-            stage, c[0], c[1], c[2], c[3], c[4], c[5], c[6]
-        );
+        line(stage, c);
     }
     for (label, c) in [
         ("(in the saved file's bytes)", in_file),
         ("(in the re-keyed file's bytes)", in_rekeyed_file),
+        ("(in the file saved after step 1.5 edits)", in_edited_file),
     ] {
-        println!(
-            "| {} | {} | {} | {} | {} | {} | {} | {} |",
-            label, c[0], c[1], c[2], c[3], c[4], c[5], c[6]
-        );
+        line(label, &c);
     }
-    assert_eq!(in_file, [0; 7], "the saved file holds no plaintext secret");
+    assert_eq!(in_file, [0; 11], "the saved file holds no plaintext secret");
     assert_eq!(
-        in_rekeyed_file, [0; 7],
+        in_rekeyed_file, [0; 11],
         "the re-keyed file holds no plaintext secret"
+    );
+    assert_eq!(
+        in_edited_file, [0; 11],
+        "the file saved after the 1.5 edits holds no plaintext secret"
     );
 
     let at = |stage: &str| rows.iter().find(|(s, _)| *s == stage).unwrap().1;
@@ -495,11 +580,10 @@ fn no_secret_left_in_memory_after_lock() {
         "1.3: after the change, save, lock()",
         "1.3: after reopening with the new key, lock()",
         "1.3: after VaultFile::create, lock()",
-        "1.3: after removing the files",
         "1.4: after lock()",
         "1.4: after the edited save, lock()",
     ] {
-        assert_eq!(at(stage), [0; 7], "secrets left in memory: {stage}");
+        assert_eq!(at(stage), [0; 11], "secrets left in memory: {stage}");
     }
     // step 1.4. Sanity: the scan finds what the vault holds (the old password sits in the
     // history), and a password is gone as soon as the vault lets go of it.
@@ -548,6 +632,59 @@ fn no_secret_left_in_memory_after_lock() {
         at("1.4: second entry, old password in its history (vault alive)")[0] >= 1,
         "scan finds the second entry history"
     );
+    // the third field of step 1.5 was made unprotected by choice: its plain copies are the accepted
+    // residue of unprotected values (column 10), everything else must be gone
+    assert_eq!(
+        at("1.3: after removing the files")[..10],
+        [0; 10],
+        "secrets left in memory: 1.3: after removing the files"
+    );
+    // step 1.5: the values of custom fields are wiped as soon as the vault lets go of them
+    let added = at("1.5: protected custom field added (vault alive)");
+    assert!(added[7] >= 1, "scan finds the protected field value");
+    let replaced = at("1.5: value replaced, the old one in the history (vault alive)");
+    assert!(
+        replaced[7] >= 1 && replaced[8] >= 1,
+        "the replaced value is in the history, its replacement is current"
+    );
+    let cleared = at("1.5: history cleared after the replacement (vault alive)");
+    assert_eq!(cleared[7], 0, "a replaced field value was not wiped");
+    assert!(cleared[8] >= 1, "the current value is still held");
+    let deleted = at("1.5: field deleted, its value in the history (vault alive)");
+    assert!(
+        deleted[8] >= 1,
+        "a deleted field's value is kept in the history"
+    );
+    let gone = at("1.5: history cleared after the deletion (vault alive)");
+    assert_eq!(gone[8], 0, "a deleted field's value was not wiped");
+    let second = at("1.5: second field added, deleted, history cleared (vault alive)");
+    assert_eq!([second[7], second[8], second[9]], [0, 0, 0]);
+    assert!(
+        at("1.5: third field added (vault alive)")[10] >= 1,
+        "scan finds the third field"
+    );
+    // made unprotected: the plain copy is the one that stays (unprotected values are accepted
+    // residue); the protected one, in the history, goes with the history
+    let unprotected =
+        at("1.5: third field made unprotected, the protected copy in the history (vault alive)");
+    assert!(
+        unprotected[10] >= 2,
+        "plain copy and protected copy in the history"
+    );
+    let after = at("1.5: history cleared after the field was made unprotected (vault alive)");
+    assert!(
+        after[10] <= 1,
+        "the protected copy of an unprotected field was not wiped: {}",
+        after[10]
+    );
+    let locked = at("1.5: after the save, lock()");
+    assert_eq!(
+        [
+            locked[0], locked[1], locked[2], locked[7], locked[8], locked[9]
+        ],
+        [0; 6],
+        "protected values left in memory after lock()"
+    );
     for stage in [
         "after lock()",
         "second open, drop(vault) then drop(secret)",
@@ -556,6 +693,6 @@ fn no_secret_left_in_memory_after_lock() {
         "after save, then lock()",
         "after removing the file",
     ] {
-        assert_eq!(at(stage), [0; 7], "secrets left in memory: {stage}");
+        assert_eq!(at(stage), [0; 11], "secrets left in memory: {stage}");
     }
 }

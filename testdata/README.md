@@ -77,3 +77,12 @@ the seed entry, custom icon. A real Argon2 database authored end-to-end by KeePa
   so this file will not be committed unless you add an exception (I was told not to touch other files).
 - `xc-seed.xml` the KeePass XML that seeds the xc-ref files (secrets are marked `ProtectInMemory`, i.e. clear text in the XML).
 - `att-small.txt`, `att-100k.bin` attachment payloads used by the CLI edits.
+
+## Step 1.5 (custom fields, tags, expiry, icons)
+
+No file was added. `crates/core/src/vault/step15_interop_tests.rs` writes its databases at test time into a
+fresh temporary directory: one with `aegis_core` and checked with `keepassxc-cli show` / `export -f xml`, one
+made by `keepassxc-cli import` from an XML document kept in that file (tags written with all three separators,
+a note with `\r\n`, plain and protected custom fields, an expiry date, a standard and a custom icon). The other
+step 1.5 tests change copies of `xc-ref-v40.kdbx` (custom fields, tags, expiry date and custom icon written by
+KeePassXC) in temporary directories.

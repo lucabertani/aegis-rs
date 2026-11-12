@@ -1,5 +1,5 @@
 use std::{
-    collections::{HashMap, HashSet},
+    collections::HashSet,
     ops::{Deref, DerefMut},
 };
 
@@ -75,7 +75,7 @@ pub struct Entry {
     pub times: Times,
 
     /// custom data items associated with this entry
-    pub custom_data: HashMap<String, CustomDataItem>,
+    pub custom_data: IndexMap<String, CustomDataItem>,
 
     pub(crate) icon: Option<Icon>,
 
@@ -121,7 +121,7 @@ impl Entry {
             autotype: None,
             tags: Vec::new(),
             times: Times::new(),
-            custom_data: HashMap::new(),
+            custom_data: IndexMap::new(),
             icon: None,
             foreground_color: None,
             background_color: None,
@@ -387,8 +387,10 @@ impl EntryMut<'_> {
         }
     }
 
-    /// Gets an [EntryMut] to a historical version of the [Entry], if it exists
-    pub(crate) fn historical(&mut self, index: usize) -> Option<EntryMut<'_>> {
+    /// Gets an [EntryMut] to a historical version of the [Entry], if it exists. Aegis: public
+    /// (upstream: `pub(crate)`), to put the default icon on the versions of an entry whose custom
+    /// icon is deleted.
+    pub fn historical(&mut self, index: usize) -> Option<EntryMut<'_>> {
         if index < self.history.as_ref()?.entries.len() {
             Some(EntryMut {
                 database: self.database,

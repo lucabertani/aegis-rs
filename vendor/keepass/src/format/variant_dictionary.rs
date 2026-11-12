@@ -3,10 +3,8 @@ use byteorder::WriteBytesExt;
 use byteorder::{ByteOrder, LittleEndian};
 #[cfg(feature = "save_kdbx4")]
 use std::io::Write;
-use std::{
-    collections::HashMap,
-    ops::{Deref, DerefMut},
-};
+use std::ops::{Deref, DerefMut};
+use indexmap::IndexMap;
 use thiserror::Error;
 
 #[cfg(feature = "save_kdbx4")]
@@ -26,10 +24,10 @@ pub const BYTES_TYPE_ID: u8 = 0x42;
 /// A dictionary of key-value pairs, with typed values
 #[derive(Debug, PartialEq, Eq, Clone, Default)]
 #[cfg_attr(feature = "serialization", derive(serde::Serialize))]
-pub struct VariantDictionary(HashMap<String, VariantDictionaryValue>);
+pub struct VariantDictionary(IndexMap<String, VariantDictionaryValue>);
 
 impl Deref for VariantDictionary {
-    type Target = HashMap<String, VariantDictionaryValue>;
+    type Target = IndexMap<String, VariantDictionaryValue>;
 
     fn deref(&self) -> &Self::Target {
         &self.0
@@ -45,7 +43,7 @@ impl DerefMut for VariantDictionary {
 impl VariantDictionary {
     /// Create a new, empty VariantDictionary
     pub fn new() -> Self {
-        Self(HashMap::new())
+        Self(IndexMap::new())
     }
 
     pub(crate) fn parse(buffer: &[u8]) -> Result<VariantDictionary, VariantDictionaryError> {
@@ -57,7 +55,7 @@ impl VariantDictionary {
         }
 
         let mut pos = 2;
-        let mut data = HashMap::new();
+        let mut data = IndexMap::new();
 
         while pos + 9 < buffer.len() {
             let value_type = *buffer.get(pos).ok_or(VariantDictionaryError::UnexpectedEof)?;

@@ -399,3 +399,96 @@ fn key_file_with_a_wrong_check_code_is_refused() {
         assert!(Database::parse(&data, key).is_err(), "check code {:?} must be refused", wrong);
     }
 }
+
+/// The decrypted XML of a saved database.
+fn xml_of(saved: &[u8], password: &str) -> String {
+    String::from_utf8(
+        Database::get_xml(&mut &saved[..], DatabaseKey::new().with_password(password)).unwrap(),
+    )
+    .unwrap()
+}
+
+/// The text between each `<tag>` and `</tag>` of the XML, in file order.
+fn texts(xml: &str, tag: &str) -> Vec<String> {
+    let (open, close) = (format!("<{tag}>"), format!("</{tag}>"));
+    xml.split(&open)
+        .skip(1)
+        .map(|part| part[..part.find(&close).unwrap()].to_string())
+        .collect()
+}
+
+/// Step 1.5 (decision D41). Custom data of entries, groups and the database, custom icons and
+/// deleted objects were `HashMap`s: every database read from a file got its own random order, so
+/// saving a database again after opening it wrote the same content in another order. Nothing
+/// here is protected (protected values are encrypted with a fresh inner key at every save).
+#[test]
+fn custom_data_icons_and_deleted_objects_keep_their_order() {
+    use keepass::db::{CustomDataItem, CustomDataValue};
+
+    let item = |text: &str| CustomDataItem {
+        value: Some(CustomDataValue::String(text.to_string())),
+        last_modification_time: None,
+    };
+    let keys: Vec<String> = (0..16).map(|i| format!("key-{:02}", 15 - i)).collect();
+    let mut db = Database::new();
+    for key in &keys {
+        db.meta.custom_data.insert(key.clone(), item("meta"));
+    }
+    for i in 0..16u128 {
+        db.deleted_objects
+            .insert(uuid::Uuid::from_u128(0x100 + (i * 7919) % 97), None);
+    }
+    let entry = db
+        .root_mut()
+        .add_entry()
+        .edit(|e| {
+            e.set_unprotected(fields::TITLE, "carrier");
+            for key in &keys {
+                e.custom_data.insert(key.clone(), item("entry"));
+            }
+            e.set_icon_custom_new(vec![0]);
+        })
+        .id();
+    db.root_mut().edit(|g| {
+        for key in &keys {
+            g.custom_data.insert(key.clone(), item("group"));
+        }
+    });
+    for i in 1..16u8 {
+        db.entry_mut(entry)
+            .unwrap()
+            .set_icon_custom_new(vec![i, i.wrapping_mul(31)]);
+    }
+    let icon_data = |xml: &str| texts(xml, "Data");
+
+    let first = save(&db, "pw");
+    let first_xml = xml_of(&first, "pw");
+    let mut db = reopen(&first, "pw");
+    for round in 0..4 {
+        let again = save(&db, "pw");
+        let xml = xml_of(&again, "pw");
+        assert_eq!(xml, first_xml, "round {round}: the XML changed with nothing changed");
+        db = reopen(&again, "pw");
+    }
+    // and the order is the insertion order, not just a stable one
+    assert_eq!(texts(&first_xml, "Key")[..16], keys[..], "meta custom data");
+    assert_eq!(icon_data(&first_xml).len(), 16, "custom icons");
+}
+
+/// Step 1.5. KeePassXC 2.8.0 writes the tags of an entry joined with `,` (`Entry::tags()`);
+/// KeePass writes `;`. Both are read.
+#[test]
+fn tags_are_written_with_the_keepassxc_separator() {
+    let mut db = Database::new();
+    let id = db
+        .root_mut()
+        .add_entry()
+        .edit(|e| {
+            e.set_unprotected(fields::TITLE, "tagged");
+            e.tags = vec!["alpha".to_string(), "beta".to_string(), "gamma".to_string()];
+        })
+        .id();
+    let saved = save(&db, "pw");
+    assert_eq!(texts(&xml_of(&saved, "pw"), "Tags"), ["alpha,beta,gamma"]);
+    assert_eq!(reopen(&saved, "pw").entry(id).unwrap().tags, ["alpha", "beta", "gamma"]);
+}

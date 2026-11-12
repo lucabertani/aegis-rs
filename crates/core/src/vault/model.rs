@@ -7,6 +7,7 @@
 
 use std::fmt;
 
+use chrono::Datelike;
 use keepass::{
     Database,
     db::{self as kp, fields},
@@ -123,6 +124,13 @@ impl Timestamp {
     fn from_kp(time: chrono::NaiveDateTime) -> Self {
         Self(time.and_utc().timestamp())
     }
+
+    /// The backend's time for this instant; `None` outside the years 1 to 9999, which a KDBX
+    /// file (and KeePassXC) can hold.
+    pub(crate) fn to_kp(self) -> Option<chrono::NaiveDateTime> {
+        let time = chrono::DateTime::from_timestamp(self.0, 0)?.naive_utc();
+        (1..=9999).contains(&time.year()).then_some(time)
+    }
 }
 
 /// Timestamps of an entry.
@@ -152,6 +160,13 @@ impl EntryTimes {
             expiry: (times.expires == Some(true)).then(|| Timestamp::from_kp(times.expiry)),
             usage_count: times.usage_count,
         }
+    }
+
+    /// True when the entry expires and its expiry time is before `now` (KeePassXC's
+    /// `Entry::isExpired`: strictly before). The caller supplies the instant: nothing here reads
+    /// a clock. An entry that does not expire is never expired.
+    pub fn is_expired_at(&self, now: Timestamp) -> bool {
+        self.expiry.is_some_and(|expiry| expiry < now)
     }
 }
 
@@ -224,6 +239,28 @@ impl<'a> GroupView<'a> {
         })
     }
 
+    /// Whether searching includes this group's entries, as KeePassXC resolves it
+    /// (`Group::resolveSearchingEnabled`): the group's own `EnableSearching` setting when the
+    /// file has one, otherwise the parent's effective value, and `true` at the root. The recycle
+    /// bin that Aegis and KeePassXC create has it switched off.
+    pub fn searching_enabled(&self) -> bool {
+        let mut group = self.group;
+        // the walk ends at the root; the bound only guards against a corrupt parent loop
+        for _ in 0..=self.db.num_groups() {
+            if let Some(setting) = group.enable_searching {
+                return setting;
+            }
+            match group
+                .parent_id()
+                .and_then(|parent| self.db.get_group(parent))
+            {
+                Some(parent) => group = parent,
+                None => return true,
+            }
+        }
+        true
+    }
+
     /// Number of child groups.
     pub fn child_count(&self) -> usize {
         self.group.group_ids().count()
@@ -251,6 +288,24 @@ pub struct FieldInfo<'a> {
     pub name: &'a str,
     /// True when the file marks the value as protected (hidden in KeePass).
     pub protected: bool,
+}
+
+impl FieldInfo<'_> {
+    /// True when the field belongs to the entry's TOTP: `otp`, which KeePassXC writes, or the
+    /// older `TOTP Seed` / `TOTP Settings` pair. These are ordinary custom fields in the file
+    /// and are listed here like any other; an interface that edits TOTP in its own section
+    /// (decision D37) hides them from the list of custom fields with this.
+    pub fn is_totp(&self) -> bool {
+        is_totp_field(self.name)
+    }
+}
+
+/// Fields that hold TOTP settings or seeds: `otp` (KeePassXC; the match ignores case, to be
+/// prudent) and the legacy `TOTP Seed` / `TOTP Settings`.
+fn is_totp_field(name: &str) -> bool {
+    [fields::OTP, "totp seed", "totp settings"]
+        .iter()
+        .any(|totp| name.eq_ignore_ascii_case(totp))
 }
 
 /// Name and size of an entry attachment.
@@ -307,9 +362,41 @@ impl<'a> EntryView<'a> {
         self.standard_field(fields::NOTES)
     }
 
-    /// The tags, in file order.
+    /// True when the database marks the `Title` field as protected. The text is returned by
+    /// [`title`](Self::title) all the same (decision D40); this tells a consumer that wants to
+    /// treat protected text as secret, like the search index, which does not index it.
+    pub fn title_protected(&self) -> bool {
+        self.field_protected(fields::TITLE)
+    }
+
+    /// True when the database marks the `UserName` field as protected (see
+    /// [`title_protected`](Self::title_protected)).
+    pub fn username_protected(&self) -> bool {
+        self.field_protected(fields::USERNAME)
+    }
+
+    /// True when the database marks the `URL` field as protected (see
+    /// [`title_protected`](Self::title_protected)).
+    pub fn url_protected(&self) -> bool {
+        self.field_protected(fields::URL)
+    }
+
+    /// True when the database marks the `Notes` field as protected (see
+    /// [`title_protected`](Self::title_protected)).
+    pub fn notes_protected(&self) -> bool {
+        self.field_protected(fields::NOTES)
+    }
+
+    /// The tags, in file order. Tags written by Aegis are sorted and free of duplicates, as
+    /// KeePassXC keeps them; a file from another program may hold them in another order.
     pub fn tags(&self) -> &'a [String] {
         &self.entry.tags
+    }
+
+    /// True when the entry expires and its expiry time is before `now`. Same as
+    /// [`EntryTimes::is_expired_at`] on [`times`](Self::times).
+    pub fn is_expired_at(&self, now: Timestamp) -> bool {
+        self.times().is_expired_at(now)
     }
 
     /// The entry's timestamps and expiry.
@@ -424,6 +511,13 @@ impl<'a> EntryView<'a> {
                 .previous_parent()
                 .map(|prev| GroupId::from_kp(prev.id()))
         })
+    }
+
+    fn field_protected(&self, name: &str) -> bool {
+        self.entry
+            .fields
+            .get(name)
+            .is_some_and(kp::Value::is_protected)
     }
 
     fn standard_field(&self, name: &str) -> &'a str {
