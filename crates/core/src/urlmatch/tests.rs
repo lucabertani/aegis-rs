@@ -1,0 +1,444 @@
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
+use keepass::{
+    config::{DatabaseConfig, KdfConfig},
+    db::fields,
+};
+
+use super::*;
+use crate::vault::Credentials;
+
+fn q(page: &str, entry: &str) -> Option<Quality> {
+    SiteUrl::parse(page).and_then(|s| s.match_entry_url(entry))
+}
+
+fn yes(page: &str, entry: &str) {
+    assert!(q(page, entry).is_some(), "{page} should match {entry}");
+}
+
+fn no(page: &str, entry: &str) {
+    assert_eq!(q(page, entry), None, "{page} must NOT match {entry}");
+}
+
+#[test]
+fn identical_host_and_subdomains() {
+    assert_eq!(
+        q("https://example.com/", "https://example.com"),
+        Some(Quality::SameHost)
+    );
+    assert_eq!(
+        q("https://login.example.com/x", "https://example.com"),
+        Some(Quality::SameDomain)
+    );
+    assert_eq!(
+        q("https://example.com", "https://login.example.com"),
+        Some(Quality::SameDomain)
+    );
+    assert_eq!(
+        q("https://a.example.com", "https://b.example.com"),
+        Some(Quality::SameDomain)
+    );
+    no("https://example.com", "https://example.org");
+    no("https://notexample.com", "https://example.com");
+    no("https://example.com.evil.com", "https://example.com");
+    no("https://evilexample.com", "https://example.com");
+}
+
+#[test]
+fn case_trailing_dot_and_whitespace() {
+    assert_eq!(
+        q("HTTPS://EXAMPLE.Com./", "https://example.com"),
+        Some(Quality::SameHost)
+    );
+    assert_eq!(
+        q("https://example.com", "  https://example.com  "),
+        Some(Quality::SameHost)
+    );
+    no("https://example.com..", "https://example.com");
+    no("https://example .com", "https://example.com");
+    no("https://example.com", "https://exa mple.com");
+}
+
+#[test]
+fn schemes() {
+    no("https://example.com", "http://example.com");
+    no("http://example.com", "https://example.com");
+    yes("http://example.com", "http://example.com");
+    // schemeless entry URL = https
+    yes("https://example.com", "example.com");
+    yes("https://login.example.com", "example.com/login");
+    no("http://example.com", "example.com");
+    // other schemes never match, on either side
+    no("ftp://example.com", "ftp://example.com");
+    no("file:///etc/passwd", "file:///etc/passwd");
+    no("https://example.com", "cmd://example.com");
+    no("https://example.com", "mailto:user@example.com");
+    no("https://example.com", "javascript:alert(1)");
+    no("javascript:alert(1)", "example.com");
+    no("data:text/html,example.com", "example.com");
+    no("example.com", "example.com"); // a page URL always has a scheme
+    no("//example.com", "example.com");
+}
+
+#[test]
+fn ports() {
+    yes("https://example.com:443/", "https://example.com");
+    yes("https://example.com", "https://example.com:443");
+    yes("http://example.com:80", "http://example.com");
+    no("https://example.com:8443", "https://example.com");
+    no("https://example.com", "https://example.com:8443");
+    yes("https://example.com:8443", "https://example.com:8443/x");
+    yes("https://sub.example.com:8443", "example.com:8443");
+    no("https://example.com:444", "https://example.com:8443");
+    no("https://example.com:0", "https://example.com");
+    no("https://example.com:99999", "https://example.com");
+    no("https://example.com:abc", "https://example.com");
+    yes("https://example.com:", "https://example.com");
+}
+
+#[test]
+fn paths_only_raise_quality() {
+    assert_eq!(
+        q(
+            "https://example.com/login/step2?x=1#f",
+            "https://example.com/login"
+        ),
+        Some(Quality::SameHostAndPath)
+    );
+    assert_eq!(
+        q("https://example.com/loginx", "https://example.com/login"),
+        Some(Quality::SameHost)
+    );
+    assert_eq!(
+        q("https://example.com/other", "https://example.com/login"),
+        Some(Quality::SameHost)
+    );
+    assert_eq!(
+        q("https://example.com/other", "https://example.com/"),
+        Some(Quality::SameHost)
+    );
+    assert_eq!(
+        q("https://example.com/a", "https://example.com/a/"),
+        Some(Quality::SameHostAndPath)
+    );
+    // a path never turns a no into a yes
+    no("https://evil.com/example.com", "https://example.com");
+    no("https://evil.com/?u=example.com", "https://example.com");
+    no("https://evil.com/#example.com", "https://example.com");
+    no("https://evil.com?example.com", "https://example.com");
+}
+
+#[test]
+fn userinfo_and_backslash_tricks() {
+    no("https://example.com@evil.com/", "https://example.com");
+    yes("https://example.com@evil.com/", "https://evil.com");
+    no("https://user:pw@evil.com/", "https://example.com");
+    yes("https://user:pw@example.com/", "https://example.com");
+    no("https://example.com:pw@evil.com/", "https://example.com");
+    // a browser ends the host at the backslash
+    yes("https://example.com\\@evil.com/", "https://example.com");
+    no("https://example.com\\@evil.com/", "https://evil.com");
+    no("https://evil.com/@example.com", "https://example.com");
+    no("https://evil.com#@example.com", "https://example.com");
+    // entry URLs get the same treatment
+    no("https://example.com", "https://example.com@evil.com");
+    yes("https://evil.com", "https://example.com@evil.com");
+    no("https://a@b@example.com", "https://b.org");
+    yes("https://a@b@example.com", "https://example.com");
+}
+
+#[test]
+fn ip_addresses() {
+    yes("http://192.168.1.1/", "http://192.168.1.1");
+    yes("https://192.168.1.1:443", "192.168.1.1");
+    no("http://192.168.1.2", "http://192.168.1.1");
+    no("http://10.0.0.1", "http://1.0.0.1");
+    // never "same domain" for addresses
+    no("http://1.2.3.4", "http://5.2.3.4");
+    no("https://1.2.3.4.example.com", "https://1.2.3.4");
+    no("https://1.2.3.4", "https://1.2.3.4.example.com");
+    // exotic spellings a browser reads as IPv4 are refused
+    no("http://127.1/", "http://127.0.0.1");
+    no("http://2130706433/", "http://127.0.0.1");
+    no("http://0x7f.0.0.1/", "http://127.0.0.1");
+    no("http://0177.0.0.1/", "http://127.0.0.1");
+    no("http://256.1.1.1/", "http://256.1.1.1");
+    no("http://1.2.3/", "http://1.2.3");
+    // IPv6
+    yes("http://[::1]/", "http://[::1]");
+    yes("http://[::1]:80/", "http://[0:0:0:0:0:0:0:1]");
+    yes("https://[2001:db8::1]:8443/x", "https://[2001:DB8::1]:8443");
+    no("http://[::1]/", "http://[::2]");
+    no("http://[::1]:8080/", "http://[::1]");
+    no("http://[::1/", "http://[::1]");
+    no("http://[fe80::1%25eth0]/", "http://[fe80::1%25eth0]");
+    no("http://[::ffff:127.0.0.1]/", "http://127.0.0.1");
+    no("http://[::1]x/", "http://[::1]");
+    no("http://[]/", "http://[]");
+}
+
+#[test]
+fn localhost_and_single_label_hosts() {
+    yes("http://localhost:3000/", "http://localhost:3000");
+    yes("http://localhost/", "http://localhost");
+    no("http://localhost:3001/", "http://localhost:3000");
+    no("http://sub.localhost/", "http://localhost");
+    no("http://localhost/", "http://sub.localhost");
+    no("http://localhost/", "http://127.0.0.1");
+    yes("http://intranet/", "http://intranet");
+    no("http://intranet/", "http://wiki");
+    no("https://com", "https://example.com");
+    no("https://example.com", "https://com");
+}
+
+#[test]
+fn public_suffixes() {
+    yes("https://www.example.co.uk", "https://example.co.uk");
+    no("https://a.co.uk", "https://b.co.uk");
+    no("https://example.co.uk", "https://co.uk");
+    no("https://co.uk", "https://example.co.uk");
+    yes("https://co.uk", "https://co.uk");
+    no("https://alice.github.io", "https://bob.github.io");
+    yes("https://alice.github.io", "https://alice.github.io");
+    yes("https://www.alice.github.io", "https://alice.github.io");
+    no("https://github.io", "https://alice.github.io");
+    no("https://alice.blogspot.com", "https://bob.blogspot.com");
+    no("https://a.s3.amazonaws.com", "https://b.s3.amazonaws.com");
+    no(
+        "https://a.s3.eu-west-1.amazonaws.com",
+        "https://b.s3.eu-west-1.amazonaws.com",
+    );
+    yes(
+        "https://a.s3.eu-west-1.amazonaws.com",
+        "https://a.s3.eu-west-1.amazonaws.com",
+    );
+    no("https://a.com.au", "https://b.com.au");
+    yes("https://x.a.com.au", "https://a.com.au");
+    // unknown top-level domain: only the identical host (prudent)
+    no("https://a.unknowntld", "https://b.unknowntld");
+    no(
+        "https://www.example.unknowntld",
+        "https://example.unknowntld",
+    );
+    yes("https://example.unknowntld", "https://example.unknowntld");
+    // structured country domains not listed: identical host only
+    no("https://a.nsw.edu.au", "https://b.nsw.edu.au");
+}
+
+#[test]
+fn internationalised_hosts() {
+    // the Unicode and the Punycode spelling are the same host
+    yes("https://bücher.example/", "https://xn--bcher-kva.example/");
+    yes("https://xn--bcher-kva.com/", "https://BÜCHER.com");
+    yes("https://münchen.de", "https://xn--mnchen-3ya.de");
+    // lookalikes are different
+    no("https://аpple.com", "https://apple.com"); // Cyrillic a
+    no("https://xn--pple-43d.com", "https://apple.com");
+    no("https://ex\u{FF41}mple.com", "https://example.com"); // fullwidth a
+    no("https://example\u{3002}com", "https://example.com"); // ideographic full stop
+    no("https://example.com\u{200B}", "https://example.com"); // zero-width space
+    no("https://exa\u{00A0}mple.com", "https://example.com"); // no-break space
+    no("https://example.com%2f.evil.com", "https://example.com");
+    no("https://exa%6dple.com", "https://example.com");
+}
+
+#[test]
+fn punycode_vectors() {
+    let enc = |s: &str| punycode::encode(&s.chars().collect::<Vec<_>>()).unwrap();
+    assert_eq!(enc("bücher"), "bcher-kva");
+    assert_eq!(enc("münchen"), "mnchen-3ya");
+    assert_eq!(enc("ü"), "tda");
+    assert_eq!(enc("他们为什么不说中文"), "ihqwcrb4cv8a8dqg056pqjye");
+    assert_eq!(enc("☃"), "n3h");
+}
+
+#[test]
+fn malformed_and_hostile_urls_never_panic() {
+    let long_label = "a".repeat(64);
+    let long_host = format!("{}.com", "a.".repeat(200));
+    let big = format!("https://example.com/{}", "a".repeat(100_000));
+    let nasty = [
+        "",
+        " ",
+        "https://",
+        "https:///",
+        "https://:443",
+        "https://.",
+        "https://..com",
+        "https://example..com",
+        "https://-.com",
+        "http://[",
+        "http://]",
+        "http://[[::1]]",
+        "https://exa\u{0}mple.com",
+        "https://example.com\r\n.evil.com",
+        "https://example.com\t",
+        "https://exam\tple.com",
+        "https://\u{202E}moc.elpmaxe",
+        "\u{FEFF}https://example.com",
+        "://example.com",
+        "https:/example.com",
+        "https:example.com",
+        "http://@",
+        "http://@@@",
+        "http://a@",
+        "https://example.com:-1",
+        "https://example.com:65536",
+        "https://exa{mple.com",
+        "https://exa<mple>.com",
+        "https://\u{10FFFF}.com",
+        "https://\u{1F4A9}.com",
+        "https://a\u{0301}.com",
+        &long_label,
+        &long_host,
+        &big,
+        "%00",
+        "\u{0}",
+    ];
+    for url in nasty {
+        let _ = SiteUrl::parse(url);
+        let _ = q("https://example.com", url);
+        let _ = q(url, url);
+        let _ = q(url, "example.com");
+    }
+    no(
+        &format!("https://{long_label}.com"),
+        &format!("https://{long_label}.com"),
+    );
+    no(&long_host, &long_host);
+    no(&big, "https://example.com");
+    no("https://example.com", &big);
+    no("https://exa\u{0}mple.com", "https://exa\u{0}mple.com");
+    no("https://example.com\r\n.evil.com", "https://example.com");
+    no("https://example.com/\u{0}", "https://example.com");
+    // all-punycode edge: very long non-ASCII label must not overflow or panic
+    let wide = "\u{10FFFF}".repeat(5000);
+    assert!(SiteUrl::parse(&format!("https://{wide}.com")).is_none());
+}
+
+#[test]
+fn best_match_over_several_urls() {
+    let site = SiteUrl::parse("https://login.example.com/signin").unwrap();
+    assert_eq!(
+        site.best_match(["https://other.org", "http://example.com"]),
+        None
+    );
+    assert_eq!(
+        site.best_match(["https://other.org", "https://example.com"]),
+        Some(Quality::SameDomain)
+    );
+    assert_eq!(
+        site.best_match(["https://example.com", "https://login.example.com/signin"]),
+        Some(Quality::SameHostAndPath)
+    );
+    assert_eq!(site.best_match(std::iter::empty()), None);
+    assert_eq!(
+        match_urls("https://a.com", ["a.com"]),
+        Some(Quality::SameHost)
+    );
+    assert_eq!(match_urls("bad", ["a.com"]), None);
+}
+
+// ---- on a vault ------------------------------------------------------------------------
+
+/// Opens a database built with the backend, so that custom fields (not editable through the
+/// vault yet) can be set. Each item: title, URL, extra (field name, value) pairs.
+type Item<'a> = (&'a str, &'a str, &'a [(&'a str, &'a str)]);
+
+fn vault(items: &[Item<'_>]) -> Vault {
+    let mut config = DatabaseConfig::default();
+    config.kdf_config = KdfConfig::Aes { rounds: 1_000 };
+    let mut db = keepass::Database::with_config(config);
+    for (title, url, extra) in items {
+        db.root_mut().add_entry().edit(|e| {
+            e.set_unprotected(fields::TITLE, *title);
+            e.set_unprotected(fields::URL, *url);
+            for (name, value) in *extra {
+                e.set_unprotected(*name, *value);
+            }
+        });
+    }
+    let mut out = Vec::new();
+    db.save(&mut out, keepass::DatabaseKey::new().with_password("pw"))
+        .expect("save");
+    Vault::open(&out, Credentials::new().with_password("pw")).expect("open")
+}
+
+fn titles(vault: &Vault, found: &[UrlMatch]) -> Vec<String> {
+    found
+        .iter()
+        .map(|m| vault.entry(m.entry).unwrap().title().to_owned())
+        .collect()
+}
+
+#[test]
+fn vault_ranks_and_filters() {
+    let v = vault(&[
+        ("domain", "https://example.com", &[]),
+        ("other", "https://other.org", &[]),
+        ("host", "https://login.example.com", &[]),
+        ("path", "https://login.example.com/signin", &[]),
+        ("http", "http://login.example.com", &[]),
+        ("empty", "", &[]),
+        ("domain2", "example.com", &[]),
+    ]);
+    let found = v.find_entries_for_url("https://login.example.com/signin?x");
+    assert_eq!(titles(&v, &found), ["path", "host", "domain", "domain2"]);
+    assert_eq!(found[0].quality, Quality::SameHostAndPath);
+    assert_eq!(found[1].quality, Quality::SameHost);
+    assert_eq!(found[2].quality, Quality::SameDomain);
+    assert!(v.find_entries_for_url("javascript:1").is_empty());
+    assert!(v.find_entries_for_url("").is_empty());
+    assert!(v.find_entries_for_url("file:///x").is_empty());
+}
+
+#[test]
+fn vault_reads_additional_urls_like_keepassxc() {
+    let v = vault(&[
+        (
+            "multi",
+            "https://primary.org",
+            &[
+                ("KP2A_URL", "https://second.net"),
+                ("KP2A_URL_1", "third.io/login"),
+                ("KP2A_URL_2", ""),
+                ("kp2a_url_9", "https://lower.example"),
+                ("URL2", "https://notit.example"),
+                ("Notes2", "https://notit.example"),
+            ],
+        ),
+        ("plain", "https://second.net", &[]),
+    ]);
+    let ids = |url: &str| titles(&v, &v.find_entries_for_url(url));
+    assert_eq!(ids("https://primary.org"), ["multi"]);
+    assert_eq!(ids("https://second.net/a"), ["multi", "plain"]);
+    assert_eq!(ids("https://www.third.io/login/x"), ["multi"]);
+    // names are case-sensitive and the prefix is exact, as in KeePassXC
+    assert!(ids("https://lower.example").is_empty());
+    assert!(ids("https://notit.example").is_empty());
+    // wildcard / quoted forms are not interpreted
+    let w = vault(&[(
+        "w",
+        "https://a.org",
+        &[
+            ("KP2A_URL", "https://*.evil.com"),
+            ("KP2A_URL_1", "\"https://exact.com\""),
+        ],
+    )]);
+    assert!(w.find_entries_for_url("https://x.evil.com").is_empty());
+    assert!(w.find_entries_for_url("https://exact.com").is_empty());
+    assert!(w.find_entries_for_url("https://*.evil.com").is_empty());
+}
+
+#[test]
+fn vault_skips_recycle_bin() {
+    let mut v = vault(&[
+        ("keep", "https://example.com", &[]),
+        ("gone", "https://example.com/x", &[]),
+    ]);
+    let gone = v.entries().find(|e| e.title() == "gone").unwrap().id();
+    v.delete_entry(gone).unwrap();
+    assert!(v.entry(gone).unwrap().in_recycle_bin());
+    let found = v.find_entries_for_url("https://example.com/x");
+    assert_eq!(titles(&v, &found), ["keep"]);
+}

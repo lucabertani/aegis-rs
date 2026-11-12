@@ -1,0 +1,541 @@
+//! In-memory search index over an unlocked [`Vault`], with ranking.
+//!
+//! The index is built from the vault's public read-only views and holds **no secrets**: it never
+//! reads the password, the value of a protected custom field, the TOTP field (`otp`, and the
+//! legacy `TOTP Seed` / `TOTP Settings`), or attachments' content. What it holds, folded to
+//! lowercase without accents (see [`fold`]'s table), is, for each entry: title, user name, URL,
+//! notes, tags, names of the custom fields, values of the **unprotected** custom fields, and the
+//! entry's group path.
+//!
+//! The index is a snapshot. After a change to the vault, build it again with
+//! [`SearchIndex::rebuild`] (a full rebuild; see the numbers in the step 1.8 report: it takes a
+//! few milliseconds for 500 entries).
+//!
+//! # Matching
+//!
+//! The query is folded like the data and split on white space into terms. Every term must be
+//! found, as a substring, in at least one field of the entry (AND; different terms may be found
+//! in different fields). An empty query (or one with only white space) matches every entry.
+//!
+//! # Ranking
+//!
+//! For one term and one field, the *match tier* is the best of:
+//!
+//! | tier | when                                          |
+//! |------|-----------------------------------------------|
+//! | 100  | the field is exactly the term                 |
+//! | 80   | the field starts with the term                |
+//! | 60   | the term starts a word (after a non-letter, non-digit) |
+//! | 30   | the term is found inside a word               |
+//!
+//! Each field kind has a weight: title 10, user name 5, URL 5, tag 4, group path 4, custom field
+//! 3, notes 2. The score of a term is the largest `tier * weight` over the entry's fields, and the
+//! score of the entry is the sum over the terms. So a title that starts with the term (800)
+//! beats a user name that starts with it (400), and a word start in the title (600) beats a
+//! prefix of the user name; a substring inside a word of the title (300) loses to a prefix of the
+//! user name (400). Entries with equal scores keep the order of the empty query: folded title,
+//! then folded group path, then identifier. An empty query gives every entry score 0.
+//!
+//! # Scope
+//!
+//! Entries in the recycle bin are left out of results unless [`SearchOptions::include_recycle_bin`]
+//! is set. Expired entries are included. A group's `EnableSearching` flag is **not** exposed by
+//! the vault's views, so [`SearchIndex::build`] ignores it; [`SearchIndex::build_with`] takes a
+//! predicate that decides, per group, whether its entries are indexed.
+
+mod fold;
+#[cfg(test)]
+mod tests;
+
+use std::collections::HashMap;
+use std::mem::size_of;
+
+use crate::vault::{EntryId, GroupId, GroupView, Vault};
+
+/// Separator between the fields of an entry in the index; it cannot be typed in a query term.
+const SEPARATOR: char = '\u{1}';
+
+/// Which field of an entry produced a match.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Field {
+    /// The title.
+    Title,
+    /// The user name.
+    Username,
+    /// The URL.
+    Url,
+    /// The notes.
+    Notes,
+    /// A tag.
+    Tag,
+    /// The name or the (unprotected) value of a custom field.
+    Custom,
+    /// The path of the entry's group (root group excluded), names joined by `/`.
+    Path,
+}
+
+impl Field {
+    const ALL: [Field; 7] = [
+        Field::Title,
+        Field::Username,
+        Field::Url,
+        Field::Notes,
+        Field::Tag,
+        Field::Custom,
+        Field::Path,
+    ];
+
+    const fn bit(self) -> u8 {
+        1 << self as u8
+    }
+
+    /// Weight of the field in the score.
+    const fn weight(self) -> u32 {
+        match self {
+            Field::Title => 10,
+            Field::Username | Field::Url => 5,
+            Field::Tag | Field::Path => 4,
+            Field::Custom => 3,
+            Field::Notes => 2,
+        }
+    }
+}
+
+/// The set of fields in which a result matched at least one term.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct MatchedFields(u8);
+
+impl MatchedFields {
+    /// True when the match includes `field`.
+    pub const fn contains(self, field: Field) -> bool {
+        self.0 & field.bit() != 0
+    }
+
+    /// True when no field matched (an empty query).
+    pub const fn is_empty(self) -> bool {
+        self.0 == 0
+    }
+
+    /// The fields in the set, in the order of [`Field`].
+    pub fn iter(self) -> impl Iterator<Item = Field> {
+        Field::ALL.into_iter().filter(move |f| self.contains(*f))
+    }
+}
+
+/// One search result.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SearchHit {
+    /// The matching entry.
+    pub id: EntryId,
+    /// Ranking score, higher is better; 0 for an empty query. See the module documentation.
+    pub score: u32,
+    /// The fields in which at least one term was found.
+    pub fields: MatchedFields,
+}
+
+/// Options of one search.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct SearchOptions {
+    /// Also return entries in the recycle bin. Off by default.
+    pub include_recycle_bin: bool,
+    /// Return at most this many results (the best ones, in order); `None` for all.
+    pub limit: Option<usize>,
+}
+
+/// Text of one entry, as given to the index builder. `custom` holds the field name and, for an
+/// unprotected field, its value; `None` means the value is withheld.
+struct EntryText<'a> {
+    title: &'a str,
+    username: &'a str,
+    url: &'a str,
+    notes: &'a str,
+    tags: &'a [String],
+    custom: Vec<(&'a str, Option<&'a str>)>,
+}
+
+struct GroupInfo {
+    /// Folded path in the text arena.
+    path_start: usize,
+    path_len: u32,
+    in_bin: bool,
+}
+
+/// One field of an entry: its kind and the end of its text, relative to the start of the entry's
+/// text. The field starts one separator after the end of the previous one.
+#[derive(Clone, Copy)]
+struct Slot {
+    kind: Field,
+    end: u32,
+}
+
+struct EntryInfo {
+    id: EntryId,
+    group: u32,
+    /// The entry's fields, folded and joined by [`SEPARATOR`], in the text arena.
+    start: usize,
+    len: u32,
+    slot_start: u32,
+    slot_count: u32,
+}
+
+/// A searchable snapshot of a vault. See the [module documentation](self).
+pub struct SearchIndex {
+    /// All folded text: group paths and entries' fields.
+    text: String,
+    groups: Vec<GroupInfo>,
+    /// Sorted by folded title, then folded group path, then identifier: the order of an empty
+    /// query and the tie-break of the ranking.
+    entries: Vec<EntryInfo>,
+    slots: Vec<Slot>,
+}
+
+impl SearchIndex {
+    /// Indexes every entry of `vault`, the recycle bin's included (see
+    /// [`SearchOptions::include_recycle_bin`]).
+    pub fn build(vault: &Vault) -> Self {
+        Self::build_with(vault, |_| true)
+    }
+
+    /// Like [`build`](Self::build), but indexes only the entries of the groups for which
+    /// `searchable` returns true (the predicate looks at the entry's own group only; children
+    /// are asked separately).
+    pub fn build_with(vault: &Vault, mut searchable: impl FnMut(&GroupView<'_>) -> bool) -> Self {
+        let mut builder = Builder::default();
+        // group identifier -> (index in the builder, unfolded path)
+        let mut paths: HashMap<GroupId, (u32, String)> = HashMap::new();
+        for group in vault.groups() {
+            let path = match group.parent().and_then(|parent| paths.get(&parent)) {
+                // children of the root: just the name
+                Some((_, parent_path)) if parent_path.is_empty() => group.name().to_owned(),
+                Some((_, parent_path)) => format!("{parent_path}/{}", group.name()),
+                // the root group itself (its name is not part of paths)
+                None => String::new(),
+            };
+            let index = builder.add_group(&path, group.in_recycle_bin());
+            if searchable(&group) {
+                for entry in group.entries() {
+                    let text = EntryText {
+                        title: entry.title(),
+                        username: entry.username(),
+                        url: entry.url(),
+                        notes: entry.notes(),
+                        tags: entry.tags(),
+                        custom: entry
+                            .custom_fields()
+                            .filter(|field| !is_totp_field(field.name))
+                            .map(|field| {
+                                let value = if field.protected {
+                                    None
+                                } else {
+                                    entry.unprotected_field(field.name)
+                                };
+                                (field.name, value)
+                            })
+                            .collect(),
+                    };
+                    builder.add_entry(entry.id(), index, &text);
+                }
+            }
+            paths.insert(group.id(), (index, path));
+        }
+        builder.finish()
+    }
+
+    /// Replaces the index with a new one built from `vault` with [`build`](Self::build).
+    pub fn rebuild(&mut self, vault: &Vault) {
+        *self = Self::build(vault);
+    }
+
+    /// Number of indexed entries.
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    /// True when no entry is indexed.
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
+    /// Bytes of heap memory the index holds (allocated capacity of its buffers).
+    pub fn memory_bytes(&self) -> usize {
+        self.text.capacity()
+            + self.groups.capacity() * size_of::<GroupInfo>()
+            + self.entries.capacity() * size_of::<EntryInfo>()
+            + self.slots.capacity() * size_of::<Slot>()
+    }
+
+    /// Searches the index. See the module documentation for matching and ranking. Results are
+    /// ordered by descending score, then by the order of an empty query.
+    pub fn search(&self, query: &str, options: &SearchOptions) -> Vec<SearchHit> {
+        let folded = fold::fold(query);
+        let terms: Vec<&str> = folded
+            .split(|c: char| c.is_whitespace() || c.is_control())
+            .filter(|term| !term.is_empty())
+            .collect();
+        let visible =
+            |entry: &EntryInfo| options.include_recycle_bin || !self.group(entry.group).in_bin;
+        let mut found: Vec<Found> = Vec::new();
+        if terms.is_empty() {
+            let limit = options.limit.unwrap_or(usize::MAX);
+            found.extend(
+                (0..self.entries.len())
+                    .filter(|&i| visible(&self.entries[i]))
+                    .take(limit)
+                    .map(|i| Found {
+                        score: 0,
+                        index: i,
+                        fields: MatchedFields::default(),
+                    }),
+            );
+            return self.hits(&found);
+        }
+        // does the group's path contain each term? (cheap quick reject for the path field)
+        let path_has: Vec<Vec<bool>> = terms
+            .iter()
+            .map(|term| {
+                self.groups
+                    .iter()
+                    .map(|g| self.path_of(g).contains(term))
+                    .collect()
+            })
+            .collect();
+        for (i, entry) in self.entries.iter().enumerate() {
+            if !visible(entry) {
+                continue;
+            }
+            let blob = self.blob_of(entry);
+            let group = entry.group as usize;
+            let all_present = terms
+                .iter()
+                .zip(&path_has)
+                .all(|(term, in_path)| blob.contains(term) || in_path[group]);
+            if !all_present {
+                continue;
+            }
+            let (score, fields) = self.score(entry, &terms);
+            found.push(Found {
+                score,
+                index: i,
+                fields,
+            });
+        }
+        let order = |a: &Found, b: &Found| b.score.cmp(&a.score).then(a.index.cmp(&b.index));
+        if let Some(limit) = options.limit
+            && limit < found.len()
+        {
+            if limit > 0 {
+                found.select_nth_unstable_by(limit - 1, order);
+            }
+            found.truncate(limit);
+        }
+        found.sort_unstable_by(order);
+        self.hits(&found)
+    }
+
+    fn hits(&self, found: &[Found]) -> Vec<SearchHit> {
+        found
+            .iter()
+            .map(|f| SearchHit {
+                id: self.entries[f.index].id,
+                score: f.score,
+                fields: f.fields,
+            })
+            .collect()
+    }
+
+    /// Score and matched fields of an entry that contains every term somewhere.
+    fn score(&self, entry: &EntryInfo, terms: &[&str]) -> (u32, MatchedFields) {
+        let blob = self.blob_of(entry);
+        let path = self.path_of(self.group(entry.group));
+        let slots = self.slots_of(entry);
+        let mut total = 0;
+        let mut mask = 0;
+        for term in terms {
+            let mut best = 0;
+            let mut start = 0usize;
+            for slot in slots {
+                let end = slot.end as usize;
+                let tier = tier(blob.get(start..end).unwrap_or(""), term);
+                start = end + SEPARATOR.len_utf8();
+                if tier > 0 {
+                    best = best.max(tier * slot.kind.weight());
+                    mask |= slot.kind.bit();
+                }
+            }
+            let tier = tier(path, term);
+            if tier > 0 {
+                best = best.max(tier * Field::Path.weight());
+                mask |= Field::Path.bit();
+            }
+            total += best;
+        }
+        (total, MatchedFields(mask))
+    }
+
+    fn group(&self, index: u32) -> &GroupInfo {
+        &self.groups[index as usize]
+    }
+
+    fn path_of(&self, group: &GroupInfo) -> &str {
+        let end = group.path_start + group.path_len as usize;
+        self.text.get(group.path_start..end).unwrap_or("")
+    }
+
+    fn blob_of(&self, entry: &EntryInfo) -> &str {
+        let end = entry.start + entry.len as usize;
+        self.text.get(entry.start..end).unwrap_or("")
+    }
+
+    fn slots_of(&self, entry: &EntryInfo) -> &[Slot] {
+        let start = entry.slot_start as usize;
+        self.slots
+            .get(start..start + entry.slot_count as usize)
+            .unwrap_or(&[])
+    }
+
+    /// The whole folded text of the index, for tests that check what it holds.
+    #[cfg(test)]
+    fn raw_text(&self) -> &str {
+        &self.text
+    }
+}
+
+impl std::fmt::Debug for SearchIndex {
+    /// Shows only counts: the index holds user text.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SearchIndex")
+            .field("entries", &self.entries.len())
+            .finish_non_exhaustive()
+    }
+}
+
+struct Found {
+    score: u32,
+    /// Position in `entries`.
+    index: usize,
+    fields: MatchedFields,
+}
+
+/// Match tier of `term` in `field` (both folded); 0 when it is not found.
+fn tier(field: &str, term: &str) -> u32 {
+    if field == term {
+        return 100;
+    }
+    if field.starts_with(term) {
+        return 80;
+    }
+    let mut inside = false;
+    for (pos, _) in field.match_indices(term) {
+        let word_start = field
+            .get(..pos)
+            .and_then(|before| before.chars().next_back())
+            .is_none_or(|ch| !ch.is_alphanumeric());
+        if word_start {
+            return 60;
+        }
+        inside = true;
+    }
+    if inside { 30 } else { 0 }
+}
+
+/// Fields that hold TOTP settings or seeds: never indexed, protected or not.
+fn is_totp_field(name: &str) -> bool {
+    ["otp", "totp seed", "totp settings"]
+        .iter()
+        .any(|totp| name.eq_ignore_ascii_case(totp))
+}
+
+#[derive(Default)]
+struct Builder {
+    text: String,
+    groups: Vec<GroupInfo>,
+    entries: Vec<EntryInfo>,
+    slots: Vec<Slot>,
+}
+
+impl Builder {
+    /// Adds a group with its unfolded `path`; returns its index.
+    fn add_group(&mut self, path: &str, in_bin: bool) -> u32 {
+        let path_start = self.text.len();
+        fold::fold_into(&mut self.text, path);
+        self.groups.push(GroupInfo {
+            path_start,
+            path_len: to_u32(self.text.len() - path_start),
+            in_bin,
+        });
+        to_u32(self.groups.len() - 1)
+    }
+
+    fn add_entry(&mut self, id: EntryId, group: u32, entry: &EntryText<'_>) {
+        let start = self.text.len();
+        let slot_start = self.slots.len();
+        // the title slot always exists (even empty) and is the first one
+        self.field(start, Field::Title, entry.title);
+        self.field(start, Field::Username, entry.username);
+        self.field(start, Field::Url, entry.url);
+        self.field(start, Field::Notes, entry.notes);
+        for tag in entry.tags {
+            self.field(start, Field::Tag, tag);
+        }
+        for (name, value) in &entry.custom {
+            self.field(start, Field::Custom, name);
+            if let Some(value) = value {
+                self.field(start, Field::Custom, value);
+            }
+        }
+        self.entries.push(EntryInfo {
+            id,
+            group,
+            start,
+            len: to_u32(self.text.len() - start),
+            slot_start: to_u32(slot_start),
+            slot_count: to_u32(self.slots.len() - slot_start),
+        });
+    }
+
+    /// Appends a field to the entry text that starts at `start`; empty fields are skipped,
+    /// except the title (the first field, which is always present).
+    fn field(&mut self, start: usize, kind: Field, text: &str) {
+        if text.is_empty() && kind != Field::Title {
+            return;
+        }
+        if kind != Field::Title {
+            self.text.push(SEPARATOR);
+        }
+        fold::fold_into(&mut self.text, text);
+        self.slots.push(Slot {
+            kind,
+            end: to_u32(self.text.len() - start),
+        });
+    }
+
+    fn finish(mut self) -> SearchIndex {
+        let text = &self.text;
+        let groups = &self.groups;
+        self.entries.sort_by(|a, b| {
+            let key = |e: &EntryInfo| {
+                let title_end = self.slots[e.slot_start as usize].end as usize;
+                let title = text.get(e.start..e.start + title_end).unwrap_or("");
+                let g = &groups[e.group as usize];
+                let path = text.get(g.path_start..g.path_start + g.path_len as usize);
+                (title, path.unwrap_or(""), e.id)
+            };
+            key(a).cmp(&key(b))
+        });
+        self.text.shrink_to_fit();
+        self.groups.shrink_to_fit();
+        self.entries.shrink_to_fit();
+        self.slots.shrink_to_fit();
+        SearchIndex {
+            text: self.text,
+            groups: self.groups,
+            entries: self.entries,
+            slots: self.slots,
+        }
+    }
+}
+
+/// `value` as u32; saturates (an entry or arena of 4 GiB does not occur in practice).
+fn to_u32(value: usize) -> u32 {
+    u32::try_from(value).unwrap_or(u32::MAX)
+}
