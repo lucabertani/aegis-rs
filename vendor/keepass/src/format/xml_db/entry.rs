@@ -11,7 +11,7 @@ use crate::{
     crypt::{ciphers::Cipher, CryptographyError},
     db::{AttachmentId, Color, EntryId, EntryMut, GroupId},
     format::xml_db::{
-        custom_serde::{cs_bool, cs_opt_bool, cs_opt_fromstr, cs_opt_string},
+        custom_serde::{cs_bool, cs_opt_bool, cs_opt_fromstr, cs_opt_string, cs_opt_string_exact},
         meta::CustomData,
         tags::split_tags,
         times::Times,
@@ -276,7 +276,7 @@ pub struct StringValue {
     #[serde(
         default,
         rename = "$value",
-        with = "cs_opt_string",
+        with = "cs_opt_string_exact",
         skip_serializing_if = "Option::is_none"
     )]
     value: Option<String>,

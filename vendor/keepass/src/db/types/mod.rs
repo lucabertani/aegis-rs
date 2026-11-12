@@ -265,6 +265,39 @@ impl Database {
         }
     }
 
+    /// Aegis: rebuilds every custom icon's back-references (the entries, history versions
+    /// included, and groups that use it) from the entries and groups as they are now. The
+    /// custom icon counterpart of the attachment recount in
+    /// [Database::remove_unused_attachments]; needed after history versions were removed or
+    /// replaced through [History::entries_mut], since the sets name history positions.
+    pub fn rebuild_custom_icon_refs(&mut self) {
+        for icon in self.custom_icons.values_mut() {
+            icon.entries.clear();
+            icon.groups.clear();
+        }
+        for entry in self.entries.values() {
+            if let Some(Icon::Custom(icon_id)) = &entry.icon {
+                if let Some(icon) = self.custom_icons.get_mut(icon_id) {
+                    icon.entries.insert((entry.id, None));
+                }
+            }
+            for (index, version) in entry.history.iter().flat_map(|h| h.entries.iter().enumerate()) {
+                if let Some(Icon::Custom(icon_id)) = &version.icon {
+                    if let Some(icon) = self.custom_icons.get_mut(icon_id) {
+                        icon.entries.insert((entry.id, Some(index)));
+                    }
+                }
+            }
+        }
+        for group in self.groups.values() {
+            if let Some(Icon::Custom(icon_id)) = &group.icon {
+                if let Some(icon) = self.custom_icons.get_mut(icon_id) {
+                    icon.groups.insert(group.id);
+                }
+            }
+        }
+    }
+
     /// Get the number of attachments in the database
     pub fn num_attachments(&self) -> usize {
         self.attachments.len()

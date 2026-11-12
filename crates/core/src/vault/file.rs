@@ -165,10 +165,17 @@ impl VaultFile {
         &self.vault
     }
 
-    /// The vault, for changes (credentials and encryption settings; the editing methods arrive
-    /// with step 1.4). Changes reach the file with the next [`save`](Self::save).
+    /// The vault, for changes (entries, groups, recycle bin, history, credentials and
+    /// encryption settings). Changes reach the file with the next [`save`](Self::save).
     pub fn vault_mut(&mut self) -> &mut Vault {
         &mut self.vault
+    }
+
+    /// True when the vault holds changes that were not saved to the file: see
+    /// [`Vault::has_unsaved_changes`]. Cleared by a successful [`save`](Self::save) or
+    /// [`save_as`](Self::save_as); a failed save leaves it set.
+    pub fn has_unsaved_changes(&self) -> bool {
+        self.vault.has_unsaved_changes()
     }
 
     /// Gives up the binding to the file and returns the vault.
@@ -281,9 +288,9 @@ impl VaultFile {
         self.path = path;
         self.baseline = Some(written);
         self.vault.mark_written();
-        // Hook for step 1.4: once the vault tracks unsaved edits, clear that flag here (and
-        // only here: a save to an arbitrary writer with `Vault::save_to` is not a save of the
-        // file).
+        // the only place that clears the unsaved-changes flag: a save to an arbitrary writer
+        // with `Vault::save_to` is not a save of the file
+        self.vault.mark_saved();
     }
 }
 

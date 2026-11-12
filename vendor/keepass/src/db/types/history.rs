@@ -29,4 +29,14 @@ impl History {
     pub fn get_entries(&self) -> &Vec<Entry> {
         &self.entries
     }
+
+    /// Aegis: the history entries, oldest first, for trimming or deleting versions.
+    ///
+    /// Removing versions leaves the attachment and custom icon back-references of the owning
+    /// database stale (they name history positions): call
+    /// [Database::remove_unused_attachments][crate::db::Database::remove_unused_attachments] and
+    /// [Database::rebuild_custom_icon_refs][crate::db::Database::rebuild_custom_icon_refs] afterwards.
+    pub fn entries_mut(&mut self) -> &mut Vec<Entry> {
+        &mut self.entries
+    }
 }

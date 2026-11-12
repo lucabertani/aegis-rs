@@ -7,6 +7,11 @@
 //! read-write memory (heap and stacks, not the executable image) for copies of the master
 //! password, the entry password and the key-file content.
 //!
+//! Step 1.4 paths: replacing an entry password (the old one moves to the history), clearing the
+//! history, deleting one history version, restoring a version, and deleting an entry for good
+//! (recycle bin first, then from the bin): each old password must be gone from memory as soon as
+//! the vault lets go of it, while the vault is still alive, and nothing may remain after `lock()`.
+//!
 //! Step 1.3 paths: changing the master key of an open vault (the old password and key file must
 //! be gone right after the change, the new ones after the save and `lock()`), and creating a
 //! new database on disk with `VaultFile::create` (gone after `lock()`).
@@ -34,7 +39,8 @@
 use std::{ffi::c_void, hint::black_box};
 
 use aegis_core::vault::{
-    Argon2Params, Credentials, CryptoSettings, Kdf, KeyFile, SaveOptions, Vault, VaultFile,
+    Argon2Params, Credentials, CryptoSettings, EntryFields, Kdf, KeyFile, SaveOptions, Vault,
+    VaultFile,
 };
 use keepass::{
     config::{DatabaseConfig, KdfConfig},
@@ -49,6 +55,9 @@ const KEY_FILE: &[u8] = b"Qx8$wVrT-needle-KEYFILE-9153-padding-padding-padding";
 /// The master password and key file set by the change of credentials (step 1.3).
 const NEW_MASTER_PW: &str = "Qx8$wVrT-needle-NEWMASTER-4471";
 const NEW_KEY_FILE: &[u8] = b"Qx8$wVrT-needle-NEWKEYFILE-8830-padding-padding-padding";
+/// Entry passwords set by the editing operations (step 1.4).
+const SECOND_PW: &str = "Qx8$wVrT-needle-SECONDPW-3318";
+const THIRD_PW: &str = "Qx8$wVrT-needle-THIRDPW-5920";
 
 #[repr(C)]
 #[allow(non_snake_case)]
@@ -142,15 +151,20 @@ struct Needles {
     key_file: Vec<u8>,
     new_master_pw: Vec<u8>,
     new_key_file: Vec<u8>,
+    second_pw: Vec<u8>,
+    third_pw: Vec<u8>,
 }
 
-/// Columns: entry password, master password, key file, new master password, new key file.
-type Counts = [usize; 5];
+/// Columns: entry password, master password, key file, new master password, new key file,
+/// second entry password, third entry password.
+type Counts = [usize; 7];
 
 impl Needles {
     fn new() -> Self {
         // distinctive tails of the secrets (the shared prefix is common to all three)
         Needles {
+            second_pw: shifted(b"SECONDPW-3318"),
+            third_pw: shifted(b"THIRDPW-5920"),
             entry_pw: shifted(b"ENTRYPW-6604"),
             master_pw: shifted(b"MASTERPW-2297"),
             key_file: shifted(b"KEYFILE-9153-padding-padding-padding"),
@@ -166,6 +180,8 @@ impl Needles {
             count_in(bytes, &self.key_file),
             count_in(bytes, &self.new_master_pw),
             count_in(bytes, &self.new_key_file),
+            count_in(bytes, &self.second_pw),
+            count_in(bytes, &self.third_pw),
         ]
     }
 
@@ -176,6 +192,8 @@ impl Needles {
             count(&self.key_file),
             count(&self.new_master_pw),
             count(&self.new_key_file),
+            count(&self.second_pw),
+            count(&self.third_pw),
         ]
     }
 }
@@ -209,6 +227,13 @@ fn database_file() -> Vec<u8> {
     let mut file = Vec::new();
     db.save(&mut file, key).unwrap();
     file
+}
+
+/// Writes the test database under `dir` for the edit-and-save stage.
+fn path_for_edit(dir: &std::path::Path) -> std::path::PathBuf {
+    let path = dir.join("edited.kdbx");
+    std::fs::write(&path, database_file()).unwrap();
+    path
 }
 
 #[test]
@@ -331,34 +356,87 @@ fn no_secret_left_in_memory_after_lock() {
     report("1.3: VaultFile::create (vault alive)");
     created.lock();
     report("1.3: after VaultFile::create, lock()");
+
+    // step 1.4: editing. The vault keeps old passwords only in the history of an entry; every
+    // path that lets go of one must wipe it (the values are protected `SecretBox`es).
+    let set_password = |vault: &mut Vault, id, text: &str| {
+        let text = Zeroizing::new(black_box(text).to_string());
+        vault
+            .update_entry(id, &EntryFields::new().password(&text))
+            .unwrap();
+    };
+    let mut vault = Vault::open(&database_file(), credentials()).unwrap();
+    let entry = vault.entries().next().unwrap().id();
+    report("1.4: opened (vault alive)");
+    set_password(&mut vault, entry, SECOND_PW);
+    assert_eq!(vault.entry(entry).unwrap().history_count(), 1);
+    report("1.4: password replaced, old one in the history (vault alive)");
+    vault.clear_history(entry).unwrap();
+    report("1.4: history cleared (vault alive)");
+    set_password(&mut vault, entry, THIRD_PW);
+    report("1.4: password replaced again, second one in the history (vault alive)");
+    vault.delete_history_version(entry, 0).unwrap();
+    report("1.4: one history version deleted (vault alive)");
+    // restore: the version (second password) is copied over the current one (third password),
+    // which goes to the history; clearing that frees the third password
+    set_password(&mut vault, entry, SECOND_PW);
+    vault.restore_history_version(entry, 0).unwrap();
+    report("1.4: version restored (vault alive)");
+    vault.clear_history(entry).unwrap();
+    report("1.4: history cleared after the restore (vault alive)");
+    // an entry with a history, deleted for good: into the bin first (everything stays), then out
+    set_password(&mut vault, entry, SECOND_PW); // the third one goes to the history
+    vault.delete_entry(entry).unwrap();
+    report("1.4: entry in the recycle bin (vault alive)");
+    vault.delete_entry(entry).unwrap();
+    assert!(vault.entry(entry).is_none());
+    report("1.4: entry deleted for good (vault alive)");
+    let root = vault.root().id();
+    let other = vault
+        .create_entry(
+            root,
+            &EntryFields::new().title("limited").password(ENTRY_PW),
+        )
+        .unwrap();
+    set_password(&mut vault, other, SECOND_PW);
+    report("1.4: second entry, old password in its history (vault alive)");
+    vault.lock();
+    report("1.4: after lock()");
+
+    // a save of an edited vault leaves nothing behind either
+    let mut vault_file = VaultFile::open(&path_for_edit(&dir), credentials()).unwrap();
+    let entry = vault_file.vault().entries().next().unwrap().id();
+    set_password(vault_file.vault_mut(), entry, SECOND_PW);
+    vault_file.save(SaveOptions::default()).unwrap();
+    report("1.4: edited and saved through VaultFile (vault alive)");
+    vault_file.lock();
+    report("1.4: after the edited save, lock()");
+
     std::fs::remove_dir_all(&dir).unwrap();
     report("1.3: after removing the files");
 
     println!(
-        "| stage | entry password | master password | key file | new master password | new key file |"
+        "| stage | entry password | master password | key file | new master password | new key file | second password | third password |"
     );
-    println!("|---|---|---|---|---|---|");
+    println!("|---|---|---|---|---|---|---|---|");
     for (stage, c) in &rows {
         println!(
-            "| {} | {} | {} | {} | {} | {} |",
-            stage, c[0], c[1], c[2], c[3], c[4]
+            "| {} | {} | {} | {} | {} | {} | {} | {} |",
+            stage, c[0], c[1], c[2], c[3], c[4], c[5], c[6]
         );
     }
-    println!(
-        "| (in the saved file's bytes) | {} | {} | {} | {} | {} |",
-        in_file[0], in_file[1], in_file[2], in_file[3], in_file[4]
-    );
-    println!(
-        "| (in the re-keyed file's bytes) | {} | {} | {} | {} | {} |",
-        in_rekeyed_file[0],
-        in_rekeyed_file[1],
-        in_rekeyed_file[2],
-        in_rekeyed_file[3],
-        in_rekeyed_file[4]
-    );
-    assert_eq!(in_file, [0; 5], "the saved file holds no plaintext secret");
+    for (label, c) in [
+        ("(in the saved file's bytes)", in_file),
+        ("(in the re-keyed file's bytes)", in_rekeyed_file),
+    ] {
+        println!(
+            "| {} | {} | {} | {} | {} | {} | {} | {} |",
+            label, c[0], c[1], c[2], c[3], c[4], c[5], c[6]
+        );
+    }
+    assert_eq!(in_file, [0; 7], "the saved file holds no plaintext secret");
     assert_eq!(
-        in_rekeyed_file, [0; 5],
+        in_rekeyed_file, [0; 7],
         "the re-keyed file holds no plaintext secret"
     );
 
@@ -411,9 +489,58 @@ fn no_secret_left_in_memory_after_lock() {
         "1.3: after reopening with the new key, lock()",
         "1.3: after VaultFile::create, lock()",
         "1.3: after removing the files",
+        "1.4: after lock()",
+        "1.4: after the edited save, lock()",
     ] {
-        assert_eq!(at(stage), [0; 5], "secrets left in memory: {stage}");
+        assert_eq!(at(stage), [0; 7], "secrets left in memory: {stage}");
     }
+    // step 1.4. Sanity: the scan finds what the vault holds (the old password sits in the
+    // history), and a password is gone as soon as the vault lets go of it.
+    let replaced = at("1.4: password replaced, old one in the history (vault alive)");
+    assert!(
+        replaced[0] >= 1,
+        "scan finds the old password in the history"
+    );
+    assert!(replaced[5] >= 1, "scan finds the new password");
+    let cleared = at("1.4: history cleared (vault alive)");
+    assert_eq!(cleared[0], 0, "cleared history left the old password");
+    assert!(cleared[5] >= 1, "the current password is still held");
+    let again = at("1.4: password replaced again, second one in the history (vault alive)");
+    assert!(again[5] >= 1 && again[6] >= 1);
+    let deleted_version = at("1.4: one history version deleted (vault alive)");
+    assert_eq!(deleted_version[5], 0, "deleted version left its password");
+    assert!(deleted_version[6] >= 1);
+    let restored = at("1.4: version restored (vault alive)");
+    assert!(
+        restored[5] >= 1 && restored[6] >= 2,
+        "restore keeps the replaced password in the history, and the restored one twice"
+    );
+    let cleared_again = at("1.4: history cleared after the restore (vault alive)");
+    // the restored content (third password) is the current one; the password it replaced
+    // (second) was in the history and is gone with it
+    assert_eq!(
+        cleared_again[5], 0,
+        "history cleared after a restore left a password"
+    );
+    assert!(
+        cleared_again[6] >= 1,
+        "the restored password is the current one"
+    );
+    let in_bin = at("1.4: entry in the recycle bin (vault alive)");
+    assert!(
+        in_bin[5] >= 1 && in_bin[6] >= 1,
+        "a recycled entry is kept with its history"
+    );
+    let for_good = at("1.4: entry deleted for good (vault alive)");
+    assert_eq!(
+        [for_good[0], for_good[5], for_good[6]],
+        [0, 0, 0],
+        "a deleted entry left passwords in memory"
+    );
+    assert!(
+        at("1.4: second entry, old password in its history (vault alive)")[0] >= 1,
+        "scan finds the second entry history"
+    );
     for stage in [
         "after lock()",
         "second open, drop(vault) then drop(secret)",
@@ -422,6 +549,6 @@ fn no_secret_left_in_memory_after_lock() {
         "after save, then lock()",
         "after removing the file",
     ] {
-        assert_eq!(at(stage), [0; 5], "secrets left in memory: {stage}");
+        assert_eq!(at(stage), [0; 7], "secrets left in memory: {stage}");
     }
 }

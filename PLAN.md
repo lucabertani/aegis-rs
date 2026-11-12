@@ -10,11 +10,11 @@ Password manager personale su archivio `.kdbx`: app desktop nativa in Rust + est
 - **Fase corrente:** Fase 1 in corso.
 - **GUI scelta dall'utente (D33): Slint 1.18.1 con renderer software.** La crate GUI si chiama `ui-slint`.
 - **KDBX (D36):** copia nostra corretta di `keepass` 0.17.0 in `vendor/keepass`, usata da `crates/core` (`aegis_core::vault`).
-- **Ripreso il 2026-11-12.** Chiusi 1.0, 1.1, 1.2, 1.3 e la parte pura dell'1.7. **Step 1.4 in esecuzione** (subagent `sonnet`, non ancora committato).
-- **Prossimi:** chiusura dell'1.4 (revisione, gate, commit); poi 1.5, 1.6, aggancio 1.7, 1.8, 1.10 (dipendono tutti dall'1.4; quelli che toccano `vault/` uno alla volta). Le domande aperte non bloccano: in attesa di risposta vale il comportamento attuale.
+- **Ripreso il 2026-11-12.** Chiusi 1.0–1.4 e la parte pura dell'1.7. **In esecuzione:** 1.11 (albero principale), 1.8 e 1.10 (ciascuno in un worktree git separato, da unire a `main` alla chiusura).
+- **Prossimi:** chiusura di 1.11, 1.8, 1.10; poi 1.5, 1.6 e aggancio dell'1.7 alle entry (toccano `vault/`: uno alla volta). Le domande aperte non bloccano: in attesa di risposta vale il comportamento attuale.
 - **Non più necessario:** prototipo a due processi (tre candidati rispettano V2 nello stesso processo). **Escluso:** variante `gpui-fast` (fork di un mese; ribaltabile dall'utente).
 - **Uso di memcheck:** `cargo run --release -p memcheck -- run <exe> --label <nome> --header` (protocollo completo, chiude ciò che ha avviato); `... -- attach --name KeePassXC.exe --no-scroll --no-minimize` (sola lettura). I prototipi devono trattare la riduzione a icona (`SC_MINIMIZE`) come "vai in tray e rilascia la UI".
-- **In sospeso:** nessuna domanda aperta.
+- **In sospeso:** domande 73–84, non bloccanti.
 
 ---
 
@@ -131,7 +131,7 @@ Obiettivo: trovare il framework con **la grafica migliore tra quelli che stanno 
 | 1.1 | Apertura KDBX 4 con password e/o key file; modello in memoria compatto; segreti azzerati al rilascio | opus | 1.0 | Test su db con KDF e cifrari diversi | ✅ |
 | 1.2 | Salvataggio atomico (file temporaneo + rename); rilevamento modifica esterna del file | opus | 1.1 | Interruzione a metà scrittura: db mai corrotto | ✅ |
 | 1.3 | Creazione db nuovo; cambio master password / key file; modifica impostazioni di cifratura | opus | 1.2 | File risultante apribile da KeePassXC | ✅ |
-| 1.4 | CRUD entry e gruppi; cestino; cronologia modifiche | sonnet | 1.1 | Test unitari | ⬜ |
+| 1.4 | CRUD entry e gruppi; cestino; cronologia modifiche | sonnet | 1.1 | Test unitari | ✅ |
 | 1.5 | Campi personalizzati, tag, scadenza, note, icone standard e personalizzate; ordine stabile nel file (D41) | sonnet | 1.4 | Compatibilità verificata con KeePassXC | ⬜ |
 | 1.6 | Allegati, caricati in memoria solo su richiesta | sonnet | 1.4 | RAM a regime invariata con db pieno di allegati | ⬜ |
 | 1.7 | TOTP: RFC 6238, `otpauth://`, SHA1/256/512, 6–8 cifre, periodo variabile; stesso formato di KeePassXC | sonnet | 1.4 | Vettori RFC; codici identici a KeePassXC | 🔄 algoritmo e URI fatti (`aegis_core::totp`); manca l'aggancio alle entry (aggiunta/rimozione), dopo 1.4 |
@@ -294,10 +294,22 @@ Obiettivo: trovare il framework con **la grafica migliore tra quelli che stanno 
 
 ## Domande aperte
 
-Le nuove domande vanno aggiunte qui, numerate da 73 in poi.
+Le nuove domande vanno aggiunte qui, numerate da 85 in poi.
 
 | # | Domanda | Raccomandazione | Blocca |
 |---|---------|-----------------|--------|
+| 73 | Il cestino creato da Aegis si chiama sempre "Recycle Bin" (come KeePassXC in inglese). Tradurlo? | → sì, nome passato dall'app secondo la lingua (come per il gruppo radice) | — |
+| 74 | Un testo con caratteri di controllo che un file KeePass non può contenere (es. incollati per errore) viene rifiutato con un errore. Se finissero nel file, KeePassXC non lo aprirebbe più. In alternativa si potrebbero togliere in silenzio. Va bene il rifiuto? | → sì, rifiutare (mai alterare una password senza dirlo) | — |
+| 75 | Titolo, username, URL o note fatti **solo** di spazi o a capo vengono salvati vuoti, e letti vuoti anche da file di KeePassXC (limite del lettore XML della libreria; le password non sono toccate). KeePassXC li conserva. Correggere il lettore? | → accettare per ora | — |
+| 76 | Spostare un'entry non crea una voce di cronologia ma aggiorna la data di modifica (come KeePassXC). Va bene? | → sì | — |
+| 77 | Ripristino dal cestino: l'elemento torna nel gruppo dov'era; se quel gruppo non esiste più o è nel cestino, va nella radice. Va bene? | → sì | — |
+| 78 | Eliminare il cestino stesso, o un gruppo che lo contiene, è un'eliminazione definitiva. Va bene? | → sì | — |
+| 79 | "Svuota cestino" a cestino disattivato non fa nulla, anche se il gruppo esiste ancora. Va bene? | → sì | — |
+| 80 | Ripristinare una versione dalla cronologia: lo stato attuale diventa a sua volta una voce di cronologia e la versione ripristinata resta in elenco (quindi si può annullare). Va bene? | → sì | — |
+| 81 | Eliminare voci di cronologia non cambia la data di modifica dell'entry. Va bene? | → sì | — |
+| 82 | Ogni voce di cronologia copia anche gli elementi sconosciuti dell'entry (dati di altri programmi che Aegis conserva senza capirli). Va bene? | → sì | — |
+| 83 | Un db appena creato ma non ancora scritto su file risulta "con modifiche non salvate". Va bene? | → sì | — |
+| 84 | Attivare/disattivare il cestino e cambiare i limiti della cronologia (oggi 10 versioni / 6 MiB se il file non dice altro): oggi si leggono ma non si possono cambiare. Aggiungerlo alle impostazioni del db? | → sì, con lo step 1.5 | — |
 
 ---
 
@@ -329,3 +341,4 @@ Le nuove domande vanno aggiunte qui, numerate da 73 in poi.
 | 2026-11-12 | — | Ripresa e risposte | D37 confermata. Domanda 49 chiusa: opzione B → D38 (su disco la chiave derivata, non la master password). Avviato lo step 1.3. |
 | 2026-11-12 | 1.3 | ✅ | `Vault::create` / `VaultFile::create` (KDBX 4.1, mai sopra un file esistente), cambio credenziali (`set_password`, `remove_password`, `set_key_file`, `remove_key_file`, `set_credentials`; almeno una deve restare; vecchie azzerate subito; `MasterKeyChanged` aggiornato), `set_crypto_settings` con validazione (`CryptoSettings::validate`, `SettingError`; limiti presi dall'interfaccia di KeePassXC 2.8.0), nuovo tipo `KeyFile` con `generate()` (formato XML 2.0, identico byte per byte a un key file scritto da KeePassXC) e `write_new`. Default di un db nuovo come KeePassXC (letti nei sorgenti 2.8.0): AES-256, Argon2d 10 iterazioni / 64 MiB / 4 lane, GZip, ChaCha20 interno; radice "Root", cestino attivo ma non creato. Nessuna modifica a `vendor/keepass`, nessuna dipendenza nuova. **Scoperte:** KeePassXC rifiuta i file scritti da noi con Argon2 0x10 (chiave calcolata diversa: quale delle due parti sbagli non è verificato) e i file senza cifratura dei valori protetti: entrambi rifiutati come impostazione. `keepassxc-cli` 2.8.0 apre db nuovi (password, key file, entrambi), db dopo ogni cambio di credenziali e dopo ogni combinazione cifrario/KDF/compressione. Residui in memoria dopo cambio e `lock()`: 0 (debug e release). Tempi coi default: salvataggio ~170 ms, apertura ~160 ms. 136 test nel core (+23). Non verificato: interfaccia di KeePassXC, KeePass 2.x, client mobili, Argon2 con memorie molto grandi. Diff rivisto e gate rieseguiti dall'orchestratore. Domande 60–72. |
 | 2026-11-12 | — | Risposte | L'utente ha confermato tutte le raccomandazioni delle domande 37–72 → D39–D46. Nessuna domanda aperta. Aggiunto lo step 1.11 per gli adeguamenti di codice che ne derivano. |
+| 2026-11-12 | 1.4 | ✅ | Nuovi moduli `vault/edit.rs` e `vault/history.rs`. Entry: `create_entry`, `update_entry`, `move_entry`, `delete_entry`, `restore_entry`. Gruppi: `create_group`, `rename_group`, `move_group` (mai dentro sé stesso, radice fissa), `delete_group`, `restore_group`. Cestino creato alla prima eliminazione ("Recycle Bin", icona 43, ricerca e auto-type disattivati), `empty_recycle_bin`; eliminazione definitiva con `DeletedObject` per ogni elemento. Cronologia: stato precedente salvato a ogni modifica reale, limiti `HistoryMaxItems` / `HistoryMaxSize` rispettati, viste delle versioni (`VersionView`), ripristino ed eliminazione di versioni. `has_unsaved_changes` su `Vault` e `VaultFile`. Errori tipizzati (`EditError`); un'operazione fallita non cambia nulla. Comportamenti presi da prove con `keepassxc-cli` 2.8.0 (date, `PreviousParentGroup`, cestino); **limiti di cronologia e casi limite del cestino ricostruiti a memoria, non confrontati col programma**. Copia di `keepass` (`VENDORED.md` §9): tre accessori e due correzioni con test di regressione (genitore delle versioni di cronologia dopo uno spostamento; valori fatti solo di spazi Unicode non ASCII). Difetto non risolto: valori non protetti fatti solo di spazi/a capo letti come vuoti (domanda 75). Interoperabilità nei due sensi con `keepassxc-cli` verificata (db modificato da Aegis letto da KeePassXC e viceversa). Residui in memoria: 0 (debug e release). 206 test nel core (+70). Non verificato: interfaccia di KeePassXC, KeePass 2.x, client mobili. **Nota su D46:** `keepassxc-cli` non sovrascrive "Generator" quando modifica un db (la premessa della domanda 66 valeva forse solo per l'interfaccia grafica); la decisione dell'utente resta valida. Diff rivisto e gate rieseguiti dall'orchestratore. Domande 73–84. |

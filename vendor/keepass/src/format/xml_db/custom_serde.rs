@@ -160,3 +160,19 @@ pub mod cs_opt_string {
         }
     }
 }
+
+/// Aegis: optional text whose whitespace is part of the value (the text of an entry field): only
+/// a missing or empty element is `None`. [cs_opt_string] also turns a value made only of
+/// whitespace (a note that is a single non-breaking space, a title of em spaces) into `None`,
+/// which the entry then reads back as empty. Only the deserializer is needed (`StringValue`
+/// serializes itself).
+pub mod cs_opt_string_exact {
+    use serde::{Deserialize, Deserializer};
+
+    pub fn deserialize<'de, D>(d: D) -> Result<Option<String>, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        Ok(Option::<String>::deserialize(d)?.filter(|s| !s.is_empty()))
+    }
+}

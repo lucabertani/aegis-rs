@@ -31,12 +31,28 @@
 //! vault in memory only; the file keeps its old key and settings until the next save. Every save
 //! draws a new master seed, KDF salt, IV and inner stream key, whatever changed.
 //!
+//! Editing: entries and groups are created, changed, moved and deleted with the methods of
+//! [`Vault`] (`create_entry`, `update_entry`, `move_entry`, `delete_entry`, `create_group`,
+//! `rename_group`, `move_group`, `delete_group`; see `edit.rs`). Deleting uses the recycle bin
+//! when it is enabled, as KeePassXC does; [`Vault::restore_entry`], [`Vault::restore_group`] and
+//! [`Vault::empty_recycle_bin`] complete it. Every change of an entry keeps its previous state
+//! in the entry's history ([`EntryView::history`]), within the database's limits; a version can
+//! be restored or deleted ([`Vault::restore_history_version`],
+//! [`Vault::delete_history_version`], [`Vault::clear_history`]). All of it happens in memory:
+//! [`Vault::has_unsaved_changes`] (and [`VaultFile::has_unsaved_changes`]) tell whether the file
+//! is behind, and only a successful [`VaultFile::save`] / [`VaultFile::save_as`] clears it.
+//! Operations that cannot be done return [`EditError`] and change nothing. Passwords that leave
+//! the vault (replaced ones kept in the history until it is cleared, deleted entries, deleted
+//! versions) are wiped when freed.
+//!
 //! No type of the KDBX backend appears in this API.
 
 mod atomic;
 mod credentials;
+mod edit;
 mod error;
 mod file;
+mod history;
 mod model;
 mod secret;
 mod settings;
@@ -51,11 +67,12 @@ use std::{
 use keepass::config::DatabaseVersion;
 
 pub use credentials::{Credentials, KeyFile};
+pub use edit::{Deletion, EditError, EntryFields, Removed};
 pub use error::{Detail, Error};
 pub use file::{Check, DiskState, SaveOptions, VaultFile};
 pub use model::{
     AttachmentInfo, CustomIconId, EntryId, EntryTimes, EntryView, FieldInfo, GroupId, GroupView,
-    IconRef, Metadata, Timestamp,
+    IconRef, Metadata, Timestamp, VersionView,
 };
 pub use secret::SecretString;
 pub use settings::{
@@ -162,6 +179,9 @@ pub struct Vault {
     credentials: Credentials,
     version: KdbxVersion,
     crypto: CryptoSettings,
+    /// True when the vault holds changes that were not saved to its file (see
+    /// [`Vault::has_unsaved_changes`]).
+    unsaved: bool,
 }
 
 impl Vault {
@@ -194,6 +214,7 @@ impl Vault {
             credentials,
             version,
             crypto,
+            unsaved: false,
         })
     }
 
@@ -255,6 +276,8 @@ impl Vault {
             credentials,
             version: KdbxVersion::V4_1,
             crypto,
+            // it exists only in memory until it is saved
+            unsaved: true,
         })
     }
 
@@ -345,6 +368,7 @@ impl Vault {
             self.db.config = config;
             self.crypto = settings.clone();
             self.db.meta.settings_changed = Some(keepass::db::Times::now());
+            self.unsaved = true;
         }
         Ok(())
     }
@@ -428,6 +452,25 @@ impl Vault {
 
     fn master_key_changed(&mut self) {
         self.db.meta.master_key_changed = Some(keepass::db::Times::now());
+        self.unsaved = true;
+    }
+
+    /// True when the vault holds changes that are not in its file: since it was opened or last
+    /// saved with [`VaultFile::save`] / [`VaultFile::save_as`], an entry, group, recycle bin or
+    /// history operation, a change of the master key or of the encryption settings changed
+    /// something. An operation that changes nothing (the same text again, the same settings)
+    /// does not count; neither does one that fails. A vault made with [`Vault::create`] has
+    /// unsaved changes until it is saved to a file.
+    ///
+    /// Only a successful save through [`VaultFile`] clears it: [`Vault::save_to`] writes to an
+    /// arbitrary writer, which is not a save of the file, and a failed save leaves it set.
+    pub fn has_unsaved_changes(&self) -> bool {
+        self.unsaved
+    }
+
+    /// Records that the vault's content is now in its file.
+    pub(crate) fn mark_saved(&mut self) {
+        self.unsaved = false;
     }
 
     /// Database name, recycle bin and other metadata.
@@ -532,6 +575,7 @@ impl fmt::Debug for Vault {
             .field("version", &self.version)
             .field("groups", &self.group_count())
             .field("entries", &self.entry_count())
+            .field("unsaved", &self.unsaved)
             .field("credentials", &self.credentials)
             .finish_non_exhaustive()
     }
@@ -539,6 +583,18 @@ impl fmt::Debug for Vault {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+#[path = "edit_tests.rs"]
+mod edit_tests;
+
+#[cfg(test)]
+#[path = "history_tests.rs"]
+mod history_tests;
+
+#[cfg(test)]
+#[path = "interop_tests.rs"]
+mod interop_tests;
 
 #[cfg(test)]
 #[path = "create_tests.rs"]

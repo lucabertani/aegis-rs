@@ -208,6 +208,22 @@ impl<'a> GroupView<'a> {
             .filter_map(move |id| db.get_entry(id).map(|entry| EntryView::new(db, entry)))
     }
 
+    /// True when this group is the recycle bin or lies inside it.
+    pub fn in_recycle_bin(&self) -> bool {
+        in_recycle_bin(self.db, self.group.id())
+    }
+
+    /// The group this one was in before it was last moved, if that group still exists. KeePassXC
+    /// records it (`PreviousParentGroup`, KDBX 4.1) whenever a group is moved; Aegis uses it to
+    /// restore a group out of the recycle bin.
+    pub fn previous_parent(&self) -> Option<GroupId> {
+        self.db.group(self.group.id()).and_then(|group| {
+            group
+                .previous_parent()
+                .map(|prev| GroupId::from_kp(prev.id()))
+        })
+    }
+
     /// Number of child groups.
     pub fn child_count(&self) -> usize {
         self.group.group_ids().count()
@@ -367,6 +383,49 @@ impl<'a> EntryView<'a> {
             .map_or(0, |history| history.get_entries().len())
     }
 
+    /// The history versions, oldest first (the order of the file; KeePass and KeePassXC append
+    /// each new version). Each is the state the entry had before a change.
+    pub fn history(&self) -> impl Iterator<Item = VersionView<'a>> + use<'a> {
+        let db = self.db;
+        let entry: &'a kp::Entry = self.entry;
+        entry
+            .history
+            .iter()
+            .flat_map(|history| history.get_entries().iter())
+            .enumerate()
+            .map(move |(index, version)| VersionView {
+                db,
+                entry: version,
+                index,
+            })
+    }
+
+    /// The history version at `index` (0 is the oldest), if there is one.
+    pub fn history_version(&self, index: usize) -> Option<VersionView<'a>> {
+        let version = self.entry.history.as_ref()?.get_entries().get(index)?;
+        Some(VersionView {
+            db: self.db,
+            entry: version,
+            index,
+        })
+    }
+
+    /// True when the entry is in the recycle bin (in the bin group or any group inside it).
+    pub fn in_recycle_bin(&self) -> bool {
+        in_recycle_bin(self.db, self.entry.parent_id())
+    }
+
+    /// The group the entry was in before it was last moved, if that group still exists.
+    /// KeePassXC records it (`PreviousParentGroup`, KDBX 4.1) at every move; Aegis uses it to
+    /// restore an entry out of the recycle bin.
+    pub fn previous_group(&self) -> Option<GroupId> {
+        self.db.entry(self.entry.id()).and_then(|entry| {
+            entry
+                .previous_parent()
+                .map(|prev| GroupId::from_kp(prev.id()))
+        })
+    }
+
     fn standard_field(&self, name: &str) -> &'a str {
         self.entry
             .fields
@@ -381,6 +440,122 @@ impl fmt::Debug for EntryView<'_> {
             .field("id", &self.id())
             .field("title", &self.title())
             .finish_non_exhaustive()
+    }
+}
+
+/// One version of an entry from its history: the state the entry had before a change. Read-only;
+/// the secrets are only reachable through [`password`](Self::password) and
+/// [`field_secret`](Self::field_secret), like on [`EntryView`].
+#[derive(Clone, Copy)]
+pub struct VersionView<'a> {
+    db: &'a Database,
+    entry: &'a kp::Entry,
+    index: usize,
+}
+
+impl<'a> VersionView<'a> {
+    fn view(&self) -> EntryView<'a> {
+        EntryView::new(self.db, self.entry)
+    }
+
+    /// Position in the entry's history: 0 is the oldest version. Deleting a version moves the
+    /// later ones down by one.
+    pub fn index(&self) -> usize {
+        self.index
+    }
+
+    /// The `Title` field of this version; empty when absent.
+    pub fn title(&self) -> &'a str {
+        self.view().title()
+    }
+
+    /// The `UserName` field of this version; empty when absent.
+    pub fn username(&self) -> &'a str {
+        self.view().username()
+    }
+
+    /// The `URL` field of this version; empty when absent.
+    pub fn url(&self) -> &'a str {
+        self.view().url()
+    }
+
+    /// The `Notes` field of this version; empty when absent.
+    pub fn notes(&self) -> &'a str {
+        self.view().notes()
+    }
+
+    /// The tags of this version.
+    pub fn tags(&self) -> &'a [String] {
+        &self.entry.tags
+    }
+
+    /// The timestamps of this version. `modified` is when the state it records was reached.
+    pub fn times(&self) -> EntryTimes {
+        EntryTimes::from_kp(&self.entry.times)
+    }
+
+    /// The icon of this version.
+    pub fn icon(&self) -> Option<IconRef> {
+        IconRef::from_kp(self.entry.icon())
+    }
+
+    /// The custom fields of this version.
+    pub fn custom_fields(&self) -> impl Iterator<Item = FieldInfo<'a>> + use<'a> {
+        self.view().custom_fields()
+    }
+
+    /// The value of the field `name` in this version if it exists and is **not** protected.
+    pub fn unprotected_field(&self, name: &str) -> Option<&'a str> {
+        self.view().unprotected_field(name)
+    }
+
+    /// A wiped-on-drop copy of the `Password` field of this version, if present.
+    pub fn password(&self) -> Option<SecretString> {
+        self.view().password()
+    }
+
+    /// A wiped-on-drop copy of the field `name` (protected or not) of this version, if present.
+    pub fn field_secret(&self, name: &str) -> Option<SecretString> {
+        self.view().field_secret(name)
+    }
+
+    /// The attachments of this version.
+    pub fn attachments(&self) -> impl Iterator<Item = AttachmentInfo<'a>> + use<'a> {
+        self.view().attachments()
+    }
+}
+
+impl fmt::Debug for VersionView<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("VersionView")
+            .field("index", &self.index)
+            .field("title", &self.title())
+            .finish_non_exhaustive()
+    }
+}
+
+/// True when `group` is the recycle bin or lies inside it.
+pub(crate) fn in_recycle_bin(db: &Database, group: kp::GroupId) -> bool {
+    let Some(bin) = db.recycle_bin().map(|bin| bin.id()) else {
+        return false;
+    };
+    let mut current = Some(group);
+    // the walk ends at the root; the bound only guards against a corrupt parent loop
+    for _ in 0..=db.num_groups() {
+        match current {
+            Some(id) if id == bin => return true,
+            Some(id) => current = db.get_group(id).and_then(kp::Group::parent_id),
+            None => return false,
+        }
+    }
+    false
+}
+
+/// A history limit as the file stores it: absent means `default`, negative means no limit.
+pub(crate) fn history_limit(stored: Option<isize>, default: usize) -> Option<usize> {
+    match stored {
+        None => Some(default),
+        Some(value) => usize::try_from(value).ok(),
     }
 }
 
@@ -419,6 +594,19 @@ impl<'a> Metadata<'a> {
     /// as enabled, KeePass's default.
     pub fn recycle_bin_enabled(&self) -> bool {
         self.db.meta.recyclebin_enabled.unwrap_or(true)
+    }
+
+    /// How many history versions KeePass keeps per entry; `None` for no limit. A file that does
+    /// not say gets KeePassXC's default, 10.
+    pub fn history_max_items(&self) -> Option<usize> {
+        history_limit(self.db.meta.history_max_items, 10)
+    }
+
+    /// How many bytes of history KeePass keeps per entry (sizes of the versions' fields, custom
+    /// data and attachments); `None` for no limit. A file that does not say gets KeePassXC's
+    /// default, 6 MiB.
+    pub fn history_max_size(&self) -> Option<usize> {
+        history_limit(self.db.meta.history_max_size, 6 * 1024 * 1024)
     }
 
     /// The recycle bin group, if the file names one and it exists.

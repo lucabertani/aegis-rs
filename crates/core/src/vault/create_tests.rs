@@ -557,6 +557,7 @@ fn settings_round_trip_with(name: &str, all: Vec<CryptoSettings>) {
             credentials: credentials_for(name),
             version: pristine.version,
             crypto: pristine.crypto.clone(),
+            unsaved: false,
         };
         vault.db.meta.settings_changed = None;
         vault.set_crypto_settings(&settings).unwrap();
@@ -666,7 +667,7 @@ fn settings_change_on_a_file_after_save_and_reopen() {
 // ---- KeePassXC ------------------------------------------------------------------------------
 
 /// Runs `keepassxc-cli` with `stdin`; returns (success, stdout + stderr).
-fn xc(cli: &Path, args: &[&OsStr], stdin: &str) -> (bool, String) {
+pub(super) fn xc(cli: &Path, args: &[&OsStr], stdin: &str) -> (bool, String) {
     use std::io::Write;
     let mut child = Command::new(cli)
         .args(args)

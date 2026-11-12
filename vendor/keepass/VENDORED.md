@@ -215,6 +215,38 @@ copying it.
   `ParseXmlError::UnknownElement`, but unnameable), so a caller can tell its `Protected` case
   (refused on purpose) from a malformed file.
 
+### 9. Editing support for `aegis-core` (step 1.4)
+
+Additions (no behaviour change for existing callers):
+
+- `db/types/history.rs`: `History::entries_mut()` (the versions, oldest first, to trim or delete
+  them; `entries` is `pub(crate)` and `add_entry` is the only other way in).
+- `db/types/entry.rs`: `Entry::copy_content_from(&Entry)` (replaces the content of an entry
+  with that of one of its history versions: fields, tags, icon, colours, URL override, quality
+  check, auto-type, custom data, attachment references, expiry; not identity, times, previous
+  parent, history, unknown XML). The attachment map is `pub(crate)`.
+- `db/types/mod.rs`: `Database::rebuild_custom_icon_refs()`, the custom-icon counterpart of
+  `remove_unused_attachments` (both are needed after history versions are removed or replaced,
+  since the back-references name history positions; the read path already rebuilt them at open).
+
+Corrections (each has a test in `tests/regressions.rs`):
+
+- `db/types/entry.rs` (`EntryMut::move_to`): the history versions get the new parent too. A
+  version carries a copy of its entry's `parent`; a file read gives every version the entry's
+  current parent, so after a move the database in memory was no longer equal to the one saved
+  and read back, and Aegis' save verification refused it (`moving_an_entry_moves_its_history_versions_too`).
+- `format/xml_db/entry.rs`, `custom_serde.rs` (new `cs_opt_string_exact`): the text of an entry
+  field was read through the helper that turns a blank element into "none", which also dropped
+  values made only of Unicode white space other than the four XML white space characters (a
+  note of one non-breaking space was read back as empty). Now only a missing or empty element is
+  empty (`unicode_whitespace_only_field_values_survive_a_save`).
+
+Still wrong, not fixed here (worked around in `aegis-core`, which stores such a value as empty,
+see `edit.rs`): an entry field value made only of the four XML white space characters (space,
+tab, line feed, carriage return) is read back as empty, because quick-xml's deserializer skips
+blank text before a field and has no `xml:space` support; KeePassXC keeps it. The value is lost
+when the file is read, whoever wrote it.
+
 ## Other changes
 
 - `lib.rs`: crate-level `#![allow(clippy::new_without_default, clippy::derivable_impls)]` (the
@@ -241,5 +273,7 @@ copying it.
 - `tests/hygiene.rs` (Windows only): scans the process's private read-write memory for copies of
   the secrets after each stage of a save/open/drop cycle; asserts zero copies after the drops.
   `cargo test -p keepass --test hygiene -- --nocapture` prints the table.
+- Step 1.4 added two tests to `tests/regressions.rs` (see §9), written against upstream's public
+  API; each fails with its correction switched off (checked) and passes with it.
 - Fixtures added to `testdata/` (see its README): `xc-ref-shared.kdbx` (KeePassXC, one binary
   shared by two entries), `aegis-unknown.kdbx` (unknown header fields and XML elements).

@@ -156,6 +156,31 @@ impl Entry {
         self.attachments.iter().map(|(name, id)| (name.as_str(), *id))
     }
 
+    /// Aegis: replaces the content of this entry with the content of `version` (normally one of
+    /// its own history versions, cloned out of the history first): fields, tags, icon, colors,
+    /// URL override, quality check, auto-type, custom data, attachments, and whether and when it
+    /// expires. Identity and bookkeeping stay: identifier, parent, creation / modification /
+    /// access / location times, usage count, previous parent, history, unknown XML.
+    ///
+    /// Back-references of attachments and custom icons are not updated: call
+    /// [Database::remove_unused_attachments][crate::db::Database::remove_unused_attachments] and
+    /// [Database::rebuild_custom_icon_refs][crate::db::Database::rebuild_custom_icon_refs]
+    /// afterwards. The values this entry had are dropped (protected ones wiped).
+    pub fn copy_content_from(&mut self, version: &Entry) {
+        self.fields = version.fields.clone();
+        self.autotype = version.autotype.clone();
+        self.tags = version.tags.clone();
+        self.custom_data = version.custom_data.clone();
+        self.icon = version.icon.clone();
+        self.foreground_color = version.foreground_color.clone();
+        self.background_color = version.background_color.clone();
+        self.override_url = version.override_url.clone();
+        self.quality_check = version.quality_check;
+        self.attachments = version.attachments.clone();
+        self.times.expires = version.times.expires;
+        self.times.expiry = version.times.expiry;
+    }
+
     /// Get a field by name, taking care of unprotecting Protected values automatically
     pub fn get(&self, key: &str) -> Option<&str> {
         self.fields.get(key).map(|v| v.as_str())
@@ -607,6 +632,14 @@ impl EntryMut<'_> {
         new_parent.entries.insert(my_id);
         self.parent = group_id;
         self.previous_parent_group = Some(previous_parent);
+        // Aegis: the history versions carry the parent too (a copy of the entry's), and a file
+        // read gives every version the entry's current parent: keep the in-memory model equal
+        // to what saving and reading it back produces
+        if let Some(history) = self.history.as_mut() {
+            for version in history.entries.iter_mut() {
+                version.parent = group_id;
+            }
+        }
 
         Ok(())
     }

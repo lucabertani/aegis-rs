@@ -315,3 +315,58 @@ fn unknown_header_fields_and_elements_open_and_survive_a_save() {
 
     assert_eq!(reopen(&saved, "aegis-unknown-pw"), db);
 }
+
+/// Step 1.4. A history version carries the `parent` of the entry it was copied from. Moving the
+/// entry left the versions pointing at the old group, while a file read gives every version the
+/// entry's current parent, so a database edited in memory was never equal to the one saved and
+/// read back (Aegis' save verification refused it).
+#[test]
+fn moving_an_entry_moves_its_history_versions_too() {
+    let mut db = Database::new();
+    let target = db.root_mut().add_group().id();
+    let id = db
+        .root_mut()
+        .add_entry()
+        .edit(|e| e.set_unprotected(fields::TITLE, "v1"))
+        .id();
+    db.entry_mut(id)
+        .unwrap()
+        .edit_tracking(|t| t.set_unprotected(fields::TITLE, "v2"));
+    db.entry_mut(id).unwrap().move_to(target).unwrap();
+    let versions = db.entry(id).unwrap().history.as_ref().unwrap().get_entries().len();
+    assert_eq!(versions, 1);
+    for index in 0..versions {
+        let entry = db.entry(id).unwrap();
+        assert_eq!(entry.historical(index).unwrap().parent().id(), target);
+    }
+
+    let saved = save(&db, "pw");
+    assert_eq!(reopen(&saved, "pw"), db);
+}
+
+/// Step 1.4. A field value made only of (non-ASCII) whitespace was read back as empty: the value
+/// of every field went through the helper that turns a blank element into "none". Aegis' save
+/// verification refused such a database. (A value of only ASCII whitespace is still dropped,
+/// by quick-xml itself: see VENDORED.md.)
+#[test]
+fn unicode_whitespace_only_field_values_survive_a_save() {
+    let mut db = Database::new();
+    let id = db
+        .root_mut()
+        .add_entry()
+        .edit(|e| {
+            e.set_unprotected(fields::TITLE, "\u{a0}");
+            e.set_unprotected(fields::NOTES, "\u{2003}\u{3000}");
+            e.set_unprotected("Custom", "\u{85}");
+            e.set_unprotected(fields::URL, "");
+        })
+        .id();
+    let saved = save(&db, "pw");
+    let back = reopen(&saved, "pw");
+    let entry = back.entry(id).unwrap();
+    assert_eq!(entry.get(fields::TITLE), Some("\u{a0}"));
+    assert_eq!(entry.get(fields::NOTES), Some("\u{2003}\u{3000}"));
+    assert_eq!(entry.get("Custom"), Some("\u{85}"));
+    assert_eq!(entry.get(fields::URL).unwrap_or(""), "");
+    assert_eq!(back, db);
+}
