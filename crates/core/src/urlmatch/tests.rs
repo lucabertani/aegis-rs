@@ -221,8 +221,147 @@ fn public_suffixes() {
         "https://example.unknowntld",
     );
     yes("https://example.unknowntld", "https://example.unknowntld");
-    // structured country domains not listed: identical host only
     no("https://a.nsw.edu.au", "https://b.nsw.edu.au");
+}
+
+fn reg(host: &str) -> Option<&str> {
+    suffix::registrable_domain(host)
+}
+
+#[test]
+fn registrable_domains_from_the_public_suffix_list() {
+    // structured second levels the old provisional list did not know
+    assert_eq!(reg("www.school.nsw.edu.au"), Some("school.nsw.edu.au"));
+    assert_eq!(reg("nsw.edu.au"), None);
+    assert_eq!(reg("school.nsw.edu.au"), Some("school.nsw.edu.au"));
+    // wildcard and exception: `*.ck`, `!www.ck`
+    assert_eq!(reg("example.ck"), None);
+    assert_eq!(reg("www.example.ck"), Some("www.example.ck"));
+    assert_eq!(reg("a.www.example.ck"), Some("www.example.ck"));
+    assert_eq!(reg("www.ck"), Some("www.ck"));
+    assert_eq!(reg("a.www.ck"), Some("www.ck"));
+    no("https://a.example.ck", "https://b.example.ck");
+    yes("https://x.www.ck", "https://www.ck");
+    // `*.kawasaki.jp`, `!city.kawasaki.jp`
+    assert_eq!(reg("foo.kawasaki.jp"), None);
+    assert_eq!(reg("a.foo.kawasaki.jp"), Some("a.foo.kawasaki.jp"));
+    assert_eq!(reg("city.kawasaki.jp"), Some("city.kawasaki.jp"));
+    assert_eq!(reg("www.city.kawasaki.jp"), Some("city.kawasaki.jp"));
+    // private suffixes, also recent ones: unrelated sites never match
+    for host in [
+        "github.io",
+        "blogspot.com",
+        "pages.dev",
+        "vercel.app",
+        "web.app",
+        "workers.dev",
+        "herokuapp.com",
+        "netlify.app",
+        "myshopify.com",
+        "azurewebsites.net",
+        "cloudfront.net",
+        "r2.dev",
+        "fly.dev",
+        "onrender.com",
+        "lovable.app",
+    ] {
+        assert_eq!(reg(host), None, "{host} is a public suffix");
+        let (a, b) = (format!("a.{host}"), format!("b.{host}"));
+        assert_eq!(reg(&a), Some(a.as_str()));
+        assert_eq!(reg(&format!("www.{a}")), Some(a.as_str()));
+        no(&format!("https://{a}"), &format!("https://{b}"));
+        yes(&format!("https://www.{a}"), &format!("https://{a}"));
+    }
+    // modern top-level domains
+    assert_eq!(reg("www.example.app"), Some("example.app"));
+    assert_eq!(reg("example.dev"), Some("example.dev"));
+    assert_eq!(reg("a.b.example.dev"), Some("example.dev"));
+    assert_eq!(reg("app"), None);
+    yes("https://login.example.app", "https://example.app");
+    no("https://example.app", "https://example.dev");
+    // classic cases
+    assert_eq!(reg("www.example.co.uk"), Some("example.co.uk"));
+    assert_eq!(reg("co.uk"), None);
+    assert_eq!(reg("uk"), None);
+    assert_eq!(reg("a.b.example.com"), Some("example.com"));
+    // a name that is no host the list knows about is a prudent "none"
+    assert_eq!(reg("example.unknowntld"), None);
+    assert_eq!(reg("a.b.unknowntld"), None);
+}
+
+#[test]
+fn registrable_domains_of_internationalised_hosts() {
+    // the list is Unicode, the hosts are Punycode: `рф` is xn--p1ai, `中国` is xn--fiqs8s
+    assert_eq!(reg("www.example.xn--p1ai"), Some("example.xn--p1ai"));
+    assert_eq!(reg("xn--p1ai"), None);
+    assert_eq!(reg("example.xn--fiqs8s"), Some("example.xn--fiqs8s"));
+    yes("https://www.пример.рф", "https://xn--e1afmkfd.xn--p1ai");
+    // a second level in Unicode (`com.рф`-like suffixes do not exist, but `net.ru` and IDN
+    // labels under a known suffix do)
+    assert_eq!(reg("www.xn--bcher-kva.de"), Some("xn--bcher-kva.de"));
+    assert_eq!(reg("a.xn--bcher-kva.co.uk"), Some("xn--bcher-kva.co.uk"));
+    // invalid Punycode: no registrable domain, identical host only
+    assert_eq!(reg("a.xn--.com"), None);
+    assert_eq!(reg("a.xn--zzzzzzzzzzzzzzzzzzzzzzzzzzzz.com"), None);
+    yes("https://a.xn--.com", "https://a.xn--.com");
+    no("https://a.xn--.com", "https://b.xn--.com");
+}
+
+#[test]
+fn punycode_decoding_round_trips() {
+    let dec = punycode::decode;
+    assert_eq!(dec("bcher-kva").as_deref(), Some("bücher"));
+    assert_eq!(dec("mnchen-3ya").as_deref(), Some("münchen"));
+    assert_eq!(dec("tda").as_deref(), Some("ü"));
+    assert_eq!(
+        dec("ihqwcrb4cv8a8dqg056pqjye").as_deref(),
+        Some("他们为什么不说中文")
+    );
+    assert_eq!(dec("n3h").as_deref(), Some("☃"));
+    for word in ["пример", "рф", "中国", "bücher", "ελλάδα", "日本語-test"] {
+        let chars: Vec<char> = word.chars().collect();
+        let enc = punycode::encode(&chars).unwrap();
+        assert_eq!(dec(&enc).as_deref(), Some(word));
+    }
+    for bad in ["", "-", "zzzzzzzzzzzzzzzzzzzzzzzzz", "A", "é-abc", "a b"] {
+        assert_eq!(dec(bad), None, "{bad}");
+    }
+}
+
+#[test]
+fn registrable_domain_never_panics() {
+    // every string over a small alphabet, up to 7 characters, plus a few hostile shapes
+    let alphabet = ['a', 'x', '.', '-', '_', '0'];
+    let mut hosts = vec![String::new()];
+    let mut frontier = vec![String::new()];
+    for _ in 0..7 {
+        let mut next = Vec::new();
+        for base in &frontier {
+            for c in alphabet {
+                next.push(format!("{base}{c}"));
+            }
+        }
+        hosts.extend(next.iter().cloned());
+        frontier = next;
+    }
+    hosts.extend(
+        [
+            "xn--",
+            "xn--.xn--",
+            "a.xn--",
+            "xn--xn--",
+            "xn---",
+            &"xn--a.".repeat(100),
+            &"a.".repeat(300),
+            &format!("{}.com", "xn--zz".repeat(50)),
+        ]
+        .map(String::from),
+    );
+    for host in &hosts {
+        if let Some(domain) = reg(host) {
+            assert!(host.ends_with(domain), "{host} -> {domain}");
+        }
+    }
 }
 
 #[test]

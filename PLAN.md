@@ -10,12 +10,12 @@ Password manager personale su archivio `.kdbx`: app desktop nativa in Rust + est
 - **Fase corrente:** Fase 1 in corso.
 - **GUI scelta dall'utente (D33): Slint 1.18.1 con renderer software.** La crate GUI si chiama `ui-slint`.
 - **KDBX (D36):** copia nostra corretta di `keepass` 0.17.0 in `vendor/keepass`, usata da `crates/core` (`aegis_core::vault`).
-- **Ripreso il 2026-11-12 (pomeriggio) col via dell'utente.** Chiusi e committati 1.0–1.4, 1.8, 1.11 e la parte pura dell'1.7; 1.10 unito a `main` con l'elenco provvisorio dei suffissi.
-- **In esecuzione:** 1.5 nell'albero principale (comprende i due limiti dell'indice di ricerca: `EnableSearching` e campi standard protetti); adozione di `psl` per l'1.10 (D47) in un worktree separato, con misura del peso: **non va unita a `main` prima che l'orchestratore abbia valutato i numeri** (se pesa troppo si torna dall'utente).
+- **Ripreso il 2026-11-12 (pomeriggio) col via dell'utente.** Chiusi e committati 1.0–1.4, 1.8, 1.10, 1.11 e la parte pura dell'1.7.
+- **In esecuzione:** 1.5 nell'albero principale (comprende i due limiti dell'indice di ricerca: `EnableSearching` e campi standard protetti).
 - **Prossimi:** 1.6, aggancio dell'1.7 alle entry (toccano `vault/`: uno alla volta, dopo l'1.5). Le domande aperte non bloccano: in attesa di risposta vale il comportamento attuale.
 - **Non più necessario:** prototipo a due processi (tre candidati rispettano V2 nello stesso processo). **Escluso:** variante `gpui-fast` (fork di un mese; ribaltabile dall'utente).
 - **Uso di memcheck:** `cargo run --release -p memcheck -- run <exe> --label <nome> --header` (protocollo completo, chiude ciò che ha avviato); `... -- attach --name KeePassXC.exe --no-scroll --no-minimize` (sola lettura). I prototipi devono trattare la riduzione a icona (`SC_MINIMIZE`) come "vai in tray e rilascia la UI".
-- **In sospeso:** domande 73–105, non bloccanti.
+- **In sospeso:** domande 73–105 e 120–121, non bloccanti.
 
 ---
 
@@ -138,7 +138,7 @@ Obiettivo: trovare il framework con **la grafica migliore tra quelli che stanno 
 | 1.7 | TOTP: RFC 6238, `otpauth://`, SHA1/256/512, 6–8 cifre, periodo variabile; stesso formato di KeePassXC | sonnet | 1.4 | Vettori RFC; codici identici a KeePassXC | 🔄 algoritmo e URI fatti (`aegis_core::totp`); manca l'aggancio alle entry (aggiunta/rimozione), dopo 1.4 |
 | 1.8 | Indice di ricerca in memoria con ranking | sonnet | 1.4 | < 5 ms su 5.000 entry | ✅ (due limiti da chiudere con l'1.5) |
 | 1.9 | Generatore di password | haiku | — | Test | ✅ |
-| 1.10 | Corrispondenza URL → entry per l'estensione (regola da D20) | sonnet | 1.4, D20 | Test su sottodomini, porte, percorsi | 🔄 in `main` con elenco provvisorio dei suffissi; manca `psl` (D47) |
+| 1.10 | Corrispondenza URL → entry per l'estensione (regola da D20) | sonnet | 1.4, D20 | Test su sottodomini, porte, percorsi | ✅ |
 | 1.11 | Adeguamenti decisi con D43–D46: collegamento simbolico risolto prima di salvare; TOTP letto come KeePassXC; tetto 4 GiB alla memoria di Argon2; "Generator" a ogni salvataggio; nome della radice come parametro; errore "il file esiste già"; controllo del codice dei key file | sonnet | 1.4 | Test per ogni punto | ✅ |
 
 ### Fase 2 — Logica applicativa e contratto GUI (`crates/app`, `ui-api`, `ui-null`)
@@ -288,7 +288,7 @@ Obiettivo: trovare il framework con **la grafica migliore tra quelli che stanno 
 | D44 | TOTP (58, 59) | Steam senza `digits`: 5 caratteri. In lettura si accetta ciò che accetta KeePassXC (cifre fuori da 6–8, `period=0`) (step 1.11) |
 | D45 | Db nuovo e cifratura (60–65, 67, 69, 70) | Argon2d predefinito; parametri fissi (10 iterazioni, 64 MiB, parallelismo 4), se ne riparla allo step 4.3. Argon2 0x10 e "nessuna cifratura dei valori protetti" non selezionabili. Tetto alla memoria di Argon2: 4 GiB. Nome del gruppo radice passato dall'app secondo la lingua. "Impostazioni cambiate" aggiornata al cambio di cifratura. Errore dedicato "il file esiste già" (tutto ciò che è codice: step 1.11) |
 | D46 | Varie (66, 68, 71, 72) | "Generator" = "Aegis" a ogni salvataggio. L'app salva subito dopo un cambio di master password o di cifratura (step 2.2). Codice di controllo dei key file verificato come fa KeePassXC. `KPXC_RANDOM_SLUG` e `_LAST_MODIFIED` non scritti (codice: step 1.11) |
-| D47 | Elenco dei suffissi pubblici (step 1.10) | **Crate `psl`** (opzione A; 2.1.252 al 2026-11-12, MIT/Apache-2.0, elenco compilato nel codice). Prima di adottarla l'orchestratore misura il peso su eseguibile e RAM con e senza: se è troppo si torna dall'utente con l'alternativa (elenco ufficiale incorporato da noi). Fino ad allora vale l'elenco provvisorio prudente |
+| D47 | Elenco dei suffissi pubblici (step 1.10) | **Crate `psl`** (opzione A; 2.1.252 al 2026-11-12, MIT/Apache-2.0, elenco compilato nel codice). **Adottata il 2026-11-12** dopo la misura: +745 KB di eseguibile, nessuna memoria privata in più, +13 s a ogni build release; versione fissata `=2.1.252`. Aggiornamento: `cargo update -p psl --precise <versione>`, cambiare il numero in `crates/core/Cargo.toml`, rieseguire i test e la sonda `spikes/psl-weight` |
 | D31 | Modelli subagent | Approvata: `sonnet` default, `haiku` boilerplate, `opus` parti critiche |
 | D32 | Linguaggio estensione | TypeScript + esbuild |
 
@@ -296,7 +296,7 @@ Obiettivo: trovare il framework con **la grafica migliore tra quelli che stanno 
 
 ## Domande aperte
 
-Le nuove domande vanno aggiunte qui, numerate da 106 in poi.
+Le nuove domande vanno aggiunte qui, numerate da 106 in poi (120–121 già usate).
 
 | # | Domanda | Raccomandazione | Blocca |
 |---|---------|-----------------|--------|
@@ -333,6 +333,8 @@ Le nuove domande vanno aggiunte qui, numerate da 106 in poi.
 | 103 | Un db esistente con memoria Argon2 sopra i 4 GiB si apre, ma non si può cambiargli nessun'altra impostazione di cifratura senza abbassare anche la memoria. Accettare il valore alto se è quello già nel file? | → sì | 4.3 |
 | 104 | Key file moderni (XML 2.0) malformati in altri modi (dati non esadecimali, versione sconosciuta, chiave di lunghezza sbagliata): KeePassXC li rifiuta o li aggiusta; Aegis calcola comunque una chiave dal testo, quindi un db protetto così da Aegis non si aprirebbe in KeePassXC. Rifiutarli come "key file danneggiato"? | → sì | — |
 | 105 | Il nome del db non viene controllato per i caratteri che un file KeePass non può contenere (il nome del gruppo radice e i testi delle entry sì). Controllarlo allo stesso modo? | → sì | — |
+| 120 | Estensione: un sito con un dominio di primo livello che non è nell'elenco dei suffissi (es. uno appena nato) combacia solo se l'indirizzo è identico: i suoi sottodomini non vengono riconosciuti come "stesso sito" finché non aggiorniamo l'elenco. La regola standard li riconoscerebbe comunque. Tenere la scelta prudente? | → sì | — |
+| 121 | L'elenco dei suffissi è quello del giorno in cui è uscita la versione di `psl` che usiamo: i suffissi nuovi arrivano solo aggiornando la crate a mano. Controllare e aggiornare a ogni rilascio di Aegis? | → sì | 8.1 |
 
 ---
 
@@ -372,3 +374,4 @@ Le nuove domande vanno aggiunte qui, numerate da 106 in poi.
 | 2026-11-12 | 1.11 | ✅ | Interrotto a metà dal limite d'uso e ripreso dallo stesso subagent. (1) **Collegamento simbolico**: il salvataggio risolve la catena di link (`resolve_link`, massimo 40 passi) e scrive sul file vero, il link resta un link; provato con symlink di file su Windows. (2) **TOTP letto come KeePassXC 2.8.0** (`Totp.cpp`, `Base32.cpp` e prove): cifre portate a 1–10, periodo a 1–86400, stesse regole su algoritmo, encoder, segreto e parametri ripetuti; **146 indirizzi danno lo stesso codice di `keepassxc-cli`**; in scrittura restano i limiti di prima; tolte quattro varianti non più usate di `totp::Error`. (3) **Tetto Argon2** 4 GiB per le impostazioni nuove; l'apertura non valida mai. (4) **"Generator" = "Aegis" a ogni salvataggio**, ripristinato se il salvataggio fallisce. (5) **`CreateOptions`** (`root_group_name`, default "Root") come quarto argomento di `Vault::create` / `VaultFile::create`; `Error::InvalidText` per nomi non validi. (6) **`Error::AlreadyExists`** per la creazione su un percorso occupato. (7) **Codice di controllo dei key file** verificato come `FileKey::loadXml` (in `vendor/keepass/src/key/mod.rs`, `VENDORED.md` §10, con test di regressione): `Error::CorruptKeyFile` in apertura e in salvataggio; 19 casi confrontati con `keepassxc-cli`. Corretto anche il trattamento degli spazi Unicode nei key file. 234 test nel core (+28). Nessuna dipendenza nuova. Non verificato: link su Unix e giunzioni di Windows, file reale con Argon2 oltre 4 GiB, codici TOTP da 10 cifre su macOS/ARM. Diff rivisto (key file e link) e gate rieseguiti dall'orchestratore. Domande 99–105. |
 | 2026-11-12 | — | Pausa | Nessun subagent in esecuzione. 1.8 e 1.10 restano nei worktree, da unire alla ripresa. Aggiunto `/.claude/worktrees/` a `.gitignore`. |
 | 2026-11-12 | 1.8, 1.10 | Uniti a `main` | Copiati i moduli `search` e `urlmatch` dai worktree (poi rimossi), adeguata una chiamata alla nuova firma di `Vault::create`. Aggiunto `.gitattributes` (`testdata/** -text`) per il difetto dei fine riga. Gate rieseguiti sul risultato: verdi, 278 test nel core. **Tempi della ricerca rimisurati dall'orchestratore (release, dati sintetici):** 5.000 entry: caso peggiore 2,0 ms, costruzione 5,5–7,7 ms, indice 1,2–1,6 MiB; 500 entry: 0,18 ms, 0,25–1,2 ms, 121–164 KiB. 1.8 chiuso (restano i due limiti affidati all'1.5); 1.10 resta aperto fino all'adozione di `psl`. Avviati 1.5 e l'adozione di `psl`. |
+| 2026-11-12 | 1.10 | ✅ | Adottata `psl` 2.1.252 (D47) al posto dell'elenco provvisorio, dietro la stessa funzione `registrable_domain`. Scheda: MIT/Apache-2.0, una sola dipendenza transitiva (`psl-types` 2.0.11), entrambe `no_std` con `forbid(unsafe_code)`, nessun build script, elenco di 10.415 regole già generato nei sorgenti, sezioni ICANN e privata comprese (`github.io`, `blogspot.com` sono suffissi). Mantenuta la regola prudente: suffisso non in elenco → solo host identico (`Suffix::is_known`). L'elenco è in Unicode e noi confrontiamo in punycode: aggiunto `punycode::decode` (RFC 3492), usato solo per cercare il suffisso dei domini internazionali. **Peso (sonda console `spikes/psl-weight`, profilo release del workspace, misure del subagent):** eseguibile +745 KB (151 → 897 KB); working set privato invariato (360–420 KB in entrambe le varianti: l'elenco è codice dell'eseguibile, non memoria allocata); working set totale circa +0,2 MB; 60–100 ns per chiamata (prima 353–505 ns); **compilazione release +13 s** (l'LTO ricompila l'elenco a ogni build). Giudicato accettabile dall'orchestratore rispetto a V1/V2; `nm-host` non dipende da `core` e non ne risente. 20 test in `urlmatch` (+4: `nsw.edu.au`, `*.ck`, `*.kawasaki.jp`, 15 suffissi privati, `.рф`, `.中国`, input ostile). 282 test nel core; clippy e test rieseguiti dall'orchestratore nel worktree. **Non verificato:** memoria dentro l'app vera ridotta a icona (da ricontrollare con memcheck allo step 5.2); host internazionali scritti in forma Unicode non normalizzata (ricadono nel caso prudente). Domande 120–121. |

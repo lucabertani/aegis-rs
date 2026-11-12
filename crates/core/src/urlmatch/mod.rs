@@ -28,7 +28,7 @@
 //! whose name starts with `KP2A_URL` (`KP2A_URL`, `KP2A_URL_1`, ...) and whose value is not
 //! empty and not protected. See [`Vault::find_entries_for_url`].
 //!
-//! Registrable domains come from the provisional list in `suffix.rs`.
+//! Registrable domains come from the Public Suffix List (`psl` crate), see `suffix.rs`.
 
 mod parse;
 mod punycode;
