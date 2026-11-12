@@ -14,7 +14,7 @@ Password manager personale su archivio `.kdbx`: app desktop nativa in Rust + est
 - **Prossimi:** chiusura dell'1.4 (revisione, gate, commit); poi 1.5, 1.6, aggancio 1.7, 1.8, 1.10 (dipendono tutti dall'1.4; quelli che toccano `vault/` uno alla volta). Le domande aperte non bloccano: in attesa di risposta vale il comportamento attuale.
 - **Non più necessario:** prototipo a due processi (tre candidati rispettano V2 nello stesso processo). **Escluso:** variante `gpui-fast` (fork di un mese; ribaltabile dall'utente).
 - **Uso di memcheck:** `cargo run --release -p memcheck -- run <exe> --label <nome> --header` (protocollo completo, chiude ciò che ha avviato); `... -- attach --name KeePassXC.exe --no-scroll --no-minimize` (sola lettura). I prototipi devono trattare la riduzione a icona (`SC_MINIMIZE`) come "vai in tray e rilascia la UI".
-- **In sospeso:** domande 37–44, 46–48, 50–72, non bloccanti.
+- **In sospeso:** nessuna domanda aperta.
 
 ---
 
@@ -132,12 +132,13 @@ Obiettivo: trovare il framework con **la grafica migliore tra quelli che stanno 
 | 1.2 | Salvataggio atomico (file temporaneo + rename); rilevamento modifica esterna del file | opus | 1.1 | Interruzione a metà scrittura: db mai corrotto | ✅ |
 | 1.3 | Creazione db nuovo; cambio master password / key file; modifica impostazioni di cifratura | opus | 1.2 | File risultante apribile da KeePassXC | ✅ |
 | 1.4 | CRUD entry e gruppi; cestino; cronologia modifiche | sonnet | 1.1 | Test unitari | ⬜ |
-| 1.5 | Campi personalizzati, tag, scadenza, note, icone standard e personalizzate | sonnet | 1.4 | Compatibilità verificata con KeePassXC | ⬜ |
+| 1.5 | Campi personalizzati, tag, scadenza, note, icone standard e personalizzate; ordine stabile nel file (D41) | sonnet | 1.4 | Compatibilità verificata con KeePassXC | ⬜ |
 | 1.6 | Allegati, caricati in memoria solo su richiesta | sonnet | 1.4 | RAM a regime invariata con db pieno di allegati | ⬜ |
 | 1.7 | TOTP: RFC 6238, `otpauth://`, SHA1/256/512, 6–8 cifre, periodo variabile; stesso formato di KeePassXC | sonnet | 1.4 | Vettori RFC; codici identici a KeePassXC | 🔄 algoritmo e URI fatti (`aegis_core::totp`); manca l'aggancio alle entry (aggiunta/rimozione), dopo 1.4 |
 | 1.8 | Indice di ricerca in memoria con ranking | sonnet | 1.4 | < 5 ms su 5.000 entry | ⬜ |
 | 1.9 | Generatore di password | haiku | — | Test | ✅ |
 | 1.10 | Corrispondenza URL → entry per l'estensione (regola da D20) | sonnet | 1.4, D20 | Test su sottodomini, porte, percorsi | ⬜ |
+| 1.11 | Adeguamenti decisi con D43–D46: collegamento simbolico risolto prima di salvare; TOTP letto come KeePassXC; tetto 4 GiB alla memoria di Argon2; "Generator" a ogni salvataggio; nome della radice come parametro; errore "il file esiste già"; controllo del codice dei key file | sonnet | 1.4 | Test per ogni punto | ⬜ |
 
 ### Fase 2 — Logica applicativa e contratto GUI (`crates/app`, `ui-api`, `ui-null`)
 
@@ -278,6 +279,14 @@ Obiettivo: trovare il framework con **la grafica migliore tra quelli che stanno 
 | D36 | Libreria KDBX | **Opzione C**: copia nostra di `keepass` 0.17.0 nel repository, corretta (azzeramento segreti, allegati, elementi sconosciuti). Dati dell'utente: db con meno di 500 entry, allegati pochi e piccoli (< 1 MB in totale) |
 | D37 | Campo `otp` nell'interfaccia | Nascosto dall'elenco dei campi personalizzati: il TOTP si vede e si modifica solo nella sua sezione; nel file resta un campo normale (confermata dall'utente il 2026-11-12) |
 | D38 | Custodia per l'avvio già sbloccato (D10) | Su disco, protetta da Windows e legata all'account, va **la chiave derivata che apre solo quel file, non la master password**. Dopo un cambio di master password la custodia decade e la password viene richiesta una volta. Dettagli tecnici allo step 3.5 |
+| D39 | Risposte alle domande 37–72 (2026-11-12) | L'utente ha confermato **tutte le raccomandazioni**. Dettaglio nelle righe D40–D46 |
+| D40 | Formato e apertura (37, 38, 39, 43, 44, 46, 47, 48) | Campi d'intestazione sconosciuti conservati. Elemento sconosciuto con valore protetto: apertura rifiutata. KDBX 3.x e versioni oltre la 4.1 rifiutati, nessuna conversione. Titolo, username, URL e note mostrati in chiaro anche se marcati protetti. Cestino "attivo" se il file non lo dice. Credenziali cancellate dopo un'apertura fallita. File sotto i 12 byte = "danneggiato" |
+| D41 | Unione e ordine nel file (40, 41) | Nessuna funzione di unione ("merge"). Ordine di dati personalizzati, icone personalizzate e oggetti eliminati da rendere stabile allo step 1.5 |
+| D42 | Residui in memoria (42) | Accettati i valori non protetti non azzerati; i blocchi interni di Argon2 si valutano allo step 3.5 |
+| D43 | Salvataggio (50–57) | File di sola lettura: rifiuto, spiegato nell'interfaccia. File bloccato da altri: l'app riprova qualche volta e poi avvisa (step 2.2). File illeggibile = "modificato su disco", forzabile. Temporanei rimasti: rimossi al salvataggio successivo. Permessi, attributo "nascosto" e data di creazione non ereditati. Collegamento simbolico: risolto prima di salvare (step 1.11). Verifica dopo ogni salvataggio sempre attiva. Accettata la finestra di pochi millisecondi senza blocco del file |
+| D44 | TOTP (58, 59) | Steam senza `digits`: 5 caratteri. In lettura si accetta ciò che accetta KeePassXC (cifre fuori da 6–8, `period=0`) (step 1.11) |
+| D45 | Db nuovo e cifratura (60–65, 67, 69, 70) | Argon2d predefinito; parametri fissi (10 iterazioni, 64 MiB, parallelismo 4), se ne riparla allo step 4.3. Argon2 0x10 e "nessuna cifratura dei valori protetti" non selezionabili. Tetto alla memoria di Argon2: 4 GiB. Nome del gruppo radice passato dall'app secondo la lingua. "Impostazioni cambiate" aggiornata al cambio di cifratura. Errore dedicato "il file esiste già" (tutto ciò che è codice: step 1.11) |
+| D46 | Varie (66, 68, 71, 72) | "Generator" = "Aegis" a ogni salvataggio. L'app salva subito dopo un cambio di master password o di cifratura (step 2.2). Codice di controllo dei key file verificato come fa KeePassXC. `KPXC_RANDOM_SLUG` e `_LAST_MODIFIED` non scritti (codice: step 1.11) |
 | D31 | Modelli subagent | Approvata: `sonnet` default, `haiku` boilerplate, `opus` parti critiche |
 | D32 | Linguaggio estensione | TypeScript + esbuild |
 
@@ -289,40 +298,6 @@ Le nuove domande vanno aggiunte qui, numerate da 73 in poi.
 
 | # | Domanda | Raccomandazione | Blocca |
 |---|---------|-----------------|--------|
-| 37 | Campi d'intestazione sconosciuti: oggi vengono riscritti nel file; KeePass e KeePassXC li scartano. Tenerli o scartarli? | → tenerli (nessuna perdita di dati) | — |
-| 38 | Un elemento XML sconosciuto che contiene un valore protetto fa rifiutare l'apertura del file (non si può né decifrare né riscrivere correttamente). Va bene, o si preferisce aprire scartandolo? | → rifiutare l'apertura (mai perdere dati in silenzio) | — |
-| 39 | I file KDBX 3.1 (e precedenti) vengono rifiutati all'apertura con un errore specifico (D8: solo KDBX 4). Offrire in futuro la conversione a 4.1? | → no per ora: si convertono con KeePassXC | — |
-| 40 | La funzione di unione ("merge") della libreria è stata tolta (incompleta in origine e incompatibile con l'ordine corretto della cronologia). D7 prevede ricarica o domanda, non unione. Va bene così? | → sì | 2.7 |
-| 41 | Dati personalizzati, icone personalizzate e oggetti eliminati cambiano ancora ordine nel file a ogni salvataggio (nessuna perdita, solo file diversi byte per byte). Rendere stabile anche questo? | → sì, allo step 1.5 | — |
-| 42 | Residui in memoria non eliminati dalla copia corretta: (a) i valori **non protetti** (titoli, username, URL, note) non vengono azzerati; (b) la libreria Argon2 non azzera i propri blocchi (derivati dalla chiave, non in chiaro). Accettare, o investire altro lavoro (parser XML diverso, Argon2 corretto)? | → accettare (a); valutare (b) allo step 3.5 | — |
-| 43 | Un file KDBX 4.x più recente di 4.1 (oggi non esiste) viene rifiutato. Aprirlo in sola lettura invece? | → tenere il rifiuto | — |
-| 44 | Titolo, username, URL e note vengono mostrati come testo normale anche se il db li marca come protetti. Va bene? | → sì | — |
-| 46 | Un file che non dice se il cestino è attivo viene trattato come "attivo" (come fa KeePass). Va bene? | → sì | — |
-| 47 | Dopo un'apertura fallita le credenziali vengono cancellate dalla memoria e l'interfaccia le richiede. Va bene? | → sì | — |
-| 48 | Un file vuoto o troncato sotto i 12 byte viene segnalato come "danneggiato" e non come "non è un file KeePass". Va bene? | → sì | — |
-| 50 | Salvataggio su file di sola lettura: oggi viene rifiutato, anche forzando. Togliere l'attributo e salvare? | → rifiutare e spiegarlo nell'interfaccia | — |
-| 51 | File bloccato da un altro programma al momento del salvataggio: oggi errore immediato, senza nuovi tentativi nel core. Va bene che riprovi l'app? | → sì, l'app riprova qualche volta e poi avvisa | 2.2 |
-| 52 | File illeggibile al momento del salvataggio (tenuto in esclusiva da un altro programma): trattato come "modificato su disco", forzabile. Va bene? | → sì | — |
-| 53 | I file temporanei di Aegis rimasti accanto al db vengono rimossi al salvataggio successivo, anche se appartenessero a un'altra istanza di Aegis che sta salvando (il suo salvataggio fallirebbe, senza corrompere nulla). Va bene? | → sì (D9: un db alla volta) | — |
-| 54 | Il file salvato non eredita i permessi espliciti, l'attributo "nascosto" né la data di creazione del vecchio file (su Windows prende i permessi della cartella). Va bene? | → sì | — |
-| 55 | Percorso del db che è un collegamento simbolico: il salvataggio sostituisce il collegamento con un file normale. Gestirlo? | → sì, risolvere il collegamento prima di salvare (piccola aggiunta) | — |
-| 56 | Ogni salvataggio viene verificato riaprendo il file appena scritto prima di sostituire l'originale: è più sicuro ma raddoppia il tempo (con un db reale circa 2 s invece di 1). Tenere la verifica sempre attiva? | → sì | — |
-| 57 | Resta una finestra di pochi millisecondi in cui una scrittura di un altro programma, tra l'ultimo controllo e la sostituzione, verrebbe sovrascritta. Chiuderla richiederebbe un blocco del file che gli altri programmi non rispettano. Accettare? | → sì | — |
-| 58 | TOTP Steam senza `digits` nell'URI: usiamo 5 caratteri (come Steam vero), KeePassXC ne darebbe 6. KeePassXC scrive sempre `digits=5`, quindi riguarda solo URI scritti a mano. Va bene? | → sì | — |
-| 59 | TOTP: KeePassXC accetta anche codici fuori da 6–8 cifre e `period=0`; noi li rifiutiamo (come da piano). Un'entry così creata altrove non mostrerebbe il codice. Allinearsi a KeePassXC? | → sì, accettare in lettura ciò che accetta KeePassXC | 4.5 |
-| 60 | Un db nuovo usa Argon2d come derivazione della chiave, come KeePassXC. Tenerlo o passare ad Argon2id? | → tenere Argon2d (come KeePassXC) | 4.3 |
-| 61 | Un db nuovo usa parametri fissi (10 iterazioni, 64 MiB: circa 160 ms per aprire o salvare su questa macchina). KeePassXC invece li calibra perché lo sblocco duri circa 1 s (più resistente a chi prova le password, ma più lento). Fissi o calibrati? | → fissi; riparlarne allo step 4.3 | 4.3 |
-| 62 | Parallelismo di Argon2 fisso a 4 per i db nuovi; KeePassXC usa il minimo tra 4 e il numero di core. Va bene fisso? | → sì | — |
-| 63 | Argon2 versione 0x10 (vecchia, molto rara): Aegis non la scrive, perché KeePassXC non apre i file così scritti dalla nostra libreria. Probabilmente Aegis non apre nemmeno i file 0x10 scritti da altri (non verificato), e un db aperto con 0x10 non può cambiare impostazioni senza passare a 0x13. Accettare? | → sì | — |
-| 64 | Non si può scegliere "nessuna cifratura dei valori protetti" (KeePassXC rifiuta quei file). Un db che arriva così deve passare a ChaCha20 per cambiare impostazioni. Va bene? | → sì | — |
-| 65 | Memoria di Argon2 accettata fino a 1 TiB (limite di KeePassXC): un valore oltre la RAM disponibile fa chiudere l'app al salvataggio. Mettere un tetto più basso? | → sì, 4 GiB | 4.3 |
-| 66 | Campo "Generator" del file: Aegis scrive "Aegis" solo alla creazione; salvando un db creato altrove resta il nome precedente (es. "KeePassXC"). KeePassXC lo sovrascrive a ogni salvataggio. Fare lo stesso? | → sì, "Aegis" a ogni salvataggio | — |
-| 67 | Il gruppo radice di un db nuovo si chiama "Root", fisso. KeePassXC lo traduce ("Radice" in italiano). Tradurlo? | → sì, nome passato dall'app secondo la lingua (D28) | 4.3 |
-| 68 | Il cambio di master password o di cifratura vale in memoria finché non si salva; se il salvataggio fallisce, il file su disco si apre ancora con la chiave vecchia. Far salvare subito l'app dopo ogni cambio? | → sì | 2.2 |
-| 69 | La data "impostazioni cambiate" viene aggiornata al cambio di cifratura, come KeePass 2 (per KeePassXC non verificato). Va bene? | → sì | — |
-| 70 | Creare un db su un percorso dove esiste già un file: rifiutato, ma con l'errore generico "file modificato su disco". Aggiungere un errore dedicato "il file esiste già"? | → sì | 4.3 |
-| 71 | I key file moderni contengono un codice di controllo che KeePassXC verifica e la nostra libreria no: un key file danneggiato potrebbe essere accettato da Aegis e rifiutato da KeePassXC. Aggiungere il controllo? | → sì | — |
-| 72 | KeePassXC aggiunge al file due dati propri (`KPXC_RANDOM_SLUG`, `_LAST_MODIFIED`); un db creato da Aegis non li ha. Lasciarli fuori? | → sì | — |
 
 ---
 
@@ -353,3 +328,4 @@ Le nuove domande vanno aggiunte qui, numerate da 73 in poi.
 | 2026-11-11 | — | Risposte e pausa | Domanda 45: "ok" → D37 (interpretazione da confermare). Domanda 49: l'utente non l'ha capita, da rispiegare. L'utente ha chiesto di fermarsi dopo 1.2 e 1.7. |
 | 2026-11-12 | — | Ripresa e risposte | D37 confermata. Domanda 49 chiusa: opzione B → D38 (su disco la chiave derivata, non la master password). Avviato lo step 1.3. |
 | 2026-11-12 | 1.3 | ✅ | `Vault::create` / `VaultFile::create` (KDBX 4.1, mai sopra un file esistente), cambio credenziali (`set_password`, `remove_password`, `set_key_file`, `remove_key_file`, `set_credentials`; almeno una deve restare; vecchie azzerate subito; `MasterKeyChanged` aggiornato), `set_crypto_settings` con validazione (`CryptoSettings::validate`, `SettingError`; limiti presi dall'interfaccia di KeePassXC 2.8.0), nuovo tipo `KeyFile` con `generate()` (formato XML 2.0, identico byte per byte a un key file scritto da KeePassXC) e `write_new`. Default di un db nuovo come KeePassXC (letti nei sorgenti 2.8.0): AES-256, Argon2d 10 iterazioni / 64 MiB / 4 lane, GZip, ChaCha20 interno; radice "Root", cestino attivo ma non creato. Nessuna modifica a `vendor/keepass`, nessuna dipendenza nuova. **Scoperte:** KeePassXC rifiuta i file scritti da noi con Argon2 0x10 (chiave calcolata diversa: quale delle due parti sbagli non è verificato) e i file senza cifratura dei valori protetti: entrambi rifiutati come impostazione. `keepassxc-cli` 2.8.0 apre db nuovi (password, key file, entrambi), db dopo ogni cambio di credenziali e dopo ogni combinazione cifrario/KDF/compressione. Residui in memoria dopo cambio e `lock()`: 0 (debug e release). Tempi coi default: salvataggio ~170 ms, apertura ~160 ms. 136 test nel core (+23). Non verificato: interfaccia di KeePassXC, KeePass 2.x, client mobili, Argon2 con memorie molto grandi. Diff rivisto e gate rieseguiti dall'orchestratore. Domande 60–72. |
+| 2026-11-12 | — | Risposte | L'utente ha confermato tutte le raccomandazioni delle domande 37–72 → D39–D46. Nessuna domanda aperta. Aggiunto lo step 1.11 per gli adeguamenti di codice che ne derivano. |
