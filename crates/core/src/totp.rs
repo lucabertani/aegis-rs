@@ -18,8 +18,10 @@
 //! takes 6 to 8 digits (1 to 10 for Steam), [`TotpConfig::set_period`] at least 1 second, and a
 //! bare base32 secret ([`TotpConfig::from_base32`]) must be valid base32.
 //!
-//! KeePassXC's Steam variant (`encoder=steam`) is supported. The legacy `TOTP Seed` and
-//! `TOTP Settings` fields are not handled here.
+//! KeePassXC's Steam variant (`encoder=steam`) is supported. The legacy `TOTP Seed` /
+//! `TOTP Settings` formats and the KeePass 2 plug-in's fields are read by
+//! [`TotpConfig::parse_keepassxc_settings`] and [`TotpConfig::from_keepass2_fields`]; which field
+//! wins is decided by the vault (`vault/otp.rs`).
 //!
 //! The decoded key, the secret text and the original URI are wiped on drop, `Debug` never prints
 //! them, and no intermediate buffer that held them is left behind unwiped. Generated codes are
@@ -357,6 +359,193 @@ impl TotpConfig {
             }
         }
         uri
+    }
+
+    /// The text KeePassXC 2.8.0 keeps in an entry's `otp` field for this configuration
+    /// (`Totp::writeSettings`, read from its sources): a value that was parsed from a URI and not
+    /// modified is returned exactly as it was given (like [`to_uri`](Self::to_uri)); otherwise
+    ///
+    /// `otpauth://totp/{issuer}:{account}?secret={SECRET}&period={p}&digits={d}&issuer={issuer}`
+    ///
+    /// followed by `&encoder=steam` for Steam codes and `&algorithm=SHA256` / `SHA512` unless the
+    /// algorithm is SHA-1 (which is left out), then any unknown parameters that were parsed.
+    /// `issuer` and `account` are percent-encoded except for `A-Z a-z 0-9 - . _ ~`; the secret is
+    /// upper-case base32 padded with `=` (written `%3D`) to a multiple of 8 characters.
+    ///
+    /// KeePassXC fills the issuer with the entry's title (`KeePassXC` when it is empty) and the
+    /// account with its user name (`none` when empty). Here the issuer and account of the
+    /// configuration are used when it has them, and `title` / `username` stand in for the ones
+    /// it lacks.
+    pub fn to_stored_uri(&self, title: &str, username: &str) -> Zeroizing<String> {
+        if let Some(original) = &self.original {
+            return original.clone();
+        }
+        let issuer = self.issuer.as_deref().filter(|i| !i.is_empty()).unwrap_or(title);
+        let issuer = if issuer.is_empty() { "KeePassXC" } else { issuer };
+        let account = self.account.as_deref().filter(|a| !a.is_empty()).unwrap_or(username);
+        let account = if account.is_empty() { "none" } else { account };
+        let secret = encode_base32(&self.key);
+        // sized for the longest possible result, so that the buffer that holds the secret is never
+        // reallocated (a reallocation would leave an unwiped copy behind)
+        let extra_len: usize = self
+            .extra
+            .iter()
+            .map(|(name, value)| name.len() + value.as_ref().map_or(0, String::len) + 2)
+            .sum();
+        let capacity = 160 + 6 * issuer.len() + 3 * account.len() + 3 * secret.len() + extra_len;
+        let mut uri = Zeroizing::new(String::with_capacity(capacity));
+        uri.push_str("otpauth://totp/");
+        push_encoded(&mut uri, issuer, false);
+        uri.push(':');
+        push_encoded(&mut uri, account, false);
+        uri.push_str("?secret=");
+        uri.push_str(&secret);
+        for _ in 0..(8 - secret.len() % 8) % 8 {
+            uri.push_str("%3D");
+        }
+        uri.push_str(&format!("&period={}&digits={}&issuer=", self.period, self.digits));
+        push_encoded(&mut uri, issuer, false);
+        if self.encoder == Encoder::Steam {
+            uri.push_str("&encoder=steam");
+        }
+        if self.algorithm != Algorithm::Sha1 {
+            uri.push_str("&algorithm=");
+            uri.push_str(self.algorithm.name());
+        }
+        for (name, value) in &self.extra {
+            uri.push('&');
+            uri.push_str(name);
+            if let Some(value) = value {
+                uri.push('=');
+                uri.push_str(value);
+            }
+        }
+        uri
+    }
+
+    /// Reads the content of KeePassXC's `TOTP Settings` field (or of `otp`) together with the
+    /// content of `TOTP Seed`, as `Totp::parseSettings(rawSettings, key)` does in KeePassXC 2.8.0:
+    ///
+    /// - both empty: `Ok(None)`, there are no settings;
+    /// - an `otpauth://` URI: [`parse`](Self::parse), the seed is ignored;
+    /// - a query string with a `key` item (`key=...&size=6&step=30&otpHashMode=SHA256`, the format
+    ///   of the KeeOtp plug-in): `size` is the number of digits, `step` the period and
+    ///   `otpHashMode` the algorithm, each read and clamped as in a URI;
+    /// - anything else is the legacy `step;digits` (or `step;S` for Steam, which ignores the step
+    ///   and gives 5 characters) written next to the secret in `TOTP Seed`; with fewer than two
+    ///   parts, or no number, the defaults apply.
+    ///
+    /// The secret is cleaned up as in [`parse`](Self::parse). Digits and period are clamped to
+    /// 1-10 and 1-86400.
+    ///
+    /// # Errors
+    ///
+    /// The errors of [`parse`](Self::parse) for a URI; [`Error::MissingSecret`] and
+    /// [`Error::InvalidSecret`] for a secret that cannot be used; [`Error::NotOtpauth`] when the
+    /// text is neither a URI nor a KeeOtp query and there is no seed (KeePassXC then treats the
+    /// entry as having no TOTP at all).
+    pub fn parse_keepassxc_settings(settings: &str, seed: &str) -> Result<Option<Self>, Error> {
+        if settings.is_empty() && seed.is_empty() {
+            return Ok(None);
+        }
+        // no trimming: KeePassXC does not read a URI that starts with white space
+        if has_prefix_ignore_case(settings, "otpauth:") {
+            return Self::parse(settings).map(Some);
+        }
+        let first_item = |wanted: &str| {
+            settings
+                .split('&')
+                .filter(|pair| !pair.is_empty())
+                .map(|pair| pair.split_once('=').unwrap_or((pair, "")))
+                .find(|(name, _)| decode_query(name).as_str() == wanted)
+                .map(|(_, value)| decode_query(value))
+        };
+        let mut digits = u32::from(DEFAULT_DIGITS);
+        let mut period = DEFAULT_PERIOD;
+        let mut algorithm = Algorithm::Sha1;
+        let mut encoder = Encoder::Decimal;
+        let key = if let Some(key) = first_item("key") {
+            if let Some(size) = first_item("size") {
+                digits = read_uint(&size);
+            }
+            if let Some(step) = first_item("step") {
+                period = read_uint(&step);
+            }
+            if let Some(mode) = first_item("otpHashMode") {
+                algorithm = read_algorithm(&mode);
+            }
+            key
+        } else {
+            if seed.is_empty() {
+                return Err(Error::NotOtpauth);
+            }
+            let parts: Vec<&str> = settings.split(';').collect();
+            if parts.len() >= 2 {
+                if parts[1] == "S" {
+                    encoder = Encoder::Steam;
+                    digits = u32::from(STEAM_DIGITS);
+                } else {
+                    period = read_uint(parts[0]);
+                    digits = read_uint(parts[1]);
+                }
+            }
+            let mut copy = String::with_capacity(seed.len());
+            copy.push_str(seed);
+            Zeroizing::new(copy)
+        };
+        let key = decode_keepassxc_secret(&key)?;
+        Ok(Some(Self {
+            key,
+            algorithm,
+            digits: digits.clamp(1, MAX_READ_DIGITS) as u8, // at most 10
+            period: period.clamp(1, MAX_READ_PERIOD),
+            encoder,
+            issuer: None,
+            account: None,
+            extra: Vec::new(),
+            original: None,
+        }))
+    }
+
+    /// Reads the TOTP fields of the KeePass 2 plug-in as KeePassXC 2.8.0 does
+    /// (`Totp::fromKeePass2Totp`): `TimeOtp-Secret-Base32`, `TimeOtp-Algorithm` (`HMAC-SHA-1`,
+    /// `HMAC-SHA-256`, `HMAC-SHA-512`), `TimeOtp-Length` and `TimeOtp-Period`. An empty `secret`
+    /// is `Ok(None)`; an empty `algorithm`, `length` or `period` leaves the default.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::MissingSecret`] / [`Error::InvalidSecret`] for a secret that cannot be used;
+    /// [`Error::ZeroPeriod`] for a period that is 0 or not a number (KeePassXC reports an
+    /// invalid step); [`Error::DigitsOutOfRange`] for a length that is 0, not a number or above
+    /// 10 (KeePassXC reports an invalid length for 0 and does not limit the rest; its code for
+    /// more than 10 digits is not defined).
+    pub fn from_keepass2_fields(
+        secret: &str,
+        algorithm: &str,
+        length: &str,
+        period: &str,
+    ) -> Result<Option<Self>, Error> {
+        if secret.is_empty() {
+            return Ok(None);
+        }
+        let mut config = Self::from_key(&decode_keepassxc_secret(secret)?)?;
+        if !algorithm.is_empty() {
+            config.algorithm = read_algorithm(algorithm);
+        }
+        if !length.is_empty() {
+            let digits = read_uint(length);
+            if !(1..=MAX_READ_DIGITS).contains(&digits) {
+                return Err(Error::DigitsOutOfRange(digits));
+            }
+            config.digits = digits as u8; // at most 10
+        }
+        if !period.is_empty() {
+            config.period = match read_uint(period) {
+                0 => return Err(Error::ZeroPeriod),
+                step => step,
+            };
+        }
+        Ok(Some(config))
     }
 
     /// The secret as unpadded upper-case base32.
@@ -1471,5 +1660,86 @@ mod tests {
         assert_eq!(Error::UnsupportedHotp.to_string(), "counter-based (HOTP) codes are not supported");
         assert!(Error::DigitsOutOfRange(9).to_string().contains('9'));
         assert!(Error::UnsupportedType("foo".into()).to_string().contains("foo"));
+    }
+
+    // ---- KeePassXC storage forms (step 1.7) -------------------------------------------------
+
+    const RFC_B32: &str = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ";
+
+    #[test]
+    fn stored_uri_is_what_keepassxc_writes() {
+        let mut c = TotpConfig::from_base32(RFC_B32).unwrap();
+        assert_eq!(
+            c.to_stored_uri("Mail", "me@x.org").as_str(),
+            format!("otpauth://totp/Mail:me%40x.org?secret={RFC_B32}&period=30&digits=6&issuer=Mail")
+        );
+        c.set_algorithm(Algorithm::Sha256);
+        c.set_encoder(Encoder::Steam);
+        assert_eq!(
+            c.to_stored_uri("", "").as_str(),
+            format!(
+                "otpauth://totp/KeePassXC:none?secret={RFC_B32}&period=30&digits=5&issuer=KeePassXC&encoder=steam&algorithm=SHA256"
+            )
+        );
+        // 10 bytes: 16 characters, no padding; 6 bytes: 10 characters and six `=`
+        assert!(!TotpConfig::from_key(&[1; 10]).unwrap().to_stored_uri("t", "u").contains("%3D"));
+        let six = TotpConfig::from_key(&[1; 6]).unwrap().to_stored_uri("t", "u");
+        assert_eq!(six.matches("%3D").count(), 6);
+        assert!(six.contains("?secret=AEAQCAIBAE%3D%3D%3D%3D%3D%3D&"));
+        // the configuration's own label and issuer win over the entry's
+        let parsed = TotpConfig::parse(&format!("otpauth://totp/Acme:bob?secret={RFC_B32}")).unwrap();
+        let mut changed = parsed.clone();
+        changed.set_period(60).unwrap();
+        assert!(changed.to_stored_uri("t", "u").starts_with("otpauth://totp/Acme:bob?secret="));
+        // an unmodified URI is returned as it is
+        assert_eq!(
+            parsed.to_stored_uri("t", "u").as_str(),
+            format!("otpauth://totp/Acme:bob?secret={RFC_B32}")
+        );
+        // and what is stored is read back to the same codes
+        let back = TotpConfig::parse(&c.to_stored_uri("a b", "c&d")).unwrap();
+        assert_eq!(back.algorithm(), Algorithm::Sha256);
+        assert_eq!(back.encoder(), Encoder::Steam);
+        assert_eq!(back.code_at(59), c.code_at(59));
+    }
+
+    #[test]
+    fn legacy_and_keeotp_settings_follow_parse_settings() {
+        let read = |settings: &str, seed: &str| TotpConfig::parse_keepassxc_settings(settings, seed);
+        assert!(read("", "").unwrap().is_none());
+        let c = read("60;8", RFC_B32).unwrap().unwrap();
+        assert_eq!((c.period(), c.digits(), c.encoder()), (60, 8, Encoder::Decimal));
+        let c = read("45;S", RFC_B32).unwrap().unwrap();
+        assert_eq!((c.period(), c.digits(), c.encoder()), (30, 5, Encoder::Steam));
+        let c = read("", RFC_B32).unwrap().unwrap();
+        assert_eq!((c.period(), c.digits()), (30, 6));
+        let c = read("0;99", RFC_B32).unwrap().unwrap();
+        assert_eq!((c.period(), c.digits()), (1, 10));
+        let c = read(&format!("key={RFC_B32}&size=8&step=60&otpHashMode=SHA512"), "").unwrap().unwrap();
+        assert_eq!((c.period(), c.digits(), c.algorithm()), (60, 8, Algorithm::Sha512));
+        // a URI ignores the seed; leading white space is not a URI
+        let uri = format!("otpauth://totp/x?secret={RFC_B32}");
+        assert_eq!(read(&uri, "JBSWY3DP").unwrap().unwrap().secret_base32().as_str(), RFC_B32);
+        assert_eq!(read(&format!(" {uri}"), "").err(), Some(Error::NotOtpauth));
+        // no seed, not a KeeOtp text: nothing to compute
+        assert_eq!(read("30;6", "").err(), Some(Error::NotOtpauth));
+        assert_eq!(read("30;6", "!!").err(), Some(Error::MissingSecret));
+        assert_eq!(read("30;6", "J").err(), Some(Error::InvalidSecret));
+    }
+
+    #[test]
+    fn keepass2_plugin_fields_follow_from_keepass2_totp() {
+        let read = TotpConfig::from_keepass2_fields;
+        assert!(read("", "HMAC-SHA-1", "6", "30").unwrap().is_none());
+        let c = read(RFC_B32, "HMAC-SHA-256", "8", "60").unwrap().unwrap();
+        assert_eq!((c.algorithm(), c.digits(), c.period()), (Algorithm::Sha256, 8, 60));
+        let c = read(RFC_B32, "", "", "").unwrap().unwrap();
+        assert_eq!((c.algorithm(), c.digits(), c.period()), (Algorithm::Sha1, 6, 30));
+        // the period is not limited to a day, as in KeePassXC
+        assert_eq!(read(RFC_B32, "", "", "100000").unwrap().unwrap().period(), 100_000);
+        assert_eq!(read(RFC_B32, "", "0", "").unwrap_err(), Error::DigitsOutOfRange(0));
+        assert_eq!(read(RFC_B32, "", "11", "").unwrap_err(), Error::DigitsOutOfRange(11));
+        assert_eq!(read(RFC_B32, "", "", "0").unwrap_err(), Error::ZeroPeriod);
+        assert_eq!(read("J", "", "", "").unwrap_err(), Error::InvalidSecret);
     }
 }

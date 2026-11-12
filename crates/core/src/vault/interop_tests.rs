@@ -15,17 +15,17 @@ use super::edit_tests::{fast_settings, root};
 use super::file::tests::{TestDir, keepassxc_cli, password};
 use super::*;
 
-const PW: &str = "interop-pw";
+pub(super) const PW: &str = "interop-pw";
 
 /// Runs `keepassxc-cli <command> -q <db> <args...>`, with the database password and then
 /// `more_stdin` on standard input. Returns stdout; panics with the output when it fails.
-fn run(cli: &Path, command: &str, db: &Path, more_stdin: &str, args: &[&str]) -> String {
+pub(super) fn run(cli: &Path, command: &str, db: &Path, more_stdin: &str, args: &[&str]) -> String {
     let (ok, out) = try_run(cli, command, db, more_stdin, args);
     assert!(ok, "keepassxc-cli {command} {args:?}: {out}");
     out
 }
 
-fn try_run(
+pub(super) fn try_run(
     cli: &Path,
     command: &str,
     db: &Path,
@@ -64,7 +64,7 @@ fn paths(cli: &Path, db: &Path) -> Vec<String> {
         .collect()
 }
 
-fn export_xml(cli: &Path, db: &Path) -> String {
+pub(super) fn export_xml(cli: &Path, db: &Path) -> String {
     run(cli, "export", db, "", &["-f", "xml"])
 }
 

@@ -64,6 +64,14 @@
 //! also goes to its history), a call that would change nothing returns `false`, a refused one
 //! changes nothing.
 //!
+//! TOTP (see `otp.rs`): [`EntryView::has_totp`], [`EntryView::totp`] (a
+//! [`TotpConfig`](crate::totp::TotpConfig), whose secret is wiped when dropped) and
+//! [`EntryView::totp_code_at`] (the instant is supplied by the caller) read it, also for history
+//! versions ([`VersionView`]), in the fields and with the precedence KeePassXC 2.8.0 uses (`otp`,
+//! `TOTP Settings` + `TOTP Seed`, the KeePass 2 plug-in's fields); [`Vault::set_totp`],
+//! [`Vault::set_totp_from_text`] and [`Vault::remove_totp`] change it, writing the form KeePassXC
+//! writes. They follow the rules of the editing operations; errors are [`TotpError`].
+//!
 //! Attachments (see `attachments.rs`): the names, sizes and protection flags are listed with
 //! [`EntryView::attachments`] and [`VersionView::attachments`] without copying any content; the
 //! content is copied out on request, into a buffer wiped when dropped
@@ -92,6 +100,7 @@ mod file;
 mod history;
 mod icons;
 mod model;
+mod otp;
 mod options;
 mod secret;
 mod settings;
@@ -115,6 +124,7 @@ pub use model::{
     IconRef, Metadata, Timestamp, VersionView,
 };
 pub use options::CreateOptions;
+pub use otp::{TotpCode, TotpError};
 pub use secret::{SecretBytes, SecretString};
 pub use settings::{
     Argon2Params, Cipher, Compression, CryptoSettings, InnerStream, Kdf, SettingError,
@@ -693,3 +703,11 @@ mod step16_tests;
 #[cfg(test)]
 #[path = "step16_interop_tests.rs"]
 mod step16_interop_tests;
+
+#[cfg(test)]
+#[path = "otp_tests.rs"]
+mod otp_tests;
+
+#[cfg(test)]
+#[path = "otp_interop_tests.rs"]
+mod otp_interop_tests;

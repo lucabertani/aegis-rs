@@ -64,7 +64,7 @@ pub enum EditError {
     /// unreadable for KeePassXC, so it is refused instead of being stored or silently changed.
     InvalidText {
         /// Which text: a field name (`Title`, `UserName`, `Password`, `URL`, `Notes`),
-        /// `group name`, `field name`, `custom field value`, `attachment name`, `tag`, `database name`,
+        /// `group name`, `field name`, `custom field value`, `attachment name`, `tag`, `TOTP`, `database name`,
         /// `database description` or `default user name`.
         field: &'static str,
     },

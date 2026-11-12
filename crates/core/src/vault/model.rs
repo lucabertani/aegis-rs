@@ -13,7 +13,8 @@ use keepass::{
     db::{self as kp, fields},
 };
 
-use super::SecretString;
+use super::{SecretString, TotpCode, TotpError, otp};
+use crate::totp::TotpConfig;
 
 macro_rules! uuid_id {
     ($(#[$doc:meta])* $name:ident) => {
@@ -291,8 +292,9 @@ pub struct FieldInfo<'a> {
 }
 
 impl FieldInfo<'_> {
-    /// True when the field belongs to the entry's TOTP: `otp`, which KeePassXC writes, or the
-    /// older `TOTP Seed` / `TOTP Settings` pair. These are ordinary custom fields in the file
+    /// True when the field belongs to the entry's TOTP: `otp`, which KeePassXC writes, the
+    /// older `TOTP Seed` / `TOTP Settings` pair, or the KeePass 2 plug-in's `TimeOtp-*` fields
+    /// (all of which KeePassXC reads). These are ordinary custom fields in the file
     /// and are listed here like any other; an interface that edits TOTP in its own section
     /// (decision D37) hides them from the list of custom fields with this.
     pub fn is_totp(&self) -> bool {
@@ -301,11 +303,19 @@ impl FieldInfo<'_> {
 }
 
 /// Fields that hold TOTP settings or seeds: `otp` (KeePassXC; the match ignores case, to be
-/// prudent) and the legacy `TOTP Seed` / `TOTP Settings`.
+/// prudent), the legacy `TOTP Seed` / `TOTP Settings` and the KeePass 2 plug-in's `TimeOtp-*`.
 fn is_totp_field(name: &str) -> bool {
-    [fields::OTP, "totp seed", "totp settings"]
-        .iter()
-        .any(|totp| name.eq_ignore_ascii_case(totp))
+    [
+        fields::OTP,
+        "totp seed",
+        "totp settings",
+        "timeotp-secret-base32",
+        "timeotp-algorithm",
+        "timeotp-length",
+        "timeotp-period",
+    ]
+    .iter()
+    .any(|totp| name.eq_ignore_ascii_case(totp))
 }
 
 /// Name and size of an entry attachment.
@@ -462,9 +472,30 @@ impl<'a> EntryView<'a> {
         })
     }
 
-    /// True when the entry has an `otp` field (TOTP settings as KeePassXC stores them).
+    /// True when the entry has a TOTP, valid or not: some field that KeePassXC reads as one
+    /// (`otp`, `TOTP Settings` with `TOTP Seed`, the KeePass 2 plug-in's fields) holds something.
+    /// [`totp`](Self::totp) says whether it can be used.
     pub fn has_totp(&self) -> bool {
-        self.entry.fields.contains_key(fields::OTP)
+        !matches!(self.totp(), Err(TotpError::NotSet))
+    }
+
+    /// The entry's TOTP configuration, read as KeePassXC 2.8.0 reads it (see the notes of
+    /// [`Vault::set_totp`](super::Vault::set_totp)). The secret lives in the [`TotpConfig`], wiped
+    /// when dropped.
+    ///
+    /// # Errors
+    ///
+    /// [`TotpError::NotSet`] when the entry has none; [`TotpError::Invalid`] when a TOTP field
+    /// is there but cannot be used (the interface shows "invalid TOTP" instead of a code).
+    pub fn totp(&self) -> Result<TotpConfig, TotpError> {
+        otp::read(self.entry)
+    }
+
+    /// The TOTP code at `now` (supplied by the caller, nothing here reads a clock), the one
+    /// after it and the seconds left; errors as [`totp`](Self::totp), and
+    /// [`totp::Error::Clock`](crate::totp::Error::Clock) for an instant before 1970.
+    pub fn totp_code_at(&self, now: Timestamp) -> Result<TotpCode, TotpError> {
+        otp::code_at(&self.totp()?, now)
     }
 
     /// Number of history versions kept for the entry.
@@ -621,6 +652,21 @@ impl<'a> VersionView<'a> {
     /// The attachments of this version.
     pub fn attachments(&self) -> impl Iterator<Item = AttachmentInfo<'a>> + use<'a> {
         self.view().attachments()
+    }
+
+    /// True when this version has a TOTP, valid or not; see [`EntryView::has_totp`].
+    pub fn has_totp(&self) -> bool {
+        self.view().has_totp()
+    }
+
+    /// The TOTP configuration of this version; see [`EntryView::totp`].
+    pub fn totp(&self) -> Result<TotpConfig, TotpError> {
+        self.view().totp()
+    }
+
+    /// The TOTP code of this version at `now`; see [`EntryView::totp_code_at`].
+    pub fn totp_code_at(&self, now: Timestamp) -> Result<TotpCode, TotpError> {
+        self.view().totp_code_at(now)
     }
 }
 

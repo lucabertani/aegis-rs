@@ -137,7 +137,7 @@ impl Vault {
         Ok(())
     }
 
-    fn entry_of(&self, entry: EntryId) -> Result<&kp::Entry, EditError> {
+    pub(super) fn entry_of(&self, entry: EntryId) -> Result<&kp::Entry, EditError> {
         self.db
             .get_entry(entry.to_kp())
             .ok_or(EditError::EntryNotFound(entry))

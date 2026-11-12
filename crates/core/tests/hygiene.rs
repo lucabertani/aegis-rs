@@ -23,6 +23,12 @@
 //! attachment of an entry deleted for good must be gone; nothing remains after `lock()`, and the
 //! saved file holds none in the clear.
 //!
+//! Step 1.7 paths: the TOTP of an entry (set from a key, replaced, removed, a legacy seed replaced
+//! by a URI): the decoded key lives only in a `TotpConfig` and is gone when it is dropped; the
+//! secret text is held by the protected `otp` field; what is replaced or removed waits in the
+//! history until it is cleared, then must be gone while the vault is alive; nothing remains after
+//! `lock()`, and the saved file holds none in the clear.
+//!
 //! Step 1.3 paths: changing the master key of an open vault (the old password and key file must
 //! be gone right after the change, the new ones after the save and `lock()`), and creating a
 //! new database on disk with `VaultFile::create` (gone after `lock()`).
@@ -49,9 +55,10 @@
 
 use std::{ffi::c_void, hint::black_box};
 
+use aegis_core::totp::TotpConfig;
 use aegis_core::vault::{
     Argon2Params, CreateOptions, Credentials, CryptoSettings, EntryFields, Kdf, KeyFile,
-    SaveOptions, Vault, VaultFile,
+    SaveOptions, Timestamp, Vault, VaultFile,
 };
 use keepass::{
     config::{DatabaseConfig, KdfConfig},
@@ -78,8 +85,14 @@ const FIELD_UNP: &str = "Qx8$wVrT-needle-FIELDUNP-5528";
 const ATT_ONE: &str = "Qx8$wVrT-needle-ATTONE-7012";
 const ATT_TWO: &str = "Qx8$wVrT-needle-ATTTWO-1936";
 const ATT_THREE: &str = "Qx8$wVrT-needle-ATTTHREE-4851";
+/// TOTP secrets of step 1.7: the 20 key bytes, and the same key as the base32 text that sits in
+/// the `otpauth://` URI (`KF4D...` is the key `TOTP_KEY_OLD`, `KF4D...MBS` the key `TOTP_KEY_NEW`).
+const TOTP_KEY_OLD: &[u8] = b"Qx8$wVrT-TOTPOLD-415";
+const TOTP_KEY_NEW: &[u8] = b"Qx8$wVrT-TOTPNEW-902";
+const TOTP_TEXT_OLD: &str = "KF4DQJDXKZZFILKUJ5KFAT2MIQWTIMJV";
+const TOTP_TEXT_NEW: &str = "KF4DQJDXKZZFILKUJ5KFATSFK4WTSMBS";
 /// Number of columns of the table of counts.
-const COLUMNS: usize = 14;
+const COLUMNS: usize = 18;
 
 #[repr(C)]
 #[allow(non_snake_case)]
@@ -182,12 +195,16 @@ struct Needles {
     att_one: Vec<u8>,
     att_two: Vec<u8>,
     att_three: Vec<u8>,
+    totp_key_old: Vec<u8>,
+    totp_key_new: Vec<u8>,
+    totp_text_old: Vec<u8>,
+    totp_text_new: Vec<u8>,
 }
 
 /// Columns: entry password, master password, key file, new master password, new key file,
 /// second entry password, third entry password, then the custom field values of step 1.5
 /// (replaced, its replacement, deleted, made unprotected), then the three attachment contents
-/// of step 1.6.
+/// of step 1.6, then the two TOTP keys as bytes and as base32 text of step 1.7.
 type Counts = [usize; COLUMNS];
 
 impl Needles {
@@ -203,6 +220,10 @@ impl Needles {
             att_one: shifted(b"ATTONE-7012"),
             att_two: shifted(b"ATTTWO-1936"),
             att_three: shifted(b"ATTTHREE-4851"),
+            totp_key_old: shifted(b"TOTPOLD-415"),
+            totp_key_new: shifted(b"TOTPNEW-902"),
+            totp_text_old: shifted(TOTP_TEXT_OLD.as_bytes()),
+            totp_text_new: shifted(TOTP_TEXT_NEW.as_bytes()),
             entry_pw: shifted(b"ENTRYPW-6604"),
             master_pw: shifted(b"MASTERPW-2297"),
             key_file: shifted(b"KEYFILE-9153-padding-padding-padding"),
@@ -227,6 +248,10 @@ impl Needles {
             count_in(bytes, &self.att_one),
             count_in(bytes, &self.att_two),
             count_in(bytes, &self.att_three),
+            count_in(bytes, &self.totp_key_old),
+            count_in(bytes, &self.totp_key_new),
+            count_in(bytes, &self.totp_text_old),
+            count_in(bytes, &self.totp_text_new),
         ]
     }
 
@@ -246,6 +271,10 @@ impl Needles {
             count(&self.att_one),
             count(&self.att_two),
             count(&self.att_three),
+            count(&self.totp_key_old),
+            count(&self.totp_key_new),
+            count(&self.totp_text_old),
+            count(&self.totp_text_new),
         ]
     }
 }
@@ -581,6 +610,63 @@ fn no_secret_left_in_memory_after_lock() {
     vault_file.lock();
     report("1.6: after the save, lock()");
 
+    // step 1.7: TOTP. The secret lives in the protected `otp` field (as the text of the URI); the
+    // decoded key only in a `TotpConfig`, wiped when it is dropped; what is replaced or removed
+    // waits in the history until it is cleared.
+    let mut vault_file = VaultFile::open(&path_for_edit(&dir), credentials()).unwrap();
+    let entry = vault_file.vault().entries().next().unwrap().id();
+    let vault = vault_file.vault_mut();
+    let config = |key: &'static [u8]| TotpConfig::from_key(black_box(key)).unwrap();
+    vault.set_totp(entry, &config(TOTP_KEY_OLD)).unwrap();
+    report("1.7: TOTP set (config dropped, vault alive)");
+    let read = vault.entry(entry).unwrap().totp().unwrap();
+    report("1.7: TOTP read (config + vault alive)");
+    drop(read);
+    report("1.7: after drop(config)");
+    let shown = vault
+        .entry(entry)
+        .unwrap()
+        .totp_code_at(Timestamp::from_unix_seconds(59))
+        .unwrap();
+    assert_eq!(shown.code.len(), 6);
+    report("1.7: code computed (vault alive)");
+    vault.set_totp(entry, &config(TOTP_KEY_NEW)).unwrap();
+    report("1.7: TOTP replaced, the old one in the history (vault alive)");
+    vault.clear_history(entry).unwrap();
+    report("1.7: history cleared after the replacement (vault alive)");
+    vault.remove_totp(entry).unwrap();
+    report("1.7: TOTP removed, in the history (vault alive)");
+    vault.clear_history(entry).unwrap();
+    report("1.7: history cleared after the removal (vault alive)");
+    // a TOTP in the legacy fields, replaced by one from a URI
+    let mut seed = Zeroizing::new(String::with_capacity(TOTP_TEXT_OLD.len()));
+    seed.push_str(black_box(TOTP_TEXT_OLD));
+    vault
+        .add_custom_field(entry, "TOTP Seed", &seed, true)
+        .unwrap();
+    drop(seed);
+    vault
+        .add_custom_field(entry, "TOTP Settings", "30;6", false)
+        .unwrap();
+    vault.clear_history(entry).unwrap();
+    report("1.7: legacy seed added (vault alive)");
+    let mut uri = Zeroizing::new(String::with_capacity(100));
+    uri.push_str("otpauth://totp/x?secret=");
+    uri.push_str(black_box(TOTP_TEXT_NEW));
+    vault.set_totp_from_text(entry, &uri).unwrap();
+    drop(uri);
+    report("1.7: legacy TOTP replaced by a URI, the seed in the history (vault alive)");
+    vault.clear_history(entry).unwrap();
+    report("1.7: history cleared after the legacy replacement (vault alive)");
+    vault.set_totp(entry, &config(TOTP_KEY_OLD)).unwrap();
+    vault_file.save(SaveOptions::default()).unwrap();
+    report("1.7: saved with a TOTP (vault alive)");
+    let on_disk = std::fs::read(vault_file.path()).unwrap();
+    let in_totp_file = needles.counts_in(&on_disk);
+    drop(on_disk);
+    vault_file.lock();
+    report("1.7: after the save, lock()");
+
     std::fs::remove_dir_all(&dir).unwrap();
     report("1.3: after removing the files");
 
@@ -599,6 +685,10 @@ fn no_secret_left_in_memory_after_lock() {
         "attachment (first)",
         "attachment (second)",
         "attachment (third)",
+        "TOTP key (old)",
+        "TOTP key (new)",
+        "TOTP text (old)",
+        "TOTP text (new)",
     ];
     println!("| stage | {} |", header.join(" | "));
     println!("|---|{}", "---|".repeat(header.len()));
@@ -614,6 +704,7 @@ fn no_secret_left_in_memory_after_lock() {
         ("(in the re-keyed file's bytes)", in_rekeyed_file),
         ("(in the file saved after step 1.5 edits)", in_edited_file),
         ("(in the file saved with an attachment)", in_attached_file),
+        ("(in the file saved with a TOTP)", in_totp_file),
     ] {
         line(label, &c);
     }
@@ -632,6 +723,10 @@ fn no_secret_left_in_memory_after_lock() {
     assert_eq!(
         in_attached_file, [0; COLUMNS],
         "the file saved with an attachment holds no plaintext content"
+    );
+    assert_eq!(
+        in_totp_file, [0; COLUMNS],
+        "the file saved with a TOTP holds no plaintext secret"
     );
 
     let at = |stage: &str| rows.iter().find(|(s, _)| *s == stage).unwrap().1;
@@ -742,7 +837,7 @@ fn no_secret_left_in_memory_after_lock() {
         "secrets left in memory: 1.3: after removing the files"
     );
     assert_eq!(
-        at("1.3: after removing the files")[11..],
+        at("1.3: after removing the files")[11..14],
         [0; 3],
         "attachment content left in memory: 1.3: after removing the files"
     );
@@ -798,9 +893,61 @@ fn no_secret_left_in_memory_after_lock() {
         "the save left no copy of the content besides the vault's"
     );
     assert_eq!(
-        at("1.6: after the save, lock()")[11..],
+        at("1.6: after the save, lock()")[11..14],
         [0; 3],
         "attachment content left in memory after lock()"
+    );
+    // step 1.7: the TOTP secret is wiped as soon as the vault and the caller let go of it
+    let set = at("1.7: TOTP set (config dropped, vault alive)");
+    assert!(
+        set[16] >= 1,
+        "scan finds the secret in the field of the vault"
+    );
+    assert_eq!(set[14], 0, "the decoded key outlived its configuration");
+    let read = at("1.7: TOTP read (config + vault alive)");
+    assert!(read[14] >= 1, "scan finds the key in a live configuration");
+    assert_eq!(
+        at("1.7: after drop(config)")[14],
+        0,
+        "the key of a dropped configuration was not wiped"
+    );
+    assert_eq!(
+        at("1.7: code computed (vault alive)")[14],
+        0,
+        "computing a code left the key in memory"
+    );
+    let replaced = at("1.7: TOTP replaced, the old one in the history (vault alive)");
+    assert!(
+        replaced[16] >= 1 && replaced[17] >= 1,
+        "the replaced secret is in the history, its replacement current"
+    );
+    let cleared = at("1.7: history cleared after the replacement (vault alive)");
+    assert_eq!(cleared[16], 0, "a replaced TOTP secret was not wiped");
+    assert!(cleared[17] >= 1, "the current secret is still held");
+    assert!(
+        at("1.7: TOTP removed, in the history (vault alive)")[17] >= 1,
+        "a removed TOTP is kept in the history"
+    );
+    let removed = at("1.7: history cleared after the removal (vault alive)");
+    assert_eq!(removed[17], 0, "a removed TOTP secret was not wiped");
+    assert!(at("1.7: legacy seed added (vault alive)")[16] >= 1);
+    let legacy = at("1.7: legacy TOTP replaced by a URI, the seed in the history (vault alive)");
+    assert!(legacy[16] >= 1 && legacy[17] >= 1);
+    let legacy_cleared = at("1.7: history cleared after the legacy replacement (vault alive)");
+    assert_eq!(
+        legacy_cleared[16], 0,
+        "a replaced legacy seed was not wiped"
+    );
+    assert!(legacy_cleared[17] >= 1);
+    assert_eq!(
+        at("1.7: saved with a TOTP (vault alive)")[14..16],
+        [0, 0],
+        "the save left a decoded key in memory"
+    );
+    assert_eq!(
+        at("1.7: after the save, lock()")[14..],
+        [0; 4],
+        "TOTP secrets left in memory after lock()"
     );
     // step 1.5: the values of custom fields are wiped as soon as the vault lets go of them
     let added = at("1.5: protected custom field added (vault alive)");
