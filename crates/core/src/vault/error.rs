@@ -10,7 +10,7 @@ use keepass::{
     },
 };
 
-use super::{DiskState, FileFormat};
+use super::{DiskState, FileFormat, SettingError};
 
 /// Reasons a database cannot be opened or saved.
 ///
@@ -23,7 +23,8 @@ use super::{DiskState, FileFormat};
 pub enum Error {
     /// Reading the database or the key file failed.
     Io(io::Error),
-    /// The credentials contain neither a password nor a key file.
+    /// The credentials contain neither a password nor a key file, or a change would leave the
+    /// master key with neither.
     NoCredentials,
     /// The password and/or key file do not match the database. The file header was verified
     /// intact first, so this is not a damaged file.
@@ -62,6 +63,10 @@ pub enum Error {
     /// to save again with
     /// [`SaveOptions::overwrite_external_changes`](super::SaveOptions::overwrite_external_changes).
     ChangedOnDisk(DiskState),
+    /// Creating a database or changing its encryption settings: a setting is out of the range
+    /// Aegis writes (see [`CryptoSettings::validate`](super::CryptoSettings::validate)). Nothing
+    /// was changed.
+    InvalidSettings(SettingError),
 }
 
 impl fmt::Display for Error {
@@ -97,6 +102,7 @@ impl fmt::Display for Error {
                 DiskState::Missing => f.write_str("the database file was deleted or moved"),
                 DiskState::Unreadable(_) => f.write_str("the database file cannot be checked"),
             },
+            Self::InvalidSettings(err) => write!(f, "invalid encryption setting: {err}"),
         }
     }
 }
@@ -109,6 +115,7 @@ impl std::error::Error for Error {
             | Self::Corrupt(detail)
             | Self::Serialize(detail)
             | Self::Verify(detail) => Some(detail),
+            Self::InvalidSettings(err) => Some(err),
             _ => None,
         }
     }
@@ -215,6 +222,9 @@ mod tests {
         ] {
             assert!(!Error::ChangedOnDisk(state).to_string().is_empty());
         }
+        let invalid = Error::InvalidSettings(SettingError::AesRounds(0));
+        assert!(invalid.to_string().contains("AES-KDF rounds"), "{invalid}");
+        assert!(std::error::Error::source(&invalid).is_some());
         let replace = Error::Replace(io::Error::from(io::ErrorKind::PermissionDenied));
         assert!(replace.to_string().contains("replaced"));
         assert!(std::error::Error::source(&replace).is_some());

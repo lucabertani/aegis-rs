@@ -22,6 +22,15 @@
 //! when another program changed it ([`VaultFile::disk_state`]) and to refuse overwriting such a
 //! change unless asked to.
 //!
+//! Creating and re-keying: [`Vault::create`] makes a new, empty database in memory
+//! ([`VaultFile::create`] also writes it to a new file). On an open vault,
+//! [`set_password`](Vault::set_password), [`remove_password`](Vault::remove_password),
+//! [`set_key_file`](Vault::set_key_file), [`remove_key_file`](Vault::remove_key_file) and
+//! [`set_credentials`](Vault::set_credentials) change the master key, and
+//! [`set_crypto_settings`](Vault::set_crypto_settings) the encryption settings. These change the
+//! vault in memory only; the file keeps its old key and settings until the next save. Every save
+//! draws a new master seed, KDF salt, IV and inner stream key, whatever changed.
+//!
 //! No type of the KDBX backend appears in this API.
 
 mod atomic;
@@ -41,7 +50,7 @@ use std::{
 
 use keepass::config::DatabaseVersion;
 
-pub use credentials::Credentials;
+pub use credentials::{Credentials, KeyFile};
 pub use error::{Detail, Error};
 pub use file::{Check, DiskState, SaveOptions, VaultFile};
 pub use model::{
@@ -49,7 +58,9 @@ pub use model::{
     IconRef, Metadata, Timestamp,
 };
 pub use secret::SecretString;
-pub use settings::{Argon2Params, Cipher, Compression, CryptoSettings, InnerStream, Kdf};
+pub use settings::{
+    Argon2Params, Cipher, Compression, CryptoSettings, InnerStream, Kdf, SettingError,
+};
 
 /// The KeePass file signature: the first four bytes of every KDB/KDBX file.
 const KEEPASS_SIGNATURE: [u8; 4] = [0x03, 0xd9, 0xa2, 0x9a];
@@ -57,6 +68,13 @@ const KEEPASS_SIGNATURE: [u8; 4] = [0x03, 0xd9, 0xa2, 0x9a];
 const KDBX_SIGNATURE_2: u32 = 0xb54b_fb67;
 /// Length of the signatures plus the version field.
 const VERSION_HEADER_LEN: usize = 12;
+/// Name of the root group of a new database, as KeePassXC's new-database wizard names it.
+const NEW_ROOT_GROUP_NAME: &str = "Root";
+/// Standard icon of the root group of a new database (KeePass's open folder, KeePassXC's
+/// default group icon).
+const NEW_ROOT_GROUP_ICON: usize = 48;
+/// `Generator` written into the metadata of a database Aegis creates.
+const GENERATOR: &str = "Aegis";
 
 /// A KDBX format version, `major.minor`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -179,6 +197,67 @@ impl Vault {
         })
     }
 
+    /// A new, empty KDBX 4.1 database named `name`, protected by `credentials` and encrypted
+    /// with `settings` ([`CryptoSettings::default`] for KeePassXC's defaults). It exists in
+    /// memory only: save it with [`Vault::save_to`], or use [`VaultFile::create`] /
+    /// [`VaultFile::new`] to write it to a file.
+    ///
+    /// The database is set up as KeePassXC 2.8 sets up a new one: a root group `Root` (standard
+    /// icon 48) and nothing else; recycle bin enabled but not created (KeePass and KeePassXC
+    /// create the group on the first deletion); metadata with KeePassXC's defaults (history of
+    /// 10 items / 6 MiB per entry, maintenance 365 days, no forced key change, only passwords
+    /// protected in memory) and every "changed" time, the master key's included, set to now.
+    /// The generator is recorded as `Aegis`.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::NoCredentials`] when `credentials` is empty, [`Error::InvalidSettings`] when
+    /// `settings` does not [validate](CryptoSettings::validate). The credentials are dropped
+    /// (wiped) on error.
+    pub fn create(
+        name: &str,
+        credentials: Credentials,
+        settings: &CryptoSettings,
+    ) -> Result<Self, Error> {
+        if credentials.is_empty() {
+            return Err(Error::NoCredentials);
+        }
+        let config = settings
+            .to_config(&keepass::config::DatabaseConfig::default())
+            .map_err(Error::InvalidSettings)?;
+        let crypto = CryptoSettings::from_config(&config)
+            .ok_or_else(|| Error::Serialize(Detail::new("unknown encryption setting")))?;
+        let mut db = keepass::Database::with_config(config);
+        let now = keepass::db::Times::now();
+        let meta = &mut db.meta;
+        meta.generator = Some(GENERATOR.to_owned());
+        meta.database_name = Some(name.to_owned());
+        meta.database_name_changed = Some(now);
+        meta.database_description_changed = Some(now);
+        meta.default_username_changed = Some(now);
+        meta.maintenance_history_days = Some(365);
+        meta.master_key_changed = Some(now);
+        meta.master_key_change_rec = Some(-1);
+        meta.master_key_change_force = Some(-1);
+        meta.memory_protection = Some(keepass::db::MemoryProtection::default());
+        meta.recyclebin_enabled = Some(true);
+        meta.recyclebin_changed = Some(now);
+        meta.entry_templates_group_changed = Some(now);
+        meta.history_max_items = Some(10);
+        meta.history_max_size = Some(6 * 1024 * 1024);
+        meta.settings_changed = Some(now);
+        db.root_mut().edit(|root| {
+            root.name = NEW_ROOT_GROUP_NAME.to_owned();
+            root.set_icon_builtin(NEW_ROOT_GROUP_ICON);
+        });
+        Ok(Self {
+            db,
+            credentials,
+            version: KdbxVersion::V4_1,
+            crypto,
+        })
+    }
+
     /// Reads `source` to the end and opens it as [`Vault::open`] does.
     ///
     /// # Errors
@@ -246,6 +325,109 @@ impl Vault {
     /// The encryption, compression and key-derivation settings of the file.
     pub fn crypto_settings(&self) -> &CryptoSettings {
         &self.crypto
+    }
+
+    /// Replaces the encryption, compression and key-derivation settings used by the next
+    /// saves. Records the time in the metadata (`SettingsChanged`) when something changed;
+    /// setting the current settings again changes nothing.
+    ///
+    /// The file on disk keeps the old settings until the vault is saved.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::InvalidSettings`] when `settings` does not [validate](CryptoSettings::validate);
+    /// the vault is then unchanged.
+    pub fn set_crypto_settings(&mut self, settings: &CryptoSettings) -> Result<(), Error> {
+        let config = settings
+            .to_config(&self.db.config)
+            .map_err(Error::InvalidSettings)?;
+        if config != self.db.config {
+            self.db.config = config;
+            self.crypto = settings.clone();
+            self.db.meta.settings_changed = Some(keepass::db::Times::now());
+        }
+        Ok(())
+    }
+
+    /// True when the master key includes a password.
+    pub fn has_password(&self) -> bool {
+        self.credentials.has_password()
+    }
+
+    /// True when the master key includes a key file.
+    pub fn has_key_file(&self) -> bool {
+        self.credentials.has_key_file()
+    }
+
+    /// Adds a password to the master key, or replaces the current one (wiped). Takes effect
+    /// with the next save; see [`set_credentials`](Self::set_credentials).
+    pub fn set_password(&mut self, password: &str) {
+        self.credentials.replace_password(Some(password));
+        self.master_key_changed();
+    }
+
+    /// Removes the password from the master key (wiped), leaving the key file alone.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::NoCredentials`] when there is no key file (the master key would be empty);
+    /// nothing is changed.
+    pub fn remove_password(&mut self) -> Result<(), Error> {
+        if !self.credentials.has_key_file() {
+            return Err(Error::NoCredentials);
+        }
+        if self.credentials.has_password() {
+            self.credentials.replace_password(None);
+            self.master_key_changed();
+        }
+        Ok(())
+    }
+
+    /// Adds a key file to the master key, or replaces the current one (wiped). Takes effect
+    /// with the next save. Any contents are accepted: KeePass turns any file into a key (see
+    /// [`Credentials`]).
+    pub fn set_key_file(&mut self, key_file: KeyFile) {
+        self.credentials.replace_key_file(Some(key_file));
+        self.master_key_changed();
+    }
+
+    /// Removes the key file from the master key (wiped), leaving the password alone.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::NoCredentials`] when there is no password; nothing is changed.
+    pub fn remove_key_file(&mut self) -> Result<(), Error> {
+        if !self.credentials.has_password() {
+            return Err(Error::NoCredentials);
+        }
+        if self.credentials.has_key_file() {
+            self.credentials.replace_key_file(None);
+            self.master_key_changed();
+        }
+        Ok(())
+    }
+
+    /// Replaces the whole master key with `credentials`; the old credentials are wiped.
+    ///
+    /// Like the other credential changes, this records the time in the metadata
+    /// (`MasterKeyChanged`, as KeePassXC does) and only affects the vault in memory: the next
+    /// save encrypts with the new key (and verifies with it), while the file on disk still
+    /// opens with the old key until then. If that save fails, the vault keeps the new key.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::NoCredentials`] when `credentials` is empty; the vault keeps its key.
+    pub fn set_credentials(&mut self, credentials: Credentials) -> Result<(), Error> {
+        if credentials.is_empty() {
+            return Err(Error::NoCredentials);
+        }
+        self.credentials = credentials;
+        self.master_key_changed();
+        Ok(())
+    }
+
+    fn master_key_changed(&mut self) {
+        self.db.meta.master_key_changed = Some(keepass::db::Times::now());
     }
 
     /// Database name, recycle bin and other metadata.
@@ -357,3 +539,7 @@ impl fmt::Debug for Vault {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+#[path = "create_tests.rs"]
+mod create_tests;

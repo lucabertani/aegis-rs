@@ -19,24 +19,24 @@ use crate::vault::{FileFormat, KdbxVersion, atomic::FsFile, detect_format};
 
 // ---- helpers --------------------------------------------------------------------------------
 
-fn testdata(name: &str) -> PathBuf {
+pub(crate) fn testdata(name: &str) -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../../testdata")
         .join(name)
 }
 
 /// `aegis-unknown.kdbx` is the fastest file to decrypt (AES-KDF, 10,000 rounds).
-const FAST: &str = "aegis-unknown.kdbx";
-const FAST_PW: &str = "aegis-unknown-pw";
-const XC_PW: &str = "spike-ref-pw";
+pub(crate) const FAST: &str = "aegis-unknown.kdbx";
+pub(crate) const FAST_PW: &str = "aegis-unknown-pw";
+pub(crate) const XC_PW: &str = "spike-ref-pw";
 const SPIKE_PW: &str = "spike-test-pw-1";
 
-fn password(pw: &str) -> Credentials {
+pub(crate) fn password(pw: &str) -> Credentials {
     Credentials::new().with_password(pw)
 }
 
 /// Credentials of a `testdata/` file (see `testdata/README.md`).
-fn credentials_for(name: &str) -> Credentials {
+pub(crate) fn credentials_for(name: &str) -> Credentials {
     match name {
         FAST => password(FAST_PW),
         "small-keyfile.kdbx" => password("spike-test-pw-keyfile")
@@ -48,10 +48,10 @@ fn credentials_for(name: &str) -> Credentials {
 }
 
 /// A fresh directory under the system temp directory, removed (with its content) on drop.
-struct TestDir(PathBuf);
+pub(crate) struct TestDir(pub(crate) PathBuf);
 
 impl TestDir {
-    fn new(label: &str) -> Self {
+    pub(crate) fn new(label: &str) -> Self {
         static COUNTER: AtomicUsize = AtomicUsize::new(0);
         let n = COUNTER.fetch_add(1, Ordering::Relaxed);
         let dir = std::env::temp_dir().join(format!(
@@ -64,14 +64,14 @@ impl TestDir {
     }
 
     /// Copies `testdata/<name>` into the directory.
-    fn copy(&self, name: &str) -> PathBuf {
+    pub(crate) fn copy(&self, name: &str) -> PathBuf {
         let path = self.0.join(name);
         fs::copy(testdata(name), &path).unwrap();
         path
     }
 
     /// Sorted names of the files in the directory.
-    fn names(&self) -> Vec<String> {
+    pub(crate) fn names(&self) -> Vec<String> {
         let mut names: Vec<String> = fs::read_dir(&self.0)
             .unwrap()
             .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
@@ -125,7 +125,7 @@ fn set_mtime(path: &Path, time: std::time::SystemTime) {
 }
 
 /// The backend databases of two vaults are equal, ignoring the format version.
-fn same_content(a: &Vault, b: &Vault) -> bool {
+pub(crate) fn same_content(a: &Vault, b: &Vault) -> bool {
     let mut b_db = b.db.clone();
     b_db.config.version = a.db.config.version.clone();
     a.db == b_db
@@ -146,27 +146,27 @@ fn is_temp(path: &Path) -> bool {
 /// The real filesystem, with failures switched on per step. Counts reads, to tell cheap checks
 /// from hashing ones.
 #[derive(Default)]
-struct FaultyFs {
-    fail_create: bool,
+pub(crate) struct FaultyFs {
+    pub(crate) fail_create: bool,
     /// The temporary file accepts this many bytes, then every write fails.
-    write_limit: Option<Limit>,
-    fail_flush: bool,
-    fail_sync: bool,
-    fail_read_back: bool,
+    pub(crate) write_limit: Option<Limit>,
+    pub(crate) fail_flush: bool,
+    pub(crate) fail_sync: bool,
+    pub(crate) fail_read_back: bool,
     /// Flip one byte of the temporary file when it is read back.
-    corrupt_read_back: bool,
-    fail_temp_stat: bool,
-    fail_rename: bool,
-    fail_remove: bool,
+    pub(crate) corrupt_read_back: bool,
+    pub(crate) fail_temp_stat: bool,
+    pub(crate) fail_rename: bool,
+    pub(crate) fail_remove: bool,
     /// Runs when the temporary file is stat-ed, i.e. after it was written and verified and
     /// right before the final check and the rename.
-    on_temp_stat: RefCell<Option<Box<dyn FnOnce()>>>,
-    reads: Cell<usize>,
+    pub(crate) on_temp_stat: RefCell<Option<Box<dyn FnOnce()>>>,
+    pub(crate) reads: Cell<usize>,
 }
 
 /// Where a write is cut.
 #[derive(Debug, Clone, Copy)]
-enum Limit {
+pub(crate) enum Limit {
     /// After this many bytes.
     Bytes(usize),
     /// This many bytes before the end. The size of a saved file varies by a few bytes between
@@ -1101,7 +1101,7 @@ fn open_errors_are_reported() {
 
 /// `keepassxc-cli`, if installed: `AEGIS_KEEPASSXC_CLI`, then the PATH, then the default
 /// Windows install location.
-fn keepassxc_cli() -> Option<PathBuf> {
+pub(crate) fn keepassxc_cli() -> Option<PathBuf> {
     let mut candidates: Vec<PathBuf> = Vec::new();
     if let Some(path) = std::env::var_os("AEGIS_KEEPASSXC_CLI") {
         candidates.push(path.into());
@@ -1121,7 +1121,7 @@ fn keepassxc_cli() -> Option<PathBuf> {
 }
 
 /// Runs `keepassxc-cli <args>` with the password on stdin; returns stdout.
-fn run_cli(cli: &Path, args: &[&std::ffi::OsStr], password: &str) -> String {
+pub(crate) fn run_cli(cli: &Path, args: &[&std::ffi::OsStr], password: &str) -> String {
     let mut child = std::process::Command::new(cli)
         .args(args)
         .stdin(std::process::Stdio::piped())

@@ -7,6 +7,10 @@
 //! read-write memory (heap and stacks, not the executable image) for copies of the master
 //! password, the entry password and the key-file content.
 //!
+//! Step 1.3 paths: changing the master key of an open vault (the old password and key file must
+//! be gone right after the change, the new ones after the save and `lock()`), and creating a
+//! new database on disk with `VaultFile::create` (gone after `lock()`).
+//!
 //! The needles are string literals: their only copies outside the image are the ones the code
 //! under test (or this test) makes. The search patterns are stored shifted by +1 so that they
 //! never match themselves. Secrets are materialized at run time through `black_box`, as an
@@ -29,7 +33,9 @@
 
 use std::{ffi::c_void, hint::black_box};
 
-use aegis_core::vault::{Credentials, SaveOptions, Vault, VaultFile};
+use aegis_core::vault::{
+    Argon2Params, Credentials, CryptoSettings, Kdf, KeyFile, SaveOptions, Vault, VaultFile,
+};
 use keepass::{
     config::{DatabaseConfig, KdfConfig},
     db::fields,
@@ -40,6 +46,9 @@ const ENTRY_PW: &str = "Qx8$wVrT-needle-ENTRYPW-6604";
 const MASTER_PW: &str = "Qx8$wVrT-needle-MASTERPW-2297";
 /// A "bare" key file (neither XML, 32 bytes nor 64 hex characters): KeePass hashes its content.
 const KEY_FILE: &[u8] = b"Qx8$wVrT-needle-KEYFILE-9153-padding-padding-padding";
+/// The master password and key file set by the change of credentials (step 1.3).
+const NEW_MASTER_PW: &str = "Qx8$wVrT-needle-NEWMASTER-4471";
+const NEW_KEY_FILE: &[u8] = b"Qx8$wVrT-needle-NEWKEYFILE-8830-padding-padding-padding";
 
 #[repr(C)]
 #[allow(non_snake_case)]
@@ -131,7 +140,12 @@ struct Needles {
     entry_pw: Vec<u8>,
     master_pw: Vec<u8>,
     key_file: Vec<u8>,
+    new_master_pw: Vec<u8>,
+    new_key_file: Vec<u8>,
 }
+
+/// Columns: entry password, master password, key file, new master password, new key file.
+type Counts = [usize; 5];
 
 impl Needles {
     fn new() -> Self {
@@ -140,22 +154,28 @@ impl Needles {
             entry_pw: shifted(b"ENTRYPW-6604"),
             master_pw: shifted(b"MASTERPW-2297"),
             key_file: shifted(b"KEYFILE-9153-padding-padding-padding"),
+            new_master_pw: shifted(b"NEWMASTER-4471"),
+            new_key_file: shifted(b"NEWKEYFILE-8830-padding-padding-padding"),
         }
     }
 
-    fn counts_in(&self, bytes: &[u8]) -> [usize; 3] {
+    fn counts_in(&self, bytes: &[u8]) -> Counts {
         [
             count_in(bytes, &self.entry_pw),
             count_in(bytes, &self.master_pw),
             count_in(bytes, &self.key_file),
+            count_in(bytes, &self.new_master_pw),
+            count_in(bytes, &self.new_key_file),
         ]
     }
 
-    fn counts(&self) -> [usize; 3] {
+    fn counts(&self) -> Counts {
         [
             count(&self.entry_pw),
             count(&self.master_pw),
             count(&self.key_file),
+            count(&self.new_master_pw),
+            count(&self.new_key_file),
         ]
     }
 }
@@ -194,7 +214,7 @@ fn database_file() -> Vec<u8> {
 #[test]
 fn no_secret_left_in_memory_after_lock() {
     let needles = Needles::new();
-    let mut rows: Vec<(&str, [usize; 3])> = Vec::new();
+    let mut rows: Vec<(&str, Counts)> = Vec::new();
     let mut report = |stage: &'static str| rows.push((stage, needles.counts()));
 
     report("start");
@@ -259,19 +279,88 @@ fn no_secret_left_in_memory_after_lock() {
         .map(|e| e.unwrap().file_name())
         .collect();
     assert_eq!(names, ["hygiene.kdbx"], "no temporary file left");
-    std::fs::remove_dir_all(&dir).unwrap();
     report("after removing the file");
 
-    println!("| stage | entry password | master password | key file |");
-    println!("|---|---|---|---|");
+    // step 1.3: change the master key of an open vault, then save and lock
+    std::fs::write(&path, database_file()).unwrap();
+    let mut vault_file = VaultFile::open(&path, credentials()).unwrap();
+    report("1.3: VaultFile::open with the old key (vault alive)");
+    let new_password = Zeroizing::new(black_box(NEW_MASTER_PW).to_string());
+    vault_file.vault_mut().set_password(&new_password);
+    drop(new_password);
+    let new_key = KeyFile::from_bytes(&Zeroizing::new(black_box(NEW_KEY_FILE).to_vec()));
+    vault_file.vault_mut().set_key_file(new_key);
+    report("1.3: after changing password and key file (vault alive)");
+    vault_file.save(SaveOptions::default()).unwrap();
+    report("1.3: after saving with the new key (vault alive)");
+    let on_disk = std::fs::read(&path).unwrap();
+    let in_rekeyed_file = needles.counts_in(&on_disk);
+    drop(on_disk);
+    vault_file.lock();
+    report("1.3: after the change, save, lock()");
+    // the file opens with the new key only
+    let new_credentials = || {
+        Credentials::new()
+            .with_password(&Zeroizing::new(black_box(NEW_MASTER_PW).to_string()))
+            .with_key_file(&Zeroizing::new(black_box(NEW_KEY_FILE).to_vec()))
+    };
+    assert!(Vault::open_path(&path, credentials()).is_err());
+    let reopened = Vault::open_path(&path, new_credentials()).unwrap();
+    let secret = reopened.entries().next().unwrap().password().unwrap();
+    assert_eq!(secret.as_str(), ENTRY_PW);
+    drop(secret);
+    // removing the password alone also wipes it at once
+    let mut reopened = reopened;
+    reopened.remove_password().unwrap();
+    report("1.3: reopened with the new key, password removed (vault alive)");
+    reopened.lock();
+    report("1.3: after reopening with the new key, lock()");
+    std::fs::remove_file(&path).unwrap();
+
+    // step 1.3: create a new database on disk, then lock
+    let light = CryptoSettings {
+        kdf: Kdf::Argon2id(Argon2Params {
+            iterations: 1,
+            memory_bytes: 1024 * 1024,
+            parallelism: 1,
+            version: Argon2Params::VERSION_13,
+        }),
+        ..CryptoSettings::default()
+    };
+    let created = VaultFile::create(&path, "hygiene", new_credentials(), &light).unwrap();
+    report("1.3: VaultFile::create (vault alive)");
+    created.lock();
+    report("1.3: after VaultFile::create, lock()");
+    std::fs::remove_dir_all(&dir).unwrap();
+    report("1.3: after removing the files");
+
+    println!(
+        "| stage | entry password | master password | key file | new master password | new key file |"
+    );
+    println!("|---|---|---|---|---|---|");
     for (stage, c) in &rows {
-        println!("| {} | {} | {} | {} |", stage, c[0], c[1], c[2]);
+        println!(
+            "| {} | {} | {} | {} | {} | {} |",
+            stage, c[0], c[1], c[2], c[3], c[4]
+        );
     }
     println!(
-        "| (in the saved file's bytes) | {} | {} | {} |",
-        in_file[0], in_file[1], in_file[2]
+        "| (in the saved file's bytes) | {} | {} | {} | {} | {} |",
+        in_file[0], in_file[1], in_file[2], in_file[3], in_file[4]
     );
-    assert_eq!(in_file, [0; 3], "the saved file holds no plaintext secret");
+    println!(
+        "| (in the re-keyed file's bytes) | {} | {} | {} | {} | {} |",
+        in_rekeyed_file[0],
+        in_rekeyed_file[1],
+        in_rekeyed_file[2],
+        in_rekeyed_file[3],
+        in_rekeyed_file[4]
+    );
+    assert_eq!(in_file, [0; 5], "the saved file holds no plaintext secret");
+    assert_eq!(
+        in_rekeyed_file, [0; 5],
+        "the re-keyed file holds no plaintext secret"
+    );
 
     let at = |stage: &str| rows.iter().find(|(s, _)| *s == stage).unwrap().1;
     // sanity: the scan does find live secrets
@@ -291,6 +380,40 @@ fn no_secret_left_in_memory_after_lock() {
         at("after save with verification (vault alive)")[1] >= 1,
         "scan finds the credentials held across the save"
     );
+    // sanity for the 1.3 stages: the new key is found while it is held
+    let changed = at("1.3: after changing password and key file (vault alive)");
+    assert!(
+        changed[3] >= 1 && changed[4] >= 1,
+        "scan finds the new key held by the vault"
+    );
+    assert!(
+        at("1.3: VaultFile::create (vault alive)")[3] >= 1,
+        "scan finds the key of the created database"
+    );
+    // the old key is gone as soon as it is replaced, the new one after lock()
+    assert_eq!(
+        [changed[1], changed[2]],
+        [0, 0],
+        "old master password / key file left after the change"
+    );
+    assert_eq!(
+        at("1.3: after saving with the new key (vault alive)")[1..3],
+        [0, 0],
+        "old key reappeared during the save"
+    );
+    assert_eq!(
+        at("1.3: reopened with the new key, password removed (vault alive)")[3],
+        0,
+        "removed password left in memory"
+    );
+    for stage in [
+        "1.3: after the change, save, lock()",
+        "1.3: after reopening with the new key, lock()",
+        "1.3: after VaultFile::create, lock()",
+        "1.3: after removing the files",
+    ] {
+        assert_eq!(at(stage), [0; 5], "secrets left in memory: {stage}");
+    }
     for stage in [
         "after lock()",
         "second open, drop(vault) then drop(secret)",
@@ -299,6 +422,6 @@ fn no_secret_left_in_memory_after_lock() {
         "after save, then lock()",
         "after removing the file",
     ] {
-        assert_eq!(at(stage), [0; 3], "secrets left in memory: {stage}");
+        assert_eq!(at(stage), [0; 5], "secrets left in memory: {stage}");
     }
 }

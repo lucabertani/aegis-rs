@@ -1,10 +1,16 @@
-//! Encryption settings of a database as plain data.
+//! Encryption settings of a database as plain data, their defaults for a new database and the
+//! limits Aegis accepts when they are changed.
+
+use std::{fmt, ops::RangeInclusive};
 
 use keepass::config::{
     CompressionConfig, DatabaseConfig, InnerCipherConfig, KdfConfig, OuterCipherConfig,
 };
 
 /// How the database file is encrypted and compressed.
+///
+/// [`CryptoSettings::default`] gives the settings of a new database (see
+/// [`CryptoSettings::NEW_DATABASE`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CryptoSettings {
     /// Cipher of the file payload.
@@ -32,6 +38,7 @@ pub enum Cipher {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum InnerStream {
     /// No inner encryption (protected values stored as plain text inside the encrypted payload).
+    /// Read, but never accepted as a new setting: KeePassXC refuses such files.
     None,
     /// Salsa20 (KDBX 3 default).
     Salsa20,
@@ -75,7 +82,150 @@ pub struct Argon2Params {
     pub version: u32,
 }
 
+const MIB: u64 = 1024 * 1024;
+
+impl Kdf {
+    /// AES-KDF rounds accepted by [`CryptoSettings::validate`]: the range of KeePassXC 2.8's
+    /// encryption settings (`transformRoundsSpinBox`, 1 to 1,000,000,000).
+    pub const AES_ROUNDS: RangeInclusive<u64> = 1..=1_000_000_000;
+}
+
+impl Argon2Params {
+    /// Argon2 version 1.0 (`0x10`). Read, but never accepted as a new setting: KeePassXC 2.8
+    /// derives a different key for it than the backend does and refuses such a file (found in
+    /// step 1.3).
+    pub const VERSION_10: u32 = 0x10;
+    /// Argon2 version 1.3 (`0x13`), the one KeePass and KeePassXC write, and the only one
+    /// accepted by [`CryptoSettings::validate`].
+    pub const VERSION_13: u32 = 0x13;
+
+    /// Iterations accepted by [`CryptoSettings::validate`]: as KeePassXC 2.8's settings (1 to
+    /// 1,000,000,000).
+    pub const ITERATIONS: RangeInclusive<u64> = 1..=1_000_000_000;
+    /// Memory accepted by [`CryptoSettings::validate`]: as KeePassXC 2.8's settings, 1 MiB to
+    /// 1,048,576 MiB (1 TiB); it must also be a whole number of KiB (Argon2 counts KiB).
+    pub const MEMORY_BYTES: RangeInclusive<u64> = MIB..=1_048_576 * MIB;
+    /// Lanes accepted by [`CryptoSettings::validate`]: as KeePassXC 2.8's settings (1 to 128).
+    pub const PARALLELISM: RangeInclusive<u32> = 1..=128;
+
+    /// Argon2 parameters of a new database: KeePassXC 2.8's defaults before its decryption-time
+    /// benchmark (`ARGON2_DEFAULT_ROUNDS` 10, `ARGON2_DEFAULT_MEMORY` 64 MiB,
+    /// `ARGON2_DEFAULT_PARALLELISM` 4, `ARGON2_DEFAULT_VERSION` 0x13). Aegis does not benchmark.
+    pub const NEW_DATABASE: Self = Self {
+        iterations: 10,
+        memory_bytes: 64 * MIB,
+        parallelism: 4,
+        version: Self::VERSION_13,
+    };
+
+    fn validate(&self) -> Result<(), SettingError> {
+        if !Self::ITERATIONS.contains(&self.iterations) {
+            return Err(SettingError::Argon2Iterations(self.iterations));
+        }
+        if !Self::MEMORY_BYTES.contains(&self.memory_bytes) {
+            return Err(SettingError::Argon2Memory(self.memory_bytes));
+        }
+        if !self.memory_bytes.is_multiple_of(1024) {
+            return Err(SettingError::Argon2MemoryNotWholeKib(self.memory_bytes));
+        }
+        if !Self::PARALLELISM.contains(&self.parallelism) {
+            return Err(SettingError::Argon2Parallelism(self.parallelism));
+        }
+        // Argon2 itself needs 8 KiB per lane; 1 MiB covers 128 lanes, so this always holds
+        // within the limits above. Checked anyway, so that a change of limits cannot let an
+        // invalid combination through to the backend.
+        if self.memory_bytes / 1024 < 8 * u64::from(self.parallelism) {
+            return Err(SettingError::Argon2Memory(self.memory_bytes));
+        }
+        if self.version != Self::VERSION_13 {
+            return Err(SettingError::Argon2Version(self.version));
+        }
+        Ok(())
+    }
+}
+
+impl Default for CryptoSettings {
+    /// [`CryptoSettings::NEW_DATABASE`].
+    fn default() -> Self {
+        Self::NEW_DATABASE
+    }
+}
+
 impl CryptoSettings {
+    /// Settings of a new database, as KeePassXC 2.8 sets up a new database
+    /// (`DatabaseSettingsWidgetEncryption::initialize`): AES-256, Argon2d with
+    /// [`Argon2Params::NEW_DATABASE`], GZip, ChaCha20 for protected values (KDBX 4).
+    pub const NEW_DATABASE: Self = Self {
+        cipher: Cipher::Aes256,
+        inner_stream: InnerStream::ChaCha20,
+        compression: Compression::Gzip,
+        kdf: Kdf::Argon2d(Argon2Params::NEW_DATABASE),
+    };
+
+    /// Checks that the settings can be written: every parameter within the limits above
+    /// ([`Kdf::AES_ROUNDS`], [`Argon2Params::ITERATIONS`], [`Argon2Params::MEMORY_BYTES`],
+    /// [`Argon2Params::PARALLELISM`], version `0x13`) and an inner stream other than
+    /// [`InnerStream::None`].
+    ///
+    /// # Errors
+    ///
+    /// The first parameter found out of range.
+    pub fn validate(&self) -> Result<(), SettingError> {
+        if self.inner_stream == InnerStream::None {
+            return Err(SettingError::InnerStreamNone);
+        }
+        match &self.kdf {
+            Kdf::AesKdf { rounds } if !Kdf::AES_ROUNDS.contains(rounds) => {
+                Err(SettingError::AesRounds(*rounds))
+            }
+            Kdf::AesKdf { .. } => Ok(()),
+            Kdf::Argon2d(params) | Kdf::Argon2id(params) => params.validate(),
+        }
+    }
+
+    /// `base` with these settings in place of its cipher, inner stream, compression and KDF
+    /// (version and public custom data are kept), after [`validate`](Self::validate).
+    pub(crate) fn to_config(&self, base: &DatabaseConfig) -> Result<DatabaseConfig, SettingError> {
+        self.validate()?;
+        let mut config = base.clone();
+        config.outer_cipher_config = match self.cipher {
+            Cipher::Aes256 => OuterCipherConfig::AES256,
+            Cipher::Twofish => OuterCipherConfig::Twofish,
+            Cipher::ChaCha20 => OuterCipherConfig::ChaCha20,
+        };
+        config.inner_cipher_config = match self.inner_stream {
+            InnerStream::None => InnerCipherConfig::Plain,
+            InnerStream::Salsa20 => InnerCipherConfig::Salsa20,
+            InnerStream::ChaCha20 => InnerCipherConfig::ChaCha20,
+        };
+        config.compression_config = match self.compression {
+            Compression::None => CompressionConfig::None,
+            Compression::Gzip => CompressionConfig::GZip,
+        };
+        // the backend's Argon2 version type belongs to a crate this one does not depend on;
+        // version 1.3 (the only one accepted) is the one of the backend's default settings
+        let version = |params: &Argon2Params| match DatabaseConfig::default().kdf_config {
+            KdfConfig::Argon2 { version, .. } if version.as_u32() == params.version => Ok(version),
+            _ => Err(SettingError::Argon2Version(params.version)),
+        };
+        config.kdf_config = match &self.kdf {
+            Kdf::AesKdf { rounds } => KdfConfig::Aes { rounds: *rounds },
+            Kdf::Argon2d(params) => KdfConfig::Argon2 {
+                iterations: params.iterations,
+                memory: params.memory_bytes,
+                parallelism: params.parallelism,
+                version: version(params)?,
+            },
+            Kdf::Argon2id(params) => KdfConfig::Argon2id {
+                iterations: params.iterations,
+                memory: params.memory_bytes,
+                parallelism: params.parallelism,
+                version: version(params)?,
+            },
+        };
+        Ok(config)
+    }
+
     /// Reads the settings of an opened database. `None` when the backend reports a variant
     /// this module does not know (its enums are `#[non_exhaustive]`); the vendored backend
     /// defines no such variant today.
@@ -129,5 +279,225 @@ impl CryptoSettings {
             compression,
             kdf,
         })
+    }
+}
+
+/// An encryption setting Aegis refuses to write, with the value that was given.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum SettingError {
+    /// AES-KDF rounds outside [`Kdf::AES_ROUNDS`].
+    AesRounds(u64),
+    /// Argon2 iterations outside [`Argon2Params::ITERATIONS`].
+    Argon2Iterations(u64),
+    /// Argon2 memory (bytes) outside [`Argon2Params::MEMORY_BYTES`].
+    Argon2Memory(u64),
+    /// Argon2 memory (bytes) that is not a whole number of KiB.
+    Argon2MemoryNotWholeKib(u64),
+    /// Argon2 lanes outside [`Argon2Params::PARALLELISM`].
+    Argon2Parallelism(u32),
+    /// Argon2 version other than `0x13` (KeePassXC cannot open `0x10` files written here).
+    Argon2Version(u32),
+    /// [`InnerStream::None`]: KeePassXC cannot open a file without inner encryption.
+    InnerStreamNone,
+}
+
+impl fmt::Display for SettingError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let (min, max) = (Kdf::AES_ROUNDS.start(), Kdf::AES_ROUNDS.end());
+        let (min_it, max_it) = (
+            Argon2Params::ITERATIONS.start(),
+            Argon2Params::ITERATIONS.end(),
+        );
+        let (min_mib, max_mib) = (
+            Argon2Params::MEMORY_BYTES.start() / MIB,
+            Argon2Params::MEMORY_BYTES.end() / MIB,
+        );
+        let (min_p, max_p) = (
+            Argon2Params::PARALLELISM.start(),
+            Argon2Params::PARALLELISM.end(),
+        );
+        match self {
+            Self::AesRounds(v) => write!(f, "AES-KDF rounds must be {min} to {max} (got {v})"),
+            Self::Argon2Iterations(v) => {
+                write!(f, "Argon2 iterations must be {min_it} to {max_it} (got {v})")
+            }
+            Self::Argon2Memory(v) => write!(
+                f,
+                "Argon2 memory must be {min_mib} to {max_mib} MiB (got {v} bytes)"
+            ),
+            Self::Argon2MemoryNotWholeKib(v) => write!(
+                f,
+                "Argon2 memory must be a whole number of KiB (got {v} bytes)"
+            ),
+            Self::Argon2Parallelism(v) => {
+                write!(f, "Argon2 parallelism must be {min_p} to {max_p} (got {v})")
+            }
+            Self::Argon2Version(v) => {
+                write!(f, "Argon2 version must be 0x13 (got {v:#x})")
+            }
+            Self::InnerStreamNone => f.write_str(
+                "protected values must be encrypted (ChaCha20 or Salsa20) for KeePassXC to open the file",
+            ),
+        }
+    }
+}
+
+impl std::error::Error for SettingError {}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used)]
+
+    use super::*;
+
+    fn with_kdf(kdf: Kdf) -> CryptoSettings {
+        CryptoSettings {
+            kdf,
+            ..CryptoSettings::NEW_DATABASE
+        }
+    }
+
+    fn argon(iterations: u64, memory_bytes: u64, parallelism: u32, version: u32) -> Kdf {
+        Kdf::Argon2id(Argon2Params {
+            iterations,
+            memory_bytes,
+            parallelism,
+            version,
+        })
+    }
+
+    #[test]
+    fn defaults_are_keepassxc_new_database_settings() {
+        let s = CryptoSettings::default();
+        assert_eq!(s, CryptoSettings::NEW_DATABASE);
+        assert_eq!(s.cipher, Cipher::Aes256);
+        assert_eq!(s.inner_stream, InnerStream::ChaCha20);
+        assert_eq!(s.compression, Compression::Gzip);
+        assert_eq!(
+            s.kdf,
+            Kdf::Argon2d(Argon2Params {
+                iterations: 10,
+                memory_bytes: 64 * 1024 * 1024,
+                parallelism: 4,
+                version: 0x13
+            })
+        );
+        s.validate().unwrap();
+    }
+
+    #[test]
+    fn limits_are_inclusive_and_enforced() {
+        let ok = [
+            Kdf::AesKdf { rounds: 1 },
+            Kdf::AesKdf {
+                rounds: 1_000_000_000,
+            },
+            argon(1, MIB, 1, 0x13),
+            argon(1_000_000_000, 1_048_576 * MIB, 128, 0x13),
+            argon(2, MIB + 1024, 128, 0x13),
+            Kdf::Argon2d(Argon2Params::NEW_DATABASE),
+        ];
+        for kdf in ok {
+            with_kdf(kdf)
+                .validate()
+                .unwrap_or_else(|e| panic!("{kdf:?}: {e}"));
+        }
+        let bad = [
+            (Kdf::AesKdf { rounds: 0 }, SettingError::AesRounds(0)),
+            (
+                Kdf::AesKdf {
+                    rounds: 1_000_000_001,
+                },
+                SettingError::AesRounds(1_000_000_001),
+            ),
+            (
+                Kdf::AesKdf { rounds: u64::MAX },
+                SettingError::AesRounds(u64::MAX),
+            ),
+            (argon(0, MIB, 1, 0x13), SettingError::Argon2Iterations(0)),
+            (
+                argon(u64::MAX, MIB, 1, 0x13),
+                SettingError::Argon2Iterations(u64::MAX),
+            ),
+            (
+                argon(1, MIB - 1024, 1, 0x13),
+                SettingError::Argon2Memory(MIB - 1024),
+            ),
+            (argon(1, 0, 1, 0x13), SettingError::Argon2Memory(0)),
+            (
+                argon(1, 1_048_576 * MIB + 1024, 1, 0x13),
+                SettingError::Argon2Memory(1_048_576 * MIB + 1024),
+            ),
+            (
+                argon(1, u64::MAX, 1, 0x13),
+                SettingError::Argon2Memory(u64::MAX),
+            ),
+            (
+                argon(1, MIB + 1, 1, 0x13),
+                SettingError::Argon2MemoryNotWholeKib(MIB + 1),
+            ),
+            (argon(1, MIB, 0, 0x13), SettingError::Argon2Parallelism(0)),
+            (
+                argon(1, MIB, 129, 0x13),
+                SettingError::Argon2Parallelism(129),
+            ),
+            (
+                argon(1, MIB, u32::MAX, 0x13),
+                SettingError::Argon2Parallelism(u32::MAX),
+            ),
+            (argon(1, MIB, 1, 0x12), SettingError::Argon2Version(0x12)),
+            (argon(1, MIB, 1, 0x10), SettingError::Argon2Version(0x10)),
+            (argon(1, MIB, 1, 0), SettingError::Argon2Version(0)),
+        ];
+        for (kdf, expected) in bad {
+            assert_eq!(with_kdf(kdf).validate(), Err(expected), "{kdf:?}");
+            assert_eq!(
+                with_kdf(kdf).to_config(&DatabaseConfig::default()),
+                Err(expected)
+            );
+            assert!(!expected.to_string().is_empty());
+        }
+        let none = CryptoSettings {
+            inner_stream: InnerStream::None,
+            ..CryptoSettings::NEW_DATABASE
+        };
+        assert_eq!(none.validate(), Err(SettingError::InnerStreamNone));
+        assert!(
+            SettingError::Argon2Version(0x12)
+                .to_string()
+                .contains("0x12")
+        );
+        assert!(
+            SettingError::AesRounds(0)
+                .to_string()
+                .contains("1000000000")
+        );
+    }
+
+    #[test]
+    fn to_config_round_trips_through_from_config() {
+        let base = DatabaseConfig::default();
+        for cipher in [Cipher::Aes256, Cipher::Twofish, Cipher::ChaCha20] {
+            for inner_stream in [InnerStream::Salsa20, InnerStream::ChaCha20] {
+                for compression in [Compression::None, Compression::Gzip] {
+                    for kdf in [
+                        Kdf::AesKdf { rounds: 1234 },
+                        Kdf::Argon2d(Argon2Params::NEW_DATABASE),
+                        argon(3, 16 * MIB, 2, 0x13),
+                    ] {
+                        let settings = CryptoSettings {
+                            cipher,
+                            inner_stream,
+                            compression,
+                            kdf,
+                        };
+                        let config = settings.to_config(&base).unwrap();
+                        assert_eq!(config.version, base.version);
+                        assert_eq!(CryptoSettings::from_config(&config), Some(settings));
+                    }
+                }
+            }
+        }
     }
 }

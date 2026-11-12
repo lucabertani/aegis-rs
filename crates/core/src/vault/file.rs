@@ -9,7 +9,7 @@ use std::{
 use sha2::{Digest, Sha256};
 
 use super::{
-    Credentials, Error, Vault,
+    Credentials, CryptoSettings, Error, Vault,
     atomic::{Fs, Stat, StdFs, TempFile},
 };
 
@@ -110,6 +110,39 @@ impl VaultFile {
         Self::open_with(&StdFs, path, credentials)
     }
 
+    /// Creates a new database ([`Vault::create`]) and writes it to a new file at `path` with
+    /// the atomic save of [`save`](Self::save), verification included. Never replaces anything:
+    /// if a file (or anything else) is already at `path`, nothing is written.
+    ///
+    /// # Errors
+    ///
+    /// As [`Vault::create`]; [`Error::ChangedOnDisk`] (with [`DiskState::Changed`]) when
+    /// something is already at `path`; otherwise as [`save`](Self::save). On error no file is
+    /// left at `path` and the new vault is dropped (credentials wiped).
+    pub fn create(
+        path: &Path,
+        name: &str,
+        credentials: Credentials,
+        settings: &CryptoSettings,
+    ) -> Result<Self, Error> {
+        Self::create_with(&StdFs, path, name, credentials, settings)
+    }
+
+    pub(crate) fn create_with(
+        fs: &dyn Fs,
+        path: &Path,
+        name: &str,
+        credentials: Credentials,
+        settings: &CryptoSettings,
+    ) -> Result<Self, Error> {
+        let vault = Vault::create(name, credentials, settings)?;
+        let mut file = Self::new(vault, path);
+        // `overwrite_external_changes` off: a handle that has not written its path refuses any
+        // existing file
+        file.save_with(fs, SaveOptions::default())?;
+        Ok(file)
+    }
+
     /// Binds an in-memory vault (a new database, or one to "save as") to `path`, which this
     /// handle has not read or written yet. The first [`save`](Self::save) creates the file; if a
     /// file already exists there, it is only replaced with
@@ -132,7 +165,8 @@ impl VaultFile {
         &self.vault
     }
 
-    /// The vault, for changes (the editing methods arrive with step 1.4).
+    /// The vault, for changes (credentials and encryption settings; the editing methods arrive
+    /// with step 1.4). Changes reach the file with the next [`save`](Self::save).
     pub fn vault_mut(&mut self) -> &mut Vault {
         &mut self.vault
     }
@@ -369,4 +403,4 @@ fn write_file(
 
 #[cfg(test)]
 #[path = "file_tests.rs"]
-mod tests;
+pub(super) mod tests;
