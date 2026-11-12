@@ -67,6 +67,23 @@ pub enum Error {
     /// Aegis writes (see [`CryptoSettings::validate`](super::CryptoSettings::validate)). Nothing
     /// was changed.
     InvalidSettings(SettingError),
+    /// The key file is damaged: a KeePass XML key file (version 2.0) whose check code (the
+    /// `Hash` attribute, the first 4 bytes of the key's SHA-256) is missing or does not match
+    /// its key, which KeePassXC refuses too. Returned instead of
+    /// [`InvalidCredentials`](Self::InvalidCredentials) when opening, and when saving with such
+    /// a key file; nothing else about the file or the credentials is wrong. Other key files
+    /// (any format, any contents) are accepted as they always were.
+    CorruptKeyFile,
+    /// Creating a database file: something already exists at the path (a file, a directory, a
+    /// link). Nothing was written and nothing was changed.
+    AlreadyExists,
+    /// Creating a database: a text holds a character that XML 1.0 cannot carry (a control
+    /// character other than tab, line feed and carriage return, or U+FFFE / U+FFFF), so a KeePass
+    /// file could not store it. `field` names the text (`root group name`).
+    InvalidText {
+        /// Which text.
+        field: &'static str,
+    },
 }
 
 impl fmt::Display for Error {
@@ -103,6 +120,18 @@ impl fmt::Display for Error {
                 DiskState::Unreadable(_) => f.write_str("the database file cannot be checked"),
             },
             Self::InvalidSettings(err) => write!(f, "invalid encryption setting: {err}"),
+            Self::CorruptKeyFile => {
+                f.write_str("the key file is damaged (its check code does not match its key)")
+            }
+            Self::AlreadyExists => {
+                f.write_str("a file already exists at this path, so no database was created")
+            }
+            Self::InvalidText { field } => {
+                write!(
+                    f,
+                    "the {field} contains a character a KeePass file cannot hold"
+                )
+            }
         }
     }
 }
@@ -179,6 +208,7 @@ pub(crate) fn from_open_error(err: DatabaseOpenError) -> Error {
         DatabaseOpenError::Key(DatabaseKeyError::IncorrectKey) => Error::InvalidCredentials,
         DatabaseOpenError::Key(DatabaseKeyError::EmptyKey) => Error::NoCredentials,
         DatabaseOpenError::Key(DatabaseKeyError::Io(inner)) => Error::Io(inner),
+        DatabaseOpenError::Key(DatabaseKeyError::KeyFileChecksum) => Error::CorruptKeyFile,
         // the backend falls back to hashing any key file it cannot parse, so these do not occur
         // today; a key file that cannot be used is a wrong key file
         DatabaseOpenError::Key(_) => Error::InvalidCredentials,
@@ -193,6 +223,7 @@ pub(crate) fn from_open_error(err: DatabaseOpenError) -> Error {
 pub(crate) fn from_save_error(err: DatabaseSaveError) -> Error {
     match err {
         DatabaseSaveError::Io(inner) => Error::Write(inner),
+        DatabaseSaveError::Key(DatabaseKeyError::KeyFileChecksum) => Error::CorruptKeyFile,
         other => Error::Serialize(Detail::from_source(other)),
     }
 }
@@ -228,6 +259,20 @@ mod tests {
         let replace = Error::Replace(io::Error::from(io::ErrorKind::PermissionDenied));
         assert!(replace.to_string().contains("replaced"));
         assert!(std::error::Error::source(&replace).is_some());
+        assert!(Error::CorruptKeyFile.to_string().contains("key file"));
+        assert!(Error::AlreadyExists.to_string().contains("already exists"));
+        let text = Error::InvalidText {
+            field: "root group name",
+        };
+        assert!(text.to_string().contains("root group name"));
+        assert!(matches!(
+            from_open_error(DatabaseOpenError::Key(DatabaseKeyError::KeyFileChecksum)),
+            Error::CorruptKeyFile
+        ));
+        assert!(matches!(
+            from_save_error(DatabaseSaveError::Key(DatabaseKeyError::KeyFileChecksum)),
+            Error::CorruptKeyFile
+        ));
         assert!(matches!(
             from_save_error(DatabaseSaveError::Io(io::Error::other("full"))),
             Error::Write(_)

@@ -15,7 +15,8 @@
 //! files are refused with [`Error::UnsupportedVersion`] before any key derivation.
 //!
 //! Saving: [`Vault::save_to`] encrypts the database into any writer, with the credentials it
-//! was opened with; files are always written as KDBX 4.1. A `Vault` has no notion of a file, so
+//! was opened with; files are always written as KDBX 4.1, and every save records `Aegis` as the
+//! generator in the metadata (a save that fails leaves the previous value in place). A `Vault` has no notion of a file, so
 //! it works purely in memory. [`VaultFile`] binds a vault to a path: it saves atomically
 //! (temporary file in the same directory, flushed to disk, read back and verified, then renamed
 //! over the target) and remembers a fingerprint of the file as it last read or wrote it, to tell
@@ -23,7 +24,9 @@
 //! change unless asked to.
 //!
 //! Creating and re-keying: [`Vault::create`] makes a new, empty database in memory
-//! ([`VaultFile::create`] also writes it to a new file). On an open vault,
+//! ([`VaultFile::create`] also writes it to a new file); [`CreateOptions`] chooses what a new
+//! database has beyond its name, credentials and encryption settings (today the name of the
+//! root group). On an open vault,
 //! [`set_password`](Vault::set_password), [`remove_password`](Vault::remove_password),
 //! [`set_key_file`](Vault::set_key_file), [`remove_key_file`](Vault::remove_key_file) and
 //! [`set_credentials`](Vault::set_credentials) change the master key, and
@@ -54,6 +57,7 @@ mod error;
 mod file;
 mod history;
 mod model;
+mod options;
 mod secret;
 mod settings;
 
@@ -74,6 +78,7 @@ pub use model::{
     AttachmentInfo, CustomIconId, EntryId, EntryTimes, EntryView, FieldInfo, GroupId, GroupView,
     IconRef, Metadata, Timestamp, VersionView,
 };
+pub use options::CreateOptions;
 pub use secret::SecretString;
 pub use settings::{
     Argon2Params, Cipher, Compression, CryptoSettings, InnerStream, Kdf, SettingError,
@@ -85,12 +90,10 @@ const KEEPASS_SIGNATURE: [u8; 4] = [0x03, 0xd9, 0xa2, 0x9a];
 const KDBX_SIGNATURE_2: u32 = 0xb54b_fb67;
 /// Length of the signatures plus the version field.
 const VERSION_HEADER_LEN: usize = 12;
-/// Name of the root group of a new database, as KeePassXC's new-database wizard names it.
-const NEW_ROOT_GROUP_NAME: &str = "Root";
 /// Standard icon of the root group of a new database (KeePass's open folder, KeePassXC's
 /// default group icon).
 const NEW_ROOT_GROUP_ICON: usize = 48;
-/// `Generator` written into the metadata of a database Aegis creates.
+/// `Generator` written into the metadata at every save and into a database Aegis creates.
 const GENERATOR: &str = "Aegis";
 
 /// A KDBX format version, `major.minor`.
@@ -194,6 +197,9 @@ impl Vault {
     ///   before any key derivation;
     /// - [`Error::NoCredentials`]: `credentials` is empty;
     /// - [`Error::InvalidCredentials`]: wrong password and/or key file;
+    /// - [`Error::CorruptKeyFile`]: the key file is a KeePass XML key file (version 2.0) whose
+    ///   check code does not match its key, so it is damaged (checked before the key
+    ///   derivation, as KeePassXC does);
     /// - [`Error::Corrupt`]: truncated or damaged file;
     /// - [`Error::UnsupportedContent`]: content Aegis could not keep intact on save.
     pub fn open(data: &[u8], credentials: Credentials) -> Result<Self, Error> {
@@ -223,26 +229,33 @@ impl Vault {
     /// memory only: save it with [`Vault::save_to`], or use [`VaultFile::create`] /
     /// [`VaultFile::new`] to write it to a file.
     ///
-    /// The database is set up as KeePassXC 2.8 sets up a new one: a root group `Root` (standard
-    /// icon 48) and nothing else; recycle bin enabled but not created (KeePass and KeePassXC
+    /// The database is set up as KeePassXC 2.8 sets up a new one: a root group (standard icon 48,
+    /// named `Root` unless [`CreateOptions::root_group_name`] says otherwise) and nothing else; recycle bin enabled but not created (KeePass and KeePassXC
     /// create the group on the first deletion); metadata with KeePassXC's defaults (history of
     /// 10 items / 6 MiB per entry, maintenance 365 days, no forced key change, only passwords
     /// protected in memory) and every "changed" time, the master key's included, set to now.
-    /// The generator is recorded as `Aegis`.
+    /// The generator is recorded as `Aegis` (and again at every save).
     ///
     /// # Errors
     ///
     /// [`Error::NoCredentials`] when `credentials` is empty, [`Error::InvalidSettings`] when
-    /// `settings` does not [validate](CryptoSettings::validate). The credentials are dropped
-    /// (wiped) on error.
+    /// `settings` does not [validate](CryptoSettings::validate), [`Error::InvalidText`] when the
+    /// root group name holds a character a KeePass file cannot carry. The credentials are
+    /// dropped (wiped) on error.
     pub fn create(
         name: &str,
         credentials: Credentials,
         settings: &CryptoSettings,
+        options: &CreateOptions,
     ) -> Result<Self, Error> {
         if credentials.is_empty() {
             return Err(Error::NoCredentials);
         }
+        edit::check_text("root group name", &options.root_group_name).map_err(|_| {
+            Error::InvalidText {
+                field: "root group name",
+            }
+        })?;
         let config = settings
             .to_config(&keepass::config::DatabaseConfig::default())
             .map_err(Error::InvalidSettings)?;
@@ -268,7 +281,7 @@ impl Vault {
         meta.history_max_size = Some(6 * 1024 * 1024);
         meta.settings_changed = Some(now);
         db.root_mut().edit(|root| {
-            root.name = NEW_ROOT_GROUP_NAME.to_owned();
+            root.name.clone_from(&options.root_group_name);
             root.set_icon_builtin(NEW_ROOT_GROUP_ICON);
         });
         Ok(Self {
@@ -337,10 +350,17 @@ impl Vault {
     /// # Errors
     ///
     /// [`Error::Write`] when `out` fails; [`Error::Serialize`] when the KDBX backend cannot
-    /// encode the database.
+    /// encode the database; [`Error::CorruptKeyFile`] when the key file of the credentials is a
+    /// damaged version 2.0 XML key file (nothing is written).
     pub fn save_to(&mut self, out: &mut dyn Write) -> Result<(), Error> {
-        self.write_to(out)?;
-        out.flush().map_err(Error::Write)?;
+        let previous = self.begin_save();
+        let written = self
+            .write_to(out)
+            .and_then(|()| out.flush().map_err(Error::Write));
+        if let Err(err) = written {
+            self.abort_save(previous);
+            return Err(err);
+        }
         self.mark_written();
         Ok(())
     }
@@ -408,8 +428,10 @@ impl Vault {
     }
 
     /// Adds a key file to the master key, or replaces the current one (wiped). Takes effect
-    /// with the next save. Any contents are accepted: KeePass turns any file into a key (see
-    /// [`Credentials`]).
+    /// with the next save. Any contents are accepted here: KeePass turns any file into a key (see
+    /// [`Credentials`]). The one exception is found only when the key is used, by the next save
+    /// (or an open): a version 2.0 XML key file whose check code does not match its key is
+    /// refused with [`Error::CorruptKeyFile`], and the save does not happen.
     pub fn set_key_file(&mut self, key_file: KeyFile) {
         self.credentials.replace_key_file(Some(key_file));
         self.master_key_changed();
@@ -466,6 +488,18 @@ impl Vault {
     /// arbitrary writer, which is not a save of the file, and a failed save leaves it set.
     pub fn has_unsaved_changes(&self) -> bool {
         self.unsaved
+    }
+
+    /// Starts a save: records `Aegis` as the generator in the metadata (KeePassXC does the same
+    /// with its own name), so that the file written and the vault in memory agree. Returns the
+    /// previous value for [`abort_save`](Self::abort_save).
+    pub(crate) fn begin_save(&mut self) -> Option<String> {
+        self.db.meta.generator.replace(GENERATOR.to_owned())
+    }
+
+    /// A save failed: puts the generator back, as if the save had not been tried.
+    pub(crate) fn abort_save(&mut self, previous: Option<String>) {
+        self.db.meta.generator = previous;
     }
 
     /// Records that the vault's content is now in its file.
@@ -599,3 +633,7 @@ mod interop_tests;
 #[cfg(test)]
 #[path = "create_tests.rs"]
 mod create_tests;
+
+#[cfg(test)]
+#[path = "step11_tests.rs"]
+mod step11_tests;

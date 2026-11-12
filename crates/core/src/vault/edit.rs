@@ -220,7 +220,7 @@ fn is_xml_char(ch: char) -> bool {
 }
 
 /// Refuses a text KeePass could not store.
-fn check_text(field: &'static str, text: &str) -> Result<(), EditError> {
+pub(super) fn check_text(field: &'static str, text: &str) -> Result<(), EditError> {
     if text.chars().all(is_xml_char) {
         Ok(())
     } else {

@@ -25,7 +25,13 @@ pub(super) fn fast_settings() -> CryptoSettings {
 
 /// A new, empty database, cheap to save and open.
 pub(super) fn new_vault() -> Vault {
-    Vault::create("edit tests", password(PW), &fast_settings()).unwrap()
+    Vault::create(
+        "edit tests",
+        password(PW),
+        &fast_settings(),
+        &CreateOptions::default(),
+    )
+    .unwrap()
 }
 
 /// Saves to memory and opens the result.
@@ -1312,6 +1318,7 @@ fn only_a_successful_save_of_the_file_clears_the_flag() {
         "n",
         password("x"),
         &fast_settings(),
+        &CreateOptions::default(),
     )
     .unwrap();
     assert!(!created.has_unsaved_changes());

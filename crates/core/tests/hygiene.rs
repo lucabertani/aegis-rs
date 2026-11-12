@@ -39,8 +39,8 @@
 use std::{ffi::c_void, hint::black_box};
 
 use aegis_core::vault::{
-    Argon2Params, Credentials, CryptoSettings, EntryFields, Kdf, KeyFile, SaveOptions, Vault,
-    VaultFile,
+    Argon2Params, CreateOptions, Credentials, CryptoSettings, EntryFields, Kdf, KeyFile,
+    SaveOptions, Vault, VaultFile,
 };
 use keepass::{
     config::{DatabaseConfig, KdfConfig},
@@ -352,7 +352,14 @@ fn no_secret_left_in_memory_after_lock() {
         }),
         ..CryptoSettings::default()
     };
-    let created = VaultFile::create(&path, "hygiene", new_credentials(), &light).unwrap();
+    let created = VaultFile::create(
+        &path,
+        "hygiene",
+        new_credentials(),
+        &light,
+        &CreateOptions::default(),
+    )
+    .unwrap();
     report("1.3: VaultFile::create (vault alive)");
     created.lock();
     report("1.3: after VaultFile::create, lock()");

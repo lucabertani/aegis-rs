@@ -4,8 +4,19 @@
 //! thin [`TotpConfig::code_now`] convenience) and nothing here knows about the vault.
 //!
 //! A [`TotpConfig`] is read from, and written back as, the `otpauth://totp/...` URI that
-//! KeePassXC keeps in the entry field named `otp`. Parsing is tolerant (see [`TotpConfig::parse`]);
-//! a URI that is parsed and not modified is returned byte for byte by [`TotpConfig::to_uri`].
+//! KeePassXC keeps in the entry field named `otp`. A URI that is parsed and not modified is
+//! returned byte for byte by [`TotpConfig::to_uri`].
+//!
+//! # Reading follows KeePassXC, writing is strict
+//!
+//! [`TotpConfig::parse`] accepts what KeePassXC 2.8.0 accepts and shows the code KeePassXC shows
+//! (`src/core/Totp.cpp`, checked against `keepassxc-cli show -t`): the number of digits is
+//! clamped to 1-10 and the period to 1-86400 seconds (a value that is not a number counts as 0,
+//! so `period=0` is one second), an unknown algorithm is SHA-1, any encoder other than `steam`
+//! is the decimal one, parameter names are case sensitive, and the secret is cleaned up the way
+//! KeePassXC does. What Aegis itself writes keeps the strict limits: [`TotpConfig::set_digits`]
+//! takes 6 to 8 digits (1 to 10 for Steam), [`TotpConfig::set_period`] at least 1 second, and a
+//! bare base32 secret ([`TotpConfig::from_base32`]) must be valid base32.
 //!
 //! KeePassXC's Steam variant (`encoder=steam`) is supported. The legacy `TOTP Seed` and
 //! `TOTP Settings` fields are not handled here.
@@ -26,10 +37,15 @@ use zeroize::Zeroizing;
 pub const DEFAULT_PERIOD: u32 = 30;
 /// Number of digits when a URI does not give one.
 pub const DEFAULT_DIGITS: u8 = 6;
-/// Number of characters in a Steam code when the URI does not say.
+/// Number of characters in a Steam code when the URI does not say (decision D44; KeePassXC 2.8.0
+/// shows 6 in that case, but writes `digits=5` itself).
 const STEAM_DIGITS: u8 = 5;
-/// Longest Steam code accepted (KeePassXC accepts any length; beyond 10 the characters are padding).
+/// Most digits (characters, for Steam) KeePassXC reads: larger values are clamped to this.
+const MAX_READ_DIGITS: u32 = 10;
+/// Most digits a Steam code gets from [`TotpConfig::set_digits`].
 const STEAM_MAX_DIGITS: u8 = 10;
+/// Longest period KeePassXC reads, in seconds (one day): larger values are clamped to this.
+const MAX_READ_PERIOD: u32 = 86_400;
 /// The alphabet Steam Guard (and KeePassXC's `encoder=steam`) draws code characters from.
 const STEAM_ALPHABET: &[u8; 26] = b"23456789BCDFGHJKMNPQRTVWXY";
 const BASE32_ALPHABET: &[u8; 32] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
@@ -78,18 +94,11 @@ pub enum Error {
     MissingSecret,
     /// The secret is not valid base32 (the offending characters are not reported).
     InvalidSecret,
-    /// `digits` is outside the supported range: 6 to 8, or 1 to 10 for Steam codes.
+    /// `digits` given to [`TotpConfig::set_digits`] is outside the range Aegis writes: 6 to 8, or
+    /// 1 to 10 for Steam codes. (Reading is not limited, see [`TotpConfig::parse`].)
     DigitsOutOfRange(u32),
-    /// The period is zero.
+    /// The period given to [`TotpConfig::set_period`] is zero.
     ZeroPeriod,
-    /// A numeric parameter is not a non-negative integer.
-    InvalidNumber(&'static str),
-    /// The `algorithm` parameter is not SHA1, SHA256 or SHA512.
-    UnknownAlgorithm(String),
-    /// The `encoder` parameter names an encoder other than `steam`.
-    UnsupportedEncoder(String),
-    /// A percent-escape is malformed or the decoded text is not UTF-8.
-    InvalidEncoding,
     /// The system clock is before the Unix epoch.
     Clock,
 }
@@ -104,10 +113,6 @@ impl fmt::Display for Error {
             Self::InvalidSecret => f.write_str("the TOTP secret is not valid base32"),
             Self::DigitsOutOfRange(n) => write!(f, "{n} digits is outside the supported range"),
             Self::ZeroPeriod => f.write_str("the TOTP period must be at least 1 second"),
-            Self::InvalidNumber(name) => write!(f, "the \"{name}\" parameter is not a number"),
-            Self::UnknownAlgorithm(a) => write!(f, "unknown TOTP algorithm \"{a}\""),
-            Self::UnsupportedEncoder(e) => write!(f, "unsupported TOTP encoder \"{e}\""),
-            Self::InvalidEncoding => f.write_str("the otpauth URI has an invalid percent-encoding"),
             Self::Clock => f.write_str("the system clock is before the Unix epoch"),
         }
     }
@@ -182,23 +187,46 @@ impl TotpConfig {
 
     /// Parses an `otpauth://totp/...` URI as KeePassXC stores it, or a bare base32 secret.
     ///
-    /// Tolerated: surrounding whitespace; any case in the scheme, type, parameter names and
-    /// algorithm; label and issuer absent; percent-encoding in the label and in parameters;
-    /// parameters in any order; a base32 secret in either case, with or without `=` padding and
-    /// with spaces or dashes in it; absent `period` (30), `digits` (6) and `algorithm` (SHA1).
-    /// The issuer is the `issuer` parameter, else the label prefix before the first `:`. When a
-    /// parameter is repeated the first occurrence wins. Unknown parameters are kept.
+    /// A URI is read as KeePassXC 2.8.0 reads it (`Totp::parseSettings`):
     ///
-    /// Input without `://` is read as a bare secret. KeePassXC's `encoder=steam` selects Steam
-    /// codes, whose length is the `digits` parameter (1 to 10, default 5).
+    /// - `digits` is read as an unsigned number (surrounding spaces and a leading `+` are fine,
+    ///   anything else that is not a number, or one above 4294967295, counts as 0) and clamped to
+    ///   1-10, so `digits=3` gives 3-digit codes and `digits=99` 10-digit ones. Without it:
+    ///   6 digits, or 5 characters for Steam (decision D44).
+    /// - `period` is read the same way and clamped to 1-86400 seconds: `period=0`, `period=abc`
+    ///   and an empty `period=` are one second, `period=100000` is a day. Without it: 30.
+    /// - `algorithm` is `SHA1`, `SHA256`, `SHA512`, `HMAC-SHA-256` or `HMAC-SHA-512` in any
+    ///   case, with no spaces; anything else, `SHA-256` included, is SHA-1.
+    /// - `encoder=steam` (exactly, in lower case) selects Steam codes; any other value, or none,
+    ///   the decimal ones.
+    /// - Parameter names are case sensitive (`Secret=` or `DIGITS=` are not `secret` and
+    ///   `digits`; they are kept as unknown parameters), the first of a repeated parameter wins,
+    ///   and `+` is not a space. Percent-escapes are decoded, except `%25`, `%2B` and control
+    ///   characters, which stay as the characters `%25`, `%2B`... as in Qt; a malformed escape
+    ///   is read as `%25`.
+    /// - The secret is cleaned up as `Base32::sanitizeInput` does: `0`, `1` and `8` become `O`, `L`
+    ///   and `B`, and every character that is not a letter or `2`-`7` (padding, spaces, dashes,
+    ///   `9`, ...) is dropped, so a secret copied with spaces or typed with look-alike digits
+    ///   still works. Either case.
+    ///
+    /// The type after `otpauth://` must be `totp` (in any case), a deliberate difference:
+    /// KeePassXC ignores it and computes a time-based code even for `hotp`, which would be a
+    /// wrong code. The label and the `issuer` are only decoded (malformed escapes and invalid
+    /// UTF-8 never fail the parse). Tolerated: surrounding whitespace (more than KeePassXC, which
+    /// ignores an entry with leading white space), a fragment, label and issuer absent, a
+    /// scheme in any case, and parameters in any order. The issuer is the `issuer` parameter, else
+    /// the label prefix before the first `:`. Unknown parameters are kept.
+    ///
+    /// Input without `://` is read as a bare secret (not what KeePassXC stores in `otp`, a
+    /// convenience for what a person types): strict base32 as [`from_base32`](Self::from_base32).
     ///
     /// # Errors
     ///
     /// [`Error::NotOtpauth`] for another scheme, [`Error::UnsupportedHotp`] for `hotp`,
-    /// [`Error::UnsupportedType`] for any other type, [`Error::MissingSecret`],
-    /// [`Error::InvalidSecret`], [`Error::DigitsOutOfRange`], [`Error::ZeroPeriod`],
-    /// [`Error::InvalidNumber`], [`Error::UnknownAlgorithm`], [`Error::UnsupportedEncoder`] and
-    /// [`Error::InvalidEncoding`].
+    /// [`Error::UnsupportedType`] for any other type, [`Error::MissingSecret`] and
+    /// [`Error::InvalidSecret`]: the secret is empty or missing, or has a length (after the
+    /// clean-up) that cannot be base32 (1, 3 or 6 more than a multiple of 8). KeePassXC shows a
+    /// meaningless code for those, computed from an empty key; there is nothing to compute here.
     pub fn parse(input: &str) -> Result<Self, Error> {
         let text = input.trim();
         let Some((scheme, rest)) = text.split_once("://") else {
@@ -221,7 +249,7 @@ impl TotpConfig {
             return Err(Error::UnsupportedType(kind.to_owned()));
         }
 
-        let mut secret: Option<Zeroizing<Vec<u8>>> = None;
+        let mut secret: Option<Zeroizing<String>> = None;
         let mut algorithm = None;
         let mut digits = None;
         let mut period = None;
@@ -233,37 +261,34 @@ impl TotpConfig {
                 Some((n, v)) => (n, Some(v)),
                 None => (pair, None),
             };
-            let name = decode_text(raw_name)?.to_ascii_lowercase();
-            let value = raw_value.unwrap_or("");
+            let name = decode_query(raw_name);
+            let value = decode_query(raw_value.unwrap_or(""));
+            // names are compared as they are: KeePassXC asks Qt for the exact name
             match name.as_str() {
-                "secret" if secret.is_none() => secret = Some(percent_decode(value)?),
-                "algorithm" if algorithm.is_none() => algorithm = Some(parse_algorithm(value)?),
-                "digits" if digits.is_none() => digits = Some(parse_number("digits", value)?),
-                "period" if period.is_none() => period = Some(parse_number("period", value)?),
-                "encoder" if encoder.is_none() => encoder = Some(parse_encoder(value)?),
-                "issuer" if issuer_param.is_none() => issuer_param = Some(decode_text(value)?),
+                "secret" if secret.is_none() => secret = Some(value),
+                "algorithm" if algorithm.is_none() => algorithm = Some(read_algorithm(&value)),
+                "digits" if digits.is_none() => digits = Some(read_uint(&value)),
+                "period" if period.is_none() => period = Some(read_uint(&value)),
+                "encoder" if encoder.is_none() => encoder = Some(read_encoder(&value)),
+                "issuer" if issuer_param.is_none() => issuer_param = Some(decode_text(raw_value.unwrap_or(""))),
                 "secret" | "algorithm" | "digits" | "period" | "encoder" | "issuer" => {}
                 _ => extra.push((raw_name.to_owned(), raw_value.map(str::to_owned))),
             }
         }
 
         let secret = secret.ok_or(Error::MissingSecret)?;
-        let key = decode_base32(&secret)?;
+        let key = decode_keepassxc_secret(&secret)?;
         drop(secret);
 
         let encoder = encoder.unwrap_or(Encoder::Decimal);
         let digits = match digits {
             None if encoder == Encoder::Steam => STEAM_DIGITS,
             None => DEFAULT_DIGITS,
-            Some(n) => check_digits(encoder, n)?,
+            Some(n) => n.clamp(1, MAX_READ_DIGITS) as u8, // at most 10
         };
-        let period = match period {
-            None => DEFAULT_PERIOD,
-            Some(0) => return Err(Error::ZeroPeriod),
-            Some(p) => p,
-        };
+        let period = period.map_or(DEFAULT_PERIOD, |p| p.clamp(1, MAX_READ_PERIOD));
 
-        let label = decode_text(label)?;
+        let label = decode_text(label);
         let (label_issuer, account) = match label.split_once(':') {
             Some((i, a)) => (Some(i.trim()), a.trim_start()),
             None => (None, label.trim()),
@@ -344,12 +369,13 @@ impl TotpConfig {
         self.algorithm
     }
 
-    /// The number of code characters (6 to 8; 1 to 10 for Steam).
+    /// The number of code characters: 6 to 8 (1 to 10 for Steam) when set by Aegis, 1 to 10 when
+    /// read from a URI (see [`parse`](Self::parse)).
     pub fn digits(&self) -> u8 {
         self.digits
     }
 
-    /// The period in seconds (at least 1).
+    /// The period in seconds (at least 1; at most 86400 when read from a URI).
     pub fn period(&self) -> u32 {
         self.period
     }
@@ -426,12 +452,17 @@ impl TotpConfig {
 
     /// The code for the period that contains `unix_time` (seconds since the Unix epoch).
     pub fn code_at(&self, unix_time: u64) -> String {
-        let counter = unix_time / u64::from(self.period);
+        let counter = unix_time / self.period64();
         let value = hotp(self.algorithm, &self.key, counter);
         match self.encoder {
             Encoder::Decimal => format_decimal(value, self.digits),
             Encoder::Steam => format_steam(value, self.digits),
         }
+    }
+
+    /// The period as a divisor: never 0, whatever the value (it cannot be 0 by construction).
+    fn period64(&self) -> u64 {
+        u64::from(self.period).max(1)
     }
 
     /// The code for the period after the one that contains `unix_time`.
@@ -443,7 +474,7 @@ impl TotpConfig {
     /// Seconds until the code for `unix_time` expires, from 1 to the period. Exactly on a period
     /// boundary a new code has just started, so the result is the whole period.
     pub fn seconds_remaining(&self, unix_time: u64) -> u32 {
-        let period = u64::from(self.period);
+        let period = self.period64();
         // The difference is at most `period`, which fits in u32.
         (period - unix_time % period) as u32
     }
@@ -481,28 +512,30 @@ fn check_digits(encoder: Encoder, n: u32) -> Result<u8, Error> {
     }
 }
 
-fn parse_number(name: &'static str, raw: &str) -> Result<u32, Error> {
-    let text = decode_text(raw)?;
-    text.trim().parse().map_err(|_| Error::InvalidNumber(name))
+/// Qt's `QString::toUInt` as KeePassXC uses it for `digits` and `period`: spaces around the
+/// number and a leading `+` are fine; no number, a negative one, one with other characters or
+/// one above `u32::MAX` is 0.
+fn read_uint(text: &str) -> u32 {
+    let digits = text.trim_matches(' ');
+    let digits = digits.strip_prefix('+').unwrap_or(digits);
+    if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return 0;
+    }
+    digits.parse().unwrap_or(0)
 }
 
-fn parse_algorithm(raw: &str) -> Result<Algorithm, Error> {
-    let text = decode_text(raw)?;
-    match text.trim().to_ascii_uppercase().replace('-', "").as_str() {
-        "SHA1" => Ok(Algorithm::Sha1),
-        "SHA256" => Ok(Algorithm::Sha256),
-        "SHA512" => Ok(Algorithm::Sha512),
-        _ => Err(Error::UnknownAlgorithm(text)),
+/// KeePassXC's `getHashTypeByName`: exact names (any case), SHA-1 for everything else.
+fn read_algorithm(text: &str) -> Algorithm {
+    match text.to_uppercase().as_str() {
+        "SHA512" | "HMAC-SHA-512" => Algorithm::Sha512,
+        "SHA256" | "HMAC-SHA-256" => Algorithm::Sha256,
+        _ => Algorithm::Sha1,
     }
 }
 
-fn parse_encoder(raw: &str) -> Result<Encoder, Error> {
-    let text = decode_text(raw)?;
-    match text.trim().to_ascii_lowercase().as_str() {
-        "" => Ok(Encoder::Decimal),
-        "steam" => Ok(Encoder::Steam),
-        _ => Err(Error::UnsupportedEncoder(text)),
-    }
+/// KeePassXC's `getEncoderByName`: `steam`, exactly, else the decimal encoder.
+fn read_encoder(text: &str) -> Encoder {
+    if text == "steam" { Encoder::Steam } else { Encoder::Decimal }
 }
 
 fn has_prefix_ignore_case(text: &str, prefix: &str) -> bool {
@@ -533,14 +566,24 @@ fn hotp(algorithm: Algorithm, key: &[u8], counter: u64) -> u32 {
     u32::from_be_bytes([mac[offset], mac[offset + 1], mac[offset + 2], mac[offset + 3]]) & 0x7fff_ffff
 }
 
+/// `base` to the power `digits`, as KeePassXC computes it: `quint32 digitsPower = pow(base,
+/// digits)`, a conversion from `double` that wraps modulo 2^32 on the x86-64 builds. It only
+/// matters beyond 9 decimal digits (10^10) and 6 Steam characters (26^7): there the modulus is
+/// the wrapped number, and the code shows what KeePassXC shows. Never 0.
+fn code_modulus(base: u64, digits: u8) -> u32 {
+    (base.pow(u32::from(digits)) as u32).max(1)
+}
+
+/// Decimal encoding: the truncated value modulo 10^`digits`, zero padded to `digits` digits.
 fn format_decimal(value: u32, digits: u8) -> String {
-    let modulus = 10u32.pow(u32::from(digits));
+    let modulus = code_modulus(10, digits);
     format!("{:0width$}", value % modulus, width = usize::from(digits))
 }
 
 /// Steam encoding: `digits` characters, least significant base-26 digit first.
-fn format_steam(mut value: u32, digits: u8) -> String {
+fn format_steam(value: u32, digits: u8) -> String {
     let base = STEAM_ALPHABET.len() as u32;
+    let mut value = value % code_modulus(u64::from(base), digits);
     let mut code = String::with_capacity(usize::from(digits));
     for _ in 0..digits {
         code.push(char::from(STEAM_ALPHABET[(value % base) as usize]));
@@ -615,31 +658,128 @@ fn encode_base32(data: &[u8]) -> Zeroizing<String> {
     out
 }
 
-/// Percent-decodes `text` into bytes. A `+` stays a `+`.
-fn percent_decode(text: &str) -> Result<Zeroizing<Vec<u8>>, Error> {
+/// The secret of a URI as KeePassXC reads it (`Base32::sanitizeInput` and `Base32::decode`): `0`,
+/// `1` and `8` read as `O`, `L` and `B`, everything but letters and `2`-`7` dropped, then base32.
+///
+/// # Errors
+///
+/// [`Error::MissingSecret`] when nothing is left, [`Error::InvalidSecret`] for a length base32
+/// cannot have (KeePassXC computes a code from an empty key in both cases).
+fn decode_keepassxc_secret(text: &str) -> Result<Zeroizing<Vec<u8>>, Error> {
+    let mut cleaned = Zeroizing::new(Vec::with_capacity(text.len()));
+    for byte in text.bytes() {
+        match byte {
+            b'0' => cleaned.push(b'O'),
+            b'1' => cleaned.push(b'L'),
+            b'8' => cleaned.push(b'B'),
+            b'A'..=b'Z' | b'a'..=b'z' | b'2'..=b'7' => cleaned.push(byte),
+            _ => {}
+        }
+    }
+    decode_base32(&cleaned)
+}
+
+/// Percent-decodes `text` the way Qt's `QUrlQuery` hands out a query item (pretty decoded, the
+/// form KeePassXC reads, checked byte by byte against `keepassxc-cli`): an escape is decoded
+/// unless it stands for a control character or for one of ``!$%'()*+,/:;?@[]``, which stay as
+/// `%XX` text (so a `%25` stays, and `%2B` is not a `+`); a malformed escape is `%25` followed by
+/// what came after the `%`; escaped bytes that are not UTF-8 stay as `%XX`; a raw control
+/// character is escaped as well. A raw `+` stays a `+`. Never fails. The result is wiped when
+/// dropped (it can be the secret).
+fn decode_query(text: &str) -> Zeroizing<String> {
     let bytes = text.as_bytes();
+    let escape_at = |i: usize| {
+        (bytes.get(i) == Some(&b'%'))
+            .then(|| bytes.get(i + 1..i + 3))
+            .flatten()
+            .and_then(|hex| Some(hex_value(hex[0])? << 4 | hex_value(hex[1])?))
+    };
     let mut out = Zeroizing::new(Vec::with_capacity(bytes.len()));
     let mut i = 0;
     while i < bytes.len() {
-        if bytes[i] == b'%' {
-            let hex = bytes.get(i + 1..i + 3).ok_or(Error::InvalidEncoding)?;
-            let hi = hex_value(hex[0]).ok_or(Error::InvalidEncoding)?;
-            let lo = hex_value(hex[1]).ok_or(Error::InvalidEncoding)?;
-            out.push(hi << 4 | lo);
+        if let Some(first) = escape_at(i) {
+            // the bytes of a run of escapes form UTF-8 text together
+            let mut run = Zeroizing::new(vec![first]);
             i += 3;
+            while let Some(next) = escape_at(i) {
+                run.push(next);
+                i += 3;
+            }
+            let mut rest: &[u8] = &run;
+            while !rest.is_empty() {
+                let valid_len = match std::str::from_utf8(rest) {
+                    Ok(_) => rest.len(),
+                    Err(err) => err.valid_up_to(),
+                };
+                for &byte in &rest[..valid_len] {
+                    if stays_escaped(byte) {
+                        push_escaped(&mut out, byte);
+                    } else {
+                        out.push(byte);
+                    }
+                }
+                rest = &rest[valid_len..];
+                if let Err(err) = std::str::from_utf8(rest) {
+                    let bad = err.error_len().unwrap_or(rest.len());
+                    for &byte in &rest[..bad] {
+                        push_escaped(&mut out, byte);
+                    }
+                    rest = &rest[bad..];
+                }
+            }
+        } else if bytes[i] == b'%' {
+            out.extend_from_slice(b"%25");
+            i += 1;
         } else {
-            out.push(bytes[i]);
+            // a raw control character is escaped by Qt when it reads the URL
+            if bytes[i] < 0x20 || bytes[i] == 0x7f {
+                push_escaped(&mut out, bytes[i]);
+            } else {
+                out.push(bytes[i]);
+            }
             i += 1;
         }
     }
-    Ok(out)
+    // valid UTF-8 by construction (the input is, and so is every run decoded or kept escaped);
+    // the emptied buffer left behind is wiped by its own drop
+    Zeroizing::new(String::from_utf8(std::mem::take(&mut *out)).unwrap_or_default())
 }
 
-fn decode_text(text: &str) -> Result<String, Error> {
-    let bytes = percent_decode(text)?;
-    std::str::from_utf8(&bytes)
-        .map(str::to_owned)
-        .map_err(|_| Error::InvalidEncoding)
+/// True for a byte that Qt leaves percent-encoded in a decoded query item: control characters
+/// and the reserved characters other than `#`, `&` and `=` (plus `%` itself).
+fn stays_escaped(byte: u8) -> bool {
+    byte < 0x20 || byte == 0x7f || b"!$%'()*+,/:;?@[]".contains(&byte)
+}
+
+/// Appends `%XX` (upper-case hex) for `byte`.
+fn push_escaped(out: &mut Vec<u8>, byte: u8) {
+    const HEX: &[u8; 16] = b"0123456789ABCDEF";
+    out.extend_from_slice(&[b'%', HEX[usize::from(byte >> 4)], HEX[usize::from(byte & 0x0f)]]);
+}
+
+/// Percent-decodes `text` completely, for text shown to a person (the label, the issuer): a
+/// malformed escape stays as it is, bytes that are not UTF-8 become U+FFFD. Never fails.
+fn decode_text(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        let escape = (bytes[i] == b'%')
+            .then(|| bytes.get(i + 1..i + 3))
+            .flatten()
+            .and_then(|hex| Some(hex_value(hex[0])? << 4 | hex_value(hex[1])?));
+        match escape {
+            Some(value) => {
+                out.push(value);
+                i += 3;
+            }
+            None => {
+                out.push(bytes[i]);
+                i += 1;
+            }
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
 }
 
 fn hex_value(c: u8) -> Option<u8> {
@@ -919,12 +1059,37 @@ mod tests {
 
     #[test]
     fn parameters_in_any_order_and_case() {
-        let c = TotpConfig::parse("OTPAUTH://TOTP/x?ALGORITHM=sha512&Digits=8&PERIOD=60&Secret=mzxw6ytb").unwrap();
+        // scheme and type in any case, values in any case, parameter names in lower case
+        let c = TotpConfig::parse("OTPAUTH://TOTP/x?algorithm=sha512&digits=8&period=60&secret=mzxw6ytb").unwrap();
         assert_eq!((c.algorithm(), c.digits(), c.period()), (Algorithm::Sha512, 8, 60));
-        for (text, want) in [("sha1", Algorithm::Sha1), ("Sha256", Algorithm::Sha256), ("SHA-512", Algorithm::Sha512)] {
+        let c = TotpConfig::parse("otpauth://totp/x?period=60&secret=mzxw6ytb&digits=7&algorithm=SHA256").unwrap();
+        assert_eq!((c.algorithm(), c.digits(), c.period()), (Algorithm::Sha256, 7, 60));
+        for (text, want) in [
+            ("sha1", Algorithm::Sha1),
+            ("Sha256", Algorithm::Sha256),
+            ("sha512", Algorithm::Sha512),
+            ("HMAC-SHA-256", Algorithm::Sha256),
+            ("hmac-sha-512", Algorithm::Sha512),
+            ("HMAC-SHA-1", Algorithm::Sha1),
+            // anything else is SHA-1, as in KeePassXC (this includes "SHA-512" and " SHA512")
+            ("SHA-512", Algorithm::Sha1),
+            ("SHA-256", Algorithm::Sha1),
+            ("%20SHA256", Algorithm::Sha1),
+            ("MD5", Algorithm::Sha1),
+            ("", Algorithm::Sha1),
+        ] {
             let c = TotpConfig::parse(&format!("otpauth://totp/x?secret=MZXW6YTB&algorithm={text}")).unwrap();
             assert_eq!(c.algorithm(), want, "{text}");
         }
+    }
+
+    #[test]
+    fn parameter_names_are_case_sensitive() {
+        // as in KeePassXC: `Secret=` is not `secret`, `DIGITS=` is not `digits`
+        let c = TotpConfig::parse("otpauth://totp/x?secret=MZXW6YTB&DIGITS=8&Period=60&ALGORITHM=SHA256&Encoder=steam").unwrap();
+        assert_eq!((c.algorithm(), c.digits(), c.period(), c.encoder()), (Algorithm::Sha1, 6, 30, Encoder::Decimal));
+        assert_eq!(TotpConfig::parse("otpauth://totp/x?Secret=MZXW6YTB").unwrap_err(), Error::MissingSecret);
+        assert_eq!(TotpConfig::parse("otpauth://totp/x?SECRET=MZXW6YTB").unwrap_err(), Error::MissingSecret);
     }
 
     #[test]
@@ -962,21 +1127,13 @@ mod tests {
         assert_eq!(err("otpauth://totp/x"), Error::MissingSecret);
         assert_eq!(err("otpauth://totp/x?secret="), Error::MissingSecret);
         assert_eq!(err("otpauth://totp/x?issuer=a"), Error::MissingSecret);
-        assert_eq!(err("otpauth://totp/x?secret=MZXW6YT1"), Error::InvalidSecret);
         assert_eq!(err("otpauth://totp/x?secret=MZX"), Error::InvalidSecret);
-        assert_eq!(err("otpauth://totp/x?secret=MZXW6YTB&digits=5"), Error::DigitsOutOfRange(5));
-        assert_eq!(err("otpauth://totp/x?secret=MZXW6YTB&digits=9"), Error::DigitsOutOfRange(9));
-        assert_eq!(err("otpauth://totp/x?secret=MZXW6YTB&digits=0"), Error::DigitsOutOfRange(0));
-        assert_eq!(err("otpauth://totp/x?secret=MZXW6YTB&digits=300"), Error::DigitsOutOfRange(300));
-        assert_eq!(err("otpauth://totp/x?secret=MZXW6YTB&digits=six"), Error::InvalidNumber("digits"));
-        assert_eq!(err("otpauth://totp/x?secret=MZXW6YTB&period=0"), Error::ZeroPeriod);
-        assert_eq!(err("otpauth://totp/x?secret=MZXW6YTB&period=-5"), Error::InvalidNumber("period"));
-        assert_eq!(err("otpauth://totp/x?secret=MZXW6YTB&period="), Error::InvalidNumber("period"));
-        assert_eq!(err("otpauth://totp/x?secret=MZXW6YTB&algorithm=MD5"), Error::UnknownAlgorithm("MD5".into()));
-        assert_eq!(err("otpauth://totp/x?secret=MZXW6YTB&encoder=foo"), Error::UnsupportedEncoder("foo".into()));
-        assert_eq!(err("otpauth://totp/x%zz?secret=MZXW6YTB"), Error::InvalidEncoding);
-        assert_eq!(err("otpauth://totp/x?secret=MZXW6YTB&issuer=%C3%28"), Error::InvalidEncoding);
-        assert_eq!(err("otpauth://totp/x?secret=MZXW6YTB&issuer=%4"), Error::InvalidEncoding);
+        // lengths base32 cannot have (1, 3 or 6 more than a multiple of 8), after the clean-up
+        assert_eq!(err("otpauth://totp/x?secret=M"), Error::InvalidSecret);
+        assert_eq!(err("otpauth://totp/x?secret=MZXW6Y"), Error::InvalidSecret);
+        assert_eq!(err("otpauth://totp/x?secret=%25%25%25"), Error::InvalidSecret); // "252525"
+        assert_eq!(err("otpauth://totp/x?secret=99999&digits=6"), Error::MissingSecret);
+        assert_eq!(err("otpauth://totp/x?secret=-%20=="), Error::MissingSecret);
         assert_eq!(err(""), Error::MissingSecret);
     }
 
@@ -995,13 +1152,208 @@ mod tests {
         assert_eq!(TotpConfig::from_base32("MZXW6YTBOI").unwrap().key.as_slice(), b"foobar");
     }
 
+    // --- Reading as KeePassXC does --------------------------------------------------------
+
+    fn read(params: &str) -> TotpConfig {
+        TotpConfig::parse(&format!("otpauth://totp/x?secret=JBSWY3DPEHPK3PXP{params}")).unwrap()
+    }
+
+    /// Every row was checked with KeePassXC 2.8.0 (`keepassxc-cli show -t`, see
+    /// `vault::interop_tests`): the digits it shows are the digits read here.
+    #[test]
+    fn digits_are_read_and_clamped_as_keepassxc_does() {
+        for (value, want) in [
+            ("6", 6),
+            ("1", 1),
+            ("3", 3),
+            ("9", 9),
+            ("10", 10),
+            ("11", 10),
+            ("300", 10),
+            ("4294967295", 10),
+            ("0", 1),
+            ("", 1),
+            ("six", 1),
+            ("-6", 1),
+            ("8x", 1),
+            ("7.0", 1),
+            ("0x8", 1),
+            ("99999999999", 1), // does not fit in 32 bits: not a number
+            ("4294967296", 1),
+            ("+6", 6),
+            ("%2B6", 1), // an escaped "+" stays escaped
+            ("%38", 8),
+            ("007", 7),
+            ("%207", 7),
+            ("8%20", 8),
+            ("%0A8", 1), // a control character is not a space
+            ("8%0A", 1),
+            ("%", 1),
+            ("1%207", 1),
+        ] {
+            assert_eq!(read(&format!("&digits={value}")).digits(), want, "digits={value:?}");
+        }
+        assert_eq!(read("").digits(), 6, "absent");
+        // Steam: absent is 5 (decision D44), the rest as above
+        for (params, want) in [("&encoder=steam", 5), ("&encoder=steam&digits=8", 8), ("&encoder=steam&digits=0", 1), ("&encoder=steam&digits=99", 10)] {
+            assert_eq!(read(params).digits(), want, "{params}");
+        }
+    }
+
+    #[test]
+    fn period_is_read_and_clamped_as_keepassxc_does() {
+        for (value, want) in [
+            ("30", 30),
+            ("60", 60),
+            ("1", 1),
+            ("0", 1),
+            ("", 1),
+            ("abc", 1),
+            ("-5", 1),
+            ("30.5", 1),
+            ("86400", 86_400),
+            ("86401", 86_400),
+            ("100000", 86_400),
+            ("4294967295", 86_400),
+            ("4294967296", 1),
+            ("99999999999", 1),
+            ("%2030", 30),
+            ("60%20", 60),
+            ("6%200", 1),
+            ("6%0A", 1),
+        ] {
+            assert_eq!(read(&format!("&period={value}")).period(), want, "period={value:?}");
+        }
+        assert_eq!(read("").period(), 30, "absent");
+        // period=0 is one second: no division by zero anywhere
+        let c = read("&period=0");
+        assert_eq!(c.period(), 1);
+        assert_eq!(c.seconds_remaining(12_345), 1);
+        assert_eq!(c.code_at(0), c.code_at(0));
+        assert_ne!(c.code_at(0), c.code_at(1));
+        assert_eq!(c.next_code_at(7), c.code_at(8));
+    }
+
+    #[test]
+    fn encoder_and_algorithm_follow_keepassxc() {
+        for (value, want) in [("steam", Encoder::Steam), ("STEAM", Encoder::Decimal), ("Steam", Encoder::Decimal), ("foo", Encoder::Decimal), ("", Encoder::Decimal)] {
+            assert_eq!(read(&format!("&encoder={value}")).encoder(), want, "encoder={value:?}");
+        }
+        assert_eq!(read("&encoder=steam&digits=5").code_at(1_794_477_153).len(), 5);
+    }
+
+    #[test]
+    fn secret_is_cleaned_up_like_keepassxc() {
+        let key = |secret: &str| TotpConfig::parse(&format!("otpauth://totp/x?secret={secret}")).unwrap().key.to_vec();
+        let want = key("MZXW6YTL"); // "fooba" with a trailing L
+        // 0, 1 and 8 read as O, L and B; anything that is not a letter or 2-7 is dropped
+        assert_eq!(key("MZXW6YT1"), want);
+        assert_eq!(key("mzxw6yt1"), want);
+        assert_eq!(key("MZXW6YTL====="), want);
+        assert_eq!(key("MZ-XW 6Y9T%20L"), want);
+        assert_eq!(key("MZ%3DXW6YTL"), want); // %3D is "=", dropped
+        assert_eq!(key("MZXW6YT0"), key("MZXW6YTO"));
+        assert_eq!(key("MZXW6YT8"), key("MZXW6YTB"));
+        assert_eq!(key("GEZDGNBVGY3TQOJQ"), key("GEZDGNBVGY3TQOJQ&digits=8"));
+        // a malformed escape is a "%25" (Qt keeps it encoded), whose "2" and "5" stay
+        assert_eq!(key("MZXW6YTB%"), key("MZXW6YTB%25"));
+        assert_eq!(key("MZXW6Y%25TB"), key("MZXW6Y25TB"));
+        assert_eq!(key("JBSWY3DPEHPK%3PXP"), key("JBSWY3DPEHPK253PXP"));
+        // a '+' is a letter-less character like any other
+        assert_eq!(key("MZXW+6YTL"), want);
+        // the first secret wins
+        assert_eq!(key("MZXW6YTL&secret=GEZDGNBVGY3TQOJQ"), want);
+        // whatever is in the secret, reading never panics
+        for secret in ["%", "%%", "%2", "%C3", "%C3%28", "%FF%FE", "é", "\u{0}", "%00", "\n", "%zz"] {
+            let _ = TotpConfig::parse(&format!("otpauth://totp/x?secret={secret}MZXW6YTB"));
+        }
+    }
+
+    #[test]
+    fn label_and_issuer_never_fail_the_parse() {
+        let c = TotpConfig::parse("otpauth://totp/x%zz:a%4?secret=MZXW6YTB&issuer=%C3%28").unwrap();
+        assert_eq!(c.account(), Some("a%4"));
+        assert!(c.issuer().is_some());
+        let c = TotpConfig::parse("otpauth://totp/Acme:bob?secret=MZXW6YTB&issuer=%zz").unwrap();
+        assert_eq!(c.issuer(), Some("%zz"));
+    }
+
+    /// KeePassXC computes `quint32 digitsPower = pow(10, digits)`: from 10^10 on the number
+    /// wraps modulo 2^32, so 10-digit codes are taken modulo 1410065408 (checked against
+    /// `keepassxc-cli` in `vault::interop_tests`).
+    #[test]
+    fn ten_digit_codes_wrap_like_keepassxc() {
+        assert_eq!(code_modulus(10, 9), 1_000_000_000);
+        assert_eq!(code_modulus(10, 10), 1_410_065_408);
+        assert_eq!(format_decimal(2_000_000_000, 10), "0589934592");
+        assert_eq!(format_decimal(1_410_065_407, 10), "1410065407");
+        assert_eq!(format_decimal(123, 10), "0000000123");
+        assert_eq!(format_decimal(2_000_000_000, 9), "000000000");
+        // Steam: 26^7 = 8031810176 wraps to 3736842880 (> 2^31, so the 31-bit value is unchanged)
+        assert_eq!(code_modulus(26, 7), 3_736_842_880);
+        assert!(format_steam(1_284_755_224, 7).starts_with("GG5F5"));
+        // every length of every kind, at the extremes: no panic, the right number of characters
+        for digits in 1..=10u8 {
+            for value in [0, 1, 0x7fff_ffff] {
+                assert_eq!(format_decimal(value, digits).len(), usize::from(digits));
+                assert_eq!(format_steam(value, digits).len(), usize::from(digits));
+            }
+        }
+    }
+
+    #[test]
+    fn reading_never_panics_or_divides_by_zero() {
+        for digits in [0, 1, 5, 6, 9, 10, 11, 4_000_000_000u32] {
+            for period in [0u32, 1, 30, 86_400, 4_000_000_000] {
+                for encoder in ["", "&encoder=steam"] {
+                    let uri = format!("otpauth://totp/x?secret=MZXW6YTB&digits={digits}&period={period}{encoder}");
+                    let c = TotpConfig::parse(&uri).unwrap();
+                    assert!((1..=10).contains(&c.digits()) && (1..=86_400).contains(&c.period()));
+                    for time in [0, 1, 29, 30, u64::from(u32::MAX), u64::MAX] {
+                        assert_eq!(c.code_at(time).len(), usize::from(c.digits()));
+                        let _ = c.next_code_at(time);
+                        assert!((1..=c.period()).contains(&c.seconds_remaining(time)));
+                    }
+                }
+            }
+        }
+    }
+
+    /// What reading does not copy from KeePassXC (see [`TotpConfig::parse`]).
+    #[test]
+    fn deliberate_differences_from_keepassxc() {
+        let err = |uri: &str| TotpConfig::parse(uri).unwrap_err();
+        // KeePassXC computes a time-based code for every type; hotp would be a wrong code
+        assert_eq!(err("otpauth://hotp/x?secret=MZXW6YTB&counter=1"), Error::UnsupportedHotp);
+        assert_eq!(err("otpauth://foo/x?secret=MZXW6YTB"), Error::UnsupportedType("foo".into()));
+        // KeePassXC computes a code from an empty key for these
+        assert_eq!(err("otpauth://totp/x?secret="), Error::MissingSecret);
+        assert_eq!(err("otpauth://totp/x"), Error::MissingSecret);
+        assert_eq!(err("otpauth://totp/x?secret=MZX"), Error::InvalidSecret);
+        // KeePassXC shows 6 characters for Steam without `digits`; decision D44 says 5
+        assert_eq!(TotpConfig::parse("otpauth://totp/x?secret=MZXW6YTB&encoder=steam").unwrap().digits(), 5);
+        // KeePassXC ignores an `otp` field with leading white space
+        assert!(TotpConfig::parse("  otpauth://totp/x?secret=MZXW6YTB").is_ok());
+        // writing keeps the strict limits
+        let mut c = TotpConfig::from_key(KEY_SHA1).unwrap();
+        assert_eq!(c.set_digits(10), Err(Error::DigitsOutOfRange(10)));
+        assert_eq!(c.set_digits(5), Err(Error::DigitsOutOfRange(5)));
+        assert_eq!(c.set_period(0), Err(Error::ZeroPeriod));
+        assert_eq!(TotpConfig::from_base32("MZXW6YT1").unwrap_err(), Error::InvalidSecret);
+        assert_eq!(TotpConfig::parse("MZXW6YT0").unwrap_err(), Error::InvalidSecret);
+        // a parsed URI with 3 digits is read as such, and a modified one is written back as is
+        let mut c = TotpConfig::parse("otpauth://totp/x?secret=MZXW6YTB&digits=3&period=0").unwrap();
+        c.set_issuer(Some("I"));
+        assert_eq!(c.to_uri().as_str(), "otpauth://totp/I:x?secret=MZXW6YTB&period=1&digits=3&issuer=I&algorithm=SHA1");
+    }
+
     // --- Serialisation --------------------------------------------------------------------
 
     #[test]
     fn unmodified_uri_is_returned_byte_for_byte() {
         for uri in [
             KEEPASSXC_URI,
-            "OTPAUTH://TOTP/x?Secret=mzxw 6ytb&foo=bar%20baz&flag&Image=https%3A%2F%2Fx%2Fi.png",
+            "OTPAUTH://TOTP/x?secret=mzxw 6ytb&foo=bar%20baz&flag&Image=https%3A%2F%2Fx%2Fi.png",
             "  otpauth://totp/a%3Ab?secret=MZXW6YTB&period=45  \n",
         ] {
             assert_eq!(TotpConfig::parse(uri).unwrap().to_uri().as_str(), uri);
@@ -1080,9 +1432,10 @@ mod tests {
         assert_eq!((c.digits(), c.code_at(0).len()), (8, 8));
         let c = TotpConfig::parse("otpauth://totp/s?secret=MZXW6YTB&encoder=steam").unwrap();
         assert_eq!((c.digits(), c.code_at(0).len()), (5, 5));
-        for bad in ["0", "11"] {
-            let uri = format!("otpauth://totp/s?secret=MZXW6YTB&encoder=steam&digits={bad}");
-            assert!(matches!(TotpConfig::parse(&uri), Err(Error::DigitsOutOfRange(_))), "{bad}");
+        // out of range is clamped when reading (1 to 10), as KeePassXC does
+        for (digits, want) in [("0", 1), ("11", 10), ("x", 1)] {
+            let uri = format!("otpauth://totp/s?secret=MZXW6YTB&encoder=steam&digits={digits}");
+            assert_eq!(TotpConfig::parse(&uri).unwrap().digits(), want, "{digits}");
         }
     }
 
@@ -1117,6 +1470,6 @@ mod tests {
     fn error_display_is_specific() {
         assert_eq!(Error::UnsupportedHotp.to_string(), "counter-based (HOTP) codes are not supported");
         assert!(Error::DigitsOutOfRange(9).to_string().contains('9'));
-        assert!(Error::UnknownAlgorithm("MD5".into()).to_string().contains("MD5"));
+        assert!(Error::UnsupportedType("foo".into()).to_string().contains("foo"));
     }
 }

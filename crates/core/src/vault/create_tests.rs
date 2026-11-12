@@ -58,6 +58,8 @@ fn same_data(a: &Vault, b: &Vault) -> bool {
     let mut b_db = b.db.clone();
     b_db.config = a.db.config.clone();
     b_db.meta.settings_changed = a.db.meta.settings_changed;
+    // every save sets the generator to Aegis
+    b_db.meta.generator = a.db.meta.generator.clone();
     a.db == b_db
 }
 
@@ -135,8 +137,13 @@ fn check_new_database(vault: &Vault, name: &str) {
 fn create_save_reopen_with_every_kind_of_key() {
     let key_file = KeyFile::generate().unwrap();
     for case in key_cases() {
-        let mut vault =
-            Vault::create("Nuovo db", (case.open)(&key_file), &fast_settings()).unwrap();
+        let mut vault = Vault::create(
+            "Nuovo db",
+            (case.open)(&key_file),
+            &fast_settings(),
+            &CreateOptions::default(),
+        )
+        .unwrap();
         assert_eq!(*vault.crypto_settings(), fast_settings());
         check_new_database(&vault, "Nuovo db");
         assert_eq!(
@@ -166,14 +173,26 @@ fn create_save_reopen_with_every_kind_of_key() {
 
 #[test]
 fn create_with_an_empty_password_and_unicode_name() {
-    let mut vault = Vault::create("", password(""), &fast_settings()).unwrap();
+    let mut vault = Vault::create(
+        "",
+        password(""),
+        &fast_settings(),
+        &CreateOptions::default(),
+    )
+    .unwrap();
     assert_eq!(vault.metadata().name(), Some(""));
     let data = save(&mut vault);
     Vault::open(&data, password("")).unwrap();
     assert_rejected(&data, password(" "), "empty password");
 
     let name = "Cassaforte àèìòù € 🔐 <&>";
-    let mut vault = Vault::create(name, password("pw"), &fast_settings()).unwrap();
+    let mut vault = Vault::create(
+        name,
+        password("pw"),
+        &fast_settings(),
+        &CreateOptions::default(),
+    )
+    .unwrap();
     let data = save(&mut vault);
     let reopened = Vault::open(&data, password("pw")).unwrap();
     assert_eq!(reopened.metadata().name(), Some(name));
@@ -182,11 +201,16 @@ fn create_with_an_empty_password_and_unicode_name() {
 #[test]
 fn create_refuses_empty_credentials_and_invalid_settings() {
     assert!(matches!(
-        Vault::create("x", Credentials::new(), &fast_settings()),
+        Vault::create(
+            "x",
+            Credentials::new(),
+            &fast_settings(),
+            &CreateOptions::default()
+        ),
         Err(Error::NoCredentials)
     ));
     let invalid = light(Kdf::AesKdf { rounds: 0 });
-    match Vault::create("x", password("pw"), &invalid) {
+    match Vault::create("x", password("pw"), &invalid, &CreateOptions::default()) {
         Err(Error::InvalidSettings(SettingError::AesRounds(0))) => {}
         other => panic!("expected InvalidSettings, got {other:?}"),
     }
@@ -195,7 +219,7 @@ fn create_refuses_empty_credentials_and_invalid_settings() {
         ..fast_settings()
     };
     assert!(matches!(
-        Vault::create("x", password("pw"), &none),
+        Vault::create("x", password("pw"), &none, &CreateOptions::default()),
         Err(Error::InvalidSettings(SettingError::InnerStreamNone))
     ));
 }
@@ -204,7 +228,13 @@ fn create_refuses_empty_credentials_and_invalid_settings() {
 #[test]
 fn default_settings_round_trip() {
     let t = Instant::now();
-    let mut vault = Vault::create("defaults", password("pw"), &CryptoSettings::default()).unwrap();
+    let mut vault = Vault::create(
+        "defaults",
+        password("pw"),
+        &CryptoSettings::default(),
+        &CreateOptions::default(),
+    )
+    .unwrap();
     let data = save(&mut vault);
     let saved = t.elapsed();
     let t = Instant::now();
@@ -218,7 +248,14 @@ fn default_settings_round_trip() {
 fn vault_file_create_writes_a_new_file_and_never_replaces_one() {
     let dir = TestDir::new("create");
     let path = dir.0.join("new.kdbx");
-    let mut file = VaultFile::create(&path, "on disk", password("pw"), &fast_settings()).unwrap();
+    let mut file = VaultFile::create(
+        &path,
+        "on disk",
+        password("pw"),
+        &fast_settings(),
+        &CreateOptions::default(),
+    )
+    .unwrap();
     assert_eq!(file.disk_state(Check::Full), DiskState::Unchanged);
     assert_eq!(dir.names(), ["new.kdbx"], "no temporary file left");
     let reopened = Vault::open_path(&path, password("pw")).unwrap();
@@ -228,23 +265,53 @@ fn vault_file_create_writes_a_new_file_and_never_replaces_one() {
 
     // something already there: refused, untouched
     let before = fs::read(&path).unwrap();
-    match VaultFile::create(&path, "again", password("other"), &fast_settings()) {
-        Err(Error::ChangedOnDisk(DiskState::Changed)) => {}
-        other => panic!("expected ChangedOnDisk(Changed), got {other:?}"),
+    match VaultFile::create(
+        &path,
+        "again",
+        password("other"),
+        &fast_settings(),
+        &CreateOptions::default(),
+    ) {
+        Err(Error::AlreadyExists) => {}
+        other => panic!("expected AlreadyExists, got {other:?}"),
     }
     assert_eq!(fs::read(&path).unwrap(), before);
     let other = dir.0.join("not-a-db.txt");
     fs::write(&other, b"hello").unwrap();
-    assert!(VaultFile::create(&other, "x", password("pw"), &fast_settings()).is_err());
+    assert!(
+        VaultFile::create(
+            &other,
+            "x",
+            password("pw"),
+            &fast_settings(),
+            &CreateOptions::default()
+        )
+        .is_err()
+    );
     assert_eq!(fs::read(&other).unwrap(), b"hello");
     // a directory at the path
     let sub = dir.0.join("sub");
     fs::create_dir(&sub).unwrap();
-    assert!(VaultFile::create(&sub, "x", password("pw"), &fast_settings()).is_err());
+    assert!(
+        VaultFile::create(
+            &sub,
+            "x",
+            password("pw"),
+            &fast_settings(),
+            &CreateOptions::default()
+        )
+        .is_err()
+    );
     // invalid arguments: nothing written
     let none = dir.0.join("none.kdbx");
     assert!(matches!(
-        VaultFile::create(&none, "x", Credentials::new(), &fast_settings()),
+        VaultFile::create(
+            &none,
+            "x",
+            Credentials::new(),
+            &fast_settings(),
+            &CreateOptions::default()
+        ),
         Err(Error::NoCredentials)
     ));
     assert!(matches!(
@@ -252,7 +319,8 @@ fn vault_file_create_writes_a_new_file_and_never_replaces_one() {
             &none,
             "x",
             password("pw"),
-            &light(Kdf::AesKdf { rounds: 0 })
+            &light(Kdf::AesKdf { rounds: 0 }),
+            &CreateOptions::default(),
         ),
         Err(Error::InvalidSettings(_))
     ));
@@ -267,10 +335,15 @@ fn interrupted_first_save_leaves_nothing_behind() {
     let dir = TestDir::new("create-cut");
     let path = dir.0.join("new.kdbx");
     let mut sample = Vec::new();
-    Vault::create("cut", password("pw"), &fast_settings())
-        .unwrap()
-        .write_to(&mut sample)
-        .unwrap();
+    Vault::create(
+        "cut",
+        password("pw"),
+        &fast_settings(),
+        &CreateOptions::default(),
+    )
+    .unwrap()
+    .write_to(&mut sample)
+    .unwrap();
     let len = sample.len();
     let mut cases: Vec<(String, FaultyFs)> = [0, 1, 12, 100, 200, 250, 300]
         .into_iter()
@@ -315,7 +388,14 @@ fn interrupted_first_save_leaves_nothing_behind() {
     }
     for (what, fs) in cases {
         let leaves_temp = fs.fail_remove;
-        let result = VaultFile::create_with(&fs, &path, "cut", password("pw"), &fast_settings());
+        let result = VaultFile::create_with(
+            &fs,
+            &path,
+            "cut",
+            password("pw"),
+            &fast_settings(),
+            &CreateOptions::default(),
+        );
         assert!(result.is_err(), "{what}: expected an error");
         assert!(!path.exists(), "{what}: something was left at the target");
         let names = dir.names();
@@ -328,7 +408,14 @@ fn interrupted_first_save_leaves_nothing_behind() {
         }
     }
     // the next create succeeds and cleans up the leftover
-    VaultFile::create(&path, "cut", password("pw"), &fast_settings()).unwrap();
+    VaultFile::create(
+        &path,
+        "cut",
+        password("pw"),
+        &fast_settings(),
+        &CreateOptions::default(),
+    )
+    .unwrap();
     assert_eq!(dir.names(), ["new.kdbx"]);
     Vault::open_path(&path, password("pw")).unwrap();
 }
@@ -449,12 +536,19 @@ fn change_password_and_key_file_in_every_direction() {
     let mut expected = content;
     expected.meta.master_key_changed = vault.db.meta.master_key_changed;
     expected.config.version = vault.db.config.version.clone();
+    expected.meta.generator = vault.db.meta.generator.clone(); // set by the saves
     assert!(vault.db == expected);
 }
 
 #[test]
 fn a_change_that_would_leave_no_key_is_refused() {
-    let mut vault = Vault::create("x", password("pw"), &fast_settings()).unwrap();
+    let mut vault = Vault::create(
+        "x",
+        password("pw"),
+        &fast_settings(),
+        &CreateOptions::default(),
+    )
+    .unwrap();
     let old = age_master_key(&mut vault);
     assert!(matches!(vault.remove_password(), Err(Error::NoCredentials)));
     assert!(matches!(
@@ -473,6 +567,7 @@ fn a_change_that_would_leave_no_key_is_refused() {
         "x",
         Credentials::new().with_key_file(key.as_bytes()),
         &fast_settings(),
+        &CreateOptions::default(),
     )
     .unwrap();
     assert!(matches!(vault.remove_key_file(), Err(Error::NoCredentials)));
@@ -795,6 +890,7 @@ fn keepassxc_cli_opens_created_and_changed_databases() {
             &format!("Aegis {label}"),
             creds,
             &CryptoSettings::default(),
+            &CreateOptions::default(),
         )
         .unwrap();
         let kf = with_kf.then_some(key_path.as_path());
@@ -887,7 +983,13 @@ fn new_database_timings() {
         ),
     ] {
         let t = Instant::now();
-        let mut vault = Vault::create("timing", password("pw"), &settings).unwrap();
+        let mut vault = Vault::create(
+            "timing",
+            password("pw"),
+            &settings,
+            &CreateOptions::default(),
+        )
+        .unwrap();
         let data = save(&mut vault);
         let save_time = t.elapsed();
         let t = Instant::now();

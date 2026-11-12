@@ -277,3 +277,20 @@ when the file is read, whoever wrote it.
   API; each fails with its correction switched off (checked) and passes with it.
 - Fixtures added to `testdata/` (see its README): `xc-ref-shared.kdbx` (KeePassXC, one binary
   shared by two entries), `aegis-unknown.kdbx` (unknown header fields and XML elements).
+
+## 10. Key file check code (step 1.11)
+
+- `key/mod.rs` (`parse_xml_keyfile`, `parse_keyfile`): a version 2.0 XML key file whose data is hex
+  is checked against its `Hash` attribute (first 4 bytes of the key's SHA-256), as KeePassXC 2.8.0
+  does (`FileKey::loadXml`; upstream had a `TODO`). Behaviour copied from the source and checked
+  with `keepassxc-cli`: attribute name exact (`Hash`); code compared as hex, either case, every
+  non-hex character in it skipped; missing, empty, wrong or longer code refused; odd number of key
+  digits refused. White space in the key text is removed with `char::is_whitespace` (as Qt's
+  `simplified()`; upstream removed only four characters, so a non-breaking space made a valid key
+  file fall back to its raw text). New errors `ParseXmlKeyFileError::ChecksumMismatch` and
+  `DatabaseKeyError::KeyFileChecksum`; `parse_keyfile` returns it instead of falling back to
+  hashing the file. Not changed: 2.0 files whose data is not hex, other versions, and keys that
+  are not 32 bytes (KeePassXC refuses/pads them; see the open questions in `PLAN.md`).
+- Tests: `key::key_tests::xml_v2_check_code_is_verified_like_keepassxc` (table checked against
+  `keepassxc-cli`), `tests/regressions.rs::key_file_with_a_wrong_check_code_is_refused` (fails on
+  pristine 0.17.0).

@@ -20,7 +20,10 @@ const KEY_FILE_INITIAL_CAPACITY: usize = 1024;
 ///
 /// The key file is held as its raw contents; how they are turned into key material (KeePass XML
 /// key file v1/v2, 32-byte binary, 64-character hex, or a hash of any other file) is decided
-/// when the database is opened.
+/// when the database is opened or saved. A version 2.0 XML key file carries a check code (the
+/// `Hash` attribute, the first 4 bytes of the key's SHA-256); one that is missing or wrong makes
+/// the open or save fail with [`Error::CorruptKeyFile`](super::Error::CorruptKeyFile), as
+/// KeePassXC refuses such a file.
 #[derive(Default)]
 pub struct Credentials {
     password: Option<Zeroizing<String>>,

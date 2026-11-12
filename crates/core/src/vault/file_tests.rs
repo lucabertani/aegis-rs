@@ -124,10 +124,12 @@ fn set_mtime(path: &Path, time: std::time::SystemTime) {
         .unwrap();
 }
 
-/// The backend databases of two vaults are equal, ignoring the format version.
+/// The backend databases of two vaults are equal, ignoring the format version and the generator
+/// (every save sets it to `Aegis`; see `generator_is_written_at_every_save`).
 pub(crate) fn same_content(a: &Vault, b: &Vault) -> bool {
     let mut b_db = b.db.clone();
     b_db.config.version = a.db.config.version.clone();
+    b_db.meta.generator = a.db.meta.generator.clone();
     a.db == b_db
 }
 
@@ -292,6 +294,14 @@ impl Fs for FaultyFs {
     fn sync_dir(&self, dir: &Path) -> io::Result<()> {
         StdFs.sync_dir(dir)
     }
+
+    fn read_link(&self, path: &Path) -> io::Result<Option<PathBuf>> {
+        StdFs.read_link(path)
+    }
+
+    fn exists_no_follow(&self, path: &Path) -> io::Result<bool> {
+        StdFs.exists_no_follow(path)
+    }
 }
 
 /// A target file in its own directory, with its original bytes, for checking that a failed
@@ -343,9 +353,11 @@ impl Target {
 fn round_trip(name: &'static str) {
     let target = Target::new("roundtrip", name);
     let mut file = target.open();
-    let before = file.vault().db.clone();
+    let mut before = file.vault().db.clone();
     file.save(SaveOptions::default())
         .unwrap_or_else(|e| panic!("{name}: save: {e:?}"));
+    // the only difference a save makes to the content: the generator is Aegis from now on
+    before.meta.generator = Some("Aegis".to_owned());
     let saved = fs::read(&target.path).unwrap();
     assert_ne!(saved, target.original, "{name}: new seeds and IVs");
     assert_eq!(

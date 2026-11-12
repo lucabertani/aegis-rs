@@ -9,8 +9,8 @@ use std::{
 use sha2::{Digest, Sha256};
 
 use super::{
-    Credentials, CryptoSettings, Error, Vault,
-    atomic::{Fs, Stat, StdFs, TempFile},
+    CreateOptions, Credentials, CryptoSettings, Error, Vault,
+    atomic::{Fs, Stat, StdFs, TempFile, resolve_link},
 };
 
 /// The state of the database file on disk compared with the file as this handle last read or
@@ -112,20 +112,23 @@ impl VaultFile {
 
     /// Creates a new database ([`Vault::create`]) and writes it to a new file at `path` with
     /// the atomic save of [`save`](Self::save), verification included. Never replaces anything:
-    /// if a file (or anything else) is already at `path`, nothing is written.
+    /// if a file (or anything else, a symbolic link included) is already at `path`, nothing is
+    /// written.
     ///
     /// # Errors
     ///
-    /// As [`Vault::create`]; [`Error::ChangedOnDisk`] (with [`DiskState::Changed`]) when
-    /// something is already at `path`; otherwise as [`save`](Self::save). On error no file is
-    /// left at `path` and the new vault is dropped (credentials wiped).
+    /// As [`Vault::create`]; [`Error::AlreadyExists`] when something is already at `path`;
+    /// [`Error::ChangedOnDisk`] (with [`DiskState::Unreadable`]) when that cannot be checked;
+    /// otherwise as [`save`](Self::save). On error no file is left at `path` and the new vault
+    /// is dropped (credentials wiped).
     pub fn create(
         path: &Path,
         name: &str,
         credentials: Credentials,
         settings: &CryptoSettings,
+        options: &CreateOptions,
     ) -> Result<Self, Error> {
-        Self::create_with(&StdFs, path, name, credentials, settings)
+        Self::create_with(&StdFs, path, name, credentials, settings, options)
     }
 
     pub(crate) fn create_with(
@@ -134,12 +137,23 @@ impl VaultFile {
         name: &str,
         credentials: Credentials,
         settings: &CryptoSettings,
+        options: &CreateOptions,
     ) -> Result<Self, Error> {
-        let vault = Vault::create(name, credentials, settings)?;
+        let vault = Vault::create(name, credentials, settings, options)?;
+        match fs.exists_no_follow(path) {
+            Ok(false) => {}
+            Ok(true) => return Err(Error::AlreadyExists),
+            Err(err) => return Err(Error::ChangedOnDisk(DiskState::Unreadable(err.kind()))),
+        }
         let mut file = Self::new(vault, path);
         // `overwrite_external_changes` off: a handle that has not written its path refuses any
-        // existing file
-        file.save_with(fs, SaveOptions::default())?;
+        // existing file; one that appears between the check above and the save is reported the
+        // same way
+        file.save_with(fs, SaveOptions::default())
+            .map_err(|err| match err {
+                Error::ChangedOnDisk(DiskState::Changed) => Error::AlreadyExists,
+                other => other,
+            })?;
         Ok(file)
     }
 
@@ -205,7 +219,8 @@ impl VaultFile {
 
     /// Saves the vault to its file atomically: the file on disk is either the old one or the
     /// complete, verified new one, never anything in between (see [`SaveOptions`] and the
-    /// module documentation).
+    /// module documentation). If the path is a symbolic link, the file it points to is
+    /// replaced and the link stays as it is; the generator in the metadata becomes `Aegis`.
     ///
     /// Steps: unless overwriting is forced, check that the file is unchanged on disk
     /// ([`Check::Full`]); refuse a read-only target; create a temporary file in the same
@@ -231,7 +246,10 @@ impl VaultFile {
     /// - [`Error::Write`]: the temporary file could not be created, written, synced or read
     ///   back (directory not writable, disk full, ...);
     /// - [`Error::Verify`]: the written file does not read back as the vault;
-    /// - [`Error::Serialize`]: the vault could not be encoded.
+    /// - [`Error::Serialize`]: the vault could not be encoded;
+    /// - [`Error::CorruptKeyFile`]: the key file of the credentials is a damaged version 2.0 XML
+    ///   key file;
+    /// - [`Error::Write`] also when the path is a loop of symbolic links.
     pub fn save(&mut self, options: SaveOptions) -> Result<(), Error> {
         self.save_with(&StdFs, options)
     }
@@ -265,7 +283,15 @@ impl VaultFile {
     pub(crate) fn save_with(&mut self, fs: &dyn Fs, options: SaveOptions) -> Result<(), Error> {
         let path = self.path.clone();
         let mut baseline = self.baseline;
-        let written = write_file(fs, &self.vault, &path, baseline.as_mut(), options)?;
+        // the generator is part of what is written and verified; a failed save puts it back
+        let previous = self.vault.begin_save();
+        let written = match write_file(fs, &self.vault, &path, baseline.as_mut(), options) {
+            Ok(written) => written,
+            Err(err) => {
+                self.vault.abort_save(previous);
+                return Err(err);
+            }
+        };
         self.commit(path, written);
         Ok(())
     }
@@ -279,7 +305,14 @@ impl VaultFile {
         if path == self.path {
             return self.save_with(fs, options);
         }
-        let written = write_file(fs, &self.vault, path, None, options)?;
+        let previous = self.vault.begin_save();
+        let written = match write_file(fs, &self.vault, path, None, options) {
+            Ok(written) => written,
+            Err(err) => {
+                self.vault.abort_save(previous);
+                return Err(err);
+            }
+        };
         self.commit(path.to_path_buf(), written);
         Ok(())
     }
@@ -366,10 +399,13 @@ fn ensure_unchanged(
 fn write_file(
     fs: &dyn Fs,
     vault: &Vault,
-    target: &Path,
+    path: &Path,
     mut baseline: Option<&mut Fingerprint>,
     options: SaveOptions,
 ) -> Result<Fingerprint, Error> {
+    // a symbolic link stays a link: the file it points to is the one replaced
+    let target = resolve_link(fs, path).map_err(Error::Write)?;
+    let target = target.as_path();
     let check = !options.overwrite_external_changes;
     // fail fast, before the key derivation
     if check {

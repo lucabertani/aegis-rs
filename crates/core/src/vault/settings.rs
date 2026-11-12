@@ -102,9 +102,18 @@ impl Argon2Params {
     /// Iterations accepted by [`CryptoSettings::validate`]: as KeePassXC 2.8's settings (1 to
     /// 1,000,000,000).
     pub const ITERATIONS: RangeInclusive<u64> = 1..=1_000_000_000;
-    /// Memory accepted by [`CryptoSettings::validate`]: as KeePassXC 2.8's settings, 1 MiB to
-    /// 1,048,576 MiB (1 TiB); it must also be a whole number of KiB (Argon2 counts KiB).
-    pub const MEMORY_BYTES: RangeInclusive<u64> = MIB..=1_048_576 * MIB;
+    /// Memory accepted by [`CryptoSettings::validate`] for **new** settings: 1 MiB to 4 GiB
+    /// (decision D45; KeePassXC 2.8's own dialog goes up to 1 TiB, which no machine can give);
+    /// it must also be a whole number of KiB (Argon2 counts KiB).
+    ///
+    /// The ceiling only applies to settings a caller chooses ([`Vault::create`](super::Vault::create),
+    /// [`Vault::set_crypto_settings`](super::Vault::set_crypto_settings)). Opening a file whose
+    /// header asks for more memory, and saving it again, never check it: the values are read
+    /// with [`Vault::crypto_settings`](super::Vault::crypto_settings) as they are (whether the
+    /// machine can actually allocate that much is another matter: the open then fails when the
+    /// key derivation cannot get the memory). Passing such read-back settings unchanged to
+    /// `set_crypto_settings` is refused, like any other value above the ceiling.
+    pub const MEMORY_BYTES: RangeInclusive<u64> = MIB..=4096 * MIB;
     /// Lanes accepted by [`CryptoSettings::validate`]: as KeePassXC 2.8's settings (1 to 128).
     pub const PARALLELISM: RangeInclusive<u32> = 1..=128;
 
@@ -394,7 +403,7 @@ mod tests {
                 rounds: 1_000_000_000,
             },
             argon(1, MIB, 1, 0x13),
-            argon(1_000_000_000, 1_048_576 * MIB, 128, 0x13),
+            argon(1_000_000_000, 4096 * MIB, 128, 0x13),
             argon(2, MIB + 1024, 128, 0x13),
             Kdf::Argon2d(Argon2Params::NEW_DATABASE),
         ];
@@ -426,8 +435,16 @@ mod tests {
             ),
             (argon(1, 0, 1, 0x13), SettingError::Argon2Memory(0)),
             (
-                argon(1, 1_048_576 * MIB + 1024, 1, 0x13),
-                SettingError::Argon2Memory(1_048_576 * MIB + 1024),
+                argon(1, 4096 * MIB + 1024, 1, 0x13),
+                SettingError::Argon2Memory(4096 * MIB + 1024),
+            ),
+            (
+                argon(1, 4097 * MIB, 1, 0x13),
+                SettingError::Argon2Memory(4097 * MIB),
+            ),
+            (
+                argon(1, 1_048_576 * MIB, 1, 0x13),
+                SettingError::Argon2Memory(1_048_576 * MIB),
             ),
             (
                 argon(1, u64::MAX, 1, 0x13),
@@ -472,6 +489,37 @@ mod tests {
             SettingError::AesRounds(0)
                 .to_string()
                 .contains("1000000000")
+        );
+    }
+
+    /// The ceiling is for new settings only: reading a header never validates, so a file that
+    /// asks for more than 4 GiB shows its real values (opening it then depends on the machine).
+    #[test]
+    fn reading_settings_does_not_apply_the_ceiling() {
+        let mut config = DatabaseConfig::default();
+        config.kdf_config = KdfConfig::Argon2 {
+            iterations: 3,
+            memory: 2048 * 1024 * MIB, // 2 TiB
+            parallelism: 8,
+            version: match DatabaseConfig::default().kdf_config {
+                KdfConfig::Argon2 { version, .. } => version,
+                _ => unreachable!("the default KDF is Argon2d"),
+            },
+        };
+        let read = CryptoSettings::from_config(&config).expect("known settings");
+        let Kdf::Argon2d(params) = read.kdf else {
+            panic!("Argon2d expected");
+        };
+        assert_eq!(params.memory_bytes, 2048 * 1024 * MIB);
+        assert_eq!(
+            read.validate(),
+            Err(SettingError::Argon2Memory(2048 * 1024 * MIB)),
+            "as a new setting it is refused"
+        );
+        assert!(
+            SettingError::Argon2Memory(0)
+                .to_string()
+                .contains("4096 MiB")
         );
     }
 

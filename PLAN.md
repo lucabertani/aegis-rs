@@ -10,13 +10,13 @@ Password manager personale su archivio `.kdbx`: app desktop nativa in Rust + est
 - **Fase corrente:** Fase 1 in corso.
 - **GUI scelta dall'utente (D33): Slint 1.18.1 con renderer software.** La crate GUI si chiama `ui-slint`.
 - **KDBX (D36):** copia nostra corretta di `keepass` 0.17.0 in `vendor/keepass`, usata da `crates/core` (`aegis_core::vault`).
-- **IN PAUSA su richiesta dell'utente (2026-11-12): nessun subagent nuovo finché non lo dice lui.** Chiusi e committati 1.0–1.4 e la parte pura dell'1.7.
-- **Lavoro non ancora in `main`:** 1.11 in esecuzione nell'albero principale (alla fine: revisione, gate, commit). 1.8 e 1.10 sono **finiti ma non uniti**: codice nei worktree `.claude/worktrees/agent-ac91ee3e11fc08405` (1.8, `crates/core/src/search/`) e `.claude/worktrees/agent-a94bca75ed2d5a3ab` (1.10, `crates/core/src/urlmatch/`), ciascuno con una riga in più in `lib.rs`; vanno copiati in `main` dopo l'1.11, con gate rieseguiti sul risultato.
+- **FERMO su richiesta dell'utente (2026-11-12): nessun subagent nuovo finché non lo dice lui.** Chiusi e committati 1.0–1.4, 1.11 e la parte pura dell'1.7. Nessun subagent in esecuzione.
+- **Lavoro non ancora in `main`:** 1.8 e 1.10 sono **finiti ma non uniti**: codice nei worktree `.claude/worktrees/agent-ac91ee3e11fc08405` (1.8, `crates/core/src/search/`) e `.claude/worktrees/agent-a94bca75ed2d5a3ab` (1.10, `crates/core/src/urlmatch/`), ciascuno con una riga in più in `lib.rs`. I worktree partono dal commit dell'1.4: **copiare in `main` solo i file nuovi e la riga di `lib.rs`** (non fare un merge alla cieca), adeguare alle firme cambiate dall'1.11 (`Vault::create` ha un quarto argomento `&CreateOptions`), rieseguire i gate.
 - **Da fare all'unione:** (a) `.gitattributes` con `testdata/** -text`: in un checkout nuovo `testdata/spike.keyx` esce con fine riga CRLF e il test `generated_key_file_matches_keepassxc_format` fallisce; (b) 1.8: aggiungere `GroupView::searching_enabled()` e farlo rispettare all'indice, e non indicizzare titolo/username/URL/note quando il db li marca protetti (serve esporre la protezione nelle viste); (c) 1.10: sostituire l'elenco provvisorio dei suffissi con la crate `psl` (D47), misurando prima il peso.
-- **Alla ripresa (dopo il via dell'utente):** 1.5, 1.6, aggancio dell'1.7 alle entry (toccano `vault/`: uno alla volta). Le domande aperte non bloccano: in attesa di risposta vale il comportamento attuale.
+- **Alla ripresa (dopo il via dell'utente):** prima l'unione di 1.8 e 1.10 (la fa l'orchestratore), poi 1.5, 1.6, aggancio dell'1.7 alle entry (toccano `vault/`: uno alla volta). Le domande aperte non bloccano: in attesa di risposta vale il comportamento attuale.
 - **Non più necessario:** prototipo a due processi (tre candidati rispettano V2 nello stesso processo). **Escluso:** variante `gpui-fast` (fork di un mese; ribaltabile dall'utente).
 - **Uso di memcheck:** `cargo run --release -p memcheck -- run <exe> --label <nome> --header` (protocollo completo, chiude ciò che ha avviato); `... -- attach --name KeePassXC.exe --no-scroll --no-minimize` (sola lettura). I prototipi devono trattare la riduzione a icona (`SC_MINIMIZE`) come "vai in tray e rilascia la UI".
-- **In sospeso:** domande 73–98, non bloccanti.
+- **In sospeso:** domande 73–105, non bloccanti.
 
 ---
 
@@ -140,7 +140,7 @@ Obiettivo: trovare il framework con **la grafica migliore tra quelli che stanno 
 | 1.8 | Indice di ricerca in memoria con ranking | sonnet | 1.4 | < 5 ms su 5.000 entry | 🔄 finito nel worktree, da unire a `main` |
 | 1.9 | Generatore di password | haiku | — | Test | ✅ |
 | 1.10 | Corrispondenza URL → entry per l'estensione (regola da D20) | sonnet | 1.4, D20 | Test su sottodomini, porte, percorsi | 🔄 finito nel worktree, da unire a `main`; poi `psl` (D47) |
-| 1.11 | Adeguamenti decisi con D43–D46: collegamento simbolico risolto prima di salvare; TOTP letto come KeePassXC; tetto 4 GiB alla memoria di Argon2; "Generator" a ogni salvataggio; nome della radice come parametro; errore "il file esiste già"; controllo del codice dei key file | sonnet | 1.4 | Test per ogni punto | 🔄 |
+| 1.11 | Adeguamenti decisi con D43–D46: collegamento simbolico risolto prima di salvare; TOTP letto come KeePassXC; tetto 4 GiB alla memoria di Argon2; "Generator" a ogni salvataggio; nome della radice come parametro; errore "il file esiste già"; controllo del codice dei key file | sonnet | 1.4 | Test per ogni punto | ✅ |
 
 ### Fase 2 — Logica applicativa e contratto GUI (`crates/app`, `ui-api`, `ui-null`)
 
@@ -297,7 +297,7 @@ Obiettivo: trovare il framework con **la grafica migliore tra quelli che stanno 
 
 ## Domande aperte
 
-Le nuove domande vanno aggiunte qui, numerate da 99 in poi (il subagent dell'1.11 numera le sue da 85: vanno rinumerate).
+Le nuove domande vanno aggiunte qui, numerate da 106 in poi.
 
 | # | Domanda | Raccomandazione | Blocca |
 |---|---------|-----------------|--------|
@@ -327,6 +327,13 @@ Le nuove domande vanno aggiunte qui, numerate da 99 in poi (il subagent dell'1.1
 | 96 | Ricerca, ordine dei risultati: conta prima "quanto bene" combacia (parola intera > inizio > mezzo), poi "dove" (titolo > username/URL > note). Quindi un username che inizia col testo cercato batte un titolo che lo contiene nel mezzo. Va bene? | → sì; si potrà ritoccare usando il popup vero | 4.7 |
 | 97 | Ricerca: le note sono indicizzate per intero, senza limite di lunghezza. Va bene? | → sì (db piccolo) | — |
 | 98 | Ricerca senza testo: tutte le entry in ordine alfabetico di titolo. Le entry della finestra attiva in cima (D16) le aggiunge il popup. Va bene? | → sì | — |
+| 99 | TOTP: un indirizzo `otpauth://` di tipo diverso da "a tempo" (es. `hotp`, a contatore) viene rifiutato con un errore. KeePassXC lo legge comunque come codice a tempo e mostra un codice sbagliato. Tenere il rifiuto? | → sì | — |
+| 100 | TOTP con segreto vuoto o non valido: Aegis dà errore; KeePassXC mostra un codice senza senso. Tenere l'errore? | → sì | — |
+| 101 | TOTP Steam senza numero di cifre: avevi deciso 5 caratteri (D44). Verificato ora che KeePassXC 2.8.0 ne mostra 6. Riguarda solo indirizzi scritti a mano (KeePassXC scrive sempre il numero). Restare a 5 o allinearsi a 6? | → restare a 5 (è quello che usa Steam) | — |
+| 102 | TOTP: per dare lo stesso codice di KeePassXC, Aegis ora ne copia anche le stranezze di lettura: `SHA-256` scritto col trattino viene letto come SHA-1 e `STEAM` in maiuscolo come codice normale (prima Aegis li capiva "bene", ma mostrava un codice diverso da KeePassXC). Va bene? | → sì, stesso codice di KeePassXC | — |
+| 103 | Un db esistente con memoria Argon2 sopra i 4 GiB si apre, ma non si può cambiargli nessun'altra impostazione di cifratura senza abbassare anche la memoria. Accettare il valore alto se è quello già nel file? | → sì | 4.3 |
+| 104 | Key file moderni (XML 2.0) malformati in altri modi (dati non esadecimali, versione sconosciuta, chiave di lunghezza sbagliata): KeePassXC li rifiuta o li aggiusta; Aegis calcola comunque una chiave dal testo, quindi un db protetto così da Aegis non si aprirebbe in KeePassXC. Rifiutarli come "key file danneggiato"? | → sì | — |
+| 105 | Il nome del db non viene controllato per i caratteri che un file KeePass non può contenere (il nome del gruppo radice e i testi delle entry sì). Controllarlo allo stesso modo? | → sì | — |
 
 ---
 
@@ -363,3 +370,5 @@ Le nuove domande vanno aggiunte qui, numerate da 99 in poi (il subagent dell'1.1
 | 2026-11-12 | 1.10 | 🔄 finito, non unito | Worktree `.claude/worktrees/agent-a94bca75ed2d5a3ab`. `aegis_core::urlmatch`: `SiteUrl::parse` / `match_entry_url` / `best_match`, `match_urls`, `Vault::find_entries_for_url` (ordinate per qualità `SameHostAndPath` > `SameHost` > `SameDomain`, cestino escluso). Regole prudenti: solo http/https, schema e porta devono coincidere, IP e nomi a un'etichetta solo se identici, userinfo e barra rovesciata gestiti come i browser, IDN confrontati in forma punycode, mai panico su input ostile. URL aggiuntivi letti dai campi `KP2A_URL*` come KeePassXC 2.8.0 (`Entry::getAdditionalUrls`). Parser di URL e punycode nostri, nessuna dipendenza. **Suffissi pubblici: elenco provvisorio a mano**, dietro una sola funzione (`registrable_domain`); da sostituire con `psl` (D47). 16 test. Non verificato: confronto con KeePassXC su siti reali. Domande 85–92. |
 | 2026-11-12 | — | Difetto del repository | In un checkout nuovo (worktree) `testdata/spike.keyx` esce con fine riga CRLF e un test dell'1.3 fallisce; nell'albero principale passa. Correzione prevista all'unione: `.gitattributes` con `testdata/** -text`. |
 | 2026-11-12 | — | Risposta e pausa | Elenco dei suffissi pubblici: opzione A → D47 (`psl`, con misura del peso prima dell'adozione). L'utente ha chiesto di non avviare nuovi subagent, attendere quelli in corso e fermarsi. |
+| 2026-11-12 | 1.11 | ✅ | Interrotto a metà dal limite d'uso e ripreso dallo stesso subagent. (1) **Collegamento simbolico**: il salvataggio risolve la catena di link (`resolve_link`, massimo 40 passi) e scrive sul file vero, il link resta un link; provato con symlink di file su Windows. (2) **TOTP letto come KeePassXC 2.8.0** (`Totp.cpp`, `Base32.cpp` e prove): cifre portate a 1–10, periodo a 1–86400, stesse regole su algoritmo, encoder, segreto e parametri ripetuti; **146 indirizzi danno lo stesso codice di `keepassxc-cli`**; in scrittura restano i limiti di prima; tolte quattro varianti non più usate di `totp::Error`. (3) **Tetto Argon2** 4 GiB per le impostazioni nuove; l'apertura non valida mai. (4) **"Generator" = "Aegis" a ogni salvataggio**, ripristinato se il salvataggio fallisce. (5) **`CreateOptions`** (`root_group_name`, default "Root") come quarto argomento di `Vault::create` / `VaultFile::create`; `Error::InvalidText` per nomi non validi. (6) **`Error::AlreadyExists`** per la creazione su un percorso occupato. (7) **Codice di controllo dei key file** verificato come `FileKey::loadXml` (in `vendor/keepass/src/key/mod.rs`, `VENDORED.md` §10, con test di regressione): `Error::CorruptKeyFile` in apertura e in salvataggio; 19 casi confrontati con `keepassxc-cli`. Corretto anche il trattamento degli spazi Unicode nei key file. 234 test nel core (+28). Nessuna dipendenza nuova. Non verificato: link su Unix e giunzioni di Windows, file reale con Argon2 oltre 4 GiB, codici TOTP da 10 cifre su macOS/ARM. Diff rivisto (key file e link) e gate rieseguiti dall'orchestratore. Domande 99–105. |
+| 2026-11-12 | — | Pausa | Nessun subagent in esecuzione. 1.8 e 1.10 restano nei worktree, da unire alla ripresa. Aggiunto `/.claude/worktrees/` a `.gitignore`. |

@@ -22,3 +22,6 @@ spikes/*/dist/*.exe
 spikes/*/dist/*.log
 !testdata/**/*.key
 !testdata/**/*.keyx
+
+# Claude Code agent worktrees
+/.claude/worktrees/

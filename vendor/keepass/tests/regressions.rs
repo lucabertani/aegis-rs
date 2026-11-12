@@ -370,3 +370,32 @@ fn unicode_whitespace_only_field_values_survive_a_save() {
     assert_eq!(entry.get(fields::URL).unwrap_or(""), "");
     assert_eq!(back, db);
 }
+
+/// Step 1.11. KeePassXC refuses a version 2.0 key file whose `Hash` attribute (the first 4 bytes of
+/// the key's SHA-256) is missing or wrong, as corrupt. Upstream keepass 0.17.0 ignores the code
+/// (its own `TODO`), so a damaged key file derived a wrong key and the database looked as if it
+/// had a wrong password.
+#[test]
+fn key_file_with_a_wrong_check_code_is_refused() {
+    let key_file = |attributes: &str| {
+        format!(
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<KeyFile><Meta><Version>2.0</Version></Meta>\
+             <Key><Data{attributes}>\n  36057B1C 35037FD9 62257893 C0A22403\n  EE3F8FBB 504D9981 08B821CB 00D28F89\n</Data></Key></KeyFile>"
+        )
+    };
+    let save_with = |text: &str| {
+        let key = DatabaseKey::new().with_keyfile(&mut text.as_bytes()).unwrap();
+        let mut out = Vec::new();
+        Database::new().save(&mut out, key).map(|()| out)
+    };
+
+    let data = save_with(&key_file(" Hash=\"A65F0C2D\"")).expect("the right check code is accepted");
+    let key = DatabaseKey::new().with_keyfile(&mut key_file(" Hash=\"a65f0c2d\"").as_bytes()).unwrap();
+    Database::parse(&data, key).expect("lower case and the same key: opens");
+
+    for wrong in [" Hash=\"00000000\"", "", " Hash=\"\"", " Hash=\"A65F0C2D00\""] {
+        assert!(save_with(&key_file(wrong)).is_err(), "check code {:?} must be refused", wrong);
+        let key = DatabaseKey::new().with_keyfile(&mut key_file(wrong).as_bytes()).unwrap();
+        assert!(Database::parse(&data, key).is_err(), "check code {:?} must be refused", wrong);
+    }
+}
