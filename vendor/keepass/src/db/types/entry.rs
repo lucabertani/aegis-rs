@@ -503,6 +503,50 @@ impl EntryMut<'_> {
         AttachmentMut::new(self.database, id)
     }
 
+    /// Aegis: like [add_attachment](EntryMut::add_attachment), but when the database already
+    /// holds an attachment with the same content and the same protection flag, this entry
+    /// points at that one and `data` is dropped (wiped, if protected), as KeePassXC stores
+    /// identical attachments once. Returns the attachment the name now points at. Replacing a
+    /// name that pointed at an attachment drops the old one unless something else still uses it.
+    pub fn add_attachment_pooled(&mut self, name: impl Into<String>, data: Value<Vec<u8>>) -> AttachmentMut<'_> {
+        let existing = self
+            .database
+            .attachments
+            .values()
+            .find(|attachment| {
+                attachment.data.is_protected() == data.is_protected() && attachment.data.get() == data.get()
+            })
+            .map(|attachment| attachment.id);
+        let Some(id) = existing else {
+            return self.add_attachment(name, data);
+        };
+        drop(data);
+        if let Some(attachment) = self.database.attachments.get_mut(&id) {
+            attachment.entries.insert((self.id, None));
+        }
+        if let Some(old_id) = self.attachments.insert(name.into(), id) {
+            if old_id != id {
+                self.database.refresh_attachment_refs(old_id);
+            }
+        }
+        AttachmentMut::new(self.database, id)
+    }
+
+    /// Aegis: renames an attachment of this entry, keeping its place among the attachments.
+    /// Returns false, changing nothing, when there is no attachment called `old` or `new` is
+    /// already taken (and differs from `old`).
+    pub fn rename_attachment(&mut self, old: &str, new: impl Into<String>) -> bool {
+        let new = new.into();
+        if old != new && self.attachments.contains_key(&new) {
+            return false;
+        }
+        let Some((index, _, id)) = self.attachments.shift_remove_full(old) else {
+            return false;
+        };
+        self.attachments.shift_insert(index, new, id);
+        true
+    }
+
     /// Remove an attachment by name from this entry.
     ///
     /// If it was the last reference to the attachment, remove it from the database.
@@ -1010,6 +1054,89 @@ mod tests {
 
     /// Aegis: a history snapshot made by edit_tracking is registered as a user of its attachments
     /// and custom icon, at its (stable) history position
+    #[test]
+    fn pooled_attachments_share_identical_content() {
+        let mut db = Database::new();
+        let a = db.root_mut().add_entry().id();
+        let b = db.root_mut().add_entry().id();
+        db.entry_mut(a)
+            .unwrap()
+            .add_attachment_pooled("x.bin", Value::protected(b"same".to_vec()));
+        db.entry_mut(b)
+            .unwrap()
+            .add_attachment_pooled("y.bin", Value::protected(b"same".to_vec()));
+        // an unprotected value with the same bytes is not the same attachment
+        db.entry_mut(b)
+            .unwrap()
+            .add_attachment_pooled("z.bin", Value::unprotected(b"same".to_vec()));
+        db.entry_mut(b)
+            .unwrap()
+            .add_attachment_pooled("w.bin", Value::protected(b"other".to_vec()));
+        assert_eq!(db.num_attachments(), 3);
+        let shared = db.entry(a).unwrap().attachment_ids().next().unwrap().1;
+        assert_eq!(db.entry(b).unwrap().attachment_ids().next().unwrap().1, shared);
+        assert_eq!(db.get_attachment(shared).unwrap().entries.len(), 2);
+
+        // replacing a name drops the old attachment only when nothing else uses it
+        db.entry_mut(b)
+            .unwrap()
+            .add_attachment_pooled("y.bin", Value::protected(b"third".to_vec()));
+        assert_eq!(db.num_attachments(), 4);
+        assert!(db.get_attachment(shared).is_some(), "entry a still uses it");
+        db.entry_mut(a)
+            .unwrap()
+            .add_attachment_pooled("x.bin", Value::protected(b"third".to_vec()));
+        assert_eq!(db.num_attachments(), 3, "the shared one had no user left");
+        let before = db.clone();
+        db.rebuild_attachment_refs();
+        assert_eq!(db, before);
+    }
+
+    #[test]
+    fn compacting_attachment_ids_closes_gaps_and_keeps_references() {
+        let mut db = Database::new();
+        let a = db.root_mut().add_entry().id();
+        let b = db.root_mut().add_entry().id();
+        for (entry, name) in [(a, "x"), (a, "y"), (b, "z")] {
+            db.entry_mut(entry)
+                .unwrap()
+                .add_attachment(name, Value::protected(name.as_bytes().to_vec()));
+        }
+        db.entry_mut(a)
+            .unwrap()
+            .edit_tracking(|e| e.set_unprotected(fields::TITLE, "v2"));
+        db.entry_mut(a).unwrap().remove_attachment_by_name("x");
+        db.entry_mut(a).unwrap().remove_attachment_by_name("y");
+        // the history version still holds x and y; drop it so that they go away
+        db.entry_mut(a).unwrap().history.as_mut().unwrap().entries_mut().clear();
+        db.remove_unused_attachments();
+        assert!(!db.has_dense_attachment_ids());
+        db.compact_attachment_ids();
+        assert!(db.has_dense_attachment_ids());
+        let id = db.entry(b).unwrap().attachment_ids().next().unwrap().1;
+        assert_eq!(id.id(), 0);
+        assert_eq!(db.get_attachment(id).unwrap().data.get().as_slice(), b"z");
+        let before = db.clone();
+        db.rebuild_attachment_refs();
+        assert_eq!(db, before);
+    }
+
+    #[test]
+    fn renaming_an_attachment_keeps_its_place() {
+        let mut db = Database::new();
+        let id = db.root_mut().add_entry().id();
+        let mut entry = db.entry_mut(id).unwrap();
+        for name in ["a", "b", "c"] {
+            entry.add_attachment(name, Value::protected(name.as_bytes().to_vec()));
+        }
+        assert!(entry.rename_attachment("b", "B"));
+        assert!(!entry.rename_attachment("a", "c"), "taken");
+        assert!(!entry.rename_attachment("nope", "d"), "missing");
+        assert!(entry.rename_attachment("c", "c"), "same name is a no-op that succeeds");
+        let names: Vec<&str> = entry.attachment_ids().map(|(name, _)| name).collect();
+        assert_eq!(names, ["a", "B", "c"]);
+    }
+
     #[test]
     fn history_snapshot_references_its_attachment_and_icon() {
         let mut db = Database::new();

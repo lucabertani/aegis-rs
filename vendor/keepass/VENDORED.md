@@ -334,3 +334,27 @@ Additions (no behaviour change for existing callers):
   default icon on history versions when their custom icon is deleted.
 
 Test counts: 2 new regression tests (13 in `tests/regressions.rs`), one unit test renamed.
+
+## 12. Attachments for `aegis-core` (step 1.6)
+
+Additions (no behaviour change for existing callers; each has a unit test in `db/types/entry.rs`):
+
+- `db/types/entry.rs`: `EntryMut::add_attachment_pooled(name, data)`, like `add_attachment` but
+  points the name at an existing attachment with the same bytes and the same protection flag
+  (`data` is dropped, wiped if protected), as KeePassXC stores identical attachments once; a
+  replaced name drops its old attachment unless something else still uses it.
+  `EntryMut::rename_attachment(old, new)` renames keeping the place in the map.
+  Tests: `pooled_attachments_share_identical_content`, `renaming_an_attachment_keeps_its_place`.
+- `db/types/mod.rs`: `Database::compact_attachment_ids()`, the in-place counterpart of the
+  crate-private `with_dense_attachment_ids` (which `save` uses on a copy). Removing an attachment
+  leaves a gap in the identifiers; a file numbers them 0..n, so a database with a gap did not
+  compare equal to itself read back, and `aegis-core`'s verification after a save (which compares
+  the two) would have refused it. `aegis-core` calls it when a save starts, so the in-memory
+  database is numbered as the file will be, and the save does not take the copying path (which
+  doubled the memory of an attachment-heavy database). Moves the attachments, never copies them.
+  Test: `compacting_attachment_ids_closes_gaps_and_keeps_references`; in `aegis-core`,
+  `step16_tests::saving_with_verification_after_an_attachment_vanished_from_the_middle`.
+
+Not changed, on purpose: an unprotected attachment (flag cleared by a program other than
+KeePassXC) is still freed without being wiped (accepted residue of unprotected values, D42);
+attachments Aegis adds are protected, as KeePassXC writes them.

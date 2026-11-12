@@ -86,3 +86,12 @@ made by `keepassxc-cli import` from an XML document kept in that file (tags writ
 a note with `\r\n`, plain and protected custom fields, an expiry date, a standard and a custom icon). The other
 step 1.5 tests change copies of `xc-ref-v40.kdbx` (custom fields, tags, expiry date and custom icon written by
 KeePassXC) in temporary directories.
+
+## Step 1.6 (attachments)
+
+No file was added. `crates/core/src/vault/step16_tests.rs` reads the attachments of `xc-ref-aes.kdbx`
+(29 B and 100 KiB, written by KeePassXC, compared with `att-small.txt` and `att-100k.bin`) and edits them;
+`step16_interop_tests.rs` builds its databases at test time in temporary directories and exchanges attachments
+with `keepassxc-cli` (`attachment-import`, `attachment-export`, `attachment-rm`). The memory measurements
+(`crates/core/tests/attachment_memory.rs`, `#[ignore]`) generate databases of 0, 1, 20 and 100 MB of
+attachments in a temporary directory and delete them afterwards; nothing large is kept here.

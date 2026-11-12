@@ -17,6 +17,12 @@
 //! gone from memory while the vault is alive; the plain copy of a field made unprotected on
 //! purpose is accepted residue like every unprotected value, and is not looked for after `lock()`).
 //!
+//! Step 1.6 paths: attachments (4 KiB of bytes around a needle, stored protected): the copy read
+//! on request lives only as long as its `SecretBytes`; a replaced or deleted attachment waits in
+//! the history until it is cleared, then must be gone from memory while the vault is alive; an
+//! attachment of an entry deleted for good must be gone; nothing remains after `lock()`, and the
+//! saved file holds none in the clear.
+//!
 //! Step 1.3 paths: changing the master key of an open vault (the old password and key file must
 //! be gone right after the change, the new ones after the save and `lock()`), and creating a
 //! new database on disk with `VaultFile::create` (gone after `lock()`).
@@ -68,6 +74,12 @@ const FIELD_OLD: &str = "Qx8$wVrT-needle-FIELDOLD-1182";
 const FIELD_NEW: &str = "Qx8$wVrT-needle-FIELDNEW-7741";
 const FIELD_DEL: &str = "Qx8$wVrT-needle-FIELDDEL-3095";
 const FIELD_UNP: &str = "Qx8$wVrT-needle-FIELDUNP-5528";
+/// Needles inside the content of attachments (step 1.6).
+const ATT_ONE: &str = "Qx8$wVrT-needle-ATTONE-7012";
+const ATT_TWO: &str = "Qx8$wVrT-needle-ATTTWO-1936";
+const ATT_THREE: &str = "Qx8$wVrT-needle-ATTTHREE-4851";
+/// Number of columns of the table of counts.
+const COLUMNS: usize = 14;
 
 #[repr(C)]
 #[allow(non_snake_case)]
@@ -167,12 +179,16 @@ struct Needles {
     field_new: Vec<u8>,
     field_del: Vec<u8>,
     field_unp: Vec<u8>,
+    att_one: Vec<u8>,
+    att_two: Vec<u8>,
+    att_three: Vec<u8>,
 }
 
 /// Columns: entry password, master password, key file, new master password, new key file,
 /// second entry password, third entry password, then the custom field values of step 1.5
-/// (replaced, its replacement, deleted, made unprotected).
-type Counts = [usize; 11];
+/// (replaced, its replacement, deleted, made unprotected), then the three attachment contents
+/// of step 1.6.
+type Counts = [usize; COLUMNS];
 
 impl Needles {
     fn new() -> Self {
@@ -184,6 +200,9 @@ impl Needles {
             field_new: shifted(b"FIELDNEW-7741"),
             field_del: shifted(b"FIELDDEL-3095"),
             field_unp: shifted(b"FIELDUNP-5528"),
+            att_one: shifted(b"ATTONE-7012"),
+            att_two: shifted(b"ATTTWO-1936"),
+            att_three: shifted(b"ATTTHREE-4851"),
             entry_pw: shifted(b"ENTRYPW-6604"),
             master_pw: shifted(b"MASTERPW-2297"),
             key_file: shifted(b"KEYFILE-9153-padding-padding-padding"),
@@ -205,6 +224,9 @@ impl Needles {
             count_in(bytes, &self.field_new),
             count_in(bytes, &self.field_del),
             count_in(bytes, &self.field_unp),
+            count_in(bytes, &self.att_one),
+            count_in(bytes, &self.att_two),
+            count_in(bytes, &self.att_three),
         ]
     }
 
@@ -221,6 +243,9 @@ impl Needles {
             count(&self.field_new),
             count(&self.field_del),
             count(&self.field_unp),
+            count(&self.att_one),
+            count(&self.att_two),
+            count(&self.att_three),
         ]
     }
 }
@@ -261,6 +286,16 @@ fn path_for_edit(dir: &std::path::Path) -> std::path::PathBuf {
     let path = dir.join("edited.kdbx");
     std::fs::write(&path, database_file()).unwrap();
     path
+}
+
+/// The content of an attachment: 2 KiB of filler, the needle, 2 KiB of filler, built at run
+/// time and wiped when dropped.
+fn attachment_content(needle: &str) -> Zeroizing<Vec<u8>> {
+    let mut content = Vec::with_capacity(4 * 1024 + needle.len());
+    content.extend((0..2048u32).map(|i| (i % 251) as u8));
+    content.extend_from_slice(black_box(needle).as_bytes());
+    content.extend((0..2048u32).map(|i| (i.wrapping_mul(7) % 241) as u8));
+    Zeroizing::new(content)
 }
 
 #[test]
@@ -490,6 +525,62 @@ fn no_secret_left_in_memory_after_lock() {
     vault_file.lock();
     report("1.5: after the save, lock()");
 
+    // step 1.6: attachments. Their content is protected in memory; the copy read on request is
+    // wiped when dropped; the history keeps replaced and deleted content until it is cleared.
+    let mut vault_file = VaultFile::open(&path_for_edit(&dir), credentials()).unwrap();
+    let entry = vault_file.vault().entries().next().unwrap().id();
+    let vault = vault_file.vault_mut();
+    let add = |vault: &mut Vault, id, name: &str, needle: &str| {
+        let content = attachment_content(needle);
+        vault.add_attachment(id, name, &content).unwrap();
+    };
+    add(vault, entry, "one.bin", ATT_ONE);
+    report("1.6: attachment added (vault alive)");
+    let copy = vault.read_attachment(entry, "one.bin").unwrap();
+    assert_eq!(copy.len(), 4 * 1024 + ATT_ONE.len());
+    report("1.6: attachment read on request (copy + vault alive)");
+    drop(copy);
+    report("1.6: after drop(copy)");
+    let content = attachment_content(ATT_TWO);
+    assert!(
+        vault
+            .replace_attachment(entry, "one.bin", &content)
+            .unwrap()
+    );
+    drop(content);
+    report("1.6: attachment replaced, the old content in the history (vault alive)");
+    // the old content of the history version, read on request
+    let old = vault.read_history_attachment(entry, 1, "one.bin").unwrap();
+    assert_eq!(old.len(), 4 * 1024 + ATT_ONE.len());
+    report("1.6: history attachment read on request (copy + vault alive)");
+    drop(old);
+    report("1.6: after drop(history copy)");
+    vault.clear_history(entry).unwrap();
+    report("1.6: history cleared after the replacement (vault alive)");
+    vault.delete_attachment(entry, "one.bin").unwrap();
+    report("1.6: attachment deleted, its content in the history (vault alive)");
+    vault.clear_history(entry).unwrap();
+    report("1.6: history cleared after the deletion (vault alive)");
+    // an attachment of an entry deleted for good (bin first, then out)
+    let root = vault.root().id();
+    let doomed = vault
+        .create_entry(root, &EntryFields::new().title("doomed"))
+        .unwrap();
+    add(vault, doomed, "three.bin", ATT_THREE);
+    report("1.6: attachment of a second entry (vault alive)");
+    vault.delete_entry(doomed).unwrap();
+    report("1.6: second entry in the recycle bin (vault alive)");
+    vault.delete_entry(doomed).unwrap();
+    report("1.6: second entry deleted for good (vault alive)");
+    add(vault, entry, "again.bin", ATT_ONE);
+    vault_file.save(SaveOptions::default()).unwrap();
+    report("1.6: saved with an attachment (vault alive)");
+    let on_disk = std::fs::read(vault_file.path()).unwrap();
+    let in_attached_file = needles.counts_in(&on_disk);
+    drop(on_disk);
+    vault_file.lock();
+    report("1.6: after the save, lock()");
+
     std::fs::remove_dir_all(&dir).unwrap();
     report("1.3: after removing the files");
 
@@ -505,6 +596,9 @@ fn no_secret_left_in_memory_after_lock() {
         "field (replacement)",
         "field (deleted)",
         "field (unprotected)",
+        "attachment (first)",
+        "attachment (second)",
+        "attachment (third)",
     ];
     println!("| stage | {} |", header.join(" | "));
     println!("|---|{}", "---|".repeat(header.len()));
@@ -519,17 +613,25 @@ fn no_secret_left_in_memory_after_lock() {
         ("(in the saved file's bytes)", in_file),
         ("(in the re-keyed file's bytes)", in_rekeyed_file),
         ("(in the file saved after step 1.5 edits)", in_edited_file),
+        ("(in the file saved with an attachment)", in_attached_file),
     ] {
         line(label, &c);
     }
-    assert_eq!(in_file, [0; 11], "the saved file holds no plaintext secret");
     assert_eq!(
-        in_rekeyed_file, [0; 11],
+        in_file, [0; COLUMNS],
+        "the saved file holds no plaintext secret"
+    );
+    assert_eq!(
+        in_rekeyed_file, [0; COLUMNS],
         "the re-keyed file holds no plaintext secret"
     );
     assert_eq!(
-        in_edited_file, [0; 11],
+        in_edited_file, [0; COLUMNS],
         "the file saved after the 1.5 edits holds no plaintext secret"
+    );
+    assert_eq!(
+        in_attached_file, [0; COLUMNS],
+        "the file saved with an attachment holds no plaintext content"
     );
 
     let at = |stage: &str| rows.iter().find(|(s, _)| *s == stage).unwrap().1;
@@ -583,7 +685,7 @@ fn no_secret_left_in_memory_after_lock() {
         "1.4: after lock()",
         "1.4: after the edited save, lock()",
     ] {
-        assert_eq!(at(stage), [0; 11], "secrets left in memory: {stage}");
+        assert_eq!(at(stage), [0; COLUMNS], "secrets left in memory: {stage}");
     }
     // step 1.4. Sanity: the scan finds what the vault holds (the old password sits in the
     // history), and a password is gone as soon as the vault lets go of it.
@@ -639,6 +741,67 @@ fn no_secret_left_in_memory_after_lock() {
         [0; 10],
         "secrets left in memory: 1.3: after removing the files"
     );
+    assert_eq!(
+        at("1.3: after removing the files")[11..],
+        [0; 3],
+        "attachment content left in memory: 1.3: after removing the files"
+    );
+    // step 1.6: attachment content is wiped as soon as the vault and the caller let go of it
+    let added = at("1.6: attachment added (vault alive)");
+    assert_eq!(
+        added[11], 1,
+        "the vault holds exactly one copy of the content"
+    );
+    let read = at("1.6: attachment read on request (copy + vault alive)");
+    assert_eq!(read[11], 2, "the copy read on request is the second one");
+    assert_eq!(
+        at("1.6: after drop(copy)")[11],
+        1,
+        "the copy read on request was not wiped"
+    );
+    let replaced = at("1.6: attachment replaced, the old content in the history (vault alive)");
+    assert_eq!(
+        [replaced[11], replaced[12]],
+        [1, 1],
+        "old content in the history, new content current"
+    );
+    assert_eq!(
+        at("1.6: history attachment read on request (copy + vault alive)")[11],
+        2
+    );
+    assert_eq!(
+        at("1.6: after drop(history copy)")[11],
+        1,
+        "the copy of a history attachment was not wiped"
+    );
+    let cleared = at("1.6: history cleared after the replacement (vault alive)");
+    assert_eq!(cleared[11], 0, "replaced content was not wiped");
+    assert_eq!(cleared[12], 1, "the current content is still held");
+    let deleted = at("1.6: attachment deleted, its content in the history (vault alive)");
+    assert_eq!(deleted[12], 1, "deleted content is kept in the history");
+    let gone = at("1.6: history cleared after the deletion (vault alive)");
+    assert_eq!(gone[12], 0, "deleted content was not wiped");
+    assert_eq!(at("1.6: attachment of a second entry (vault alive)")[13], 1);
+    assert_eq!(
+        at("1.6: second entry in the recycle bin (vault alive)")[13],
+        1,
+        "a recycled entry keeps its attachment"
+    );
+    assert_eq!(
+        at("1.6: second entry deleted for good (vault alive)")[13],
+        0,
+        "an entry deleted for good left its attachment in memory"
+    );
+    assert_eq!(
+        at("1.6: saved with an attachment (vault alive)")[11],
+        1,
+        "the save left no copy of the content besides the vault's"
+    );
+    assert_eq!(
+        at("1.6: after the save, lock()")[11..],
+        [0; 3],
+        "attachment content left in memory after lock()"
+    );
     // step 1.5: the values of custom fields are wiped as soon as the vault lets go of them
     let added = at("1.5: protected custom field added (vault alive)");
     assert!(added[7] >= 1, "scan finds the protected field value");
@@ -693,6 +856,6 @@ fn no_secret_left_in_memory_after_lock() {
         "after save, then lock()",
         "after removing the file",
     ] {
-        assert_eq!(at(stage), [0; 11], "secrets left in memory: {stage}");
+        assert_eq!(at(stage), [0; COLUMNS], "secrets left in memory: {stage}");
     }
 }

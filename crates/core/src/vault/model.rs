@@ -315,6 +315,11 @@ pub struct AttachmentInfo<'a> {
     pub name: &'a str,
     /// Size of the content in bytes; 0 if the file refers to a binary it does not contain.
     pub size: usize,
+    /// True when the file marks the content as protected. Attachments added by Aegis are
+    /// protected, as KeePassXC writes them. The content is only read with
+    /// [`Vault::read_attachment`](super::Vault::read_attachment) /
+    /// [`Vault::read_history_attachment`](super::Vault::read_history_attachment).
+    pub protected: bool,
 }
 
 /// An entry (its current version).
@@ -447,14 +452,14 @@ impl<'a> EntryView<'a> {
     /// The attachments, in file order.
     pub fn attachments(&self) -> impl Iterator<Item = AttachmentInfo<'a>> + use<'a> {
         let db = self.db;
-        self.entry
-            .attachment_ids()
-            .map(move |(name, id)| AttachmentInfo {
+        self.entry.attachment_ids().map(move |(name, id)| {
+            let attachment = db.get_attachment(id);
+            AttachmentInfo {
                 name,
-                size: db
-                    .get_attachment(id)
-                    .map_or(0, |attachment| attachment.data.get().len()),
-            })
+                size: attachment.map_or(0, |attachment| attachment.data.get().len()),
+                protected: attachment.is_none_or(|attachment| attachment.data.is_protected()),
+            }
+        })
     }
 
     /// True when the entry has an `otp` field (TOTP settings as KeePassXC stores them).

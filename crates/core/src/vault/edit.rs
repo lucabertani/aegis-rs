@@ -64,7 +64,7 @@ pub enum EditError {
     /// unreadable for KeePassXC, so it is refused instead of being stored or silently changed.
     InvalidText {
         /// Which text: a field name (`Title`, `UserName`, `Password`, `URL`, `Notes`),
-        /// `group name`, `field name`, `custom field value`, `tag`, `database name`,
+        /// `group name`, `field name`, `custom field value`, `attachment name`, `tag`, `database name`,
         /// `database description` or `default user name`.
         field: &'static str,
     },
@@ -91,6 +91,17 @@ pub enum EditError {
     InvalidStandardIcon(usize),
     /// Custom icon data that is empty or is not a PNG image (no PNG signature).
     InvalidIconData,
+    /// The entry (or the history version of it) has no attachment with this name.
+    AttachmentNotFound(EntryId),
+    /// An attachment name that is empty or only white space.
+    EmptyAttachmentName,
+    /// An attachment name with a control character or a path separator (`/` or `\`): used as
+    /// a file name when the attachment is saved, it could point outside the folder chosen.
+    InvalidAttachmentName,
+    /// The entry already has an attachment with this name.
+    DuplicateAttachmentName,
+    /// The content is larger than a KDBX file can hold for one attachment (4 GiB minus 2 bytes).
+    AttachmentTooLarge,
     /// A number outside what KeePassXC can store for this setting.
     ValueOutOfRange {
         /// Which setting.
@@ -134,6 +145,17 @@ impl fmt::Display for EditError {
                 write!(f, "there is no standard icon number {number}")
             }
             Self::InvalidIconData => f.write_str("the icon is empty or is not a PNG image"),
+            Self::AttachmentNotFound(id) => {
+                write!(f, "entry {id} has no attachment with this name")
+            }
+            Self::EmptyAttachmentName => f.write_str("an attachment needs a name"),
+            Self::InvalidAttachmentName => {
+                f.write_str("an attachment name cannot contain control characters, / or \\")
+            }
+            Self::DuplicateAttachmentName => {
+                f.write_str("the entry already has an attachment with this name")
+            }
+            Self::AttachmentTooLarge => f.write_str("the attachment is too large for a KDBX file"),
             Self::ValueOutOfRange { what } => write!(f, "the {what} is out of range"),
         }
     }

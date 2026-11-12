@@ -216,6 +216,47 @@ impl Database {
         db
     }
 
+    /// Aegis: renumbers the attachments in place so that their IDs run 0..n in their current
+    /// order, as they do after reading a file, and updates every reference to them (entries and
+    /// their history). Removing an attachment leaves a gap in the IDs; a file refers to
+    /// attachments by position, so a database with a gap is not equal to the same database
+    /// written and read again. Does nothing when the IDs are already dense. Moves the data, never
+    /// copies it.
+    pub fn compact_attachment_ids(&mut self) {
+        if (0..self.attachments.len()).all(|i| self.attachments.contains_key(&AttachmentId::new(i))) {
+            return;
+        }
+        let mut ids: Vec<AttachmentId> = self.attachments.keys().copied().collect();
+        ids.sort_by_key(|id| id.id());
+        let renumbered: HashMap<AttachmentId, AttachmentId> = ids
+            .iter()
+            .enumerate()
+            .map(|(i, id)| (*id, AttachmentId::new(i)))
+            .collect();
+        let new_id = |id: &AttachmentId| renumbered.get(id).copied().unwrap_or(*id);
+
+        let old = std::mem::take(&mut self.attachments);
+        self.attachments = old
+            .into_values()
+            .map(|mut attachment| {
+                attachment.id = new_id(&attachment.id);
+                (attachment.id, attachment)
+            })
+            .collect();
+        for entry in self.entries.values_mut() {
+            for id in entry.attachments.values_mut() {
+                *id = new_id(id);
+            }
+            if let Some(history) = entry.history.as_mut() {
+                for version in history.entries.iter_mut() {
+                    for id in version.attachments.values_mut() {
+                        *id = new_id(id);
+                    }
+                }
+            }
+        }
+    }
+
     /// Rebuilds each attachment's references from the entries and their
     /// history as they are now, and removes the attachments that nothing
     /// refers to any more. Returns how many were removed.

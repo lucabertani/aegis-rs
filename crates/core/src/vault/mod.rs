@@ -64,6 +64,17 @@
 //! also goes to its history), a call that would change nothing returns `false`, a refused one
 //! changes nothing.
 //!
+//! Attachments (see `attachments.rs`): the names, sizes and protection flags are listed with
+//! [`EntryView::attachments`] and [`VersionView::attachments`] without copying any content; the
+//! content is copied out on request, into a buffer wiped when dropped
+//! ([`Vault::read_attachment`], [`Vault::read_history_attachment`], [`SecretBytes`]); and
+//! [`Vault::add_attachment`], [`Vault::rename_attachment`], [`Vault::replace_attachment`] and
+//! [`Vault::delete_attachment`] change them. Identical content is stored once, as KeePassXC
+//! does, and deleting or replacing an attachment never takes it from another entry or from a
+//! history version. The content stays in memory while the vault is unlocked (protected, wiped
+//! when freed). Not loading the content on demand from the file is a decision left to the user
+//! (step 1.6 report): the API above does not depend on where the content lives.
+//!
 //! What the vault writes is in a stable order: saving a database again without changing it writes
 //! the same XML (the keys, salts and IVs apart), because the parts that were unordered in the
 //! backend (custom data, custom icons, deleted objects) keep the order they have.
@@ -71,6 +82,7 @@
 //! No type of the KDBX backend appears in this API.
 
 mod atomic;
+mod attachments;
 mod credentials;
 mod custom;
 mod dbsettings;
@@ -103,7 +115,7 @@ pub use model::{
     IconRef, Metadata, Timestamp, VersionView,
 };
 pub use options::CreateOptions;
-pub use secret::SecretString;
+pub use secret::{SecretBytes, SecretString};
 pub use settings::{
     Argon2Params, Cipher, Compression, CryptoSettings, InnerStream, Kdf, SettingError,
 };
@@ -517,7 +529,11 @@ impl Vault {
     /// Starts a save: records `Aegis` as the generator in the metadata (KeePassXC does the same
     /// with its own name), so that the file written and the vault in memory agree. Returns the
     /// previous value for [`abort_save`](Self::abort_save).
+    ///
+    /// Also numbers the attachments from 0 again: removing one leaves a gap, a file has none, and
+    /// the verification of a save compares the vault with the file read back.
     pub(crate) fn begin_save(&mut self) -> Option<String> {
+        self.db.compact_attachment_ids();
         self.db.meta.generator.replace(GENERATOR.to_owned())
     }
 
@@ -669,3 +685,11 @@ mod step15_tests;
 #[cfg(test)]
 #[path = "step15_interop_tests.rs"]
 mod step15_interop_tests;
+
+#[cfg(test)]
+#[path = "step16_tests.rs"]
+mod step16_tests;
+
+#[cfg(test)]
+#[path = "step16_interop_tests.rs"]
+mod step16_interop_tests;
