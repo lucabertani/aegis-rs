@@ -100,8 +100,8 @@ mod file;
 mod history;
 mod icons;
 mod model;
-mod otp;
 mod options;
+mod otp;
 mod secret;
 mod settings;
 
@@ -302,12 +302,12 @@ impl Vault {
         if credentials.is_empty() {
             return Err(Error::NoCredentials);
         }
-        edit::check_text("root group name", &options.root_group_name).map_err(|_| {
+        edit::check_required_name("root group name", &options.root_group_name).map_err(|_| {
             Error::InvalidText {
                 field: "root group name",
             }
         })?;
-        edit::check_text("recycle bin name", &options.recycle_bin_name).map_err(|_| {
+        edit::check_required_name("recycle bin name", &options.recycle_bin_name).map_err(|_| {
             Error::InvalidText {
                 field: "recycle bin name",
             }
@@ -728,3 +728,7 @@ mod otp_interop_tests;
 #[cfg(test)]
 #[path = "step12_tests.rs"]
 mod step12_tests;
+
+#[cfg(test)]
+#[path = "step13_tests.rs"]
+mod step13_tests;

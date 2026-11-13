@@ -519,3 +519,29 @@ fn key_file_with_malformed_key_data_is_refused() {
         assert!(Database::parse(&out, key_of(&text)).is_err(), "{:?} must be refused when opening", bad);
     }
 }
+
+/// Step 1.13 (D57). KeePassXC refuses an XML key file with an unknown, empty or missing version
+/// ("Unsupported key file version" / "Unexpected key file data") and hashes the whole file when it
+/// is cut after `</Data>` or has the declaration after white space. Upstream keepass 0.17.0 read
+/// the key from such files (a missing or other version as version 1.0, a cut file as complete), so
+/// a database made with one of them could not be opened by KeePassXC and the other way round.
+#[test]
+fn key_file_with_an_unknown_version_or_cut_after_the_key_is_read_like_keepassxc() {
+    let v1 = "<KeyFile><Meta><Version>1.0</Version></Meta><Key><Data>NgV7HDUDf9liJXiTwKIkA+4/j7tQTZmBCLghywDSj4k=</Data></Key></KeyFile>";
+    let key_of = |text: &str| DatabaseKey::new().with_keyfile(&mut text.as_bytes()).unwrap();
+    let mut out = Vec::new();
+    Database::new().save(&mut out, key_of(v1)).unwrap();
+    Database::parse(&out, key_of(v1)).expect("version 1.0 opens");
+    for refused in [v1.replace("1.0", "2.1"), v1.replace("1.0", ""), v1.replace("<Meta><Version>1.0</Version></Meta>", "")] {
+        let mut sink = Vec::new();
+        assert!(Database::new().save(&mut sink, key_of(&refused)).is_err(), "{}: refused when saving", refused);
+        assert!(Database::parse(&out, key_of(&refused)).is_err(), "{}: refused when opening", refused);
+    }
+    // cut after the key, or declaration after white space: the file is hashed, not read as a key
+    for hashed in [v1[..v1.find("</Data>").unwrap() + 7].to_owned(), format!(" <?xml version=\"1.0\"?>{v1}")] {
+        assert!(Database::parse(&out, key_of(&hashed)).is_err(), "{}: not the key of the file", hashed);
+        let mut own = Vec::new();
+        Database::new().save(&mut own, key_of(&hashed)).unwrap();
+        Database::parse(&own, key_of(&hashed)).expect("a database made with it opens with it");
+    }
+}

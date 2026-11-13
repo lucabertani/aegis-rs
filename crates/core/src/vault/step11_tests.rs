@@ -332,7 +332,6 @@ fn the_root_group_is_named_by_the_options() {
     assert_eq!(CreateOptions::default().root_group_name, "Root");
     for name in [
         "Radice",
-        "",
         "  spaced  ",
         "Wurzel: äöü € 🔐 <&>",
         "a\tb\nc",

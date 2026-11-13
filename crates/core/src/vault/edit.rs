@@ -306,6 +306,15 @@ pub(super) fn check_text(field: &'static str, text: &str) -> Result<(), EditErro
     }
 }
 
+/// Refuses a name that is empty or made only of white space, and a text KeePass could not store
+/// (the name of the root group and of the recycle bin).
+pub(super) fn check_required_name(field: &'static str, name: &str) -> Result<(), EditError> {
+    if name.chars().all(char::is_whitespace) {
+        return Err(EditError::InvalidText { field });
+    }
+    check_text(field, name)
+}
+
 /// The current text of a standard field; empty when the entry has none.
 fn current<'e>(entry: &'e kp::Entry, name: &str) -> &'e str {
     entry
@@ -394,10 +403,10 @@ impl Vault {
     ///
     /// # Errors
     ///
-    /// [`EditError::InvalidText`] (`recycle bin name`) for a character XML cannot carry; the
-    /// previous name is kept.
+    /// [`EditError::InvalidText`] (`recycle bin name`) for a character XML cannot carry, an
+    /// empty name or one made only of white space; the previous name is kept.
     pub fn set_recycle_bin_name(&mut self, name: &str) -> Result<(), EditError> {
-        check_text("recycle bin name", name)?;
+        check_required_name("recycle bin name", name)?;
         name.clone_into(&mut self.recycle_bin_name);
         Ok(())
     }

@@ -66,94 +66,135 @@ fn check_v2_key(text: &str, hash: Option<&str>) -> Result<KeyElement, ParseXmlKe
     }
 }
 
-fn parse_xml_keyfile(xml: &[u8]) -> Result<KeyElement, ParseXmlKeyFileError> {
-    let mut tag_stack = Vec::new();
+/// Aegis: a walk through the key file that behaves like the `QXmlStreamReader` calls KeePassXC 2.8
+/// (`FileKey::loadXml`) makes. `next_start` is `readNextStartElement`: it returns at the next
+/// start element and also at the *first end element of any element* (it does not skip an unknown
+/// element, so everything after it is ignored), and `read_text` is `readElementText`. Every row
+/// of the tables in `key_tests` and in `regressions.rs` was tried with `keepassxc-cli`.
+struct Walker<'a> {
+    xml: &'a [u8],
+    reader: Reader<&'a [u8]>,
+    xml_version: XmlVersion,
+    depth: usize,
+    /// the end element of an empty element (`<Data/>`) still has to be delivered
+    pending_end: bool,
+    /// a `QXmlStreamReader` error: nothing is read any more
+    failed: bool,
+    name: String,
+    hash: Option<String>,
+}
 
-    let mut key_version: Option<String> = None;
-    let mut key_value: Option<Zeroizing<String>> = None;
-    // Aegis: the `Hash` attribute of `KeyFile/Key/Data` (the check code of a v2 key file)
-    let mut key_hash: Option<String> = None;
-    // Aegis: the text of the `Data` element being read, in a key file that declared version 2.0
-    // (`Some` only inside it), and the key of the last such element once it was checked.
-    let mut v2_text: Option<Zeroizing<String>> = None;
-    let mut v2_key: Option<KeyElement> = None;
+/// How the text of an element ended.
+#[derive(PartialEq, Eq)]
+enum TextEnd {
+    Complete,
+    /// an element inside it (KeePassXC then still looks at the text read so far)
+    ChildElement,
+    /// an XML error, an unknown entity or the end of the file
+    Broken,
+}
 
-    // Aegis: borrowed events (`read_event`) instead of `read_event_into`, so the key file is not
-    // copied into a scratch buffer that is freed without being cleared.
-    let mut reader = Reader::from_reader(xml);
-    let mut xml_version = XmlVersion::Implicit1_0;
+enum Item {
+    Start,
+    End,
+    Chars(Zeroizing<String>),
+    /// a reference to an unknown entity (an error for Qt)
+    BadRef,
+    Skipped,
+    Stop,
+}
 
-    loop {
-        // Aegis: KeePassXC (a `QXmlStreamReader` error while it reads the text of a version 2.0
-        // `Data` element leaves it with an empty or partial key) refuses the file as corrupt; an
-        // error anywhere else makes it hash the whole file, as before.
-        let event = match reader.read_event() {
+impl<'a> Walker<'a> {
+    fn new(xml: &'a [u8]) -> Self {
+        Self {
+            xml,
+            reader: Reader::from_reader(xml),
+            xml_version: XmlVersion::Implicit1_0,
+            depth: 0,
+            pending_end: false,
+            failed: false,
+            name: String::new(),
+            hash: None,
+        }
+    }
+
+    fn fail(&mut self) -> Item {
+        self.failed = true;
+        Item::Stop
+    }
+
+    fn start(&mut self, e: &quick_xml::events::BytesStart<'_>) -> Item {
+        self.depth += 1;
+        self.name = e.name().as_ref().to_string();
+        // KeePassXC reads the attribute `Hash` (exact name); one that is not well formed is an
+        // XML error (it then hashes the whole file)
+        self.hash = Some(String::new());
+        for attribute in e.attributes() {
+            let Ok(attribute) = attribute else {
+                return self.fail();
+            };
+            if attribute.key.as_ref() == "Hash" {
+                match attribute.normalized_value(self.xml_version) {
+                    Ok(value) => self.hash = Some(value.into_owned()),
+                    Err(_) => return self.fail(),
+                }
+            }
+        }
+        Item::Start
+    }
+
+    fn next(&mut self) -> Item {
+        if self.failed {
+            return Item::Stop;
+        }
+        if self.pending_end {
+            self.pending_end = false;
+            self.depth -= 1;
+            return Item::End;
+        }
+        let position = self.reader.buffer_position();
+        let event = match self.reader.read_event() {
             Ok(event) => event,
-            Err(_) if v2_text.is_some() => return Err(ParseXmlKeyFileError::MalformedKeyData),
-            Err(err) => return Err(err.into()),
+            Err(_) => return self.fail(),
         };
         match event {
-            Event::Eof if v2_text.is_some() => return Err(ParseXmlKeyFileError::MalformedKeyData),
-            Event::Eof => break,
-
+            Event::Eof => self.fail(),
+            // the XML declaration must be at the very start (a byte order mark may come first)
             Event::Decl(e) => {
-                xml_version = e.xml_version()?;
-            }
-
-            Event::Start(e) => {
-                if v2_text.is_some() {
-                    // an element inside `Data`: KeePassXC cannot read the key text
-                    return Err(ParseXmlKeyFileError::MalformedKeyData);
-                }
-                tag_stack.push(e.name().as_ref().to_string());
-
-                if tag_stack == ["KeyFile", "Key", "Data"] {
-                    // Aegis: KeePassXC reads the attribute `Hash` (exact name) of the `Data`
-                    // element; a missing attribute is an empty check code.
-                    if key_version.as_deref() == Some("2.0") {
-                        v2_text = Some(Zeroizing::new(String::new()));
+                let at_start = position == 0 || (position == 3 && self.xml.starts_with(&[0xEF, 0xBB, 0xBF]));
+                // Qt reads XML 1.0 only, and cannot read a UTF-8 file declared as UTF-16
+                let encoding_ok = match e.encoding() {
+                    Some(Ok(encoding)) => !encoding.as_ref().to_ascii_lowercase().starts_with("utf-16"),
+                    _ => true,
+                };
+                match e.xml_version() {
+                    Ok(version) if at_start && encoding_ok && e.version().is_ok_and(|v| v.as_ref() == "1.0") => {
+                        self.xml_version = version;
+                        Item::Skipped
                     }
-                    key_hash = Some(String::new());
-                    // Aegis: an attribute that is not well formed is an XML error (KeePassXC then
-                    // hashes the whole file); upstream skipped it
-                    for attribute in e.attributes() {
-                        let attribute = attribute.map_err(quick_xml::Error::from)?;
-                        if attribute.key.as_ref() == "Hash" {
-                            key_hash = Some(attribute.normalized_value(xml_version)?.into_owned());
-                        }
-                    }
+                    _ => self.fail(),
                 }
             }
-
-            Event::Empty(_) if v2_text.is_some() => return Err(ParseXmlKeyFileError::MalformedKeyData),
-
-            // Aegis: `<Data/>` of a version 2.0 key file has no key: KeePassXC refuses it.
-            Event::Empty(e) if v2_text.is_none() && tag_stack == ["KeyFile", "Key"] && e.name().as_ref() == "Data" => {
-                if key_version.as_deref() == Some("2.0") {
-                    return Err(ParseXmlKeyFileError::MalformedKeyData);
-                }
+            Event::Start(e) => self.start(&e),
+            Event::Empty(e) => {
+                let item = self.start(&e);
+                self.pending_end = true;
+                item
             }
-
             Event::End(_) => {
-                if tag_stack == ["KeyFile", "Key", "Data"] {
-                    if let Some(text) = v2_text.take() {
-                        v2_key = Some(check_v2_key(&text, key_hash.as_deref())?);
-                    }
-                }
-                tag_stack.pop();
+                self.depth = self.depth.saturating_sub(1);
+                Item::End
             }
-
-            // Aegis: inside the `Data` of a version 2.0 key file the text is collected whole
-            // (the reader splits it at every entity reference and CDATA section, as
-            // `QXmlStreamReader::readElementText` joins them), then checked at the end tag.
-            Event::CData(e) if v2_text.is_some() => {
-                if let Some(text) = v2_text.as_mut() {
-                    let chunk = e.xml_content(xml_version);
-                    text.push_str(&chunk);
+            Event::Text(e) => {
+                let text = Zeroizing::new(e.xml_content(self.xml_version).into_owned());
+                // text other than white space outside the root element is an XML error
+                if self.depth == 0 && !text.chars().all(char::is_whitespace) {
+                    return self.fail();
                 }
+                Item::Chars(text)
             }
-
-            Event::GeneralRef(e) if v2_text.is_some() => {
+            Event::CData(e) => Item::Chars(Zeroizing::new(e.xml_content(self.xml_version).into_owned())),
+            Event::GeneralRef(e) => {
                 let resolved = match e.resolve_char_ref() {
                     Ok(Some(c)) => Some(c),
                     Ok(None) => match e.into_inner().as_ref() {
@@ -166,55 +207,151 @@ fn parse_xml_keyfile(xml: &[u8]) -> Result<KeyElement, ParseXmlKeyFileError> {
                     },
                     Err(_) => None,
                 };
-                match (v2_text.as_mut(), resolved) {
-                    (Some(text), Some(c)) => text.push(c),
-                    _ => return Err(ParseXmlKeyFileError::MalformedKeyData),
+                match resolved {
+                    Some(c) => Item::Chars(Zeroizing::new(c.to_string())),
+                    None => Item::BadRef,
                 }
             }
-
-            Event::Text(e) => {
-                let s = Zeroizing::new(e.xml_content(xml_version).into_owned());
-
-                if let Some(text) = v2_text.as_mut() {
-                    text.push_str(&s);
-                }
-
-                if tag_stack == ["KeyFile", "Meta", "Version"] {
-                    key_version = Some(s.to_string());
-                    continue;
-                }
-
-                if tag_stack == ["KeyFile", "Key", "Data"] {
-                    key_value = Some(s);
-                    continue;
-                }
-            }
-
-            _ => (),
+            _ => Item::Skipped,
         }
     }
 
-    // Aegis: a version 2.0 key file whose `Data` was checked above
-    if let Some(key) = v2_key {
-        return Ok(key);
+    /// `readNextStartElement`: true at a start element (its name and `Hash` are in `self`), false
+    /// at any end element, at the end of the file or at an error.
+    fn next_start(&mut self) -> bool {
+        loop {
+            match self.next() {
+                Item::Start => return true,
+                Item::End | Item::Stop => return false,
+                Item::BadRef => {
+                    self.failed = true;
+                    return false;
+                }
+                Item::Chars(_) | Item::Skipped => {}
+            }
+        }
     }
 
-    let key_value = key_value.ok_or(ParseXmlKeyFileError::EmptyKey)?;
+    /// `readElementText` after a start element: the text, whole (text, CDATA and entity
+    /// references arrive in pieces), and whether it was read without an error (a child element,
+    /// an unknown entity, an XML error or the end of the file are errors).
+    fn read_text(&mut self) -> (Zeroizing<String>, TextEnd) {
+        let mut text = Zeroizing::new(String::new());
+        loop {
+            match self.next() {
+                Item::Chars(piece) => text.push_str(&piece),
+                Item::Skipped => {}
+                Item::End => return (text, TextEnd::Complete),
+                Item::Start => {
+                    self.failed = true;
+                    return (text, TextEnd::ChildElement);
+                }
+                Item::BadRef => {
+                    self.failed = true;
+                    return (text, TextEnd::Broken);
+                }
+                Item::Stop => return (text, TextEnd::Broken),
+            }
+        }
+    }
+}
 
-    // Aegis: the version came after the key: KeePassXC reads the key without knowing its format
-    // and refuses the file ("Unexpected key file data").
-    if key_version.as_deref() == Some("2.0") {
+/// Aegis: the text of a version 1.0 `Data`: base64 (white space removed; the padding is required,
+/// as Qt's strict decoding does), `None` when it decodes to nothing; the key is then the first 32
+/// bytes, padded with zeros if shorter (what KeePassXC 2.8 does, checked with `keepassxc-cli`).
+fn check_v1_key(text: &str) -> Result<Option<KeyElement>, ParseXmlKeyFileError> {
+    let mut trimmed = Zeroizing::new(String::with_capacity(text.len()));
+    trimmed.extend(text.chars().filter(|c| !c.is_whitespace()));
+    // at least 32 bytes, so that padding a short key below never reallocates (the old buffer
+    // would be freed without being wiped)
+    let mut decoded = Zeroizing::new(Vec::with_capacity((trimmed.len().div_ceil(4) * 3).max(32)));
+    let engine = base64_engine::GeneralPurpose::new(
+        &base64::alphabet::STANDARD,
+        base64_engine::GeneralPurposeConfig::new().with_decode_allow_trailing_bits(true),
+    );
+    if engine.decode_vec(trimmed.as_bytes(), &mut decoded).is_err() {
         return Err(ParseXmlKeyFileError::MalformedKeyData);
     }
+    if decoded.is_empty() {
+        return Ok(None);
+    }
+    decoded.resize(32, 0);
+    Ok(Some(decoded))
+}
 
-    let key_bytes: KeyElement = Zeroizing::new(key_value.as_bytes().to_vec());
+/// `FileKey::loadXmlMeta`: the version must be exactly `1.0` or `2.0` (no white space, nothing
+/// else; refused as soon as it is read, wherever the `Version` element is inside `Meta`).
+fn load_xml_meta(walker: &mut Walker<'_>, version: &mut String) -> Result<(), ParseXmlKeyFileError> {
+    while !walker.failed && walker.next_start() {
+        if walker.name == "Version" {
+            // an error while reading the text still leaves the text read so far, which is checked
+            let (text, _) = walker.read_text();
+            if *text != "1.0" && *text != "2.0" {
+                return Err(ParseXmlKeyFileError::MalformedKeyData);
+            }
+            text.as_str().clone_into(version);
+        }
+    }
+    Ok(())
+}
 
-    // Check if the key is base64-encoded. If yes, return decoded bytes
-    let mut decoded = Zeroizing::new(Vec::with_capacity(key_bytes.len().div_ceil(4) * 3));
-    if base64_engine::STANDARD.decode_vec(&*key_bytes, &mut decoded).is_ok() {
-        Ok(decoded)
-    } else {
-        Ok(key_bytes)
+/// `FileKey::loadXmlKey`: every `Data` is read according to the version known at that point;
+/// with none (`Meta` missing or after the key) it is refused.
+fn load_xml_key(
+    walker: &mut Walker<'_>,
+    version: &str,
+    key: &mut Option<KeyElement>,
+) -> Result<(), ParseXmlKeyFileError> {
+    while !walker.failed && walker.next_start() {
+        if walker.name != "Data" {
+            continue;
+        }
+        let hash = walker.hash.take();
+        let (text, end) = walker.read_text();
+        match version {
+            "2.0" => {
+                if end != TextEnd::Complete {
+                    return Err(ParseXmlKeyFileError::MalformedKeyData);
+                }
+                *key = Some(check_v2_key(&text, hash.as_deref())?);
+            }
+            "1.0" => {
+                // with an element inside, the text read so far is still checked (refused if it is
+                // not base64); after any other error the file is hashed
+                if end == TextEnd::Broken {
+                    break;
+                }
+                let found = check_v1_key(&text)?;
+                if end == TextEnd::ChildElement {
+                    break;
+                }
+                // a `Data` that decodes to nothing replaces the key read before it (then none is
+                // left and the file is hashed)
+                *key = found;
+            }
+            _ => return Err(ParseXmlKeyFileError::MalformedKeyData),
+        }
+    }
+    Ok(())
+}
+
+fn parse_xml_keyfile(xml: &[u8]) -> Result<KeyElement, ParseXmlKeyFileError> {
+    let mut walker = Walker::new(xml);
+    if !walker.next_start() || walker.name != "KeyFile" {
+        return Err(ParseXmlKeyFileError::EmptyKey);
+    }
+    let mut version = String::new();
+    let mut key: Option<KeyElement> = None;
+    while !walker.failed && walker.next_start() {
+        match walker.name.as_str() {
+            "Meta" => load_xml_meta(&mut walker, &mut version)?,
+            "Key" => load_xml_key(&mut walker, &version, &mut key)?,
+            _ => {}
+        }
+    }
+    match key {
+        Some(key) if !walker.failed => Ok(key),
+        _ => Err(ParseXmlKeyFileError::EmptyKey),
     }
 }
 
@@ -407,16 +544,17 @@ mod key_tests {
             .get_key_elements()?;
         assert_eq!(ke.len(), 2);
 
-        let ke = DatabaseKey::new()
+        // Aegis: an XML key file with no version is refused (KeePassXC: "Unexpected key file data")
+        let result = DatabaseKey::new()
             .with_keyfile(
                 &mut "<KeyFile><Key><Data>0!23456789ABCDEF0123456789ABCDEF</Data></Key></KeyFile>".as_bytes(),
             )?
-            .get_key_elements()?;
-        assert_eq!(ke.len(), 1);
+            .get_key_elements();
+        assert!(matches!(result, Err(DatabaseKeyError::KeyFileMalformed)));
 
         let ke = DatabaseKey::new()
             .with_keyfile(
-                &mut "<KeyFile><Key><Data>NXyYiJMHg3ls+eBmjbAjWec9lcOToJiofbhNiFMTJMw=</Data></Key></KeyFile>"
+                &mut "<KeyFile><Meta><Version>1.0</Version></Meta><Key><Data>NXyYiJMHg3ls+eBmjbAjWec9lcOToJiofbhNiFMTJMw=</Data></Key></KeyFile>"
                     .as_bytes(),
             )?
             .get_key_elements()?;
@@ -506,13 +644,86 @@ mod key_tests {
             }
         }
 
-        // key files that are not version 2.0 have no check code: they are not affected
-        for text in [
-            file("1.0", "", "NXyYiJMHg3ls+eBmjbAjWec9lcOToJiofbhNiFMTJMw="),
-            file("", "", "NXyYiJMHg3ls+eBmjbAjWec9lcOToJiofbhNiFMTJMw="),
-        ] {
-            assert!(key(&text).get_key_elements().is_ok(), "{}", text);
+        // version 1.0 has no check code; an empty or unknown version is refused (step 1.13)
+        let v1 = file("1.0", "", "NXyYiJMHg3ls+eBmjbAjWec9lcOToJiofbhNiFMTJMw=");
+        assert!(key(&v1).get_key_elements().is_ok(), "{}", v1);
+        for version in ["", "2.00", "1"] {
+            let text = file(version, "", "NXyYiJMHg3ls+eBmjbAjWec9lcOToJiofbhNiFMTJMw=");
+            assert!(matches!(key(&text).get_key_elements(), Err(DatabaseKeyError::KeyFileMalformed)), "{}", text);
         }
+    }
+
+    /// Aegis (step 1.13, decision D57): the version, the structure and the end of an XML key file
+    /// are read like KeePassXC 2.8.0 (`FileKey::loadXml`, a walk with `readNextStartElement`).
+    /// Every row was tried with `keepassxc-cli ls -k <file>` on a database made with the valid key
+    /// file (`Refused` = a corrupt key file, `Same` = it opens, `Hashed` = another key, the hash of
+    /// the whole file); `aegis-core` repeats them (125 rows) and also opens databases made by
+    /// Aegis in KeePassXC.
+    #[test]
+    fn xml_key_file_version_and_structure_are_read_like_keepassxc() {
+        #[derive(Debug, PartialEq)]
+        enum Outcome {
+            Refused,
+            Same,
+            Hashed,
+        }
+        const B64: &str = "NgV7HDUDf9liJXiTwKIkA+4/j7tQTZmBCLghywDSj4k=";
+        const HEX: &str = "36057B1C 35037FD9 62257893 C0A22403 EE3F8FBB 504D9981 08B821CB 00D28F89";
+        let v2 = format!(
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<KeyFile><Meta><Version>2.0</Version></Meta><Key>\n\
+             <Data Hash=\"A65F0C2D\">{HEX}</Data></Key></KeyFile>"
+        );
+        let v1 = format!("<KeyFile><Meta><Version>1.0</Version></Meta><Key><Data>{B64}</Data></Key></KeyFile>");
+        let key = |text: &str| DatabaseKey::new().with_keyfile(&mut text.as_bytes()).unwrap();
+        let expected = key(&v2).get_key_elements().unwrap();
+        let cases: Vec<(&str, String, Outcome)> = vec![
+            ("version 1.0, base64", v1.clone(), Outcome::Same),
+            ("version 2.00", v2.replace("2.0", "2.00"), Outcome::Refused),
+            ("version 2.1", v2.replace("2.0", "2.1"), Outcome::Refused),
+            ("version 1.1", v1.replace("1.0", "1.1"), Outcome::Refused),
+            ("version empty", v1.replace("1.0", ""), Outcome::Refused),
+            ("version with spaces", v1.replace("1.0", " 1.0"), Outcome::Refused),
+            ("no Meta", v1.replace("<Meta><Version>1.0</Version></Meta>", ""), Outcome::Refused),
+            ("Meta without version", v2.replace("<Version>2.0</Version>", ""), Outcome::Refused),
+            ("version outside Meta", v1.replace("<Meta><Version>1.0</Version></Meta>", "<Version>1.0</Version>"), Outcome::Hashed),
+            ("a wrong version after the key", v1.replace("</KeyFile>", "<Meta><Version>9</Version></Meta></KeyFile>"), Outcome::Refused),
+            ("version only, unknown", "<KeyFile><Meta><Version>3.0</Version></Meta></KeyFile>".to_owned(), Outcome::Refused),
+            ("no key", "<KeyFile><Meta><Version>1.0</Version></Meta></KeyFile>".to_owned(), Outcome::Hashed),
+            ("unknown element before the key", v1.replace("<Key>", "<Other/><Key>"), Outcome::Hashed),
+            ("v1 not base64", v1.replace(B64, "hello world"), Outcome::Refused),
+            ("v1 base64 without padding", v1.replace(B64, B64.trim_end_matches('=')), Outcome::Refused),
+            ("v1 base64 with white space", v1.replace(B64, &format!(" {}\n{}\t", &B64[..20], &B64[20..])), Outcome::Same),
+            ("v1 empty data", v1.replace(B64, ""), Outcome::Hashed),
+            ("v1 data with an element inside", v1.replace(&B64[..20], &format!("{}<b/>", &B64[..20])), Outcome::Hashed),
+            ("cut after </Data>", v2[..v2.find("</Data>").unwrap() + 7].to_owned(), Outcome::Hashed),
+            ("cut after </Key>", v1[..v1.find("</Key>").unwrap() + 6].to_owned(), Outcome::Hashed),
+            ("leading space before the declaration", format!(" {v2}"), Outcome::Hashed),
+            ("leading space, no declaration", format!("  {}", v1), Outcome::Same),
+            ("a byte order mark", format!("\u{feff}{v2}"), Outcome::Same),
+            ("declaration version 1.1", v2.replace("version=\"1.0\"", "version=\"1.1\""), Outcome::Hashed),
+            ("declared UTF-16", v2.replace("UTF-8", "UTF-16"), Outcome::Hashed),
+            ("trailing text", format!("{v2}junk"), Outcome::Same),
+            ("trailing end tag", format!("{v2}</Foo>"), Outcome::Same),
+            ("trailing element", format!("{v1}<Other/>"), Outcome::Same),
+        ];
+        for (label, text, wanted) in cases {
+            let outcome = match key(&text).get_key_elements() {
+                Err(DatabaseKeyError::KeyFileChecksum | DatabaseKeyError::KeyFileMalformed) => Outcome::Refused,
+                Ok(elements) if elements == expected => Outcome::Same,
+                Ok(elements) => {
+                    assert_eq!(elements.first().map(|e| e.len()), Some(32), "{}", label);
+                    Outcome::Hashed
+                }
+                Err(other) => panic!("{}: {:?}", label, other),
+            };
+            assert_eq!(outcome, wanted, "{}", label);
+        }
+
+        // a version 1.0 key is the first 32 bytes of the decoded data, padded with zeros
+        let short = key(&v1.replace(B64, "aGVsbG8=")).get_key_elements().unwrap();
+        let mut padded = b"hello".to_vec();
+        padded.resize(32, 0);
+        assert_eq!(short.first().map(|e| e.to_vec()), Some(padded));
     }
 
     /// Aegis: a version 2.0 key file whose `Data` is malformed is refused, as KeePassXC 2.8.0

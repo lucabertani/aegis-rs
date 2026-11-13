@@ -382,8 +382,45 @@ attachments Aegis adds are protected, as KeePassXC writes them.
   unknown version (KeePassXC refuses those too: see the open questions in the step 1.12 report),
   keys that are not 32 bytes. Changed to follow KeePassXC: an attribute that is not well formed is
   an XML error (upstream skipped it, so an unquoted `Hash=` was read as a missing check code and
-  refused; KeePassXC hashes the file). Known difference left: a file cut after `</Data>` (open
-  elements at the end of the file) still gives its key here; KeePassXC hashes the whole file.
+  refused; KeePassXC hashes the file). The difference left for a file cut after `</Data>` is closed by §14.
 - Tests: `key::key_tests::xml_v2_malformed_key_data_is_refused_like_keepassxc` (table of 18 cases),
   the row of non-hex data moved out of `xml_v2_check_code_is_verified_like_keepassxc`,
   `tests/regressions.rs::key_file_with_malformed_key_data_is_refused` (fails on pristine 0.17.0).
+
+## 14. Version, structure and end of XML key files (step 1.13, decision D57)
+
+- `key/mod.rs` (`parse_xml_keyfile` rewritten, new `Walker`, `load_xml_meta`, `load_xml_key`,
+  `check_v1_key`; `check_v2_key` unchanged): the key file is read the way KeePassXC 2.8.0 reads it
+  (`FileKey::loadXml`, rebuilt from its behaviour: every row of the 125-case table in
+  `aegis-core` `vault/step13_tests.rs` was tried with `keepassxc-cli ls -k`, and KeePassXC also
+  opens a database that Aegis made with each file, so the keys are the same). The reader is a walk
+  of `QXmlStreamReader`'s `readNextStartElement` (it stops at the first start element and at the
+  first end element of *any* element) and `readElementText`. Consequences, all observed:
+  - `Meta/Version` must be exactly `1.0` or `2.0` (white space, `2.00`, `2.1`, `1.1`, `1`, empty:
+    "Unsupported key file version", refused as soon as it is read, also after the key and also
+    when nothing else follows). The text read before an element or an entity error inside it is
+    still checked. A `Data` read when no version is known (no `Meta`, `Meta` without `Version`,
+    version after the key) is refused ("Unexpected key file data"); a `Version` that is not a child
+    of `Meta` is ignored.
+  - an unknown element in `KeyFile`, `Meta` or `Key` ends the walk (what follows it is not read),
+    so the file is hashed unless a key was already read; so is a file cut after `</Data>` or
+    `</Key>` (end of file inside an open element is an XML error), text other than white space
+    before the root, a declaration that is not at the very start (a byte order mark may come
+    first), version other than `1.0` in the declaration, `UTF-16` declared. Nothing after the end
+    of the root element is read (junk, elements or a stray end tag there are fine).
+  - version 1.0 `Data`: base64 with the white space removed, padding required, nothing else
+    (url alphabet, missing padding, a stray character: refused); data that decodes to nothing
+    leaves no key (the file is hashed, also when an earlier `Data` had a key); the key is the first
+    32 bytes of the decoded data, padded with zeros when shorter (upstream: the decoded bytes
+    whatever their length, or the text of the element when it was not base64). An element inside
+    the data: refused if the text so far is not base64, hashed otherwise. The last `Data` counts.
+  - version 2.0 is as in §13 (a cut file inside `Data` is still refused).
+- Not changed (differences left, none seen in real key files): an encoding name that Qt does not
+  know (KeePassXC hashes the file), prefixed element names (`<a:Meta xmlns:a=...>`: KeePassXC reads
+  the local name, so it reads the key; Aegis, which compares the full name, hashes the file),
+  non-ASCII declared encodings, and the key files that are not XML.
+- Tests: `key::key_tests::xml_key_file_version_and_structure_are_read_like_keepassxc` (28 rows),
+  the edited `test_key` and `xml_v2_check_code_is_verified_like_keepassxc` (a key file with no or
+  an empty version is now refused),
+  `tests/regressions.rs::key_file_with_an_unknown_version_or_cut_after_the_key_is_read_like_keepassxc`
+  (fails on pristine 0.17.0).

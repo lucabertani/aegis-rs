@@ -120,8 +120,7 @@ fn a_name_xml_cannot_carry_is_refused_and_changes_nothing() {
     }
     // tab, line feed and any text XML can carry are fine, the empty string too (as for the root)
     vault.set_recycle_bin_name("a\tb").unwrap();
-    vault.set_recycle_bin_name("").unwrap();
-    assert_eq!(vault.recycle_bin_name(), "");
+    assert_eq!(vault.recycle_bin_name(), "a\tb");
     // creating a database refuses it as it refuses a bad root name, and creates nothing
     let result = Vault::create(
         "x",
@@ -419,7 +418,7 @@ fn a_file_that_does_not_have_the_large_memory_cannot_get_it() {
 // ---- D53: malformed version 2.0 key files -----------------------------------------------------
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Outcome {
+pub(super) enum Outcome {
     /// A corrupt key file: `Error::CorruptKeyFile`, "Failed to load key file" in KeePassXC.
     Refused,
     /// Opens a database made with the valid key file.
@@ -428,9 +427,10 @@ enum Outcome {
     Hashed,
 }
 
-const HEX: &str = "36057B1C 35037FD9 62257893 C0A22403 EE3F8FBB 504D9981 08B821CB 00D28F89";
+pub(super) const HEX: &str =
+    "36057B1C 35037FD9 62257893 C0A22403 EE3F8FBB 504D9981 08B821CB 00D28F89";
 
-fn valid_key_file() -> String {
+pub(super) fn valid_key_file() -> String {
     format!(
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<KeyFile>\n  <Meta>\n    <Version>2.0</Version>\n  </Meta>\n  <Key>\n    <Data Hash=\"A65F0C2D\">\n      {HEX}\n    </Data>\n  </Key>\n</KeyFile>\n"
     )
@@ -562,7 +562,7 @@ fn key_file_cases() -> Vec<(&'static str, Vec<u8>, Outcome)> {
     ]
 }
 
-fn database_made_with(key_file: &[u8]) -> Result<Vec<u8>, Error> {
+pub(super) fn database_made_with(key_file: &[u8]) -> Result<Vec<u8>, Error> {
     let mut vault = Vault::create(
         "keyed",
         Credentials::new().with_key_file(key_file),
