@@ -257,6 +257,9 @@ when the file is read, whoever wrote it.
   `tests/resources/` is not shipped in the crate).
 - `db/types/meta.rs` test literal and `format/xml_db/mod.rs` test call updated for the new field
   / signature.
+- Rust 1.100 (2026-11-13): `key/mod.rs` `DatabaseKey::is_empty` rewritten as a single expression
+  (new `clippy::needless_bool` case); `Cargo.toml`: `homepage` dropped, identical to `repository`
+  (cargo 1.100 warns about it).
 
 ## Tests
 
