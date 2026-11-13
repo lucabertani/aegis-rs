@@ -53,6 +53,9 @@ dependencies = [
 [[package]]
 name = "aegis-ui-null"
 version = "0.1.0"
+dependencies = [
+ "aegis-ui-api",
+]
 
 [[package]]
 name = "aes"

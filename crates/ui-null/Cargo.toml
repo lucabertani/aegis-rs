@@ -10,3 +10,8 @@ path = "src/lib.rs"
 
 [lints]
 workspace = true
+
+[dependencies]
+# The only dependency a ui-* crate may have inside the workspace (V8); checked by
+# tests/dependency_graph.rs. No external crate either: ui-null needs none.
+aegis-ui-api = { path = "../ui-api" }
