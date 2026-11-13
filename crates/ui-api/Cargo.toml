@@ -10,3 +10,8 @@ path = "src/lib.rs"
 
 [lints]
 workspace = true
+
+[dependencies]
+# Only for wiping secrets that cross the boundary (typed master password, revealed values).
+# Same version as crates/core.
+zeroize = "=1.9.1"

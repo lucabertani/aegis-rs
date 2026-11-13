@@ -46,6 +46,9 @@ version = "0.1.0"
 [[package]]
 name = "aegis-ui-api"
 version = "0.1.0"
+dependencies = [
+ "zeroize",
+]
 
 [[package]]
 name = "aegis-ui-null"

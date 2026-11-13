@@ -1,0 +1,87 @@
+//! Settings window, About screen and database settings.
+
+use crate::{Bounds, CryptoForm, CryptoLimits, KeyChord, Language, Theme};
+
+/// The application settings window (step 2.4 list).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SettingsWindow {
+    /// Current values.
+    pub values: SettingsValues,
+    /// Accepted auto-lock time in minutes (D11).
+    pub auto_lock_minutes: Bounds,
+    /// Accepted clipboard clearing time in seconds (D17).
+    pub clipboard_clear_seconds: Bounds,
+    /// The global shortcut as shown, e.g. "Ctrl+Shift+Space".
+    pub global_shortcut_text: String,
+    /// The GUI is recording a new global shortcut: the next key chord it sees is sent as
+    /// [`SettingChange::GlobalShortcut`](crate::SettingChange::GlobalShortcut) (the app
+    /// suspends the current global shortcut meanwhile).
+    pub capturing_shortcut: bool,
+    /// Why the last change was refused (e.g. a shortcut taken by another program), translated.
+    pub error: Option<String>,
+}
+
+/// Values of the application settings.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct SettingsValues {
+    /// Start when the user logs in to the operating system ("start with Windows").
+    pub start_at_login: bool,
+    /// Start minimized.
+    pub start_minimized: bool,
+    /// The window's close button minimizes instead of quitting.
+    pub close_minimizes: bool,
+    /// Minimizing goes to the tray (and releases the GUI, V2).
+    pub minimize_to_tray: bool,
+    /// Shortcut that opens the quick-search popup (D14).
+    pub global_shortcut: KeyChord,
+    /// Minutes of inactivity before locking (D11).
+    pub auto_lock_minutes: u32,
+    /// Seconds before a copied value is cleared from the clipboard (D17).
+    pub clipboard_clear_seconds: u32,
+    /// Interface language.
+    pub language: Language,
+    /// Colour theme.
+    pub theme: Theme,
+}
+
+/// The About screen. The GUI adds what its framework requires (Slint's "About Slint", D34).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AboutScreen {
+    /// Application version, e.g. "0.1.0".
+    pub version: String,
+    /// Further lines (licences, credits), translated.
+    pub details: Vec<String>,
+}
+
+/// The database settings window (D13, D55).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DatabaseSettings {
+    /// Database name.
+    pub name: String,
+    /// Description.
+    pub description: String,
+    /// User name proposed for new entries.
+    pub default_username: String,
+    /// Deleted entries go to the recycle bin.
+    pub recycle_bin_enabled: bool,
+    /// Maximum history versions per entry; `None` for no limit.
+    pub history_max_items: Option<u32>,
+    /// Maximum history size per entry in MiB; `None` for no limit.
+    pub history_max_size_mib: Option<u64>,
+    /// Encryption settings.
+    pub crypto: CryptoForm,
+    /// Limits of the encryption settings.
+    pub crypto_limits: CryptoLimits,
+    /// The master key includes a password.
+    pub has_password: bool,
+    /// The master key includes a key file.
+    pub has_key_file: bool,
+    /// File format, for display ("KDBX 4.1").
+    pub format: String,
+    /// The window holds changes not applied yet.
+    pub dirty: bool,
+    /// The settings are being applied (key derivation, save).
+    pub busy: bool,
+    /// Why the last change was refused, translated.
+    pub error: Option<String>,
+}

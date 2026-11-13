@@ -1,0 +1,202 @@
+//! Main window: group tree, entry list, detail pane.
+
+use std::sync::Arc;
+
+use crate::{
+    AttachmentId, EntryId, FieldId, GroupId, IconRef, PasskeyId, RowView, VersionId,
+};
+
+/// The main window of an unlocked database.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MainWindow {
+    /// Title bar / header information.
+    pub header: DatabaseHeader,
+    /// The group tree.
+    pub groups: GroupTree,
+    /// The group whose entries are listed; `None` while a search lists the whole database.
+    pub selected_group: Option<GroupId>,
+    /// The text in the search box (kept so that a rebuilt GUI shows it again). A GUI does not
+    /// overwrite its search box with this while the user is typing in it.
+    pub search_query: String,
+    /// The entry list.
+    pub list: EntryList,
+    /// The detail pane of the selected entry; `None` when nothing is selected.
+    pub detail: Option<Box<EntryDetail>>,
+    /// Which pane has the keyboard focus.
+    pub focus: Pane,
+}
+
+/// Header of the main window: which database is open and its state.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DatabaseHeader {
+    /// Database name (from its settings, or the file name).
+    pub name: String,
+    /// File path, for display.
+    pub path: String,
+    /// There are changes not saved yet.
+    pub unsaved: bool,
+    /// The file cannot be written (D43): saving is refused and the GUI says so.
+    pub read_only: bool,
+}
+
+/// A pane of the main window that can hold the keyboard focus.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Pane {
+    /// The search box.
+    Search,
+    /// The group tree.
+    Groups,
+    /// The entry list.
+    Entries,
+    /// The detail pane.
+    Detail,
+}
+
+/// The group tree, flattened in display order (pre-order: a group is followed by its
+/// subgroups). Only the visible part is sent: children of a collapsed group are left out.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct GroupTree {
+    /// The visible groups, in display order.
+    pub nodes: Arc<[GroupNode]>,
+}
+
+/// One visible group of the tree.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GroupNode {
+    /// The group.
+    pub id: GroupId,
+    /// Depth in the tree (0 for the root).
+    pub depth: u16,
+    /// Name.
+    pub name: String,
+    /// Icon (`None`: the default group icon).
+    pub icon: Option<IconRef>,
+    /// Entries directly in the group.
+    pub entry_count: u32,
+    /// The group has subgroups (an expander is shown).
+    pub has_children: bool,
+    /// The subgroups are shown.
+    pub expanded: bool,
+    /// This is the recycle bin.
+    pub is_recycle_bin: bool,
+    /// The group is inside the recycle bin (restorable).
+    pub in_recycle_bin: bool,
+}
+
+/// The entry list: rows and the selected entry.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EntryList {
+    /// Rows and order (see [`RowView`]).
+    pub rows: RowView,
+    /// The selected entry, if any (it may be outside the shown rows after a search).
+    pub selected: Option<EntryId>,
+}
+
+/// What the detail pane shows for the selected entry (or one of its history versions).
+/// Secrets are never in it: the password and protected fields are only marked as present and
+/// arrive on request ([`Action::Reveal`](crate::Action::Reveal)).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EntryDetail {
+    /// The entry.
+    pub id: EntryId,
+    /// `Some` when a history version is shown instead of the current entry (read only).
+    pub version: Option<VersionId>,
+    /// Title.
+    pub title: String,
+    /// User name.
+    pub username: String,
+    /// URL.
+    pub url: String,
+    /// Notes.
+    pub notes: String,
+    /// The entry has a non-empty password (shown masked).
+    pub has_password: bool,
+    /// Tags, sorted.
+    pub tags: Vec<String>,
+    /// Icon.
+    pub icon: Option<IconRef>,
+    /// Expiry, formatted; `None` when the entry does not expire.
+    pub expiry: Option<String>,
+    /// The entry has expired.
+    pub expired: bool,
+    /// Creation time, formatted.
+    pub created: Option<String>,
+    /// Last modification time, formatted.
+    pub modified: Option<String>,
+    /// Custom fields, TOTP fields excluded (D37).
+    pub fields: Vec<FieldRow>,
+    /// Attachments (names and sizes; the content never crosses to the GUI).
+    pub attachments: Vec<AttachmentRow>,
+    /// TOTP state; the code itself arrives as [`Transient::TotpCode`](crate::Transient::TotpCode).
+    pub totp: TotpStatus,
+    /// History versions, oldest first.
+    pub history: Vec<HistoryRow>,
+    /// Passkeys (Phase 7; empty until then).
+    pub passkeys: Vec<PasskeyRow>,
+    /// The entry is in the recycle bin.
+    pub in_recycle_bin: bool,
+}
+
+/// A custom field in the detail pane or the editor.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FieldRow {
+    /// The field.
+    pub id: FieldId,
+    /// Name.
+    pub name: String,
+    /// The value is protected (masked; revealed on request).
+    pub protected: bool,
+    /// The value when not protected; `None` when protected.
+    pub value: Option<String>,
+}
+
+/// An attachment of an entry.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AttachmentRow {
+    /// The attachment.
+    pub id: AttachmentId,
+    /// File name.
+    pub name: String,
+    /// Size in bytes.
+    pub size_bytes: u64,
+    /// Size formatted for display ("12 KB").
+    pub size_text: String,
+}
+
+/// A history version of an entry.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HistoryRow {
+    /// The version.
+    pub id: VersionId,
+    /// When this version was replaced (its modification time), formatted.
+    pub modified: String,
+    /// Title of the version.
+    pub title: String,
+}
+
+/// TOTP of an entry, without code or secret.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum TotpStatus {
+    /// No TOTP.
+    None,
+    /// A usable TOTP with this period in seconds.
+    Configured {
+        /// Period in seconds.
+        period: u32,
+    },
+    /// A TOTP field exists but cannot be used ("invalid TOTP").
+    Invalid,
+}
+
+/// A passkey of an entry (Phase 7 placeholder: the fields are what step 7.5 lists).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PasskeyRow {
+    /// The passkey.
+    pub id: PasskeyId,
+    /// Site (relying party identifier).
+    pub relying_party: String,
+    /// User name at the site.
+    pub user_name: String,
+    /// Creation time, formatted.
+    pub created: Option<String>,
+}
