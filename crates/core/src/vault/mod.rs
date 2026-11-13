@@ -118,7 +118,7 @@ pub use credentials::{Credentials, KeyFile};
 pub use edit::{Deletion, EditError, EntryFields, Removed};
 pub use error::{Detail, Error};
 pub use file::{Check, DiskState, SaveOptions, VaultFile};
-pub use icons::{CustomIconView, IconUsage, STANDARD_ICON_COUNT};
+pub use icons::{CustomIconView, IconUsage, MAX_CUSTOM_ICON_BYTES, STANDARD_ICON_COUNT};
 pub use model::{
     AttachmentInfo, CustomIconId, EntryId, EntryTimes, EntryView, FieldInfo, GroupId, GroupView,
     IconRef, Metadata, Timestamp, VersionView,
@@ -231,6 +231,9 @@ pub struct Vault {
     /// True when the vault holds changes that were not saved to its file (see
     /// [`Vault::has_unsaved_changes`]).
     unsaved: bool,
+    /// Name given to the recycle bin group when a deletion has to create it (never applied to a
+    /// bin the file already has). See [`Vault::set_recycle_bin_name`].
+    recycle_bin_name: String,
 }
 
 impl Vault {
@@ -244,7 +247,8 @@ impl Vault {
     /// - [`Error::NoCredentials`]: `credentials` is empty;
     /// - [`Error::InvalidCredentials`]: wrong password and/or key file;
     /// - [`Error::CorruptKeyFile`]: the key file is a KeePass XML key file (version 2.0) whose
-    ///   check code does not match its key, so it is damaged (checked before the key
+    ///   check code does not match its key, so it is damaged (or whose key data is
+    ///   malformed, decision D53) (checked before the key
     ///   derivation, as KeePassXC does);
     /// - [`Error::Corrupt`]: truncated or damaged file;
     /// - [`Error::UnsupportedContent`]: content Aegis could not keep intact on save.
@@ -267,6 +271,7 @@ impl Vault {
             version,
             crypto,
             unsaved: false,
+            recycle_bin_name: options::DEFAULT_RECYCLE_BIN_NAME.to_owned(),
         })
     }
 
@@ -286,7 +291,7 @@ impl Vault {
     ///
     /// [`Error::NoCredentials`] when `credentials` is empty, [`Error::InvalidSettings`] when
     /// `settings` does not [validate](CryptoSettings::validate), [`Error::InvalidText`] when the
-    /// root group name holds a character a KeePass file cannot carry. The credentials are
+    /// root group name or the recycle bin name holds a character a KeePass file cannot carry. The credentials are
     /// dropped (wiped) on error.
     pub fn create(
         name: &str,
@@ -302,8 +307,13 @@ impl Vault {
                 field: "root group name",
             }
         })?;
+        edit::check_text("recycle bin name", &options.recycle_bin_name).map_err(|_| {
+            Error::InvalidText {
+                field: "recycle bin name",
+            }
+        })?;
         let config = settings
-            .to_config(&keepass::config::DatabaseConfig::default())
+            .to_config(&keepass::config::DatabaseConfig::default(), None)
             .map_err(Error::InvalidSettings)?;
         let crypto = CryptoSettings::from_config(&config)
             .ok_or_else(|| Error::Serialize(Detail::new("unknown encryption setting")))?;
@@ -337,6 +347,7 @@ impl Vault {
             crypto,
             // it exists only in memory until it is saved
             unsaved: true,
+            recycle_bin_name: options.recycle_bin_name.clone(),
         })
     }
 
@@ -424,11 +435,13 @@ impl Vault {
     ///
     /// # Errors
     ///
-    /// [`Error::InvalidSettings`] when `settings` does not [validate](CryptoSettings::validate);
-    /// the vault is then unchanged.
+    /// [`Error::InvalidSettings`] when `settings` does not [validate](CryptoSettings::validate),
+    /// except that an Argon2 memory above the ceiling is accepted when it is the one the file
+    /// already has ([`CryptoSettings::validate_replacing`], decision D53); the vault is then
+    /// unchanged.
     pub fn set_crypto_settings(&mut self, settings: &CryptoSettings) -> Result<(), Error> {
         let config = settings
-            .to_config(&self.db.config)
+            .to_config(&self.db.config, Some(&self.crypto))
             .map_err(Error::InvalidSettings)?;
         if config != self.db.config {
             self.db.config = config;
@@ -711,3 +724,7 @@ mod otp_tests;
 #[cfg(test)]
 #[path = "otp_interop_tests.rs"]
 mod otp_interop_tests;
+
+#[cfg(test)]
+#[path = "step12_tests.rs"]
+mod step12_tests;

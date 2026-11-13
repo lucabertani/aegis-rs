@@ -699,14 +699,12 @@ fn a_key_file_with_a_wrong_check_code_is_a_corrupt_key_file_not_a_wrong_password
     ));
     let bare = database_with_key(b"any bytes at all");
     Vault::open(&bare, Credentials::new().with_key_file(b"any bytes at all")).unwrap();
-    // a version 1.0 file or a 2.0 file whose data is not hex has no check code to verify
-    for text in [
-        "<KeyFile><Meta><Version>1.0</Version></Meta><Key><Data>NXyYiJMHg3ls+eBmjbAjWec9lcOToJiofbhNiFMTJMw=</Data></Key></KeyFile>",
-        "<KeyFile><Meta><Version>2.0</Version></Meta><Key><Data>not hex</Data></Key></KeyFile>",
-    ] {
-        let data = database_with_key(text.as_bytes());
-        Vault::open(&data, Credentials::new().with_key_file(text.as_bytes())).unwrap();
-    }
+    // a version 1.0 file has no check code to verify (a 2.0 file with data that is not hex is
+    // refused since step 1.12)
+    let text =
+        "<KeyFile><Meta><Version>1.0</Version></Meta><Key><Data>NXyYiJMHg3ls+eBmjbAjWec9lcOToJiofbhNiFMTJMw=</Data></Key></KeyFile>";
+    let data = database_with_key(text.as_bytes());
+    Vault::open(&data, Credentials::new().with_key_file(text.as_bytes())).unwrap();
 }
 
 #[test]

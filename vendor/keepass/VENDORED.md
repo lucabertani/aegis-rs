@@ -361,3 +361,29 @@ Additions (no behaviour change for existing callers; each has a unit test in `db
 Not changed, on purpose: an unprotected attachment (flag cleared by a program other than
 KeePassXC) is still freed without being wiped (accepted residue of unprotected values, D42);
 attachments Aegis adds are protected, as KeePassXC writes them.
+
+## 13. Malformed version 2.0 key files (step 1.12, decision D53)
+
+- `key/mod.rs` (`parse_xml_keyfile`, new `check_v2_key`, `parse_keyfile`): in a key file that
+  declares `<Version>2.0</Version>` before its `Data`, the `Data` text is collected whole (text,
+  CDATA and entity references; the reader splits them into events, and upstream kept only the
+  last piece, so `7C9B&#32;88DF` was refused for a wrong check code although KeePassXC reads it)
+  and checked at the end tag, as KeePassXC 2.8.0 does (`FileKey::loadXml`; every row of the table
+  below was tried with `keepassxc-cli ls -k`). Refused as a corrupt key file: empty `Data` (also
+  `<Data/>` and white space only), text that is not only hex digits (a stray letter, `&amp;`,
+  an unknown entity), an element inside `Data`, an XML error or the end of the file inside the
+  text, any `Data` element that fails (each one is checked; the same valid one twice is fine), the
+  version given after the key. New errors `ParseXmlKeyFileError::MalformedKeyData` and
+  `DatabaseKeyError::KeyFileMalformed` (`aegis-core` maps both new and old to
+  `Error::CorruptKeyFile`).
+- Unchanged on purpose, because KeePassXC hashes the whole file then (an XML error outside the
+  text of `Data`: a mismatched end tag, an attribute without quotes, a cut inside a tag, a wrong
+  root element) or because it is outside "version 2.0": version 1.0 files, files with no or an
+  unknown version (KeePassXC refuses those too: see the open questions in the step 1.12 report),
+  keys that are not 32 bytes. Changed to follow KeePassXC: an attribute that is not well formed is
+  an XML error (upstream skipped it, so an unquoted `Hash=` was read as a missing check code and
+  refused; KeePassXC hashes the file). Known difference left: a file cut after `</Data>` (open
+  elements at the end of the file) still gives its key here; KeePassXC hashes the whole file.
+- Tests: `key::key_tests::xml_v2_malformed_key_data_is_refused_like_keepassxc` (table of 18 cases),
+  the row of non-hex data moved out of `xml_v2_check_code_is_verified_like_keepassxc`,
+  `tests/regressions.rs::key_file_with_malformed_key_data_is_refused` (fails on pristine 0.17.0).

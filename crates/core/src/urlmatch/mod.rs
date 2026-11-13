@@ -6,8 +6,14 @@
 //!
 //! - only `http` and `https` pages and entry URLs count (`file://`, `ftp://`, `cmd://`, ... never
 //!   match); an entry URL written without a scheme (`example.com`) is read as `https`;
-//! - the scheme must be the same: no `http` page gets an `https` entry, nor the reverse;
-//! - the port must be the same (the scheme's default when not written);
+//! - the scheme must be the same, with one exception (decision D50, as KeePassXC does): an entry
+//!   saved as `http://` is also offered on an `https` page, the upgrade of the same site. The
+//!   reverse never happens: an `https` entry is never offered on an `http` page;
+//! - the port must be the same (the scheme's default when not written). For an `http` entry on
+//!   an `https` page the ports cannot be "the same" by number, so only the natural upgrade is
+//!   accepted: the entry on the `http` default port (80, written or not) and the page on the
+//!   `https` default port (443, written or not). Any other port on either side, even the same
+//!   number on both, does not match;
 //! - the path never excludes a match; it only raises the [`Quality`];
 //! - user information is ignored and never part of the host (`https://example.com@evil.com/`
 //!   is `evil.com`); `\` ends the host like `/`, as in browsers;
@@ -37,7 +43,7 @@ mod suffix;
 #[cfg(test)]
 mod tests;
 
-use parse::{Host, Parsed};
+use parse::{Host, Parsed, Scheme};
 
 use crate::vault::{EntryId, Vault};
 
@@ -71,7 +77,7 @@ impl SiteUrl {
     pub fn match_entry_url(&self, entry_url: &str) -> Option<Quality> {
         let entry = parse::parse(entry_url, true)?;
         let page = &self.0;
-        if entry.scheme != page.scheme || entry.port != page.port {
+        if !scheme_and_port_match(&entry, page) {
             return None;
         }
         match (&page.host, &entry.host) {
@@ -97,6 +103,17 @@ impl SiteUrl {
             .into_iter()
             .filter_map(|url| self.match_entry_url(url))
             .max()
+    }
+}
+
+/// Same scheme and same port, or an `http` entry on its default port offered on an `https` page on
+/// its default port (never the reverse).
+fn scheme_and_port_match(entry: &Parsed, page: &Parsed) -> bool {
+    match (entry.scheme, page.scheme) {
+        (Scheme::Http, Scheme::Https) => {
+            entry.port == Scheme::Http.default_port() && page.port == Scheme::Https.default_port()
+        }
+        (a, b) => a == b && entry.port == page.port,
     }
 }
 

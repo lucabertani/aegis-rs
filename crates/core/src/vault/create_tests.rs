@@ -653,6 +653,7 @@ fn settings_round_trip_with(name: &str, all: Vec<CryptoSettings>) {
             version: pristine.version,
             crypto: pristine.crypto.clone(),
             unsaved: false,
+            recycle_bin_name: pristine.recycle_bin_name.clone(),
         };
         vault.db.meta.settings_changed = None;
         vault.set_crypto_settings(&settings).unwrap();

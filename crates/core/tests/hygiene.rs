@@ -310,6 +310,28 @@ fn database_file() -> Vec<u8> {
     file
 }
 
+/// A database with one entry whose TOTP is in the legacy fields (`TOTP Seed`, `TOTP Settings`), as
+/// older KeePassXC versions wrote it.
+fn legacy_database_file() -> Vec<u8> {
+    let mut config = DatabaseConfig::default();
+    config.kdf_config = KdfConfig::Aes { rounds: 1_000 };
+    let mut db = keepass::Database::with_config(config);
+    db.root_mut().add_entry().edit(|e| {
+        e.set_unprotected(fields::TITLE, "legacy");
+        e.set_protected("TOTP Seed", black_box(TOTP_TEXT_OLD).to_string());
+        e.set_unprotected("TOTP Settings", "30;6");
+    });
+    let password = Zeroizing::new(black_box(MASTER_PW).to_string());
+    let key_file = Zeroizing::new(black_box(KEY_FILE).to_vec());
+    let key = keepass::DatabaseKey::new()
+        .with_password(&password)
+        .with_keyfile(&mut key_file.as_slice())
+        .unwrap();
+    let mut file = Vec::new();
+    db.save(&mut file, key).unwrap();
+    file
+}
+
 /// Writes the test database under `dir` for the edit-and-save stage.
 fn path_for_edit(dir: &std::path::Path) -> std::path::PathBuf {
     let path = dir.join("edited.kdbx");
@@ -638,26 +660,25 @@ fn no_secret_left_in_memory_after_lock() {
     report("1.7: TOTP removed, in the history (vault alive)");
     vault.clear_history(entry).unwrap();
     report("1.7: history cleared after the removal (vault alive)");
-    // a TOTP in the legacy fields, replaced by one from a URI
-    let mut seed = Zeroizing::new(String::with_capacity(TOTP_TEXT_OLD.len()));
-    seed.push_str(black_box(TOTP_TEXT_OLD));
-    vault
-        .add_custom_field(entry, "TOTP Seed", &seed, true)
-        .unwrap();
-    drop(seed);
-    vault
-        .add_custom_field(entry, "TOTP Settings", "30;6", false)
-        .unwrap();
-    vault.clear_history(entry).unwrap();
-    report("1.7: legacy seed added (vault alive)");
-    let mut uri = Zeroizing::new(String::with_capacity(100));
-    uri.push_str("otpauth://totp/x?secret=");
-    uri.push_str(black_box(TOTP_TEXT_NEW));
-    vault.set_totp_from_text(entry, &uri).unwrap();
-    drop(uri);
-    report("1.7: legacy TOTP replaced by a URI, the seed in the history (vault alive)");
-    vault.clear_history(entry).unwrap();
-    report("1.7: history cleared after the legacy replacement (vault alive)");
+    // a TOTP in the legacy fields, replaced by one from a URI. The custom field functions refuse
+    // the TOTP names (step 1.12), so the legacy fields come from a file another program made.
+    {
+        let legacy_path = dir.join("legacy.kdbx");
+        std::fs::write(&legacy_path, legacy_database_file()).unwrap();
+        let mut legacy_file = VaultFile::open(&legacy_path, credentials()).unwrap();
+        let legacy_entry = legacy_file.vault().entries().next().unwrap().id();
+        let legacy_vault = legacy_file.vault_mut();
+        report("1.7: legacy seed added (vault alive)");
+        let mut uri = Zeroizing::new(String::with_capacity(100));
+        uri.push_str("otpauth://totp/x?secret=");
+        uri.push_str(black_box(TOTP_TEXT_NEW));
+        legacy_vault.set_totp_from_text(legacy_entry, &uri).unwrap();
+        drop(uri);
+        report("1.7: legacy TOTP replaced by a URI, the seed in the history (vault alive)");
+        legacy_vault.clear_history(legacy_entry).unwrap();
+        report("1.7: history cleared after the legacy replacement (vault alive)");
+        legacy_file.lock();
+    }
     vault.set_totp(entry, &config(TOTP_KEY_OLD)).unwrap();
     vault_file.save(SaveOptions::default()).unwrap();
     report("1.7: saved with a TOTP (vault alive)");

@@ -34,6 +34,9 @@ const DEFAULT_ENTRY_ICON: usize = 0;
 const DEFAULT_GROUP_ICON: usize = 48;
 /// The first bytes of every PNG file.
 const PNG_SIGNATURE: [u8; 8] = [0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a];
+/// Largest image [`Vault::add_custom_icon`] accepts: 256 KB (256 * 1024 bytes, decision D55).
+/// Icons that a file already holds are never checked against it.
+pub const MAX_CUSTOM_ICON_BYTES: usize = 256 * 1024;
 
 /// A custom icon stored in the database: its image, as it was added.
 #[derive(Clone, Copy)]
@@ -149,7 +152,8 @@ impl Vault {
     /// # Errors
     ///
     /// [`EditError::InvalidIconData`] for empty data or data that does not start with the PNG
-    /// signature; [`EditError::InvalidText`] for a name XML cannot carry.
+    /// signature; [`EditError::IconTooLarge`] for more than
+    /// [`MAX_CUSTOM_ICON_BYTES`] (256 KB); [`EditError::InvalidText`] for a name XML cannot carry.
     pub fn add_custom_icon(
         &mut self,
         png: &[u8],
@@ -157,6 +161,9 @@ impl Vault {
     ) -> Result<CustomIconId, EditError> {
         if !png.starts_with(&PNG_SIGNATURE) {
             return Err(EditError::InvalidIconData);
+        }
+        if png.len() > MAX_CUSTOM_ICON_BYTES {
+            return Err(EditError::IconTooLarge);
         }
         if let Some(name) = name {
             check_text("icon name", name)?;

@@ -61,7 +61,7 @@ fn case_trailing_dot_and_whitespace() {
 
 #[test]
 fn schemes() {
-    no("https://example.com", "http://example.com");
+    yes("https://example.com", "http://example.com"); // D50: http entry on an https page
     no("http://example.com", "https://example.com");
     yes("http://example.com", "http://example.com");
     // schemeless entry URL = https
@@ -460,7 +460,7 @@ fn best_match_over_several_urls() {
     let site = SiteUrl::parse("https://login.example.com/signin").unwrap();
     assert_eq!(
         site.best_match(["https://other.org", "http://example.com"]),
-        None
+        Some(Quality::SameDomain) // D50: the http entry is offered on an https page
     );
     assert_eq!(
         site.best_match(["https://other.org", "https://example.com"]),
@@ -522,10 +522,18 @@ fn vault_ranks_and_filters() {
         ("domain2", "example.com", &[]),
     ]);
     let found = v.find_entries_for_url("https://login.example.com/signin?x");
-    assert_eq!(titles(&v, &found), ["path", "host", "domain", "domain2"]);
+    // D50: the http entry is offered on this https page too
+    assert_eq!(
+        titles(&v, &found),
+        ["path", "host", "http", "domain", "domain2"]
+    );
     assert_eq!(found[0].quality, Quality::SameHostAndPath);
     assert_eq!(found[1].quality, Quality::SameHost);
-    assert_eq!(found[2].quality, Quality::SameDomain);
+    assert_eq!(found[2].quality, Quality::SameHost);
+    assert_eq!(found[3].quality, Quality::SameDomain);
+    // an http page gets only http entries: never the https ones
+    let on_http = v.find_entries_for_url("http://login.example.com/");
+    assert_eq!(titles(&v, &on_http), ["http"]);
     assert!(v.find_entries_for_url("javascript:1").is_empty());
     assert!(v.find_entries_for_url("").is_empty());
     assert!(v.find_entries_for_url("file:///x").is_empty());
@@ -580,4 +588,51 @@ fn vault_skips_recycle_bin() {
     assert!(v.entry(gone).unwrap().in_recycle_bin());
     let found = v.find_entries_for_url("https://example.com/x");
     assert_eq!(titles(&v, &found), ["keep"]);
+}
+
+#[test]
+fn http_entry_on_https_page_d50() {
+    assert_eq!(
+        q("https://example.com/", "http://example.com"),
+        Some(Quality::SameHost)
+    );
+    assert_eq!(
+        q("https://example.com/a/b", "http://example.com/a"),
+        Some(Quality::SameHostAndPath)
+    );
+    assert_eq!(
+        q("https://login.example.com", "http://example.com"),
+        Some(Quality::SameDomain)
+    );
+    yes("https://example.com:443", "http://example.com:80");
+    yes("https://example.com", "http://example.com:80/x");
+    yes("https://example.com:443", "http://example.com");
+    // the reverse is never accepted, whatever the ports or the hosts
+    no("http://example.com", "https://example.com");
+    no("http://example.com:80", "https://example.com:443");
+    no("http://login.example.com", "https://example.com");
+    no("http://example.com:443", "https://example.com:443");
+    // non-default ports: no cross-scheme match, even the same number on both sides
+    no("https://example.com:8443", "http://example.com:8443");
+    no("https://example.com:8080", "http://example.com:8080");
+    no("https://example.com:8443", "http://example.com");
+    no("https://example.com", "http://example.com:8080");
+    no("https://example.com:80", "http://example.com:80");
+    no("https://example.com:443", "http://example.com:443");
+    no("https://example.com", "http://example.com:443");
+    // hosts still have to match
+    no("https://example.org", "http://example.com");
+    no("https://example.com.evil.com", "http://example.com");
+    // IP addresses
+    yes("https://192.168.1.1", "http://192.168.1.1");
+    no("http://192.168.1.1", "https://192.168.1.1");
+    no("https://192.168.1.2", "http://192.168.1.1");
+    // a schemeless entry is https: it does not match an http page
+    no("http://example.com", "example.com");
+    // the best of several URLs
+    let site = SiteUrl::parse("https://example.com/x").unwrap();
+    assert_eq!(
+        site.best_match(["http://example.com", "https://example.com/x"]),
+        Some(Quality::SameHostAndPath)
+    );
 }

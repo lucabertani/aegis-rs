@@ -11,11 +11,11 @@ Password manager personale su archivio `.kdbx`: app desktop nativa in Rust + est
 - **GUI scelta dall'utente (D33): Slint 1.18.1 con renderer software.** La crate GUI si chiama `ui-slint`.
 - **KDBX (D36):** copia nostra corretta di `keepass` 0.17.0 in `vendor/keepass`, usata da `crates/core` (`aegis_core::vault`).
 - **Ripreso il 2026-11-13 su richiesta dell'utente.** Toolchain: **Rust 1.100.0** (gate verdi dopo due ritocchi a `vendor/keepass`, vedi Log).
-- **Fase 1 (core):** chiusi 1.0–1.11. Resta lo **step 1.12** (nuovo): le modifiche al codice che derivano dalle risposte del 2026-11-12 (D48–D56).
-- **Prossimi passi:** (1) step 1.12; (2) Fase 2 a partire da 2.1 (`ui-api`, `opus`). Il worktree residuo è stato rimosso.
+- **Fase 1 (core): completa** (1.0–1.12 chiusi).
+- **Prossimi passi:** Fase 2 a partire da 2.1 (`ui-api`, `opus`). Il worktree residuo è stato rimosso.
 - **Non più necessario:** prototipo a due processi (tre candidati rispettano V2 nello stesso processo). **Escluso:** variante `gpui-fast` (fork di un mese; ribaltabile dall'utente).
 - **Uso di memcheck:** `cargo run --release -p memcheck -- run <exe> --label <nome> --header` (protocollo completo, chiude ciò che ha avviato); `... -- attach --name KeePassXC.exe --no-scroll --no-minimize` (sola lettura). I prototipi devono trattare la riduzione a icona (`SC_MINIMIZE`) come "vai in tray e rilascia la UI".
-- **In sospeso:** nessuna domanda aperta.
+- **In sospeso:** domande 135–138 (non bloccanti; in ognuna è già in codice la scelta più prudente).
 
 ---
 
@@ -140,7 +140,7 @@ Obiettivo: trovare il framework con **la grafica migliore tra quelli che stanno 
 | 1.9 | Generatore di password | haiku | — | Test | ✅ |
 | 1.10 | Corrispondenza URL → entry per l'estensione (regola da D20) | sonnet | 1.4, D20 | Test su sottodomini, porte, percorsi | ✅ |
 | 1.11 | Adeguamenti decisi con D43–D46: collegamento simbolico risolto prima di salvare; TOTP letto come KeePassXC; tetto 4 GiB alla memoria di Argon2; "Generator" a ogni salvataggio; nome della radice come parametro; errore "il file esiste già"; controllo del codice dei key file | sonnet | 1.4 | Test per ogni punto | ✅ |
-| 1.12 | Adeguamenti decisi con D48–D56: nome del cestino passato dall'app (`CreateOptions` o equivalente); entry `http` proposta su pagina `https` (D50); TOTP Steam senza `digits` = 6 caratteri (D51); memoria Argon2 oltre 4 GiB accettata se è quella già nel file; key file XML 2.0 malformati rifiutati come KeePassXC (`FileKey::loadXml`); tetto di 256 KB alle icone personalizzate; campi TOTP rifiutati dalle funzioni dei campi personalizzati con errore dedicato | sonnet | 1.5, 1.7, 1.10 | Test per ogni punto; `keepassxc-cli` dove pertinente | ⬜ |
+| 1.12 | Adeguamenti decisi con D48–D56: nome del cestino passato dall'app (`CreateOptions` o equivalente); entry `http` proposta su pagina `https` (D50); TOTP Steam senza `digits` = 6 caratteri (D51); memoria Argon2 oltre 4 GiB accettata se è quella già nel file; key file XML 2.0 malformati rifiutati come KeePassXC (`FileKey::loadXml`); tetto di 256 KB alle icone personalizzate; campi TOTP rifiutati dalle funzioni dei campi personalizzati con errore dedicato | sonnet | 1.5, 1.7, 1.10 | Test per ogni punto; `keepassxc-cli` dove pertinente | ✅ |
 
 ### Fase 2 — Logica applicativa e contratto GUI (`crates/app`, `ui-api`, `ui-null`)
 
@@ -306,10 +306,14 @@ Obiettivo: trovare il framework con **la grafica migliore tra quelli che stanno 
 
 ## Domande aperte
 
-Le nuove domande vanno aggiunte qui, numerate da 135 in poi.
+Le nuove domande vanno aggiunte qui, numerate da 139 in poi.
 
 | # | Domanda | Raccomandazione | Blocca |
 |---|---------|-----------------|--------|
+| 135 | **Porte, entry `http` su pagina `https` (D50).** Oggi combaciano solo le porte predefinite (entry sulla 80, pagina sulla 443). `http://sito:8080` non viene proposta su `https://sito:8080`. Va bene così? | Sì, lasciare così (prudente) | No |
+| 136 | **Nomi TOTP rifiutati dai campi personalizzati (D56).** Oggi il rifiuto non guarda maiuscole/minuscole (`OTP`, `Otp`…) e vale per qualsiasi nome che inizi con `TimeOtp-`. KeePassXC distingue le maiuscole per `otp`. Lasciare il rifiuto largo o limitarlo ai nomi esatti? | Lasciare largo: può solo rifiutare di più | No |
+| 137 | **Altri key file che KeePassXC rifiuta.** Key file XML senza versione o con versione sconosciuta (`2.00`, `2.1`, vuota): KeePassXC li rifiuta, Aegis li legge come formato 1 o come file grezzo. Anche un file troncato dopo `</Data>` è letto in modo diverso. Allinearli? | Sì, in uno step successivo dedicato | No |
+| 138 | **Nome del cestino vuoto.** Il core accetta una stringa vuota come nome del cestino (come per la radice). Rifiutarla nel core o garantire nell'app che non venga mai passata? | Rifiutarla nel core (anche per la radice) | No |
 
 ---
 
@@ -357,3 +361,4 @@ Le nuove domande vanno aggiunte qui, numerate da 135 in poi.
 | 2026-11-12 | 1.6 | ✅ | Chiuso per decisione dell'utente (D54): gli allegati restano in RAM a db sbloccato; nessun altro codice. |
 | 2026-11-12 | — | Risposte | L'utente ha risposto alle domande 73–134: tutte le raccomandazioni confermate tranne la 101 (Steam senza `digits`: 6 caratteri come KeePassXC) e la 85 (entry `http` proposta anche su pagina `https`) → D48–D56. Nessuna domanda aperta; l'utente ha poi confermato D50 (entry `https` mai proposta su pagina `http`). Aggiunto lo step 1.12 per le modifiche al codice che ne derivano. **Piano aggiornato ma non eseguito, su richiesta dell'utente.** |
 | 2026-11-13 | — | Ripresa, pulizia, Rust 1.100 | L'utente ha dato il via e ha aggiornato la toolchain a **rustc/cargo 1.100.0**. Eliminate le tre cartelle di build dei prototipi (`spikes/gui-slint/target-*`, 4,4 GB; restano gli eseguibili in `dist/`) e il worktree residuo già unito col suo ramo. Gate rieseguiti da zero su 1.100: build release verde; clippy segnalava un caso nuovo di `needless_bool` in `vendor/keepass/src/key/mod.rs` (`DatabaseKey::is_empty`, riscritta in una espressione, stesso comportamento) e cargo un avviso sul manifest (`homepage` uguale a `repository`, tolta); entrambi annotati in `VENDORED.md`. Dopo le correzioni: build, clippy `-D warnings` e test verdi (393 nel core, 78 + 29 nel vendor). Nessun cambio di dipendenze. I prototipi in `spikes/` (fuori dal workspace) non sono stati ricompilati con 1.100. |
+| 2026-11-13 | 1.12 | ✅ | (1) **Nome del cestino**: `CreateOptions::recycle_bin_name` e `Vault::set_recycle_bin_name` / `recycle_bin_name` (default "Recycle Bin"); non è scritto nel file, l'app lo imposta dopo ogni apertura; un cestino esistente non viene mai rinominato. (2) **Entry `http` su pagina `https`** (D50): combacia solo con porte predefinite 80 → 443; il verso opposto resta rifiutato (domanda 135). (3) **Steam senza `digits` = 6**: verificato prima con `keepassxc-cli` 2.8.0 (mostra 6 caratteri); resta 5 per la forma vecchia `30;S` e per ciò che scrive Aegis, come KeePassXC; 7 casi confrontati. (4) **Argon2 oltre 4 GiB** accettata solo se è esattamente il valore già nel file (`CryptoSettings::validate_replacing`); provato con 6 GiB simulati, mai con una derivazione vera. (5) **Key file XML 2.0 malformati** rifiutati come `Error::CorruptKeyFile` (`vendor/keepass/src/key/mod.rs`, `VENDORED.md` §13, test di regressione che fallisce sull'originale): 22 casi confrontati con `keepassxc-cli` in un test automatico; corretti due difetti (riferimenti a entità/CDATA facevano rifiutare file validi; attributo senza virgolette rifiutato invece di usare l'impronta del file). Differenze rimaste: domanda 137. (6) **Icone personalizzate**: tetto di 256 KB solo in aggiunta (`EditError::IconTooLarge`, `MAX_CUSTOM_ICON_BYTES`); quelle già nel file non vengono mai rifiutate. (7) **Campi TOTP** rifiutati dalle funzioni dei campi personalizzati con `EditError::TotpFieldName` (domanda 136). 411 test nel core (+18), vendor 79 + 14 regressioni. Nessuna dipendenza nuova. Adeguati test dell'1.5, dell'1.11 e `tests/hygiene.rs`. Gate rieseguiti dall'orchestratore su Rust 1.100; **del diff l'orchestratore ha letto key file e corrispondenza URL, non il resto**. Domande 135–138. |

@@ -16,7 +16,7 @@
 //!   group it leaves and the one it enters; creating an entry updates its group's, creating a
 //!   group does not touch its parent's;
 //! - deleting with the recycle bin enabled moves the item into the bin, which is created by the
-//!   first deletion (`Recycle Bin`, standard icon 43, searching and auto-type off, recorded in
+//!   first deletion (named as [`Vault::set_recycle_bin_name`] says, `Recycle Bin` by default, standard icon 43, searching and auto-type off, recorded in
 //!   `RecycleBinUUID` / `RecycleBinChanged`); deleting something already in the bin, the bin
 //!   itself, a group that holds the bin, or anything with the bin disabled is permanent and
 //!   records a `DeletedObject` for every entry and group removed.
@@ -27,8 +27,6 @@ use keepass::db::{self as kp, AutoType, Times, Value, fields};
 
 use super::{CustomIconId, EntryId, GroupId, Vault, model::in_recycle_bin};
 
-/// Name of the recycle bin group Aegis creates (KeePassXC's English name).
-const RECYCLE_BIN_NAME: &str = "Recycle Bin";
 /// Standard icon of the recycle bin group (KeePass's recycle bin icon).
 const RECYCLE_BIN_ICON: usize = 43;
 /// Standard icon of a new group (KeePass's folder icon, as KeePassXC's `mkdir` sets).
@@ -65,7 +63,7 @@ pub enum EditError {
     InvalidText {
         /// Which text: a field name (`Title`, `UserName`, `Password`, `URL`, `Notes`),
         /// `group name`, `field name`, `custom field value`, `attachment name`, `tag`, `TOTP`, `database name`,
-        /// `database description` or `default user name`.
+        /// `database description`, `default user name` or `recycle bin name`.
         field: &'static str,
     },
     /// The entry has no custom field with this name.
@@ -91,6 +89,14 @@ pub enum EditError {
     InvalidStandardIcon(usize),
     /// Custom icon data that is empty or is not a PNG image (no PNG signature).
     InvalidIconData,
+    /// Custom icon data larger than [`MAX_CUSTOM_ICON_BYTES`](super::MAX_CUSTOM_ICON_BYTES)
+    /// (256 KB, decision D55). Only adding an icon is refused for this reason: icons already in
+    /// a file are kept, however large.
+    IconTooLarge,
+    /// The name is one of a TOTP field (`otp`, `TOTP Seed`, `TOTP Settings` or one of
+    /// `TimeOtp-*`, whatever the case): the custom field functions leave them alone, the TOTP is
+    /// edited with the TOTP functions ([`Vault::set_totp`] and the others, decision D56).
+    TotpFieldName,
     /// The entry (or the history version of it) has no attachment with this name.
     AttachmentNotFound(EntryId),
     /// An attachment name that is empty or only white space.
@@ -145,6 +151,10 @@ impl fmt::Display for EditError {
                 write!(f, "there is no standard icon number {number}")
             }
             Self::InvalidIconData => f.write_str("the icon is empty or is not a PNG image"),
+            Self::IconTooLarge => f.write_str("the icon is larger than 256 KB"),
+            Self::TotpFieldName => f.write_str(
+                "otp, TOTP Seed, TOTP Settings and TimeOtp-* hold the TOTP and are edited with the TOTP functions",
+            ),
             Self::AttachmentNotFound(id) => {
                 write!(f, "entry {id} has no attachment with this name")
             }
@@ -371,6 +381,27 @@ impl Vault {
         }
     }
 
+    /// The name a recycle bin created by a deletion will get (`Recycle Bin` unless set).
+    pub fn recycle_bin_name(&self) -> &str {
+        &self.recycle_bin_name
+    }
+
+    /// Sets the name the recycle bin group gets when a deletion has to create it, so that the
+    /// app can pass it translated according to the language (it is not stored in the file by
+    /// itself, so call it after every open; for a new database
+    /// [`CreateOptions::recycle_bin_name`](super::CreateOptions::recycle_bin_name) does it).
+    /// A bin that the file already has is never renamed. Does not mark the vault as modified.
+    ///
+    /// # Errors
+    ///
+    /// [`EditError::InvalidText`] (`recycle bin name`) for a character XML cannot carry; the
+    /// previous name is kept.
+    pub fn set_recycle_bin_name(&mut self, name: &str) -> Result<(), EditError> {
+        check_text("recycle bin name", name)?;
+        name.clone_into(&mut self.recycle_bin_name);
+        Ok(())
+    }
+
     pub(super) fn recycle_bin_enabled(&self) -> bool {
         self.db.meta.recyclebin_enabled.unwrap_or(true)
     }
@@ -405,7 +436,7 @@ impl Vault {
         let mut root = self.db.root_mut();
         let mut bin = root.add_group();
         let id = bin.id();
-        bin.name = RECYCLE_BIN_NAME.to_owned();
+        bin.name.clone_from(&self.recycle_bin_name);
         bin.set_icon_builtin(RECYCLE_BIN_ICON);
         bin.enable_autotype = Some(false);
         bin.enable_searching = Some(false);

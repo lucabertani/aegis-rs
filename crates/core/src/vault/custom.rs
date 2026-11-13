@@ -10,9 +10,13 @@
 //! A custom field is any field of an entry except the five standard ones (`Title`, `UserName`,
 //! `Password`, `URL`, `Notes`; compared exactly, as KeePassXC's `EntryAttributes::isDefaultAttribute`
 //! does). Names are case sensitive, must not be empty or only white space, and are unique within
-//! an entry. The TOTP field `otp` and the other TOTP fields are custom fields like any other here
-//! ([`FieldInfo::is_totp`](super::FieldInfo::is_totp) tells them apart for an interface that
-//! handles TOTP separately). The value of a protected field is wiped from memory when it is
+//! an entry. The TOTP fields (`otp`, `TOTP Seed`, `TOTP Settings` and `TimeOtp-*`, whatever the
+//! case) are custom fields in the file, but these functions refuse them all with
+//! [`EditError::TotpFieldName`], as a field to add, change, rename (from or to such a name),
+//! delete or protect: the TOTP is edited with the functions of [`otp`](super::otp) only
+//! (decision D56; KeePassXC lets the user edit them as plain fields).
+//! [`FieldInfo::is_totp`](super::FieldInfo::is_totp) tells them apart for an interface that
+//! handles TOTP separately. The value of a protected field is wiped from memory when it is
 //! replaced or deleted, and is only read through
 //! [`EntryView::field_secret`](super::EntryView::field_secret).
 //!
@@ -38,13 +42,28 @@ use keepass::db::{self as kp, Times, Value, fields};
 use super::{
     EntryId, Timestamp, Vault,
     edit::{EditError, check_text, stored_text, value},
+    model::is_totp_field,
 };
 
 /// What separates tags in a file; none of them can be part of a tag.
 const TAG_SEPARATORS: [char; 3] = [',', ';', '\t'];
 
-/// Checks a custom field name: not empty, not a standard field, XML-safe.
+/// True for the names of the TOTP fields: `otp`, `TOTP Seed`, `TOTP Settings` and the KeePass 2
+/// plug-in's `TimeOtp-*`, whatever the case (decision D56). The fields [`is_totp_field`] knows
+/// and, to be prudent, any other name starting with `TimeOtp-`.
+fn is_reserved_totp_name(name: &str) -> bool {
+    is_totp_field(name)
+        || name
+            .as_bytes()
+            .get(..8)
+            .is_some_and(|start| start.eq_ignore_ascii_case(b"TimeOtp-"))
+}
+
+/// Checks a custom field name: not empty, not a standard field, not a TOTP field, XML-safe.
 fn check_field_name(name: &str) -> Result<(), EditError> {
+    if is_reserved_totp_name(name) {
+        return Err(EditError::TotpFieldName);
+    }
     if name.trim().is_empty() {
         return Err(EditError::EmptyFieldName);
     }
@@ -150,7 +169,7 @@ impl Vault {
     /// # Errors
     ///
     /// [`EditError::EntryNotFound`]; [`EditError::EmptyFieldName`];
-    /// [`EditError::StandardFieldName`]; [`EditError::DuplicateFieldName`];
+    /// [`EditError::StandardFieldName`]; [`EditError::TotpFieldName`]; [`EditError::DuplicateFieldName`];
     /// [`EditError::InvalidText`] for a name or value XML cannot carry.
     pub fn add_custom_field(
         &mut self,
@@ -176,7 +195,7 @@ impl Vault {
     ///
     /// # Errors
     ///
-    /// [`EditError::EntryNotFound`]; [`EditError::StandardFieldName`] for a standard field;
+    /// [`EditError::EntryNotFound`]; [`EditError::StandardFieldName`] for a standard field; [`EditError::TotpFieldName`];
     /// [`EditError::FieldNotFound`]; [`EditError::InvalidText`].
     pub fn set_custom_field_value(
         &mut self,
@@ -235,7 +254,7 @@ impl Vault {
     ///
     /// # Errors
     ///
-    /// [`EditError::EntryNotFound`]; [`EditError::StandardFieldName`];
+    /// [`EditError::EntryNotFound`]; [`EditError::StandardFieldName`]; [`EditError::TotpFieldName`];
     /// [`EditError::FieldNotFound`].
     pub fn delete_custom_field(&mut self, entry: EntryId, name: &str) -> Result<(), EditError> {
         self.custom_field_of(entry, name)?;
@@ -252,7 +271,7 @@ impl Vault {
     ///
     /// # Errors
     ///
-    /// [`EditError::EntryNotFound`]; [`EditError::StandardFieldName`];
+    /// [`EditError::EntryNotFound`]; [`EditError::StandardFieldName`]; [`EditError::TotpFieldName`];
     /// [`EditError::FieldNotFound`].
     pub fn set_custom_field_protected(
         &mut self,
@@ -286,6 +305,9 @@ impl Vault {
     fn custom_field_of(&self, entry: EntryId, name: &str) -> Result<&Value<String>, EditError> {
         if fields::KNOWN_FIELDS.contains(&name) {
             return Err(EditError::StandardFieldName);
+        }
+        if is_reserved_totp_name(name) {
+            return Err(EditError::TotpFieldName);
         }
         self.entry_of(entry)?
             .fields
@@ -455,7 +477,12 @@ mod tests {
         assert_eq!(check_field_name("Notes"), Err(EditError::StandardFieldName));
         // exact comparison, as KeePassXC
         assert_eq!(check_field_name("title"), Ok(()));
-        assert_eq!(check_field_name("otp"), Ok(()));
+        // the TOTP fields are not custom fields (step 1.12, D56)
+        for name in ["otp", "OTP", "TOTP Seed", "totp settings", "TimeOtp-Secret-Base32", "TimeOtp-Whatever"] {
+            assert_eq!(check_field_name(name), Err(EditError::TotpFieldName), "{name}");
+        }
+        assert_eq!(check_field_name("otpx"), Ok(()));
+        assert_eq!(check_field_name("TimeOtp"), Ok(()));
         assert_eq!(
             check_field_name("a\u{0}b"),
             Err(EditError::InvalidText {

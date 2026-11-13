@@ -111,8 +111,10 @@ impl Argon2Params {
     /// header asks for more memory, and saving it again, never check it: the values are read
     /// with [`Vault::crypto_settings`](super::Vault::crypto_settings) as they are (whether the
     /// machine can actually allocate that much is another matter: the open then fails when the
-    /// key derivation cannot get the memory). Passing such read-back settings unchanged to
-    /// `set_crypto_settings` is refused, like any other value above the ceiling.
+    /// key derivation cannot get the memory). Passing such read-back settings to
+    /// `set_crypto_settings` is accepted while the memory is still the file's own value
+    /// (decision D53, see [`CryptoSettings::validate_replacing`]); any other value above the
+    /// ceiling is refused.
     pub const MEMORY_BYTES: RangeInclusive<u64> = MIB..=4096 * MIB;
     /// Lanes accepted by [`CryptoSettings::validate`]: as KeePassXC 2.8's settings (1 to 128).
     pub const PARALLELISM: RangeInclusive<u32> = 1..=128;
@@ -127,11 +129,16 @@ impl Argon2Params {
         version: Self::VERSION_13,
     };
 
-    fn validate(&self) -> Result<(), SettingError> {
+    /// `inherited_memory` is the memory the file already has: a value above the ceiling is
+    /// accepted when it is exactly that one (decision D53).
+    fn validate(&self, inherited_memory: Option<u64>) -> Result<(), SettingError> {
         if !Self::ITERATIONS.contains(&self.iterations) {
             return Err(SettingError::Argon2Iterations(self.iterations));
         }
-        if !Self::MEMORY_BYTES.contains(&self.memory_bytes) {
+        let inherited = inherited_memory == Some(self.memory_bytes);
+        let too_little = self.memory_bytes < *Self::MEMORY_BYTES.start();
+        let too_much = self.memory_bytes > *Self::MEMORY_BYTES.end() && !inherited;
+        if too_little || too_much {
             return Err(SettingError::Argon2Memory(self.memory_bytes));
         }
         if !self.memory_bytes.is_multiple_of(1024) {
@@ -180,6 +187,24 @@ impl CryptoSettings {
     ///
     /// The first parameter found out of range.
     pub fn validate(&self) -> Result<(), SettingError> {
+        self.validate_replacing(None)
+    }
+
+    /// As [`validate`](Self::validate), for settings that replace those of an existing file
+    /// (`current`, what [`Vault::crypto_settings`](super::Vault::crypto_settings) returns): an
+    /// Argon2 memory above the ceiling is accepted when it is the very value `current` has
+    /// (decision D53), so that the other settings of a file made elsewhere with more memory can
+    /// be changed. A *different* value above the ceiling is refused, and so is any other
+    /// parameter out of range. With `None` it is `validate`.
+    ///
+    /// # Errors
+    ///
+    /// The first parameter found out of range.
+    pub fn validate_replacing(&self, current: Option<&CryptoSettings>) -> Result<(), SettingError> {
+        let inherited_memory = match current.map(|settings| &settings.kdf) {
+            Some(Kdf::Argon2d(params) | Kdf::Argon2id(params)) => Some(params.memory_bytes),
+            _ => None,
+        };
         if self.inner_stream == InnerStream::None {
             return Err(SettingError::InnerStreamNone);
         }
@@ -188,14 +213,18 @@ impl CryptoSettings {
                 Err(SettingError::AesRounds(*rounds))
             }
             Kdf::AesKdf { .. } => Ok(()),
-            Kdf::Argon2d(params) | Kdf::Argon2id(params) => params.validate(),
+            Kdf::Argon2d(params) | Kdf::Argon2id(params) => params.validate(inherited_memory),
         }
     }
 
     /// `base` with these settings in place of its cipher, inner stream, compression and KDF
     /// (version and public custom data are kept), after [`validate`](Self::validate).
-    pub(crate) fn to_config(&self, base: &DatabaseConfig) -> Result<DatabaseConfig, SettingError> {
-        self.validate()?;
+    pub(crate) fn to_config(
+        &self,
+        base: &DatabaseConfig,
+        current: Option<&CryptoSettings>,
+    ) -> Result<DatabaseConfig, SettingError> {
+        self.validate_replacing(current)?;
         let mut config = base.clone();
         config.outer_cipher_config = match self.cipher {
             Cipher::Aes256 => OuterCipherConfig::AES256,
@@ -470,7 +499,7 @@ mod tests {
         for (kdf, expected) in bad {
             assert_eq!(with_kdf(kdf).validate(), Err(expected), "{kdf:?}");
             assert_eq!(
-                with_kdf(kdf).to_config(&DatabaseConfig::default()),
+                with_kdf(kdf).to_config(&DatabaseConfig::default(), None),
                 Err(expected)
             );
             assert!(!expected.to_string().is_empty());
@@ -540,7 +569,7 @@ mod tests {
                             compression,
                             kdf,
                         };
-                        let config = settings.to_config(&base).unwrap();
+                        let config = settings.to_config(&base, None).unwrap();
                         assert_eq!(config.version, base.version);
                         assert_eq!(CryptoSettings::from_config(&config), Some(settings));
                     }

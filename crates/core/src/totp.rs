@@ -39,9 +39,12 @@ use zeroize::Zeroizing;
 pub const DEFAULT_PERIOD: u32 = 30;
 /// Number of digits when a URI does not give one.
 pub const DEFAULT_DIGITS: u8 = 6;
-/// Number of characters in a Steam code when the URI does not say (decision D44; KeePassXC 2.8.0
-/// shows 6 in that case, but writes `digits=5` itself).
+/// Number of characters in a Steam code that Aegis writes, and that `step;S` of the legacy
+/// `TOTP Settings` gives: what KeePassXC 2.8.0 writes (`Totp::STEAM_DIGITS`).
 const STEAM_DIGITS: u8 = 5;
+/// Number of characters in a Steam code when an `otpauth` URI has no `digits` (decision D51,
+/// checked against `keepassxc-cli show -t` 2.8.0, which shows 6 characters then).
+const STEAM_DIGITS_WITHOUT_DIGITS: u8 = 6;
 /// Most digits (characters, for Steam) KeePassXC reads: larger values are clamped to this.
 const MAX_READ_DIGITS: u32 = 10;
 /// Most digits a Steam code gets from [`TotpConfig::set_digits`].
@@ -79,7 +82,8 @@ impl Algorithm {
 pub enum Encoder {
     /// Decimal digits, as in RFC 4226.
     Decimal,
-    /// Steam Guard: characters (five by default) from a 26-letter alphabet (`encoder=steam`).
+    /// Steam Guard: characters from a 26-letter alphabet (`encoder=steam`); five when Aegis
+    /// writes one and for `step;S`, six when a URI has no `digits`.
     Steam,
 }
 
@@ -194,7 +198,8 @@ impl TotpConfig {
     /// - `digits` is read as an unsigned number (surrounding spaces and a leading `+` are fine,
     ///   anything else that is not a number, or one above 4294967295, counts as 0) and clamped to
     ///   1-10, so `digits=3` gives 3-digit codes and `digits=99` 10-digit ones. Without it:
-    ///   6 digits, or 5 characters for Steam (decision D44).
+    ///   6 digits, or 6 characters for Steam too (decision D51; KeePassXC itself writes
+    ///   `digits=5` for Steam, so a URI that has it keeps 5).
     /// - `period` is read the same way and clamped to 1-86400 seconds: `period=0`, `period=abc`
     ///   and an empty `period=` are one second, `period=100000` is a day. Without it: 30.
     /// - `algorithm` is `SHA1`, `SHA256`, `SHA512`, `HMAC-SHA-256` or `HMAC-SHA-512` in any
@@ -284,7 +289,7 @@ impl TotpConfig {
 
         let encoder = encoder.unwrap_or(Encoder::Decimal);
         let digits = match digits {
-            None if encoder == Encoder::Steam => STEAM_DIGITS,
+            None if encoder == Encoder::Steam => STEAM_DIGITS_WITHOUT_DIGITS,
             None => DEFAULT_DIGITS,
             Some(n) => n.clamp(1, MAX_READ_DIGITS) as u8, // at most 10
         };
@@ -1383,8 +1388,8 @@ mod tests {
             assert_eq!(read(&format!("&digits={value}")).digits(), want, "digits={value:?}");
         }
         assert_eq!(read("").digits(), 6, "absent");
-        // Steam: absent is 5 (decision D44), the rest as above
-        for (params, want) in [("&encoder=steam", 5), ("&encoder=steam&digits=8", 8), ("&encoder=steam&digits=0", 1), ("&encoder=steam&digits=99", 10)] {
+        // Steam: absent is 6 (decision D51), the rest as above
+        for (params, want) in [("&encoder=steam", 6), ("&encoder=steam&digits=5", 5), ("&encoder=steam&digits=8", 8), ("&encoder=steam&digits=0", 1), ("&encoder=steam&digits=99", 10)] {
             assert_eq!(read(params).digits(), want, "{params}");
         }
     }
@@ -1519,8 +1524,8 @@ mod tests {
         assert_eq!(err("otpauth://totp/x?secret="), Error::MissingSecret);
         assert_eq!(err("otpauth://totp/x"), Error::MissingSecret);
         assert_eq!(err("otpauth://totp/x?secret=MZX"), Error::InvalidSecret);
-        // KeePassXC shows 6 characters for Steam without `digits`; decision D44 says 5
-        assert_eq!(TotpConfig::parse("otpauth://totp/x?secret=MZXW6YTB&encoder=steam").unwrap().digits(), 5);
+        // KeePassXC shows 6 characters for Steam without `digits` (decision D51)
+        assert_eq!(TotpConfig::parse("otpauth://totp/x?secret=MZXW6YTB&encoder=steam").unwrap().digits(), 6);
         // KeePassXC ignores an `otp` field with leading white space
         assert!(TotpConfig::parse("  otpauth://totp/x?secret=MZXW6YTB").is_ok());
         // writing keeps the strict limits
@@ -1616,11 +1621,11 @@ mod tests {
             m.to_uri().as_str(),
             "otpauth://totp/Steam:you?secret=MZXW6YTB&period=30&digits=5&issuer=Steam&algorithm=SHA1&encoder=steam"
         );
-        // Steam code length follows `digits` (as in KeePassXC); default 5.
+        // Steam code length follows `digits` (as in KeePassXC); default 6 without `digits` (D51).
         let c = TotpConfig::parse("otpauth://totp/s?secret=MZXW6YTB&encoder=STEAM&digits=8").unwrap();
         assert_eq!((c.digits(), c.code_at(0).len()), (8, 8));
         let c = TotpConfig::parse("otpauth://totp/s?secret=MZXW6YTB&encoder=steam").unwrap();
-        assert_eq!((c.digits(), c.code_at(0).len()), (5, 5));
+        assert_eq!((c.digits(), c.code_at(0).len()), (6, 6));
         // out of range is clamped when reading (1 to 10), as KeePassXC does
         for (digits, want) in [("0", 1), ("11", 10), ("x", 1)] {
             let uri = format!("otpauth://totp/s?secret=MZXW6YTB&encoder=steam&digits={digits}");

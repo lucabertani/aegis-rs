@@ -304,7 +304,7 @@ impl FieldInfo<'_> {
 
 /// Fields that hold TOTP settings or seeds: `otp` (KeePassXC; the match ignores case, to be
 /// prudent), the legacy `TOTP Seed` / `TOTP Settings` and the KeePass 2 plug-in's `TimeOtp-*`.
-fn is_totp_field(name: &str) -> bool {
+pub(super) fn is_totp_field(name: &str) -> bool {
     [
         fields::OTP,
         "totp seed",

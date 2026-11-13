@@ -194,14 +194,20 @@ fn custom_field_names_and_values_are_checked() {
 }
 
 #[test]
-fn totp_fields_are_ordinary_custom_fields_that_say_so() {
+fn totp_fields_are_listed_among_the_custom_fields_and_say_so() {
     let (mut vault, id) = one_entry();
-    vault
-        .add_custom_field(id, "otp", "otpauth://totp/x?secret=JBSWY3DPEHPK3PXP", true)
-        .unwrap();
-    vault
-        .add_custom_field(id, "TOTP Seed", "abc", true)
-        .unwrap();
+    // the custom field functions refuse these names (step 1.12, D56): a file made elsewhere has
+    // them, so put them in the way a file would
+    for (name, text) in [
+        ("otp", "otpauth://totp/x?secret=JBSWY3DPEHPK3PXP"),
+        ("TOTP Seed", "abc"),
+    ] {
+        vault
+            .db
+            .entry_mut(id.to_kp())
+            .unwrap()
+            .set(name, keepass::db::Value::protected(text.to_owned()));
+    }
     vault.add_custom_field(id, "otpx", "no", false).unwrap();
     vault.add_custom_field(id, "Other", "no", false).unwrap();
     let flags: Vec<(&str, bool)> = vault
@@ -888,9 +894,10 @@ fn custom_icons_are_stored_as_given_and_reused() {
     assert_eq!(icons[1].name(), None);
     assert!(icons[1].modified().unwrap().unix_seconds() >= now_seconds() - 5);
     assert_eq!(vault.custom_icon(first).unwrap().data(), image.as_slice());
-    // a big image is fine: the core does not look inside
+    // a big image is fine up to 256 KB (step 1.12): the core does not look inside
     let mut big = png(3);
-    big.extend(std::iter::repeat_n(0xAB, 400_000));
+    big.extend(std::iter::repeat_n(0xAB, MAX_CUSTOM_ICON_BYTES - big.len()));
+    assert_eq!(big.len(), MAX_CUSTOM_ICON_BYTES, "exactly at the ceiling is fine");
     let third = vault.add_custom_icon(&big, None).unwrap();
     let back = assert_round_trip(&mut vault);
     let ids: Vec<_> = back.custom_icons().map(|icon| icon.id()).collect();

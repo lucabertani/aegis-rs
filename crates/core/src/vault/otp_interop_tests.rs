@@ -31,7 +31,7 @@ const RFC_SECRET: &str = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ";
 const OTHER_SECRET: &str = "JBSWY3DPEHPK3PXP";
 
 /// A vault protected by the password the helpers of `interop_tests` feed to the CLI.
-fn new_vault() -> Vault {
+pub(super) fn new_vault() -> Vault {
     Vault::create(
         "otp interop",
         password(PW),
@@ -41,7 +41,7 @@ fn new_vault() -> Vault {
     .unwrap()
 }
 
-fn write(vault: &mut Vault, dir: &TestDir, name: &str) -> std::path::PathBuf {
+pub(super) fn write(vault: &mut Vault, dir: &TestDir, name: &str) -> std::path::PathBuf {
     let path = dir.0.join(name);
     let mut data = Vec::new();
     vault.save_to(&mut data).unwrap();
@@ -49,7 +49,7 @@ fn write(vault: &mut Vault, dir: &TestDir, name: &str) -> std::path::PathBuf {
     path
 }
 
-fn add_entry(vault: &mut Vault, title: &str, username: &str) -> EntryId {
+pub(super) fn add_entry(vault: &mut Vault, title: &str, username: &str) -> EntryId {
     let group = root(vault);
     vault
         .create_entry(
@@ -62,7 +62,7 @@ fn add_entry(vault: &mut Vault, title: &str, username: &str) -> EntryId {
         .unwrap()
 }
 
-fn raw(vault: &mut Vault, id: EntryId, name: &str, text: &str, protected: bool) {
+pub(super) fn raw(vault: &mut Vault, id: EntryId, name: &str, text: &str, protected: bool) {
     let mut entry = vault.db.entry_mut(id.to_kp()).unwrap();
     entry.set(
         name,
@@ -95,7 +95,7 @@ fn shown_by_keepassxc(cli: &Path, path: &Path, entry: &str) -> Shown {
 }
 
 /// Why KeePassXC and Aegis do not agree about the entry `title`, if they do not. Runs the CLI.
-fn disagreement(cli: &Path, path: &Path, vault: &Vault, title: &str) -> Option<String> {
+pub(super) fn disagreement(cli: &Path, path: &Path, vault: &Vault, title: &str) -> Option<String> {
     let entry = vault.entries().find(|e| e.title() == title).unwrap();
     let shown = shown_by_keepassxc(cli, path, title);
     match entry.totp() {
@@ -140,7 +140,7 @@ fn disagreement(cli: &Path, path: &Path, vault: &Vault, title: &str) -> Option<S
 }
 
 /// Runs `disagreement` for every title, a few processes at a time.
-fn all_disagreements(cli: &Path, path: &Path, vault: &Vault, titles: &[String]) -> Vec<String> {
+pub(super) fn all_disagreements(cli: &Path, path: &Path, vault: &Vault, titles: &[String]) -> Vec<String> {
     let found = std::sync::Mutex::new(Vec::new());
     let workers = 6;
     std::thread::scope(|scope| {

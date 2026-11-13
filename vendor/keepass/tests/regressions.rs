@@ -492,3 +492,30 @@ fn tags_are_written_with_the_keepassxc_separator() {
     assert_eq!(texts(&xml_of(&saved, "pw"), "Tags"), ["alpha,beta,gamma"]);
     assert_eq!(reopen(&saved, "pw").entry(id).unwrap().tags, ["alpha", "beta", "gamma"]);
 }
+
+/// Step 1.12 (D53). KeePassXC refuses a version 2.0 key file whose `Data` is malformed (empty, not
+/// hex digits only, cut by an XML error, ...) as corrupt. Upstream keepass 0.17.0 hashed such a
+/// file as if it were a bare key file (or took its text as the key), so the database looked as if
+/// it had a wrong password.
+#[test]
+fn key_file_with_malformed_key_data_is_refused() {
+    let key_file = |data: &str| {
+        format!(
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<KeyFile><Meta><Version>2.0</Version></Meta>\
+             <Key><Data Hash=\"A65F0C2D\">{data}</Data></Key></KeyFile>"
+        )
+    };
+    let good = "36057B1C 35037FD9 62257893 C0A22403 EE3F8FBB 504D9981 08B821CB 00D28F89";
+    let key_of = |text: &str| DatabaseKey::new().with_keyfile(&mut text.as_bytes()).unwrap();
+    let mut out = Vec::new();
+    Database::new().save(&mut out, key_of(&key_file(good))).unwrap();
+    // an entity reference or a CDATA section inside the key is part of it (KeePassXC reads it so)
+    Database::parse(&out, key_of(&key_file("36057B1C&#32;35037FD9 62257893 C0A22403 EE3F8FBB 504D9981 08B821CB 00D28F89")))
+        .expect("a character reference to a space: opens");
+    for bad in ["not hex at all", "", "36057B1CZ", "3605&7B1C", "3605<b/>7B1C"] {
+        let text = key_file(bad);
+        let mut sink = Vec::new();
+        assert!(Database::new().save(&mut sink, key_of(&text)).is_err(), "{:?} must be refused when saving", bad);
+        assert!(Database::parse(&out, key_of(&text)).is_err(), "{:?} must be refused when opening", bad);
+    }
+}

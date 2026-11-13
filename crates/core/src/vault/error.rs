@@ -69,7 +69,9 @@ pub enum Error {
     InvalidSettings(SettingError),
     /// The key file is damaged: a KeePass XML key file (version 2.0) whose check code (the
     /// `Hash` attribute, the first 4 bytes of the key's SHA-256) is missing or does not match
-    /// its key, which KeePassXC refuses too. Returned instead of
+    /// its key, or whose key data is malformed (empty, not hex digits only, cut by an XML
+    /// error, an element inside it, the version given after the key), which KeePassXC refuses
+    /// too (decisions D43 and D53). Returned instead of
     /// [`InvalidCredentials`](Self::InvalidCredentials) when opening, and when saving with such
     /// a key file; nothing else about the file or the credentials is wrong. Other key files
     /// (any format, any contents) are accepted as they always were.
@@ -121,7 +123,9 @@ impl fmt::Display for Error {
             },
             Self::InvalidSettings(err) => write!(f, "invalid encryption setting: {err}"),
             Self::CorruptKeyFile => {
-                f.write_str("the key file is damaged (its check code does not match its key)")
+                f.write_str(
+                    "the key file is damaged (its check code does not match its key, or its key data is malformed)",
+                )
             }
             Self::AlreadyExists => {
                 f.write_str("a file already exists at this path, so no database was created")
@@ -208,7 +212,9 @@ pub(crate) fn from_open_error(err: DatabaseOpenError) -> Error {
         DatabaseOpenError::Key(DatabaseKeyError::IncorrectKey) => Error::InvalidCredentials,
         DatabaseOpenError::Key(DatabaseKeyError::EmptyKey) => Error::NoCredentials,
         DatabaseOpenError::Key(DatabaseKeyError::Io(inner)) => Error::Io(inner),
-        DatabaseOpenError::Key(DatabaseKeyError::KeyFileChecksum) => Error::CorruptKeyFile,
+        DatabaseOpenError::Key(
+            DatabaseKeyError::KeyFileChecksum | DatabaseKeyError::KeyFileMalformed,
+        ) => Error::CorruptKeyFile,
         // the backend falls back to hashing any key file it cannot parse, so these do not occur
         // today; a key file that cannot be used is a wrong key file
         DatabaseOpenError::Key(_) => Error::InvalidCredentials,
@@ -223,7 +229,9 @@ pub(crate) fn from_open_error(err: DatabaseOpenError) -> Error {
 pub(crate) fn from_save_error(err: DatabaseSaveError) -> Error {
     match err {
         DatabaseSaveError::Io(inner) => Error::Write(inner),
-        DatabaseSaveError::Key(DatabaseKeyError::KeyFileChecksum) => Error::CorruptKeyFile,
+        DatabaseSaveError::Key(
+            DatabaseKeyError::KeyFileChecksum | DatabaseKeyError::KeyFileMalformed,
+        ) => Error::CorruptKeyFile,
         other => Error::Serialize(Detail::from_source(other)),
     }
 }
