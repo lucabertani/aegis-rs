@@ -169,9 +169,9 @@ Obiettivo: trovare il framework con **la grafica migliore tra quelli che stanno 
 
 | ID | Step | Modello | Dipende | Accettazione | Stato |
 |----|------|---------|---------|--------------|-------|
-| 3.1 | Icona nella tray con menu; avvio con Windows | sonnet | 2.2 | — | ✅ (clic, menu e aspetto da provare a mano con `tray_demo`) |
+| 3.1 | Icona nella tray con menu; avvio con Windows | sonnet | 2.2 | — | ✅ (provato a mano dall'utente con `tray_demo` il 2026-11-14: funziona; due icone chieste, D72) |
 | 3.2 | Shortcut globale configurabile (default `Ctrl+Shift+Spazio`) | sonnet | 2.2 | — | ✅ (pressione vera dei tasti da provare a mano con `hotkey_demo`) |
-| 3.3 | Auto-type nella finestra che aveva il focus prima del popup | sonnet | 3.2 | Prova su browser, terminale, app native | ✅ (digitazione vera da provare a mano con `autotype_demo`) |
+| 3.3 | Auto-type nella finestra che aveva il focus prima del popup | sonnet | 3.2 | Prova su browser, terminale, app native | ✅ (provato a mano dall'utente con `autotype_demo` il 2026-11-14: funziona) |
 | 3.4 | Appunti: copia esclusa dalla cronologia di Windows, cancellazione automatica (tempo da D17) | sonnet | 2.2, D17 | — | ⬜ |
 | 3.5 | Custodia della chiave del db legata all'account Windows; avvio già sbloccato senza richieste (D10) | opus | 2.2 | Chiave mai in chiaro su disco; disattivabile; ripiego su master password | ⬜ |
 | 3.6 | Windows Hello come conferma, dove richiesto (D11, D25) | opus | 3.5, D11, D25 | — | ⬜ |
