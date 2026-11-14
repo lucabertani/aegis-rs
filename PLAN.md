@@ -19,7 +19,7 @@ Password manager personale su archivio `.kdbx`: app desktop nativa in Rust + est
 - **Non più necessario:** prototipo a due processi (tre candidati rispettano V2 nello stesso processo). **Escluso:** variante `gpui-fast` (fork di un mese; ribaltabile dall'utente).
 - **Uso di memcheck:** `cargo run --release -p memcheck -- run <exe> --label <nome> --header` (protocollo completo, chiude ciò che ha avviato); `... -- attach --name KeePassXC.exe --no-scroll --no-minimize` (sola lettura). I prototipi devono trattare la riduzione a icona (`SC_MINIMIZE`) come "vai in tray e rilascia la UI".
 - **Da fare quando si collega l'eseguibile (3.2):** costruire anche `WindowsHotkey::new` e passarlo a `PlatformServices`; la funzione che riceve le pressioni le trasforma in `Event::GlobalShortcut`.
-- **In sospeso:** nessuna domanda aperta. Da ricordare allo step 4.6: la GUI rifiuta, mentre si registra la shortcut, i tasti senza codice fisso (D68/216).
+- **In sospeso:** domande 219–224 (auto-type), da decidere prima del 3.3. Da ricordare allo step 4.6: la GUI rifiuta, mentre si registra la shortcut, i tasti senza codice fisso (D68/216).
 
 ---
 
@@ -331,10 +331,16 @@ Obiettivo: trovare il framework con **la grafica migliore tra quelli che stanno 
 
 ## Domande aperte
 
-Le nuove domande vanno aggiunte qui, numerate da 219 in poi.
+Le nuove domande vanno aggiunte qui, numerate da 225 in poi.
 
 | # | Domanda | Raccomandazione | Blocca |
 |---|---------|-----------------|--------|
+| 219 | Auto-type (3.3): come si inviano i tasti. (a) come caratteri Unicode: scrive qualsiasi carattere con qualsiasi tastiera, ma alcune finestre non li accettano (certi desktop remoti e macchine virtuali, alcuni giochi); (b) come tasti fisici secondo la tastiera in uso: accettati quasi ovunque, ma i caratteri che la tastiera non ha non si possono scrivere e i tasti morti (accenti) vanno gestiti; (c) b con ripiego su a per i caratteri mancanti | (a) | 3.3 |
+| 220 | Auto-type: velocità. (a) tutto in un colpo; (b) piccola pausa fissa tra i caratteri (alcuni programmi perdono tasti se arrivano troppo in fretta; KeePassXC usa 25 ms); (c) pausa regolabile nelle impostazioni | (b), pochi millisecondi, senza impostazione | 3.3 |
+| 221 | Auto-type: i tasti della scorciatoia del popup (`Ctrl`, `Shift`) possono essere ancora premuti quando parte la digitazione, e trasformerebbero il testo in comandi. (a) attendere il rilascio fino a un tempo massimo, poi rinunciare con un errore; (b) rilasciarli noi da programma e digitare subito | (a) | 3.3 |
+| 222 | Auto-type: la finestra di destinazione non c'è più o il focus non le è tornato. (a) rinunciare con un errore, non si digita nulla; (b) digitare nella finestra che ha il focus in quel momento | (a): una password non va mai scritta nella finestra sbagliata | 3.3 |
+| 223 | Auto-type: destinazione avviata come amministratore. Windows scarta in silenzio i tasti inviati da un programma non amministratore. (a) accorgersene e mostrare un errore dedicato; (b) nessun controllo (non succede nulla e l'utente non sa perché) | (a) | 3.3 |
+| 224 | Auto-type: dopo il valore si preme qualcosa? D15 dice che si digita il solo campo. (a) niente; (b) `Tab` dopo lo username; (c) `Invio` dopo la password | (a) | 3.3 |
 
 ---
 
