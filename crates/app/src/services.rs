@@ -2,14 +2,17 @@
 //! operating-system code: time, file reading and writing for attachments, icons and key files,
 //! background work, and (from `aegis-platform`) clipboard, auto-type and file pickers.
 //!
-//! Real implementations of the platform traits arrive in Phase 3; [`SystemClock`], [`StdFiles`]
+//! Real implementations of the platform traits arrive in Phase 3 (the tray and the autostart
+//! are in `aegis-platform` since step 3.1); [`SystemClock`], [`StdFiles`]
 //! and the thread spawner of the runner are the real ones that need no OS-specific code.
 
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
-use aegis_platform::{AutoType, Clipboard, FilePicker, SystemLocale, UrlOpener};
+use aegis_platform::{
+    AutoType, Autostart, Clipboard, FilePicker, SystemLocale, Tray, UrlOpener,
+};
 use zeroize::Zeroizing;
 
 use crate::event::Event;
@@ -267,6 +270,10 @@ pub struct Services {
     pub settings: Box<dyn SettingsStore>,
     /// The language of the system, for the first start (D60/153).
     pub locale: Box<dyn SystemLocale>,
+    /// The tray icon and its menu.
+    pub tray: Box<dyn Tray>,
+    /// Start with the operating system.
+    pub autostart: Box<dyn Autostart>,
     /// Background work.
     pub spawner: Box<dyn Spawner>,
 }

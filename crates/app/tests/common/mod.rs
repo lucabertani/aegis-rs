@@ -22,8 +22,8 @@ use aegis_core::vault::{
     SaveOptions, Vault, VaultFile,
 };
 use aegis_platform::{
-    AutoType, Clipboard, FilePicker, PickRequest, PickToken, Picked, PlatformError, SystemLocale,
-    UrlOpener,
+    AutoType, Autostart, Clipboard, FilePicker, PickRequest, PickToken, Picked, PlatformError,
+    SystemLocale, Tray, TrayView, UrlOpener,
 };
 use aegis_ui_api::{
     Action, EntryId, EntryRow, Snapshot, Surface, UiUpdate, UpdateSink,
@@ -267,6 +267,92 @@ impl FilePicker for FakePicker {
     }
 }
 
+/// The tray: remembers every view the app gave it.
+#[derive(Debug, Clone, Default)]
+pub struct FakeTray(Arc<Mutex<Vec<TrayView>>>);
+
+impl FakeTray {
+    /// Every view set so far, oldest first.
+    pub fn views(&self) -> Vec<TrayView> {
+        lock(&self.0).clone()
+    }
+
+    /// The view the tray shows now.
+    pub fn current(&self) -> TrayView {
+        self.views().pop().expect("the app told the tray what to show")
+    }
+
+    /// How many times the app told the tray anything.
+    pub fn updates(&self) -> usize {
+        lock(&self.0).len()
+    }
+}
+
+impl Tray for FakeTray {
+    fn set(&mut self, view: &TrayView) {
+        lock(&self.0).push(view.clone());
+    }
+}
+
+#[derive(Debug, Default)]
+struct AutostartState {
+    enabled: bool,
+    /// `enable` and `disable` calls in order: `true` for enable.
+    calls: Vec<bool>,
+    fail: bool,
+}
+
+/// Start with the system, in memory. Like the real one, a failed call changes nothing.
+#[derive(Debug, Clone, Default)]
+pub struct FakeAutostart(Arc<Mutex<AutostartState>>);
+
+impl FakeAutostart {
+    /// Whether the system would start the program at login.
+    pub fn enabled(&self) -> bool {
+        lock(&self.0).enabled
+    }
+
+    /// What the system holds, set by the test as if something else had changed it.
+    pub fn set_enabled(&self, enabled: bool) {
+        lock(&self.0).enabled = enabled;
+    }
+
+    /// The calls the app made, `true` for enable and `false` for disable.
+    pub fn calls(&self) -> Vec<bool> {
+        lock(&self.0).calls.clone()
+    }
+
+    pub fn set_failing(&self, fail: bool) {
+        lock(&self.0).fail = fail;
+    }
+}
+
+impl Autostart for FakeAutostart {
+    fn enable(&mut self) -> Result<(), PlatformError> {
+        let mut state = lock(&self.0);
+        state.calls.push(true);
+        if state.fail {
+            return Err(PlatformError::failed("access denied"));
+        }
+        state.enabled = true;
+        Ok(())
+    }
+
+    fn disable(&mut self) -> Result<(), PlatformError> {
+        let mut state = lock(&self.0);
+        state.calls.push(false);
+        if state.fail {
+            return Err(PlatformError::failed("access denied"));
+        }
+        state.enabled = false;
+        Ok(())
+    }
+
+    fn is_enabled(&self) -> Result<bool, PlatformError> {
+        Ok(lock(&self.0).enabled)
+    }
+}
+
 /// Files in memory, for attachments and icons.
 #[derive(Debug, Clone, Default)]
 pub struct FakeFiles(Arc<Mutex<HashMap<PathBuf, Vec<u8>>>>);
@@ -494,6 +580,8 @@ pub struct Harness {
     pub picker: FakePicker,
     pub files: FakeFiles,
     pub settings: FakeSettingsStore,
+    pub tray: FakeTray,
+    pub autostart: FakeAutostart,
     pub spawner: ManualSpawner,
     pub dir: TestDir,
     log: Arc<Mutex<String>>,
@@ -543,6 +631,8 @@ impl Harness {
         let picker = FakePicker::default();
         let files = FakeFiles::default();
         let spawner = ManualSpawner::default();
+        let tray = FakeTray::default();
+        let autostart = FakeAutostart::default();
         autotype.watch(ui.clone());
         let services = Services {
             clock: Box::new(clock.clone()),
@@ -553,6 +643,8 @@ impl Harness {
             files: Box::new(files.clone()),
             settings: store,
             locale: Box::new(locale),
+            tray: Box::new(tray.clone()),
+            autostart: Box::new(autostart.clone()),
             spawner: Box::new(spawner.clone()),
         };
         let sink = LoggingSink {
@@ -571,6 +663,8 @@ impl Harness {
             picker,
             files,
             settings,
+            tray,
+            autostart,
             spawner,
             dir: TestDir::new(),
             log,

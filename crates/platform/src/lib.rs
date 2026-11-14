@@ -1,11 +1,15 @@
 //! OS services: tray, global hotkey, autostart, auto-type, clipboard, key custody, Windows Hello.
 //!
-//! Phase 3 fills this crate with the real implementations. Today it holds only the **traits**
+//! Phase 3 fills this crate with the real implementations. It holds the **traits**
 //! that `aegis-app` needs to deliver a value (clipboard, auto-type) and to ask the user for a
-//! file (file picker), with no operating-system code at all. They live here, and not in
+//! file (file picker). They live here, and not in
 //! `aegis-app`, so that the dependency points the right way: `aegis-app` depends on this crate
 //! for the traits and the executable plugs in the implementations; a platform implementation
 //! never has to depend on the application logic.
+//!
+//! The Windows implementations (from step 3.1: the tray icon and start with Windows) are in the
+//! private `win` module, behind `cfg(windows)`, and use only the `windows` crate (D66). The
+//! only place of the project where `unsafe` is allowed is this crate.
 //!
 //! None of these services ever goes through a GUI: a value to copy or type travels from the
 //! core, through the app, to these traits, and a GUI never sees it.
@@ -163,3 +167,84 @@ pub trait SettingsDirectory: Send {
     /// settings are not kept between runs).
     fn settings_dir(&self) -> Option<PathBuf>;
 }
+
+/// What the system tray shows: the tooltip, the three menu labels, and whether "lock" can be
+/// chosen. Every text arrives from the app already translated: this crate has no visible string
+/// of its own.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TrayView {
+    /// Text shown when the pointer rests on the icon. The system keeps at most 127 UTF-16 units
+    /// of it; an implementation cuts a longer text.
+    pub tooltip: String,
+    /// Label of the menu item that opens the main window.
+    pub open_label: String,
+    /// Label of the menu item that locks the database.
+    pub lock_label: String,
+    /// Label of the menu item that quits.
+    pub quit_label: String,
+    /// Whether the "lock" item can be chosen (a database is unlocked).
+    pub lock_available: bool,
+}
+
+/// What the user did with the tray icon, as plain data. The executable turns each one into an
+/// event of the app (as it does with [`Picked`]); this crate does not know the app.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum TrayAction {
+    /// The "open" menu item was chosen.
+    Open,
+    /// The "lock" menu item was chosen.
+    Lock,
+    /// The "quit" menu item was chosen.
+    Quit,
+    /// The icon was clicked with the left button.
+    Click,
+}
+
+/// Receives what the user does with the tray icon. Called from the tray's own thread, so it must
+/// only hand the action over (to the app's mailbox) and return.
+pub type TrayHandler = Box<dyn Fn(TrayAction) + Send>;
+
+/// The icon in the system tray (notification area) with its menu.
+///
+/// The app tells it what to show; what the user does comes back through the [`TrayHandler`] the
+/// implementation was given when it was made.
+pub trait Tray: Send {
+    /// Shows `view`. Called whenever any part of it changes; cheap to call again with the same
+    /// value.
+    fn set(&mut self, view: &TrayView);
+}
+
+/// Start with the operating system (the program is started when the user logs in).
+pub trait Autostart: Send {
+    /// Makes the program start at login, for the current user.
+    ///
+    /// # Errors
+    ///
+    /// [`PlatformError`] when the system refuses or the program's own path is not known.
+    fn enable(&mut self) -> Result<(), PlatformError>;
+
+    /// Stops the program from starting at login. Not an error when it was not set to.
+    ///
+    /// # Errors
+    ///
+    /// [`PlatformError`] when the system refuses.
+    fn disable(&mut self) -> Result<(), PlatformError>;
+
+    /// Whether the program is set to start at login **as this executable**: an entry that
+    /// starts some other program (or another copy of this one) counts as "no".
+    ///
+    /// # Errors
+    ///
+    /// [`PlatformError`] when the system cannot be asked.
+    fn is_enabled(&self) -> Result<bool, PlatformError>;
+}
+
+pub mod icon;
+
+#[cfg(windows)]
+mod win;
+
+#[cfg(windows)]
+pub use win::{
+    WindowsAutostart, WindowsTray, RUN_KEY_PATH, RUN_VALUE_NAME,
+};

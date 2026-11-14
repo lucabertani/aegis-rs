@@ -28,9 +28,10 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use aegis_core::vault::Timestamp;
+use aegis_platform::{TrayAction, TrayView};
 use aegis_ui_api::{
-    Action, Appearance, AppAction, Catalog, ChoiceRole, DialogId, DialogKind, Lifecycle, Notice,
-    NoticeKind, Snapshot, StateUpdate, Surface, Transient, UiUpdate, UpdateSink,
+    Action, Appearance, AppAction, Catalog, ChoiceRole, DialogId, DialogKind, Language, Lifecycle,
+    Notice, NoticeKind, Snapshot, StateUpdate, Surface, Transient, UiUpdate, UpdateSink,
 };
 
 use crate::db::{Ctx, Db};
@@ -165,6 +166,9 @@ pub struct App {
     /// An automatic lock is saving what it can: dialogs are not opened (nobody is there to
     /// answer them and the window must not appear).
     pub(crate) auto_locking: bool,
+    /// What the tray was last told it shows: the tray's texts depend on exactly these two
+    /// things, so a change of either is the only reason to tell it again (`sync_tray`).
+    pub(crate) tray_shown: Option<(State, Language)>,
 }
 
 impl App {
@@ -206,7 +210,7 @@ impl App {
             initial_database.as_deref(),
             initial_key_file.as_deref(),
         );
-        Self {
+        let mut app = Self {
             shown: !settings.values.start_minimized,
             config,
             services,
@@ -242,7 +246,10 @@ impl App {
             last_activity_ms: now,
             last_activity_unix: now_unix,
             auto_locking: false,
-        }
+            tray_shown: None,
+        };
+        app.sync_tray();
+        app
     }
 
     // ---- inspection ----------------------------------------------------------------------
@@ -396,6 +403,7 @@ impl App {
             } => self.deliver(entry, credential, delivery),
             Action::WatchTotp(owner) => self.watch_totp(owner),
         }
+        self.sync_tray();
     }
 
     /// Handles something that happened outside the GUI.
@@ -418,11 +426,13 @@ impl App {
             Event::GlobalShortcut {
                 active_window_title,
             } => self.toggle_popup(active_window_title),
+            Event::Tray(action) => self.on_tray_action(action),
             Event::Picked(picked) => self.on_picked(picked),
             Event::CheckFileNow => self.check_disk(Origin::User),
             Event::FileMaybeChanged => self.check_disk(Origin::Hint),
             Event::JobDone(done) => self.on_job_done(done),
         }
+        self.sync_tray();
     }
 
     /// Time has passed: expires revealed values, refreshes TOTP codes being watched, clears the
@@ -438,6 +448,7 @@ impl App {
         self.retry_save_if_due(now);
         self.poll_disk_if_due(now);
         self.expire_notice(now);
+        self.sync_tray();
     }
 
     /// How long until something needs a [`tick`](Self::tick); `None` when nothing is pending.
@@ -553,6 +564,47 @@ impl App {
     }
 
     // ---- showing, tray, locking, quitting ------------------------------------------------
+
+    /// Tells the tray what to show when the state of the app or the language changed since the
+    /// last time (at the start, after an unlock or a lock, after a language change). Called at
+    /// the end of every input, so no path that locks or unlocks has to remember it.
+    pub(crate) fn sync_tray(&mut self) {
+        let key = (self.state(), self.settings.values.language);
+        if self.tray_shown == Some(key) {
+            return;
+        }
+        self.tray_shown = Some(key);
+        let (state, _) = key;
+        let tooltip = match state {
+            State::NoDatabase => Msg::TrayTooltipNoDatabase,
+            State::Locked => Msg::TrayTooltipLocked,
+            State::Unlocked => Msg::TrayTooltipUnlocked,
+        };
+        let view = TrayView {
+            tooltip: self.texts.msg(&tooltip),
+            open_label: self.texts.msg(&Msg::TrayOpen),
+            lock_label: self.texts.msg(&Msg::TrayLock),
+            quit_label: self.texts.msg(&Msg::TrayQuit),
+            lock_available: state == State::Unlocked,
+        };
+        self.services.tray.set(&view);
+    }
+
+    /// What the user did with the tray icon (D67). Open and a left click show the main window
+    /// (or raise it); lock and quit take the paths of the window's own buttons, which ask first
+    /// when there is something unsaved (the question brings the window back from the tray).
+    fn on_tray_action(&mut self, action: TrayAction) {
+        match action {
+            TrayAction::Open | TrayAction::Click => self.show_main(),
+            // the menu only offers it while unlocked; a late click on a stale menu is ignored
+            TrayAction::Lock => {
+                if self.db.is_some() {
+                    self.request_leave(Leaving::Lock);
+                }
+            }
+            TrayAction::Quit => self.request_leave(Leaving::Quit),
+        }
+    }
 
     /// True when an update for `surface` would be understood by the GUI (the surface is open).
     pub(crate) fn surface_open(&self, surface: Surface) -> bool {

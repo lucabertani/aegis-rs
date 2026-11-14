@@ -22,7 +22,9 @@ use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::{self, JoinHandle};
 
-use aegis_platform::{AutoType, Clipboard, FilePicker, SystemLocale, UrlOpener};
+use aegis_platform::{
+    AutoType, Autostart, Clipboard, FilePicker, SystemLocale, Tray, UrlOpener,
+};
 use aegis_ui_api::{Action, ActionSink, UpdateSink};
 
 use crate::app::{App, AppConfig};
@@ -69,6 +71,10 @@ pub struct PlatformServices {
     pub settings: Box<dyn SettingsStore>,
     /// The language of the system.
     pub locale: Box<dyn SystemLocale>,
+    /// The tray icon and its menu.
+    pub tray: Box<dyn Tray>,
+    /// Start with the operating system.
+    pub autostart: Box<dyn Autostart>,
 }
 
 /// A handle to send [`Event`]s to a running app. Cheap to clone; never blocks.
@@ -135,6 +141,8 @@ impl Runner {
                 files: platform.files,
                 settings: platform.settings,
                 locale: platform.locale,
+                tray: platform.tray,
+                autostart: platform.autostart,
                 spawner: Box::new(spawner),
             };
             let mut app = App::new(config, services, ui);

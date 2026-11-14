@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use aegis_core::vault::{self as core, VaultFile};
-use aegis_platform::Picked;
+use aegis_platform::{Picked, TrayAction};
 use aegis_ui_api::SecretText;
 
 /// Something that happened outside the GUI, handed to [`App::handle_event`](crate::App).
@@ -38,6 +38,10 @@ pub enum Event {
         /// Title of the active window, if known.
         active_window_title: Option<String>,
     },
+    /// The user did something with the tray icon (D67): the platform layer reports it as
+    /// plain data. Open and left click show the main window, lock and quit follow the same
+    /// paths as the buttons of the window.
+    Tray(TrayAction),
     /// A file dialog was answered.
     Picked(Picked),
     /// "Check the file now": compare the file on disk with the one that was read (the timer of step 2.7

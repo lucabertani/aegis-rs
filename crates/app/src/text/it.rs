@@ -507,5 +507,15 @@ pub(super) fn msg(msg: &Msg) -> String {
 
         AboutTagline => "Un gestore personale di password per database KeePass.".into(),
         UnknownTime => "ora sconosciuta".into(),
+        TrayOpen => "Apri Aegis".into(),
+        TrayLock => "Blocca".into(),
+        TrayQuit => "Esci".into(),
+        TrayTooltipNoDatabase => "Aegis — nessun database".into(),
+        TrayTooltipLocked => "Aegis — bloccato".into(),
+        TrayTooltipUnlocked => "Aegis — sbloccato".into(),
+        // The technical detail stays in English everywhere, so it is not appended here.
+        AutostartFailed(_) => {
+            "L'impostazione «Avvia con Windows» non è stata modificata.".into()
+        }
     }
 }

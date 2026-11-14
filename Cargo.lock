@@ -49,6 +49,9 @@ version = "0.1.0"
 [[package]]
 name = "aegis-platform"
 version = "0.1.0"
+dependencies = [
+ "windows",
+]
 
 [[package]]
 name = "aegis-ui-api"

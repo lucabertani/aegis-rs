@@ -299,7 +299,23 @@ pub enum Msg {
     /// Restore the version.
     ButtonRestoreVersion,
 
+    // ---- tray ---------------------------------------------------------------------------
+    /// Tray menu: open the main window.
+    TrayOpen,
+    /// Tray menu: lock the database.
+    TrayLock,
+    /// Tray menu: quit.
+    TrayQuit,
+    /// Tray tooltip while no database is known.
+    TrayTooltipNoDatabase,
+    /// Tray tooltip while the database is locked.
+    TrayTooltipLocked,
+    /// Tray tooltip while the database is unlocked.
+    TrayTooltipUnlocked,
+
     // ---- misc -------------------------------------------------------------------------
+    /// "Start with Windows" could not be changed (system reason); the setting was not changed.
+    AutostartFailed(String),
     /// Details of the About screen.
     AboutTagline,
     /// A version row shown as "<date>" when its time is unknown.
@@ -597,8 +613,29 @@ mod tests {
         );
     }
 
+    #[test]
+    fn tray_texts_are_exact_in_both_languages() {
+        let en = Texts::new(Language::English);
+        let it = Texts::new(Language::Italian);
+        let all = [
+            (Msg::TrayOpen, "Open Aegis", "Apri Aegis"),
+            (Msg::TrayLock, "Lock", "Blocca"),
+            (Msg::TrayQuit, "Quit", "Esci"),
+            (Msg::TrayTooltipNoDatabase, "Aegis \u{2014} no database", "Aegis \u{2014} nessun database"),
+            (Msg::TrayTooltipLocked, "Aegis \u{2014} locked", "Aegis \u{2014} bloccato"),
+            (Msg::TrayTooltipUnlocked, "Aegis \u{2014} unlocked", "Aegis \u{2014} sbloccato"),
+        ];
+        for (msg, english, italian) in all {
+            assert_eq!(en.msg(&msg), english);
+            assert_eq!(it.msg(&msg), italian);
+        }
+        let detail = "os error 5 SECRET-DETAIL";
+        assert!(en.msg(&Msg::AutostartFailed(detail.to_owned())).contains(detail));
+        assert!(!it.msg(&Msg::AutostartFailed(detail.to_owned())).contains(detail));
+    }
+
     /// Number of variants of [`Msg`]; [`position`] numbers them from 0.
-    const VARIANTS: usize = 115;
+    const VARIANTS: usize = 122;
 
     /// The number of each variant. No wildcard: a new variant does not compile until it is
     /// numbered here, and [`every_message_has_a_sample`] then checks that it has a sample.
@@ -720,6 +757,13 @@ mod tests {
             UnknownTime => 112,
             KeyFileMissing => 113,
             KeyFileAccessDenied => 114,
+            TrayOpen => 115,
+            TrayLock => 116,
+            TrayQuit => 117,
+            TrayTooltipNoDatabase => 118,
+            TrayTooltipLocked => 119,
+            TrayTooltipUnlocked => 120,
+            AutostartFailed(_) => 121,
         }
     }
 
@@ -835,6 +879,13 @@ mod tests {
             Msg::ButtonRestoreVersion,
             Msg::AboutTagline,
             Msg::UnknownTime,
+            Msg::TrayOpen,
+            Msg::TrayLock,
+            Msg::TrayQuit,
+            Msg::TrayTooltipNoDatabase,
+            Msg::TrayTooltipLocked,
+            Msg::TrayTooltipUnlocked,
+            Msg::AutostartFailed(text()),
         ];
         for what in [What::Username, What::Password, What::Totp, What::Url, What::Field] {
             all.push(Msg::Copied(what, 15));

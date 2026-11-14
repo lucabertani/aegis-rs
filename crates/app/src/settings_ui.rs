@@ -6,7 +6,7 @@
 //! [`App::take_changed_settings`].
 
 use aegis_ui_api::{
-    Appearance, SettingChange, SettingsAction, SettingsWindow, StateUpdate, Surface,
+    Appearance, NoticeKind, SettingChange, SettingsAction, SettingsWindow, StateUpdate, Surface,
 };
 
 use crate::settings::{
@@ -65,9 +65,21 @@ impl App {
             SettingsAction::Set(change) => {
                 ui.error = None;
                 let was_automatic = self.settings.values.save_automatically;
+                // "Start with Windows" is a fact about the system, not only a value of ours: it
+                // is changed there first, and when that fails nothing changes here, so what the
+                // window shows is what the system does
+                if let SettingChange::StartAtLogin(on) = change
+                    && let Err(error) = self.set_autostart(on)
+                {
+                    self.notify(NoticeKind::Error, Msg::AutostartFailed(error.detail));
+                    self.push_settings();
+                    return;
+                }
                 match self.settings.apply(change) {
                     Ok(()) => {
-                        if matches!(change, SettingChange::GlobalShortcut(_)) {
+                        if matches!(change, SettingChange::GlobalShortcut(_))
+                            && let Some(ui) = self.settings_ui.as_mut()
+                        {
                             ui.capturing_shortcut = false;
                         }
                         self.changed_settings.push(change);
@@ -76,12 +88,23 @@ impl App {
                     }
                     Err(refusal) => {
                         // a refused shortcut leaves the recording on: the user tries another
-                        ui.error = Some(refusal_msg(refusal));
+                        if let Some(ui) = self.settings_ui.as_mut() {
+                            ui.error = Some(refusal_msg(refusal));
+                        }
                     }
                 }
             }
         }
         self.push_settings();
+    }
+
+    /// Makes the system start (or not start) the program at login.
+    fn set_autostart(&mut self, on: bool) -> Result<(), aegis_platform::PlatformError> {
+        if on {
+            self.services.autostart.enable()
+        } else {
+            self.services.autostart.disable()
+        }
     }
 
     /// What a setting that was just applied changes in the app itself.

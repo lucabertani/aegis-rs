@@ -445,5 +445,14 @@ pub(super) fn msg(msg: &Msg) -> String {
 
         AboutTagline => "A personal password manager for KeePass databases.".into(),
         UnknownTime => "unknown time".into(),
+        TrayOpen => "Open Aegis".into(),
+        TrayLock => "Lock".into(),
+        TrayQuit => "Quit".into(),
+        TrayTooltipNoDatabase => "Aegis — no database".into(),
+        TrayTooltipLocked => "Aegis — locked".into(),
+        TrayTooltipUnlocked => "Aegis — unlocked".into(),
+        AutostartFailed(why) => {
+            format!("The \"Start with Windows\" setting could not be changed: {why}")
+        }
     }
 }
