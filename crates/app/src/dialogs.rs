@@ -1,0 +1,114 @@
+//! Modal dialogs: what the app asks, and what each answer does.
+//!
+//! A dialog is kept as a *spec* (messages as [`Msg`], not as rendered text) so that a change of
+//! language re-renders it, and every choice carries the [`Pending`] action it stands for. The
+//! GUI only ever answers with a dialog and a choice identifier.
+
+use aegis_core::vault as core;
+use aegis_ui_api as ui;
+
+use crate::text::{Leaving, Msg, Texts};
+
+/// What a dialog choice does when picked.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Pending {
+    /// Nothing: the dialog is only closed.
+    Nothing,
+    /// Delete an entry for good.
+    DeleteEntryForever(core::EntryId),
+    /// Delete a group for good.
+    DeleteGroupForever(core::GroupId),
+    /// Empty the recycle bin.
+    EmptyBin,
+    /// Delete a history version.
+    DeleteVersion(core::EntryId, usize),
+    /// Restore a history version.
+    RestoreVersion(core::EntryId, usize),
+    /// Delete the whole history of an entry.
+    ClearHistory(core::EntryId),
+    /// Delete a custom icon.
+    DeleteIcon(core::CustomIconId),
+    /// Throw the editor's draft away.
+    DiscardDraft,
+    /// Lock, close or quit, saving first or not.
+    Leave {
+        /// What the user was doing.
+        leaving: Leaving,
+        /// Save the database before.
+        save: bool,
+    },
+    /// Save over the file on disk although it changed.
+    OverwriteSave,
+    /// Read the file again, dropping the local changes.
+    ReloadDiscard,
+    /// Try the save again.
+    RetrySave,
+}
+
+/// The text of a button: a fixed label or a message.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Label {
+    Key(ui::TextKey),
+    Msg(Msg),
+}
+
+/// One button.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ChoiceSpec {
+    pub id: ui::ChoiceId,
+    pub label: Label,
+    pub role: ui::ChoiceRole,
+    pub then: Pending,
+}
+
+/// An open dialog.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct DialogSpec {
+    pub id: ui::DialogId,
+    pub kind: ui::DialogKind,
+    pub title: Msg,
+    pub message: Msg,
+    pub detail: Option<String>,
+    pub choices: Vec<ChoiceSpec>,
+    /// Index of the choice `Enter` activates.
+    pub default: Option<usize>,
+    /// Index of the choice Escape means.
+    pub cancel: Option<usize>,
+}
+
+impl DialogSpec {
+    /// The dialog as the GUI draws it.
+    pub(crate) fn render(&self, texts: &Texts) -> ui::Dialog {
+        let choices: Vec<ui::DialogChoice> = self
+            .choices
+            .iter()
+            .map(|choice| ui::DialogChoice {
+                id: choice.id,
+                label: match &choice.label {
+                    Label::Key(key) => texts.label(*key).to_owned(),
+                    Label::Msg(msg) => texts.msg(msg),
+                },
+                role: choice.role,
+            })
+            .collect();
+        let pick = |index: Option<usize>| index.and_then(|i| self.choices.get(i)).map(|c| c.id);
+        ui::Dialog {
+            id: self.id,
+            kind: self.kind.clone(),
+            title: texts.msg(&self.title),
+            message: texts.msg(&self.message),
+            detail: self.detail.clone(),
+            choices,
+            default_choice: pick(self.default),
+            cancel_choice: pick(self.cancel),
+        }
+    }
+
+    /// What picking `choice` does, if it is one of this dialog's.
+    pub(crate) fn action_for(&self, choice: ui::ChoiceId) -> Option<Pending> {
+        self.choices
+            .iter()
+            .find(|c| c.id == choice)
+            .map(|c| c.then.clone())
+    }
+}

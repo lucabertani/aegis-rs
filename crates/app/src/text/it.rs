@@ -1,0 +1,443 @@
+//! Italian texts.
+
+use aegis_ui_api::TextKey;
+
+use super::{CryptoProblem, DiskChange, Leaving, Msg, What};
+
+pub(super) fn label(key: TextKey) -> &'static str {
+    use TextKey::*;
+    match key {
+        // Common
+        Ok => "OK",
+        Cancel => "Annulla",
+        Close => "Chiudi",
+        Save => "Salva",
+        Delete => "Elimina",
+        Restore => "Ripristina",
+        Copy => "Copia",
+        Type => "Digita",
+        Reveal => "Mostra",
+        Conceal => "Nascondi",
+        Browse => "Sfoglia…",
+        Add => "Aggiungi",
+        Remove => "Rimuovi",
+        Rename => "Rinomina",
+        Edit => "Modifica",
+        Apply => "Applica",
+        Yes => "Sì",
+        No => "No",
+        Back => "Indietro",
+        // Application
+        AppName => "Aegis",
+        AppLock => "Blocca",
+        AppSaveDatabase => "Salva il database",
+        AppSettings => "Impostazioni",
+        AppDatabaseSettings => "Impostazioni del database",
+        AppAbout => "Informazioni",
+        AppQuit => "Esci",
+        // Unlock screen
+        UnlockTitle => "Sblocca il database",
+        UnlockDatabaseFile => "File del database",
+        UnlockPassword => "Password",
+        UnlockKeyFile => "File chiave",
+        UnlockNoKeyFile => "Nessun file chiave",
+        UnlockSubmit => "Sblocca",
+        UnlockWithSystem => "Sblocca con Windows",
+        UnlockOpenOther => "Apri un altro database",
+        UnlockCreateNew => "Nuovo database",
+        UnlockBusy => "Sblocco in corso…",
+        // New database
+        CreateTitle => "Nuovo database",
+        CreateLocation => "Posizione",
+        CreatePassword => "Password",
+        CreateConfirmPassword => "Ripeti la password",
+        CreateKeyFileNone => "Nessun file chiave",
+        CreateKeyFileExisting => "Usa un file chiave esistente",
+        CreateKeyFileGenerate => "Crea un nuovo file chiave",
+        CreateSubmit => "Crea",
+        CreateBusy => "Creazione in corso…",
+        // Encryption settings
+        CryptoTitle => "Cifratura",
+        CryptoCipher => "Cifrario",
+        CryptoCipherAes256 => "AES-256",
+        CryptoCipherTwofish => "Twofish",
+        CryptoCipherChaCha20 => "ChaCha20",
+        CryptoKdf => "Derivazione della chiave",
+        CryptoKdfAes => "AES-KDF",
+        CryptoKdfArgon2d => "Argon2d",
+        CryptoKdfArgon2id => "Argon2id",
+        CryptoAesRounds => "Giri",
+        CryptoIterations => "Iterazioni",
+        CryptoMemoryMib => "Memoria (MiB)",
+        CryptoParallelism => "Parallelismo",
+        CryptoCompression => "Comprimi il database",
+        // Main window
+        MainGroups => "Gruppi",
+        MainEntries => "Voci",
+        MainDetails => "Dettagli",
+        MainSearchPlaceholder => "Cerca",
+        MainNoSelection => "Seleziona una voce",
+        MainNoEntries => "Nessuna voce",
+        MainNewEntry => "Nuova voce",
+        MainEditEntry => "Modifica la voce",
+        MainDeleteEntry => "Elimina la voce",
+        MainMoveEntry => "Sposta la voce",
+        MainNewGroup => "Nuovo gruppo",
+        MainRenameGroup => "Rinomina il gruppo",
+        MainDeleteGroup => "Elimina il gruppo",
+        MainEmptyRecycleBin => "Svuota il cestino",
+        MainOpenUrl => "Apri l'indirizzo",
+        MainUnsaved => "Modifiche non salvate",
+        MainReadOnly => "File di sola lettura",
+        MainExpired => "Scaduta",
+        // Entry fields
+        FieldTitle => "Titolo",
+        FieldUsername => "Nome utente",
+        FieldPassword => "Password",
+        FieldUrl => "Indirizzo",
+        FieldNotes => "Note",
+        FieldTags => "Etichette",
+        FieldExpiry => "Scadenza",
+        FieldNeverExpires => "Non scade",
+        FieldIcon => "Icona",
+        FieldCustomFields => "Campi personalizzati",
+        FieldAttachments => "Allegati",
+        FieldHistory => "Cronologia",
+        FieldTotp => "Password monouso",
+        FieldCreated => "Creata",
+        FieldModified => "Modificata",
+        FieldPasskeys => "Passkey",
+        FieldProtected => "Protetto",
+        // Entry editor
+        EditorTitleNew => "Nuova voce",
+        EditorTitleEdit => "Modifica la voce",
+        EditorAddField => "Aggiungi un campo",
+        EditorFieldName => "Nome",
+        EditorFieldValue => "Valore",
+        EditorAddAttachment => "Aggiungi un allegato",
+        EditorSaveAttachment => "Salva su file…",
+        EditorReplaceAttachment => "Sostituisci…",
+        EditorStandardIcons => "Icone standard",
+        EditorCustomIcons => "Icone personalizzate",
+        EditorAddCustomIcon => "Aggiungi un'icona…",
+        EditorHistoryView => "Visualizza",
+        EditorHistoryRestore => "Ripristina questa versione",
+        EditorHistoryDelete => "Elimina questa versione",
+        EditorHistoryClear => "Elimina tutte le versioni",
+        EditorViewingVersion => "Stai vedendo una versione precedente",
+        // TOTP
+        TotpSetUp => "Configura",
+        TotpUriOrSecret => "Indirizzo otpauth:// o segreto",
+        TotpSecret => "Segreto",
+        TotpAlgorithm => "Algoritmo",
+        TotpDigits => "Cifre",
+        TotpPeriod => "Periodo (secondi)",
+        TotpSteam => "Steam Guard",
+        TotpRemove => "Rimuovi",
+        TotpInvalid => "Password monouso non valida",
+        TotpSecondsLeft => "secondi rimasti",
+        TotpShowCode => "Mostra il codice",
+        // Password generator
+        GenTitle => "Generatore di password",
+        GenLength => "Lunghezza",
+        GenLowercase => "Lettere minuscole",
+        GenUppercase => "Lettere maiuscole",
+        GenDigits => "Cifre",
+        GenSymbols => "Simboli",
+        GenExcludeAmbiguous => "Escludi i caratteri che si assomigliano",
+        GenEachClass => "Almeno uno per ogni tipo",
+        GenRegenerate => "Generane un'altra",
+        GenUse => "Usa questa password",
+        GenStrength => "Robustezza",
+        StrengthVeryWeak => "Molto debole",
+        StrengthWeak => "Debole",
+        StrengthFair => "Discreta",
+        StrengthStrong => "Robusta",
+        StrengthVeryStrong => "Molto robusta",
+        // Quick-search popup
+        QuickPlaceholder => "Cerca nelle voci",
+        QuickSuggested => "Per questa finestra",
+        QuickResults => "Risultati",
+        QuickNoResults => "Nessun risultato",
+        QuickLocked => "Il database è bloccato",
+        QuickTypeUsername => "Digita il nome utente",
+        QuickCopyUsername => "Copia il nome utente",
+        QuickTypePassword => "Digita la password",
+        QuickCopyPassword => "Copia la password",
+        QuickTypeTotp => "Digita il codice monouso",
+        QuickCopyTotp => "Copia il codice monouso",
+        // Settings window
+        SettingsTitle => "Impostazioni",
+        SettingsStartAtLogin => "Avvia con Windows",
+        SettingsStartMinimized => "Avvia ridotto a icona",
+        SettingsCloseMinimizes => "Il pulsante di chiusura riduce a icona",
+        SettingsMinimizeToTray => "Riduci nell'area di notifica",
+        SettingsGlobalShortcut => "Scorciatoia globale",
+        SettingsRecordShortcut => "Registra la scorciatoia",
+        SettingsAutoLockMinutes => "Blocca dopo (minuti)",
+        SettingsClipboardClearSeconds => "Svuota gli appunti dopo (secondi)",
+        SettingsLanguage => "Lingua",
+        SettingsTheme => "Tema",
+        ThemeDark => "Scuro",
+        ThemeLight => "Chiaro",
+        LanguageItalian => "Italiano",
+        LanguageEnglish => "English",
+        // About screen
+        AboutTitle => "Informazioni su Aegis",
+        AboutVersion => "Versione",
+        AboutFramework => "Interfaccia",
+        // Database settings
+        DbTitle => "Impostazioni del database",
+        DbName => "Nome",
+        DbDescription => "Descrizione",
+        DbDefaultUsername => "Nome utente predefinito",
+        DbRecycleBinEnabled => "Usa il cestino",
+        DbHistoryMaxItems => "Versioni conservate per voce",
+        DbHistoryMaxSizeMib => "Dimensione della cronologia per voce (MiB)",
+        DbUnlimited => "Illimitata",
+        DbCredentials => "Chiave principale",
+        DbChangePassword => "Cambia la password",
+        DbRemovePassword => "Rimuovi la password",
+        DbChangeKeyFile => "Cambia il file chiave",
+        DbRemoveKeyFile => "Rimuovi il file chiave",
+        DbEncryption => "Cifratura",
+        DbFormat => "Formato",
+        // Passkeys
+        PasskeyListTitle => "Passkey",
+        PasskeyRelyingParty => "Sito",
+        PasskeyUser => "Utente",
+        PasskeyDelete => "Elimina la passkey",
+        PasskeyNone => "Nessuna passkey",
+    }
+}
+
+fn what(w: What) -> &'static str {
+    match w {
+        What::Username => "Nome utente",
+        What::Password => "Password",
+        What::Totp => "Codice monouso",
+        What::Url => "Indirizzo",
+        What::Field => "Valore",
+    }
+}
+
+fn leaving_verb(l: Leaving) -> &'static str {
+    match l {
+        Leaving::Lock => "bloccare",
+        Leaving::Close => "chiudere",
+        Leaving::Quit => "uscire",
+    }
+}
+
+fn leaving_button(l: Leaving) -> &'static str {
+    match l {
+        Leaving::Lock => "blocca",
+        Leaving::Close => "chiudi",
+        Leaving::Quit => "esci",
+    }
+}
+
+fn plural(n: usize, one: &str, many: &str) -> String {
+    if n == 1 {
+        format!("{n} {one}")
+    } else {
+        format!("{n} {many}")
+    }
+}
+
+pub(super) fn msg(msg: &Msg) -> String {
+    use Msg::*;
+    match msg {
+        ChooseDatabase => "Scegli il file del database.".into(),
+        ChooseNewDatabasePath => "Scegli dove creare il database.".into(),
+        NeedCredentials => "Inserisci una password o scegli un file chiave.".into(),
+        WrongCredentials => "La password o il file chiave non sono corretti.".into(),
+        NotKeePass => "Questo file non è un database KeePass.".into(),
+        UnsupportedVersion(format) => format!(
+            "Il formato del database ({format}) non è supportato. Si aprono solo i file KDBX 4."
+        ),
+        UnsupportedContent => {
+            "Il database contiene dati che questa versione non può conservare intatti, quindi non è stato aperto."
+                .into()
+        }
+        CorruptDatabase => "Il file del database è danneggiato o incompleto.".into(),
+        CorruptKeyFile => "Il file chiave è danneggiato.".into(),
+        KeyFileUnreadable(why) => format!("Non è stato possibile leggere il file chiave: {why}"),
+        KeyFileWriteFailed(why) => {
+            format!("Non è stato possibile scrivere il file chiave: {why}")
+        }
+        DatabaseUnreadable(why) => {
+            format!("Non è stato possibile leggere il file del database: {why}")
+        }
+        DatabaseMissing => "Il file del database non esiste.".into(),
+        PasswordsDiffer => "Le due password sono diverse.".into(),
+        AlreadyExists => "In questa posizione esiste già un file.".into(),
+        InvalidCrypto(problem) => match problem {
+            CryptoProblem::AesRounds => "Il numero di giri non è nei limiti.".into(),
+            CryptoProblem::Iterations => "Il numero di iterazioni non è nei limiti.".into(),
+            CryptoProblem::Memory => "La memoria indicata non è nei limiti.".into(),
+            CryptoProblem::Parallelism => "Il parallelismo non è nei limiti.".into(),
+            CryptoProblem::Other => "Le impostazioni di cifratura non sono valide.".into(),
+        },
+        InvalidCharacters(which) => format!(
+            "Il testo «{which}» contiene un carattere che un file KeePass non può contenere."
+        ),
+        SystemUnlockUnavailable => "Lo sblocco con Windows non è disponibile.".into(),
+        BadGroupName => "Il nome non è valido.".into(),
+        HistoryLimitOutOfRange => "Il limite della cronologia non è nei limiti.".into(),
+        KeepOneCredential => {
+            "La chiave principale deve avere una password o un file chiave.".into()
+        }
+        Internal(why) => format!("Problema imprevisto: {why}"),
+
+        AutoLockRange => "Inserisci un numero di minuti da 1 a 999.".into(),
+        ClipboardRange => "Inserisci un numero di secondi da 5 a 999.".into(),
+        ShortcutNeedsModifier => {
+            "La scorciatoia deve includere Ctrl, Alt o il tasto Windows.".into()
+        }
+
+        Saved => "Database salvato.".into(),
+        NothingToSave => "Non ci sono modifiche da salvare.".into(),
+        Reloaded => "Il database è stato riletto dal file.".into(),
+        FileUnchanged => "Il file su disco non è cambiato.".into(),
+        Copied(w, seconds) => format!("{} copiato, verrà cancellato tra {seconds} s.", what(*w)),
+        Typed(w) => format!("{} digitato.", what(*w)),
+        ClipboardCleared => "Appunti svuotati.".into(),
+        DeliverFailed(why) => format!("Non è stato possibile inviarlo: {why}"),
+        NoTotp => "Questa voce non ha una password monouso utilizzabile.".into(),
+        MovedToBin => "Spostato nel cestino.".into(),
+        NothingToDeliver => "Non c'è nulla da copiare o digitare.".into(),
+        UrlSchemeRefused => "Vengono aperti solo indirizzi http e https.".into(),
+        SettingsApplied => "Impostazioni applicate.".into(),
+        DeletedForGood => "Eliminato.".into(),
+        Restored => "Ripristinato.".into(),
+        BinEmptied(entries, groups) => format!(
+            "Cestino svuotato ({}, {}).",
+            plural(*entries, "voce", "voci"),
+            plural(*groups, "gruppo", "gruppi")
+        ),
+        DatabaseCreated => "Database creato.".into(),
+        LockedUnsaved => {
+            "Bloccato. Le modifiche che non è stato possibile salvare sono andate perse.".into()
+        }
+        Refused(why) => format!("La modifica è stata rifiutata: {why}"),
+        RootGroupFixed => "Il gruppo radice non si può spostare né eliminare.".into(),
+        MoveIntoItself => "Un gruppo non si può spostare dentro sé stesso.".into(),
+        NotInRecycleBin => "L'elemento non è nel cestino.".into(),
+        Gone => "L'elemento non esiste più.".into(),
+        Reloading => "Rilettura del database…".into(),
+
+        FieldNameEmpty => "Il campo ha bisogno di un nome.".into(),
+        FieldNameDuplicate => "Esiste già un campo con questo nome.".into(),
+        FieldNameStandard => "Questo è il nome di un campo standard.".into(),
+        FieldNameTotp => {
+            "Questo nome appartiene alla password monouso, che ha una sezione propria.".into()
+        }
+        TagEmpty => "Un'etichetta non può essere vuota.".into(),
+        TagSeparator => {
+            "Un'etichetta non può contenere virgole, punti e virgola o tabulazioni.".into()
+        }
+        ExpiryInvalid => "Questa data non esiste.".into(),
+        IconNotPng => "L'icona deve essere un'immagine PNG.".into(),
+        IconTooLarge => "L'icona supera i 256 KB.".into(),
+        AttachmentNameEmpty => "L'allegato ha bisogno di un nome.".into(),
+        AttachmentNameInvalid => {
+            "Il nome non può contenere / o \\ né caratteri di controllo.".into()
+        }
+        AttachmentNameDuplicate => "Esiste già un allegato con questo nome.".into(),
+        AttachmentTooLarge => "Il file è troppo grande per essere allegato.".into(),
+        FileReadFailed(why) => format!("Non è stato possibile leggere il file: {why}"),
+        FileWriteFailed(why) => format!("Non è stato possibile scrivere il file: {why}"),
+        TotpInvalid(why) => format!("Questa configurazione della password monouso non è valida: {why}"),
+        TotpNoSecret => "Imposta prima il segreto.".into(),
+        GeneratorNoClass => "Scegli almeno un tipo di carattere.".into(),
+        GeneratorZeroLength => "La lunghezza deve essere almeno 1.".into(),
+        GeneratorTooShort => "La lunghezza è minore del numero di tipi di carattere.".into(),
+        GeneratorRandomFailed => "Il sistema non ha fornito numeri casuali.".into(),
+        EntryGone => "La voce non esiste più.".into(),
+        DraftOutdated => "La voce è stata modificata nel frattempo.".into(),
+
+        DeleteForeverTitle => "Elimina definitivamente".into(),
+        DeleteEntryForeverText(title) => {
+            format!("«{title}» verrà eliminata definitivamente. L'operazione non si può annullare.")
+        }
+        DeleteGroupForeverText(name, entries) => format!(
+            "Il gruppo «{name}» e tutto ciò che contiene ({}) verranno eliminati definitivamente. L'operazione non si può annullare.",
+            plural(*entries, "voce", "voci")
+        ),
+        EmptyBinTitle => "Svuota il cestino".into(),
+        EmptyBinText(entries, groups) => format!(
+            "{} e {} verranno eliminati definitivamente. L'operazione non si può annullare.",
+            plural(*entries, "voce", "voci"),
+            plural(*groups, "gruppo", "gruppi")
+        ),
+        DeleteVersionTitle => "Elimina questa versione".into(),
+        DeleteVersionText(date) => {
+            format!("La versione del {date} verrà eliminata dalla cronologia.")
+        }
+        RestoreVersionTitle => "Ripristina questa versione".into(),
+        RestoreVersionText(date, dirty) => {
+            let mut text = format!(
+                "La voce tornerà alla versione del {date}. Lo stato attuale resta nella cronologia."
+            );
+            if *dirty {
+                text.push_str(" Le modifiche nell'editor andranno perse.");
+            }
+            text
+        }
+        ClearHistoryTitle => "Elimina tutte le versioni".into(),
+        ClearHistoryText(count) => format!(
+            "{} verranno eliminate dalla cronologia.",
+            plural(*count, "versione", "versioni")
+        ),
+        DeleteIconTitle => "Elimina questa icona".into(),
+        DeleteIconText(uses) => format!(
+            "L'icona verrà tolta dal database e {} torneranno all'icona standard.",
+            plural(*uses, "elemento", "elementi")
+        ),
+        DiscardDraftTitle => "Scarta le modifiche".into(),
+        DiscardDraftText => "La voce ha modifiche non salvate. Vuoi scartarle?".into(),
+        UnsavedTitle => "Modifiche non salvate".into(),
+        UnsavedText(l) => format!(
+            "Il database ha modifiche non salvate. Vuoi salvarle prima di {}?",
+            leaving_verb(*l)
+        ),
+        FileChangedTitle => "Il file è stato modificato".into(),
+        FileChangedText(change) => {
+            let what = match change {
+                DiskChange::Changed => "Il file del database è stato modificato da un altro programma.",
+                DiskChange::Missing => "Il file del database è stato eliminato o spostato.",
+                DiskChange::Unreadable => "Al momento non è possibile controllare il file del database.",
+            };
+            format!("{what} Hai anche modifiche non salvate. Cosa si deve fare?")
+        }
+        ReadOnlyTitle => "Il file è di sola lettura".into(),
+        ReadOnlyText => {
+            "Il file del database è di sola lettura, quindi non si può salvare. Rendilo scrivibile o salva una copia altrove."
+                .into()
+        }
+        FileLockedTitle => "Il file è in uso".into(),
+        FileLockedText(tries) => format!(
+            "Un altro programma sta usando il file del database ({tries} tentativi). Chiudilo e riprova."
+        ),
+        SaveFailedTitle => "Il database non è stato salvato".into(),
+        SaveFailedText => {
+            "Non è stato possibile salvare il database. Le modifiche sono ancora in memoria.".into()
+        }
+        OpenFailedTitle => "Non è stato possibile aprire il database".into(),
+
+        ButtonKeepEditing => "Continua a modificare".into(),
+        ButtonDiscard => "Scarta".into(),
+        ButtonSaveAnd(l) => format!("Salva e {}", leaving_button(*l)),
+        ButtonDiscardAnd(l) => format!("Scarta e {}", leaving_button(*l)),
+        ButtonOverwrite => "Sovrascrivi il file".into(),
+        ButtonReloadDiscard => "Rileggi e perdi le mie modifiche".into(),
+        ButtonRetry => "Riprova".into(),
+        ButtonDeleteForever => "Elimina".into(),
+        ButtonEmpty => "Svuota".into(),
+        ButtonRestoreVersion => "Ripristina".into(),
+
+        AboutTagline => "Un gestore personale di password per database KeePass.".into(),
+        UnknownTime => "ora sconosciuta".into(),
+    }
+}

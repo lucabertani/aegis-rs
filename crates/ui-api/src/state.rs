@@ -42,6 +42,11 @@ pub enum Surface {
 ///
 /// A surface is open when its field is `Some`. Secrets are never in a snapshot (see
 /// [`Transient`]).
+///
+/// A snapshot that arrives without a [`UiUpdate::Release`] before it is a resync: the GUI
+/// redraws from it and **keeps** the revealed values and TOTP codes it is showing; only
+/// [`UiUpdate::Release`], [`Transient::Conceal`], [`Transient::ConcealAll`] and
+/// [`Transient::TotpHidden`] drop them (D59).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Snapshot {
     /// Labels in the current language.
@@ -301,6 +306,11 @@ pub struct TotpCode {
 /// Messages a GUI acts on but never keeps in its state: they carry secrets, or are one-off
 /// requests. A rebuilt GUI does not get them again (a revealed password is masked again after
 /// a GUI rebuild).
+///
+/// A [`Reveal`](Self::Reveal), [`TotpCode`](Self::TotpCode) or [`Raise`](Self::Raise) that
+/// arrives while the GUI has no windows (before the first snapshot, or after a
+/// [`UiUpdate::Release`]) must be **dropped** by the GUI (D59). A snapshot that arrives without
+/// a release (a resync) keeps what is revealed.
 #[derive(Debug)]
 pub enum Transient {
     /// Show this secret in place of its mask, until [`Conceal`](Self::Conceal).

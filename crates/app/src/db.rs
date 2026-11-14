@@ -1,0 +1,445 @@
+//! The open database as the main window sees it: the vault bound to its file, the search index,
+//! the shared row table, and the view state (selected group and entry, expansion, search text).
+//!
+//! Everything here is a pure function of the vault and that view state; sending updates is the
+//! job of `App`.
+
+use std::collections::{HashMap, HashSet};
+use std::path::Path;
+use std::sync::Arc;
+
+use aegis_core::search::{SearchIndex, SearchOptions};
+use aegis_core::vault::{
+    self as core, EntryView, GroupView, Timestamp, TotpError, Vault, VaultFile, VersionView,
+};
+use aegis_ui_api as ui;
+
+use crate::convert;
+use crate::event::CredentialMemo;
+use crate::text::Texts;
+
+/// What the views need besides the vault: language, the local time offset and "now".
+#[derive(Clone, Copy)]
+pub(crate) struct Ctx {
+    pub texts: Texts,
+    pub utc_offset: i32,
+    pub now: Timestamp,
+}
+
+impl Ctx {
+    pub(crate) fn date(&self, time: Option<Timestamp>) -> Option<String> {
+        time.map(|t| {
+            self.texts
+                .date_time(convert::civil_from_timestamp(t, self.utc_offset))
+        })
+    }
+}
+
+/// An unlocked database and the state of the main window over it.
+pub(crate) struct Db {
+    pub file: VaultFile,
+    pub memo: CredentialMemo,
+    pub index: SearchIndex,
+    pub revision: u64,
+    pub table: ui::RowTable,
+    pub positions: HashMap<core::EntryId, u32>,
+    pub expanded: HashSet<core::GroupId>,
+    /// The group whose entries are listed when there is no search.
+    pub group: core::GroupId,
+    pub query: String,
+    pub selected: Option<core::EntryId>,
+    /// The history version shown in the detail pane (index in the entry's history).
+    pub viewing: Option<usize>,
+    pub focus: ui::Pane,
+}
+
+impl Db {
+    pub(crate) fn new(file: VaultFile, memo: CredentialMemo, ctx: &Ctx) -> Self {
+        let root = file.vault().root().id();
+        let mut expanded = HashSet::new();
+        expanded.insert(root);
+        let mut db = Self {
+            index: SearchIndex::build(file.vault()),
+            file,
+            memo,
+            revision: 0,
+            table: ui::RowTable::empty(ui::Revision::new(0)),
+            positions: HashMap::new(),
+            expanded,
+            group: root,
+            query: String::new(),
+            selected: None,
+            viewing: None,
+            focus: ui::Pane::Entries,
+        };
+        db.rebuild(ctx);
+        db
+    }
+
+    pub(crate) fn vault(&self) -> &Vault {
+        self.file.vault()
+    }
+
+    pub(crate) fn vault_mut(&mut self) -> &mut Vault {
+        self.file.vault_mut()
+    }
+
+    /// Rebuilds the index and the row table after the vault changed, and repairs the view state
+    /// (a deleted group or entry is no longer selected). The table gets a new revision.
+    pub(crate) fn rebuild(&mut self, ctx: &Ctx) {
+        let vault = self.file.vault();
+        self.index = SearchIndex::build(vault);
+        self.revision += 1;
+        let paths = group_paths(vault);
+        let mut rows = Vec::with_capacity(vault.entry_count());
+        let mut positions = HashMap::with_capacity(vault.entry_count());
+        for entry in vault.entries() {
+            let position = u32::try_from(rows.len()).unwrap_or(u32::MAX);
+            positions.insert(entry.id(), position);
+            rows.push(row_of(&entry, &paths, ctx));
+        }
+        self.positions = positions;
+        self.table = ui::RowTable {
+            revision: ui::Revision::new(self.revision),
+            rows: rows.into(),
+        };
+        if vault.group(self.group).is_none() {
+            self.group = vault.root().id();
+        }
+        self.expanded.retain(|id| vault.group(*id).is_some());
+        self.expanded.insert(vault.root().id());
+        if self.selected.is_some_and(|id| vault.entry(id).is_none()) {
+            self.selected = None;
+            self.viewing = None;
+        }
+    }
+
+    /// True while the list shows search results instead of a group.
+    pub(crate) fn searching(&self) -> bool {
+        !self.query.trim().is_empty()
+    }
+
+    /// The group listed (or `None` while a search lists the whole database).
+    pub(crate) fn listed_group(&self) -> Option<core::GroupId> {
+        (!self.searching()).then_some(self.group)
+    }
+
+    /// The rows shown, in order: the matches of the search, or the entries of the group.
+    pub(crate) fn order(&self) -> ui::RowOrder {
+        let table = ui::Revision::new(self.revision);
+        let indices: Vec<u32> = if self.searching() {
+            let include_bin = self.vault().is_in_recycle_bin(self.group);
+            let options = SearchOptions {
+                include_recycle_bin: include_bin,
+                limit: None,
+            };
+            self.index
+                .search(&self.query, &options)
+                .iter()
+                .filter_map(|hit| self.positions.get(&hit.id).copied())
+                .collect()
+        } else {
+            self.group_order(self.group)
+        };
+        ui::RowOrder {
+            table,
+            indices: indices.into(),
+        }
+    }
+
+    /// Positions of the entries directly in `group`, by title.
+    fn group_order(&self, group: core::GroupId) -> Vec<u32> {
+        let Some(view) = self.vault().group(group) else {
+            return Vec::new();
+        };
+        let mut entries: Vec<(String, core::EntryId)> = view
+            .entries()
+            .map(|entry| (entry.title().to_lowercase(), entry.id()))
+            .collect();
+        entries.sort();
+        entries
+            .iter()
+            .filter_map(|(_, id)| self.positions.get(id).copied())
+            .collect()
+    }
+
+    pub(crate) fn entry_list(&self) -> ui::EntryList {
+        ui::EntryList {
+            rows: ui::RowView {
+                table: self.table.clone(),
+                order: self.order(),
+            },
+            selected: self.selected.map(convert::entry_id),
+        }
+    }
+
+    pub(crate) fn header(&self, ctx: &Ctx, read_only: bool) -> ui::DatabaseHeader {
+        let vault = self.vault();
+        let name = vault
+            .metadata()
+            .name()
+            .filter(|name| !name.trim().is_empty())
+            .map(str::to_owned)
+            .unwrap_or_else(|| file_stem(self.file.path()));
+        let _ = ctx;
+        ui::DatabaseHeader {
+            name,
+            path: self.file.path().display().to_string(),
+            unsaved: self.file.has_unsaved_changes(),
+            read_only,
+        }
+    }
+
+    /// The visible part of the group tree, in display order.
+    pub(crate) fn group_tree(&self) -> ui::GroupTree {
+        let vault = self.vault();
+        let mut nodes = Vec::new();
+        self.walk(vault.root(), 0, false, &mut nodes);
+        ui::GroupTree {
+            nodes: nodes.into(),
+        }
+    }
+
+    fn walk(
+        &self,
+        group: GroupView<'_>,
+        depth: u16,
+        in_bin: bool,
+        out: &mut Vec<ui::GroupNode>,
+    ) {
+        let vault = self.vault();
+        let id = group.id();
+        let is_bin = vault.metadata().recycle_bin() == Some(id);
+        let has_children = group.child_count() > 0;
+        let expanded = has_children && self.expanded.contains(&id);
+        out.push(ui::GroupNode {
+            id: convert::group_id(id),
+            depth,
+            name: group.name().to_owned(),
+            icon: convert::icon_ref(group.icon()),
+            entry_count: u32::try_from(group.entry_count()).unwrap_or(u32::MAX),
+            has_children,
+            expanded,
+            is_recycle_bin: is_bin,
+            in_recycle_bin: in_bin,
+        });
+        if expanded {
+            for child in group.children() {
+                self.walk(child, depth.saturating_add(1), in_bin || is_bin, out);
+            }
+        }
+    }
+
+    /// Makes `group` visible in the tree by expanding its ancestors.
+    pub(crate) fn reveal_group(&mut self, group: core::GroupId) {
+        let mut current = self.vault().group(group).and_then(|g| g.parent());
+        while let Some(parent) = current {
+            self.expanded.insert(parent);
+            current = self.vault().group(parent).and_then(|g| g.parent());
+        }
+    }
+
+    pub(crate) fn icons(&self) -> ui::IconTable {
+        let icons: Vec<ui::CustomIcon> = self
+            .vault()
+            .custom_icons()
+            .map(|icon| ui::CustomIcon {
+                id: convert::icon_id(icon.id()),
+                png: Arc::from(icon.data()),
+            })
+            .collect();
+        ui::IconTable {
+            icons: icons.into(),
+        }
+    }
+
+    pub(crate) fn main_window(&self, ctx: &Ctx, read_only: bool) -> ui::MainWindow {
+        ui::MainWindow {
+            header: self.header(ctx, read_only),
+            groups: self.group_tree(),
+            selected_group: self.listed_group().map(convert::group_id),
+            search_query: self.query.clone(),
+            list: self.entry_list(),
+            detail: self.detail(ctx).map(Box::new),
+            focus: self.focus,
+        }
+    }
+
+    /// The detail pane for the selected entry, or the history version being viewed.
+    pub(crate) fn detail(&self, ctx: &Ctx) -> Option<ui::EntryDetail> {
+        let id = self.selected?;
+        let entry = self.vault().entry(id)?;
+        let history = history_rows(&entry, ctx);
+        match self.viewing.and_then(|index| entry.history_version(index)) {
+            Some(version) => Some(version_detail(&entry, &version, history, ctx)),
+            None => Some(entry_detail(&entry, history, ctx)),
+        }
+    }
+}
+
+/// File name without extension, for a database with no name of its own.
+pub(crate) fn file_stem(path: &Path) -> String {
+    path.file_stem()
+        .or_else(|| path.file_name())
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default()
+}
+
+/// The path of every group, root excluded ("Mail/Work"; empty for the root).
+pub(crate) fn group_paths(vault: &Vault) -> HashMap<core::GroupId, String> {
+    let mut paths: HashMap<core::GroupId, String> = HashMap::new();
+    for group in vault.groups() {
+        let path = match group.parent() {
+            None => String::new(),
+            Some(parent) => {
+                let base = paths.get(&parent).map(String::as_str).unwrap_or("");
+                if base.is_empty() {
+                    group.name().to_owned()
+                } else {
+                    format!("{base}/{}", group.name())
+                }
+            }
+        };
+        paths.insert(group.id(), path);
+    }
+    paths
+}
+
+fn row_of(
+    entry: &EntryView<'_>,
+    paths: &HashMap<core::GroupId, String>,
+    ctx: &Ctx,
+) -> ui::EntryRow {
+    ui::EntryRow {
+        id: convert::entry_id(entry.id()),
+        title: entry.title().to_owned(),
+        username: entry.username().to_owned(),
+        url: entry.url().to_owned(),
+        group_path: paths.get(&entry.group()).cloned().unwrap_or_default(),
+        icon: convert::icon_ref(entry.icon()),
+        expired: entry.is_expired_at(ctx.now),
+        has_totp: entry.has_totp(),
+        has_attachments: entry.attachments().next().is_some(),
+        in_recycle_bin: entry.in_recycle_bin(),
+    }
+}
+
+fn totp_status(totp: Result<aegis_core::totp::TotpConfig, TotpError>) -> ui::TotpStatus {
+    match totp {
+        Ok(config) => ui::TotpStatus::Configured {
+            period: config.period(),
+        },
+        Err(TotpError::NotSet) => ui::TotpStatus::None,
+        Err(_) => ui::TotpStatus::Invalid,
+    }
+}
+
+/// History rows, oldest first. The identifier of a version is its position.
+pub(crate) fn history_rows(entry: &EntryView<'_>, ctx: &Ctx) -> Vec<ui::HistoryRow> {
+    entry
+        .history()
+        .map(|version| ui::HistoryRow {
+            id: ui::VersionId::new(version.index() as u64),
+            modified: ctx
+                .date(version.times().modified)
+                .unwrap_or_else(|| ctx.texts.msg(&crate::text::Msg::UnknownTime)),
+            title: version.title().to_owned(),
+        })
+        .collect()
+}
+
+/// The custom fields shown in the detail pane or the editor: TOTP fields left out (D37). The
+/// identifier of a field is its position in this list.
+pub(crate) fn field_rows<'a>(
+    fields: impl Iterator<Item = core::FieldInfo<'a>>,
+    unprotected: impl Fn(&str) -> Option<String>,
+) -> Vec<ui::FieldRow> {
+    fields
+        .filter(|field| !field.is_totp())
+        .enumerate()
+        .map(|(position, field)| ui::FieldRow {
+            id: ui::FieldId::new(position as u64),
+            name: field.name.to_owned(),
+            protected: field.protected,
+            value: if field.protected {
+                None
+            } else {
+                Some(unprotected(field.name).unwrap_or_default())
+            },
+        })
+        .collect()
+}
+
+fn attachment_rows<'a>(
+    attachments: impl Iterator<Item = core::AttachmentInfo<'a>>,
+    ctx: &Ctx,
+) -> Vec<ui::AttachmentRow> {
+    attachments
+        .enumerate()
+        .map(|(position, attachment)| ui::AttachmentRow {
+            id: ui::AttachmentId::new(position as u64),
+            name: attachment.name.to_owned(),
+            size_bytes: attachment.size as u64,
+            size_text: ctx.texts.size(attachment.size as u64),
+        })
+        .collect()
+}
+
+fn entry_detail(entry: &EntryView<'_>, history: Vec<ui::HistoryRow>, ctx: &Ctx) -> ui::EntryDetail {
+    let times = entry.times();
+    ui::EntryDetail {
+        id: convert::entry_id(entry.id()),
+        version: None,
+        title: entry.title().to_owned(),
+        username: entry.username().to_owned(),
+        url: entry.url().to_owned(),
+        notes: entry.notes().to_owned(),
+        has_password: entry.password().is_some_and(|p| !p.is_empty()),
+        tags: entry.tags().to_vec(),
+        icon: convert::icon_ref(entry.icon()),
+        expiry: ctx.date(times.expiry),
+        expired: times.is_expired_at(ctx.now),
+        created: ctx.date(times.created),
+        modified: ctx.date(times.modified),
+        fields: field_rows(entry.custom_fields(), |name| {
+            entry.unprotected_field(name).map(str::to_owned)
+        }),
+        attachments: attachment_rows(entry.attachments(), ctx),
+        totp: totp_status(entry.totp()),
+        history,
+        passkeys: Vec::new(),
+        in_recycle_bin: entry.in_recycle_bin(),
+    }
+}
+
+fn version_detail(
+    entry: &EntryView<'_>,
+    version: &VersionView<'_>,
+    history: Vec<ui::HistoryRow>,
+    ctx: &Ctx,
+) -> ui::EntryDetail {
+    let times = version.times();
+    ui::EntryDetail {
+        id: convert::entry_id(entry.id()),
+        version: Some(ui::VersionId::new(version.index() as u64)),
+        title: version.title().to_owned(),
+        username: version.username().to_owned(),
+        url: version.url().to_owned(),
+        notes: version.notes().to_owned(),
+        has_password: version.password().is_some_and(|p| !p.is_empty()),
+        tags: version.tags().to_vec(),
+        icon: convert::icon_ref(version.icon()),
+        expiry: ctx.date(times.expiry),
+        expired: times.is_expired_at(ctx.now),
+        created: ctx.date(times.created),
+        modified: ctx.date(times.modified),
+        fields: field_rows(version.custom_fields(), |name| {
+            version.unprotected_field(name).map(str::to_owned)
+        }),
+        attachments: attachment_rows(version.attachments(), ctx),
+        totp: totp_status(version.totp()),
+        history,
+        passkeys: Vec::new(),
+        in_recycle_bin: entry.in_recycle_bin(),
+    }
+}

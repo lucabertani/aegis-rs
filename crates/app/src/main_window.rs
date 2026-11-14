@@ -1,0 +1,572 @@
+//! The main window: group tree, entry list, search, detail pane, and the commands that change
+//! the database from there (create, rename, move, delete, restore).
+
+use aegis_core::vault::{self as core, Deletion, Vault};
+use aegis_platform::PickRequest;
+use aegis_ui_api::{
+    ChoiceRole, DialogKind, EntryId, GroupId, MainAction, NoticeKind, Pane, StateUpdate, Surface,
+    TextKey, VersionId,
+};
+
+use crate::convert::{core_entry_id, core_group_id, core_icon_ref, entry_id, group_id};
+use crate::dialogs::{Label, Pending};
+use crate::errors::edit_msg;
+use crate::text::Msg;
+use crate::unlock::PickPurpose;
+use crate::App;
+
+impl App {
+    pub(crate) fn on_main_action(&mut self, action: MainAction) {
+        if self.db.is_none() {
+            return;
+        }
+        match action {
+            MainAction::Search(query) => self.search(query),
+            MainAction::ClearSearch => self.search(String::new()),
+            MainAction::SelectGroup(group) => self.select_group(group),
+            MainAction::SetGroupExpanded { group, expanded } => self.set_expanded(group, expanded),
+            MainAction::SelectEntry(entry) => self.select_entry(entry),
+            MainAction::Focus(pane) => self.set_focus(pane),
+            MainAction::ShowVersion(version) => self.show_version(version),
+            MainAction::NewEntry { group } => self.open_editor_new(core_group_id(group)),
+            MainAction::EditEntry(entry) => self.open_editor_existing(core_entry_id(entry)),
+            MainAction::DeleteEntry(entry) => self.delete_entry(core_entry_id(entry)),
+            MainAction::RestoreEntry(entry) => self.restore_entry(core_entry_id(entry)),
+            MainAction::MoveEntry { entry, group } => {
+                let result = self
+                    .vault_edit(|v| v.move_entry(core_entry_id(entry), core_group_id(group)));
+                self.finish_edit(result);
+            }
+            MainAction::NewGroup { parent, name } => self.new_group(parent, &name),
+            MainAction::RenameGroup { group, name } => {
+                let name = name.trim().to_owned();
+                if name.is_empty() {
+                    self.notify(NoticeKind::Error, Msg::BadGroupName);
+                    return;
+                }
+                let result = self.vault_edit(|v| v.rename_group(core_group_id(group), &name));
+                self.finish_edit(result);
+            }
+            MainAction::MoveGroup { group, parent } => {
+                let result = self
+                    .vault_edit(|v| v.move_group(core_group_id(group), core_group_id(parent)));
+                if result.is_ok()
+                    && let Some(db) = self.db.as_mut()
+                {
+                    db.reveal_group(core_group_id(parent));
+                    db.expanded.insert(core_group_id(parent));
+                }
+                self.finish_edit(result);
+            }
+            MainAction::SetGroupIcon { group, icon } => {
+                let result = match icon {
+                    Some(icon) => self.vault_edit(|v| {
+                        v.set_group_icon(core_group_id(group), core_icon_ref(icon))
+                    }),
+                    // the default icon is the folder icon, number 48
+                    None => self.vault_edit(|v| {
+                        v.set_group_icon(core_group_id(group), core::IconRef::Standard(48))
+                    }),
+                };
+                self.finish_edit(result);
+            }
+            MainAction::DeleteGroup(group) => self.delete_group(core_group_id(group)),
+            MainAction::RestoreGroup(group) => {
+                let result = self.vault_edit(|v| v.restore_group(core_group_id(group)));
+                if result.is_ok() {
+                    self.notify(NoticeKind::Success, Msg::Restored);
+                }
+                self.finish_edit(result);
+            }
+            MainAction::EmptyRecycleBin => self.empty_bin(),
+            MainAction::OpenUrl(entry) => self.open_url(core_entry_id(entry)),
+            MainAction::SaveAttachment(attachment) => self.save_detail_attachment(attachment.get()),
+        }
+    }
+
+    /// Runs an edit of the vault; `None` when no database is open.
+    pub(crate) fn vault_edit<T, E>(
+        &mut self,
+        edit: impl FnOnce(&mut Vault) -> Result<T, E>,
+    ) -> Result<T, EditFailure<E>> {
+        match self.db.as_mut() {
+            Some(db) => edit(db.vault_mut()).map_err(EditFailure::Refused),
+            None => Err(EditFailure::NoDatabase),
+        }
+    }
+
+    /// Ends an edit from the main window: refreshes the views, or tells why it was refused.
+    pub(crate) fn finish_edit<T>(&mut self, result: Result<T, EditFailure<core::EditError>>) {
+        match result {
+            Ok(_) => self.after_mutation(),
+            Err(EditFailure::Refused(error)) => {
+                self.notify(NoticeKind::Error, edit_msg(&error));
+            }
+            Err(EditFailure::NoDatabase) => {}
+        }
+    }
+
+    /// Rebuilds the model after the vault changed, tells the GUI, and requests a save when the
+    /// app saves after every change.
+    pub(crate) fn after_mutation(&mut self) {
+        let ctx = self.ctx();
+        {
+            let Some(db) = self.db.as_mut() else {
+                return;
+            };
+            db.rebuild(&ctx);
+        }
+        self.conceal_detail_reveals();
+        self.validate_totp_watch();
+        self.push_main_refresh();
+        self.refresh_popup();
+        if self.config.autosave {
+            self.request_save(false);
+        }
+    }
+
+    /// Sends header, tree, list and detail pane.
+    pub(crate) fn push_main_refresh(&mut self) {
+        let ctx = self.ctx();
+        let read_only = self.read_only;
+        let Some(db) = self.db.as_ref() else {
+            return;
+        };
+        let updates = vec![
+            StateUpdate::Header(db.header(&ctx, read_only)),
+            StateUpdate::Groups {
+                tree: db.group_tree(),
+                selected: db.listed_group().map(group_id),
+            },
+            StateUpdate::EntryList(db.entry_list()),
+            StateUpdate::Detail(db.detail(&ctx).map(Box::new)),
+        ];
+        self.push_all(Surface::Main, updates);
+    }
+
+    /// Sends the header alone (the unsaved marker changed).
+    pub(crate) fn push_header(&mut self) {
+        let ctx = self.ctx();
+        let read_only = self.read_only;
+        let Some(db) = self.db.as_ref() else {
+            return;
+        };
+        let header = db.header(&ctx, read_only);
+        self.push(Surface::Main, StateUpdate::Header(header));
+    }
+
+    fn search(&mut self, query: String) {
+        let Some(db) = self.db.as_mut() else {
+            return;
+        };
+        let was_searching = db.searching();
+        db.query = query;
+        let order = db.order();
+        let selected = db.selected.map(entry_id);
+        let mut updates = Vec::new();
+        if was_searching != db.searching() {
+            // the list changes between "a group" and "the whole database"
+            updates.push(StateUpdate::Groups {
+                tree: db.group_tree(),
+                selected: db.listed_group().map(group_id),
+            });
+        }
+        updates.push(StateUpdate::EntryOrder {
+            query: db.query.clone(),
+            order,
+            selected,
+        });
+        self.push_all(Surface::Main, updates);
+    }
+
+    fn select_group(&mut self, group: GroupId) {
+        let group = core_group_id(group);
+        let Some(db) = self.db.as_mut() else {
+            return;
+        };
+        if db.vault().group(group).is_none() {
+            return;
+        }
+        db.group = group;
+        db.query.clear();
+        db.selected = None;
+        db.viewing = None;
+        let updates = vec![
+            StateUpdate::Groups {
+                tree: db.group_tree(),
+                selected: Some(group_id(group)),
+            },
+            StateUpdate::EntryOrder {
+                query: String::new(),
+                order: db.order(),
+                selected: None,
+            },
+            StateUpdate::Detail(None),
+        ];
+        self.conceal_detail_reveals();
+        self.stop_entry_totp();
+        self.push_all(Surface::Main, updates);
+    }
+
+    fn set_expanded(&mut self, group: GroupId, expanded: bool) {
+        let group = core_group_id(group);
+        let Some(db) = self.db.as_mut() else {
+            return;
+        };
+        if expanded {
+            db.expanded.insert(group);
+        } else {
+            db.expanded.remove(&group);
+        }
+        let update = StateUpdate::Groups {
+            tree: db.group_tree(),
+            selected: db.listed_group().map(group_id),
+        };
+        self.push(Surface::Main, update);
+    }
+
+    fn select_entry(&mut self, entry: Option<EntryId>) {
+        let ctx = self.ctx();
+        let Some(db) = self.db.as_mut() else {
+            return;
+        };
+        let entry = entry
+            .map(core_entry_id)
+            .filter(|id| db.vault().entry(*id).is_some());
+        if db.selected == entry && db.viewing.is_none() {
+            return;
+        }
+        db.selected = entry;
+        db.viewing = None;
+        let updates = vec![
+            StateUpdate::SelectedEntry(entry.map(entry_id)),
+            StateUpdate::Detail(db.detail(&ctx).map(Box::new)),
+        ];
+        self.conceal_detail_reveals();
+        self.stop_entry_totp();
+        self.push_all(Surface::Main, updates);
+    }
+
+    fn set_focus(&mut self, pane: Pane) {
+        let Some(db) = self.db.as_mut() else {
+            return;
+        };
+        db.focus = pane;
+        self.push(Surface::Main, StateUpdate::Focus(pane));
+    }
+
+    fn show_version(&mut self, version: Option<VersionId>) {
+        let ctx = self.ctx();
+        let Some(db) = self.db.as_mut() else {
+            return;
+        };
+        let Some(selected) = db.selected else {
+            return;
+        };
+        let index = version.and_then(|v| usize::try_from(v.get()).ok());
+        let valid = match (index, db.vault().entry(selected)) {
+            (Some(index), Some(entry)) => entry.history_version(index).is_some(),
+            (None, Some(_)) => true,
+            _ => false,
+        };
+        if !valid {
+            return;
+        }
+        db.viewing = index;
+        let detail = db.detail(&ctx).map(Box::new);
+        self.conceal_detail_reveals();
+        self.push(Surface::Main, StateUpdate::Detail(detail));
+    }
+
+    fn delete_entry(&mut self, id: core::EntryId) {
+        let Some(db) = self.db.as_ref() else {
+            return;
+        };
+        let Some(entry) = db.vault().entry(id) else {
+            return;
+        };
+        let permanent = entry.in_recycle_bin() || !db.vault().metadata().recycle_bin_enabled();
+        if permanent {
+            // permanent deletion asks first (D58/146)
+            let title = entry.title().to_owned();
+            self.open_dialog(
+                DialogKind::Confirm,
+                Msg::DeleteForeverTitle,
+                Msg::DeleteEntryForeverText(title),
+                None,
+                vec![
+                    (
+                        Label::Msg(Msg::ButtonDeleteForever),
+                        ChoiceRole::Destructive,
+                        Pending::DeleteEntryForever(id),
+                    ),
+                    (Label::Key(TextKey::Cancel), ChoiceRole::Cancel, Pending::Nothing),
+                ],
+                Some(1),
+                Some(1),
+            );
+            return;
+        }
+        // into the bin without asking (D58/146)
+        let result = self.vault_edit(|v| v.delete_entry(id));
+        if matches!(result, Ok(Deletion::Recycled)) {
+            self.notify(NoticeKind::Info, Msg::MovedToBin);
+        }
+        self.finish_edit(result);
+    }
+
+    pub(crate) fn delete_entry_forever(&mut self, id: core::EntryId) {
+        let result = self.vault_edit(|v| v.delete_entry(id));
+        if result.is_ok() {
+            self.notify(NoticeKind::Info, Msg::DeletedForGood);
+        }
+        self.finish_edit(result);
+    }
+
+    fn restore_entry(&mut self, id: core::EntryId) {
+        let result = self.vault_edit(|v| v.restore_entry(id));
+        if result.is_ok() {
+            self.notify(NoticeKind::Success, Msg::Restored);
+        }
+        self.finish_edit(result);
+    }
+
+    fn new_group(&mut self, parent: GroupId, name: &str) {
+        let name = name.trim().to_owned();
+        if name.is_empty() {
+            self.notify(NoticeKind::Error, Msg::BadGroupName);
+            return;
+        }
+        let parent = core_group_id(parent);
+        let result = self.vault_edit(|v| v.create_group(parent, &name));
+        if result.is_ok()
+            && let Some(db) = self.db.as_mut()
+        {
+            db.expanded.insert(parent);
+        }
+        self.finish_edit(result);
+    }
+
+    fn delete_group(&mut self, group: core::GroupId) {
+        let Some(db) = self.db.as_ref() else {
+            return;
+        };
+        let vault = db.vault();
+        let Some(view) = vault.group(group) else {
+            return;
+        };
+        if view.parent().is_none() {
+            self.notify(NoticeKind::Error, Msg::RootGroupFixed);
+            return;
+        }
+        let permanent = !vault.metadata().recycle_bin_enabled()
+            || vault.is_in_recycle_bin(group)
+            || holds_recycle_bin(vault, group);
+        if permanent {
+            let name = view.name().to_owned();
+            let entries = subtree_counts(vault, group).0;
+            self.open_dialog(
+                DialogKind::Confirm,
+                Msg::DeleteForeverTitle,
+                Msg::DeleteGroupForeverText(name, entries),
+                None,
+                vec![
+                    (
+                        Label::Msg(Msg::ButtonDeleteForever),
+                        ChoiceRole::Destructive,
+                        Pending::DeleteGroupForever(group),
+                    ),
+                    (Label::Key(TextKey::Cancel), ChoiceRole::Cancel, Pending::Nothing),
+                ],
+                Some(1),
+                Some(1),
+            );
+            return;
+        }
+        let result = self.vault_edit(|v| v.delete_group(group));
+        if matches!(result, Ok(Deletion::Recycled)) {
+            self.notify(NoticeKind::Info, Msg::MovedToBin);
+        }
+        self.finish_edit(result);
+    }
+
+    pub(crate) fn delete_group_forever(&mut self, group: core::GroupId) {
+        let result = self.vault_edit(|v| v.delete_group(group));
+        if result.is_ok() {
+            self.notify(NoticeKind::Info, Msg::DeletedForGood);
+        }
+        self.finish_edit(result);
+    }
+
+    fn empty_bin(&mut self) {
+        let Some(db) = self.db.as_ref() else {
+            return;
+        };
+        let vault = db.vault();
+        let (entries, groups) = match vault.metadata().recycle_bin() {
+            Some(bin) if vault.metadata().recycle_bin_enabled() => {
+                let (entries, groups) = subtree_counts(vault, bin);
+                // the bin itself stays
+                (entries, groups.saturating_sub(1))
+            }
+            _ => (0, 0),
+        };
+        if entries == 0 && groups == 0 {
+            self.notify(NoticeKind::Info, Msg::BinEmptied(0, 0));
+            return;
+        }
+        self.open_dialog(
+            DialogKind::Confirm,
+            Msg::EmptyBinTitle,
+            Msg::EmptyBinText(entries, groups),
+            None,
+            vec![
+                (
+                    Label::Msg(Msg::ButtonEmpty),
+                    ChoiceRole::Destructive,
+                    Pending::EmptyBin,
+                ),
+                (Label::Key(TextKey::Cancel), ChoiceRole::Cancel, Pending::Nothing),
+            ],
+            Some(1),
+            Some(1),
+        );
+    }
+
+    pub(crate) fn empty_bin_confirmed(&mut self) {
+        let result = self.vault_edit(|v| v.empty_recycle_bin());
+        if let Ok(removed) = &result {
+            let (entries, groups) = (removed.entries, removed.groups);
+            self.notify(NoticeKind::Info, Msg::BinEmptied(entries, groups));
+        }
+        self.finish_edit(result);
+    }
+
+    fn open_url(&mut self, id: core::EntryId) {
+        let Some(url) = self
+            .db
+            .as_ref()
+            .and_then(|db| db.vault().entry(id))
+            .map(|entry| entry.url().trim().to_owned())
+        else {
+            return;
+        };
+        if url.is_empty() {
+            return;
+        }
+        let lower = url.to_ascii_lowercase();
+        let target = if lower.starts_with("http://") || lower.starts_with("https://") {
+            url
+        } else if url.contains("://") {
+            // never hand a file:, javascript: or custom scheme to the system
+            self.notify(NoticeKind::Error, Msg::UrlSchemeRefused);
+            return;
+        } else {
+            // no scheme means https (D50)
+            format!("https://{url}")
+        };
+        if let Err(error) = self.services.urls.open(&target) {
+            self.notify(NoticeKind::Error, Msg::DeliverFailed(error.detail));
+        }
+    }
+
+    fn save_detail_attachment(&mut self, position: u64) {
+        let Some(db) = self.db.as_ref() else {
+            return;
+        };
+        let Some(selected) = db.selected else {
+            return;
+        };
+        let Some(entry) = db.vault().entry(selected) else {
+            return;
+        };
+        let version = db.viewing;
+        let name = match version.and_then(|i| entry.history_version(i)) {
+            Some(version) => version
+                .attachments()
+                .nth(usize::try_from(position).unwrap_or(usize::MAX))
+                .map(|a| a.name.to_owned()),
+            None => entry
+                .attachments()
+                .nth(usize::try_from(position).unwrap_or(usize::MAX))
+                .map(|a| a.name.to_owned()),
+        };
+        let Some(name) = name else {
+            return;
+        };
+        self.request_pick(
+            PickPurpose::MainSaveAttachment {
+                entry: selected,
+                name: name.clone(),
+                version,
+            },
+            PickRequest::SaveAttachment {
+                suggested_name: name,
+            },
+        );
+    }
+
+    /// Writes an attachment of the entry in the detail pane to the file the user chose.
+    pub(crate) fn write_detail_attachment(
+        &mut self,
+        entry: core::EntryId,
+        name: &str,
+        version: Option<usize>,
+        path: &std::path::Path,
+    ) {
+        let Some(db) = self.db.as_ref() else {
+            return;
+        };
+        let data = match version {
+            Some(index) => db.vault().read_history_attachment(entry, index, name),
+            None => db.vault().read_attachment(entry, name),
+        };
+        let data = match data {
+            Ok(data) => data,
+            Err(error) => {
+                self.notify(NoticeKind::Error, edit_msg(&error));
+                return;
+            }
+        };
+        if let Err(error) = self.services.files.write(path, data.as_slice()) {
+            self.notify(NoticeKind::Error, Msg::FileWriteFailed(error.to_string()));
+        }
+    }
+}
+
+/// Why an edit did not happen.
+#[derive(Debug)]
+pub(crate) enum EditFailure<E> {
+    /// The core refused it.
+    Refused(E),
+    /// No database is open.
+    NoDatabase,
+}
+
+/// True when the recycle bin is inside `group` (deleting the group deletes the bin).
+fn holds_recycle_bin(vault: &Vault, group: core::GroupId) -> bool {
+    let mut current = vault.metadata().recycle_bin();
+    while let Some(id) = current {
+        if id == group {
+            return true;
+        }
+        current = vault.group(id).and_then(|g| g.parent());
+    }
+    false
+}
+
+/// `(entries, groups)` in the subtree of `group`, the group itself counted as a group.
+fn subtree_counts(vault: &Vault, group: core::GroupId) -> (usize, usize) {
+    let mut entries = 0;
+    let mut groups = 0;
+    let mut pending = vec![group];
+    while let Some(id) = pending.pop() {
+        let Some(view) = vault.group(id) else {
+            continue;
+        };
+        groups += 1;
+        entries += view.entry_count();
+        pending.extend(view.children().map(|child| child.id()));
+    }
+    (entries, groups)
+}

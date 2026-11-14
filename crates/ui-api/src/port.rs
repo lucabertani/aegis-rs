@@ -23,6 +23,11 @@ pub trait Frontend {
 /// A `ui-*` crate implements it by posting to its event loop (Slint: `invoke_from_event_loop`)
 /// and calling [`Frontend::apply`] there. `ui-null` implements it by applying the update
 /// immediately on the calling thread, so tests run synchronously.
+///
+/// `send` takes `&self` and the trait is `Send + Sync`, so an implementation needs **interior
+/// mutability** (a `Mutex`, a channel sender…) for anything it keeps. A synchronous
+/// implementation may call back into the app from inside `send`; the app never holds a lock of
+/// its own while it sends, and an implementation must not hold one of its own while it does.
 pub trait UpdateSink: Send + Sync {
     /// Queues `update` for the GUI. If the GUI is gone, the update is dropped.
     fn send(&self, update: UiUpdate);

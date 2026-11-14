@@ -1,0 +1,789 @@
+//! The state machine: [`App`] owns every piece of application state and turns [`Action`]s and
+//! [`Event`]s into core operations and [`UiUpdate`]s.
+//!
+//! `App` is plain and synchronous: it never starts a thread and never waits. A caller feeds it
+//! with [`handle`](App::handle) (GUI actions), [`handle_event`](App::handle_event) (platform and
+//! background results) and [`tick`](App::tick) (time passing), then calls
+//! [`pump`](App::pump) when it has nothing else queued, which performs the saves that were
+//! requested. Tests do exactly that through `ui-null`; the [`runner`](crate::runner) does it on
+//! a thread for the real executable.
+//!
+//! # States
+//!
+//! - *Locked / no database*: the unlock screen is the main surface ([`State::NoDatabase`] while
+//!   no path is known, [`State::Locked`] once one is).
+//! - *Unlocked*: the main window; the vault, search index and row table are in memory.
+//! - Each of them is either *shown* or *in the tray*: in the tray the GUI is released
+//!   ([`UiUpdate::Release`], V2) and a full snapshot rebuilds it when it is shown again.
+//!
+//! # Sending updates
+//!
+//! The app holds no lock of its own while it calls the [`UpdateSink`]: a synchronous GUI may
+//! answer from inside `send`, and its action simply queues behind the current one (the runner's
+//! mailbox and [`SyncPort`](crate::runner::SyncPort) both work that way).
+
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Duration;
+
+use aegis_core::vault::Timestamp;
+use aegis_ui_api::{
+    Action, Appearance, AppAction, Catalog, ChoiceRole, DialogId, DialogKind, Lifecycle, Notice,
+    NoticeKind, Snapshot, StateUpdate, Surface, Transient, UiUpdate, UpdateSink,
+};
+
+use crate::db::{Ctx, Db};
+use crate::dbsettings::DbSettingsDraft;
+use crate::dialogs::{ChoiceSpec, DialogSpec, Label, Pending};
+use crate::editor::Draft;
+use crate::event::Event;
+use crate::quick::Popup;
+use crate::save::SaveQueue;
+use crate::secrets::{Reveal, TotpWatch};
+use crate::services::Services;
+use crate::settings::Settings;
+use crate::text::{Leaving, Msg, Texts};
+use crate::unlock::{PickPurpose, UnlockState};
+
+/// What the app is doing, for callers that care (platform, tests).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum State {
+    /// No database path is known yet: the unlock screen asks for one.
+    NoDatabase,
+    /// A database path is known and it is locked.
+    Locked,
+    /// A database is unlocked.
+    Unlocked,
+}
+
+/// How the app starts.
+#[derive(Debug, Clone)]
+pub struct AppConfig {
+    /// Settings at start (step 2.4 will load them from disk).
+    pub settings: Settings,
+    /// The database the unlock screen proposes, if any.
+    pub initial_database: Option<PathBuf>,
+    /// The key file the unlock screen proposes, if any.
+    pub initial_key_file: Option<PathBuf>,
+    /// Save after every change instead of only on request (question 152). Off: the header shows
+    /// the unsaved marker and the user saves; the save queue serves both.
+    pub autosave: bool,
+    /// Application version for the About screen.
+    pub version: String,
+}
+
+impl Default for AppConfig {
+    fn default() -> Self {
+        Self {
+            settings: Settings::default(),
+            initial_database: None,
+            initial_key_file: None,
+            autosave: false,
+            version: env!("CARGO_PKG_VERSION").to_owned(),
+        }
+    }
+}
+
+/// The application logic. See the [module documentation](self).
+pub struct App {
+    pub(crate) config: AppConfig,
+    pub(crate) services: Services,
+    pub(crate) ui: Arc<dyn UpdateSink>,
+    pub(crate) settings: Settings,
+    pub(crate) texts: Texts,
+    pub(crate) catalog: Arc<Catalog>,
+    pub(crate) changed_settings: Vec<aegis_ui_api::SettingChange>,
+    /// A snapshot was sent and not released: the GUI has windows.
+    pub(crate) gui_built: bool,
+    /// The main surfaces (unlock screen or main window) are wanted; false is the tray.
+    pub(crate) shown: bool,
+    pub(crate) quit: bool,
+    pub(crate) unlock: UnlockState,
+    pub(crate) db: Option<Db>,
+    pub(crate) read_only: bool,
+    pub(crate) draft: Option<Draft>,
+    pub(crate) popup: Option<Popup>,
+    pub(crate) settings_ui: Option<crate::settings_ui::SettingsUi>,
+    pub(crate) db_settings: Option<DbSettingsDraft>,
+    pub(crate) about: bool,
+    pub(crate) dialogs: Vec<DialogSpec>,
+    pub(crate) notice: Option<(NoticeKind, Msg)>,
+    pub(crate) next_token: u64,
+    pub(crate) reveals: Vec<Reveal>,
+    pub(crate) totp_watch: Vec<TotpWatch>,
+    pub(crate) clipboard_clear_at: Option<u64>,
+    pub(crate) save: SaveQueue,
+    pub(crate) picks: HashMap<u64, PickPurpose>,
+    pub(crate) job_ticket: Option<u64>,
+    pub(crate) last_activity_ms: u64,
+}
+
+impl App {
+    /// A new app that sends its updates to `ui`. Nothing is sent until the GUI says it is
+    /// ready ([`AppAction::Ready`]).
+    pub fn new(config: AppConfig, services: Services, ui: Arc<dyn UpdateSink>) -> Self {
+        let settings = config.settings;
+        let texts = Texts::new(settings.values.language);
+        let catalog = Arc::new(texts.catalog());
+        let now = services.clock.monotonic_ms();
+        let unlock = UnlockState::new(
+            config.initial_database.as_deref(),
+            config.initial_key_file.as_deref(),
+        );
+        Self {
+            shown: !settings.values.start_minimized,
+            config,
+            services,
+            ui,
+            settings,
+            texts,
+            catalog,
+            changed_settings: Vec::new(),
+            gui_built: false,
+            quit: false,
+            unlock,
+            db: None,
+            read_only: false,
+            draft: None,
+            popup: None,
+            settings_ui: None,
+            db_settings: None,
+            about: false,
+            dialogs: Vec::new(),
+            notice: None,
+            next_token: 1,
+            reveals: Vec::new(),
+            totp_watch: Vec::new(),
+            clipboard_clear_at: None,
+            save: SaveQueue::default(),
+            picks: HashMap::new(),
+            job_ticket: None,
+            last_activity_ms: now,
+        }
+    }
+
+    // ---- inspection ----------------------------------------------------------------------
+
+    /// The state of the app.
+    pub fn state(&self) -> State {
+        if self.db.is_some() {
+            State::Unlocked
+        } else if self.unlock.path.is_empty() {
+            State::NoDatabase
+        } else {
+            State::Locked
+        }
+    }
+
+    /// True when the main surfaces are wanted on screen (false: in the tray).
+    pub fn is_shown(&self) -> bool {
+        self.shown
+    }
+
+    /// True when the GUI has windows (a snapshot was sent and no release since).
+    pub fn gui_is_built(&self) -> bool {
+        self.gui_built
+    }
+
+    /// True once the app has been asked to quit; the runner stops.
+    pub fn should_quit(&self) -> bool {
+        self.quit
+    }
+
+    /// The current settings.
+    pub fn settings(&self) -> &Settings {
+        &self.settings
+    }
+
+    /// The setting changes applied since the last call, oldest first, for the platform layer
+    /// (autostart, global shortcut) and for step 2.4's persistence.
+    pub fn take_changed_settings(&mut self) -> Vec<aegis_ui_api::SettingChange> {
+        std::mem::take(&mut self.changed_settings)
+    }
+
+    /// The time of the last user activity (monotonic milliseconds), for the inactivity lock of
+    /// step 2.6.
+    pub fn last_activity_ms(&self) -> u64 {
+        self.last_activity_ms
+    }
+
+    /// How many saves were attempted and how many succeeded, since the start.
+    pub fn save_counts(&self) -> (u32, u32) {
+        (self.save.attempts, self.save.successes)
+    }
+
+    /// True when the database holds changes that are not in its file.
+    pub fn has_unsaved_changes(&self) -> bool {
+        self.db
+            .as_ref()
+            .is_some_and(|db| db.file.has_unsaved_changes())
+    }
+
+    /// The full state a GUI would draw now. A GUI that has applied every update the app sent
+    /// holds exactly this (tests check it after each action).
+    pub fn snapshot(&self) -> Snapshot {
+        let lifecycle = if self.db.is_some() {
+            Lifecycle::Unlocked
+        } else {
+            Lifecycle::Locked
+        };
+        let mut snapshot = Snapshot::new(
+            Arc::clone(&self.catalog),
+            Appearance {
+                theme: self.settings.values.theme,
+                language: self.settings.values.language,
+            },
+            lifecycle,
+        );
+        let ctx = self.ctx();
+        if let Some(db) = &self.db {
+            snapshot.icons = db.icons();
+        }
+        if self.shown {
+            match &self.db {
+                None => snapshot.unlock = Some(Box::new(self.unlock.screen(&self.texts))),
+                Some(db) => {
+                    snapshot.main = Some(Box::new(db.main_window(&ctx, self.read_only)));
+                    snapshot.editor = self.draft.as_ref().and_then(|draft| {
+                        self.editor_view(draft).map(Box::new)
+                    });
+                    snapshot.database_settings = self
+                        .db_settings
+                        .as_ref()
+                        .map(|draft| Box::new(draft.view(&self.texts)));
+                }
+            }
+            snapshot.settings = self
+                .settings_ui
+                .as_ref()
+                .map(|ui| Box::new(ui.view(&self.settings, &self.texts)));
+            snapshot.about = self.about.then(|| Box::new(self.about_view()));
+            snapshot.dialogs = self
+                .dialogs
+                .iter()
+                .map(|dialog| dialog.render(&self.texts))
+                .collect();
+        }
+        snapshot.quick_search = self
+            .popup
+            .as_ref()
+            .map(|popup| Box::new(self.popup_view(popup)));
+        snapshot.notice = self.notice_view();
+        snapshot
+    }
+
+    pub(crate) fn about_view(&self) -> aegis_ui_api::AboutScreen {
+        aegis_ui_api::AboutScreen {
+            version: self.config.version.clone(),
+            details: vec![self.texts.msg(&Msg::AboutTagline)],
+        }
+    }
+
+    pub(crate) fn notice_view(&self) -> Option<Notice> {
+        self.notice.as_ref().map(|(kind, msg)| Notice {
+            kind: *kind,
+            text: self.texts.msg(msg),
+        })
+    }
+
+    // ---- inputs --------------------------------------------------------------------------
+
+    /// Handles one action from the GUI. Saves it asks for are queued: call
+    /// [`pump`](Self::pump) when the queue of inputs is empty.
+    pub fn handle(&mut self, action: Action) {
+        match action {
+            Action::App(action) => self.on_app_action(action),
+            Action::Unlock(action) => self.on_unlock_action(action),
+            Action::Main(action) => self.on_main_action(action),
+            Action::Editor(action) => self.on_editor_action(action),
+            Action::QuickSearch(action) => self.on_quick_action(action),
+            Action::Settings(action) => self.on_settings_action(action),
+            Action::DatabaseSettings(action) => self.on_db_settings_action(action),
+            Action::Dialog { dialog, choice } => self.on_dialog_answer(dialog, choice),
+            Action::Reveal(target) => self.reveal(target),
+            Action::Conceal(target) => self.conceal(target),
+            Action::Deliver {
+                entry,
+                credential,
+                delivery,
+            } => self.deliver(entry, credential, delivery),
+            Action::WatchTotp(owner) => self.watch_totp(owner),
+        }
+    }
+
+    /// Handles something that happened outside the GUI.
+    pub fn handle_event(&mut self, event: Event) {
+        match event {
+            Event::ShowMainWindow => self.show_main(),
+            Event::HideToTray => self.go_tray(),
+            Event::ScreenLocked | Event::Suspending | Event::InactivityTimeout => {
+                self.lock_automatically();
+            }
+            Event::GlobalShortcut {
+                active_window_title,
+            } => self.toggle_popup(active_window_title),
+            Event::Picked(picked) => self.on_picked(picked),
+            Event::CheckFileNow => self.check_file_now(),
+            Event::JobDone(done) => self.on_job_done(done),
+        }
+    }
+
+    /// Time has passed: expires revealed values, refreshes TOTP codes being watched, clears the
+    /// clipboard, retries a save that found the file locked. Cheap when nothing is due; call it
+    /// whenever [`next_wakeup`](Self::next_wakeup) says, and after any input.
+    pub fn tick(&mut self) {
+        let now = self.services.clock.monotonic_ms();
+        self.expire_reveals(now);
+        self.refresh_totp();
+        self.clear_clipboard_if_due(now);
+        self.retry_save_if_due(now);
+    }
+
+    /// How long until something needs a [`tick`](Self::tick); `None` when nothing is pending.
+    pub fn next_wakeup(&self) -> Option<Duration> {
+        let now = self.services.clock.monotonic_ms();
+        let mut due: Option<u64> = None;
+        let mut consider = |at: u64| {
+            due = Some(due.map_or(at, |d| d.min(at)));
+        };
+        for reveal in &self.reveals {
+            consider(reveal.deadline_ms);
+        }
+        if let Some(at) = self.clipboard_clear_at {
+            consider(at);
+        }
+        if let Some(at) = self.save.retry_at {
+            consider(at);
+        }
+        if !self.totp_watch.is_empty() {
+            // the next whole second of the wall clock
+            let into_second = u64::try_from(self.services.clock.unix_seconds().rem_euclid(1))
+                .unwrap_or(0);
+            let _ = into_second;
+            consider(now + 1000);
+        }
+        due.map(|at| Duration::from_millis(at.saturating_sub(now)))
+    }
+
+    /// Performs the queued work: at most one save, whatever the number of requests since the
+    /// last call (D7, D43, D46: the latest state wins).
+    pub fn pump(&mut self) {
+        self.run_save_queue();
+    }
+
+    // ---- application actions -------------------------------------------------------------
+
+    fn on_app_action(&mut self, action: AppAction) {
+        match action {
+            AppAction::Ready => {
+                if !self.gui_built && (self.shown || self.popup.is_some()) {
+                    self.present();
+                }
+            }
+            AppAction::Activity => {
+                self.last_activity_ms = self.services.clock.monotonic_ms();
+            }
+            AppAction::Lock => self.request_leave(Leaving::Lock),
+            AppAction::Save => self.explicit_save(),
+            AppAction::OpenSettings => {
+                if self.settings_ui.is_none() {
+                    self.settings_ui = Some(crate::settings_ui::SettingsUi::default());
+                    self.push_settings();
+                }
+            }
+            AppAction::OpenDatabaseSettings => self.open_db_settings(),
+            AppAction::OpenAbout => {
+                if !self.about {
+                    self.about = true;
+                    let about = Some(Box::new(self.about_view()));
+                    self.push(Surface::About, StateUpdate::About(about));
+                }
+            }
+            AppAction::CloseRequested(surface) => self.on_close_requested(surface),
+            AppAction::MinimizeRequested => {
+                if self.settings.values.minimize_to_tray {
+                    self.go_tray();
+                }
+            }
+            AppAction::Quit => self.request_leave(Leaving::Quit),
+        }
+    }
+
+    fn on_close_requested(&mut self, surface: Surface) {
+        match surface {
+            Surface::Unlock | Surface::Main => {
+                if self.settings.values.close_minimizes {
+                    self.go_tray();
+                } else {
+                    self.request_leave(Leaving::Close);
+                }
+            }
+            Surface::Editor => self.editor_cancel(),
+            Surface::QuickSearch => self.close_popup(),
+            Surface::Settings => {
+                self.settings_ui = None;
+                self.push_global(StateUpdate::Settings(None));
+            }
+            Surface::DatabaseSettings => self.close_db_settings(),
+            Surface::About => {
+                self.about = false;
+                self.push_global(StateUpdate::About(None));
+            }
+        }
+    }
+
+    // ---- showing, tray, locking, quitting ------------------------------------------------
+
+    /// True when an update for `surface` would be understood by the GUI (the surface is open).
+    pub(crate) fn surface_open(&self, surface: Surface) -> bool {
+        if !self.gui_built {
+            return false;
+        }
+        match surface {
+            Surface::Unlock => self.shown && self.db.is_none(),
+            Surface::Main => self.shown && self.db.is_some(),
+            Surface::Editor => self.shown && self.db.is_some() && self.draft.is_some(),
+            Surface::QuickSearch => self.popup.is_some(),
+            Surface::Settings => self.shown && self.settings_ui.is_some(),
+            Surface::DatabaseSettings => {
+                self.shown && self.db.is_some() && self.db_settings.is_some()
+            }
+            Surface::About => self.shown && self.about,
+        }
+    }
+
+    /// Sends a partial update of `surface`, if the GUI has it.
+    pub(crate) fn push(&mut self, surface: Surface, update: StateUpdate) {
+        if self.surface_open(surface) {
+            self.ui.send(UiUpdate::State(update));
+        }
+    }
+
+    /// Sends several partial updates of `surface` together.
+    pub(crate) fn push_all(&mut self, surface: Surface, updates: Vec<StateUpdate>) {
+        if self.surface_open(surface) && !updates.is_empty() {
+            self.ui.send(UiUpdate::Batch(updates));
+        }
+    }
+
+    /// Sends a partial update that every snapshot has room for (notice, icons…).
+    pub(crate) fn push_global(&mut self, update: StateUpdate) {
+        if self.gui_built {
+            self.ui.send(UiUpdate::State(update));
+        }
+    }
+
+    /// Sends the dialog stack.
+    pub(crate) fn push_dialogs(&mut self) {
+        if self.gui_built && self.shown {
+            let dialogs = self
+                .dialogs
+                .iter()
+                .map(|dialog| dialog.render(&self.texts))
+                .collect();
+            self.ui.send(UiUpdate::State(StateUpdate::Dialogs(dialogs)));
+        }
+    }
+
+    /// Sends a transient message the GUI acts on.
+    pub(crate) fn transient(&self, transient: Transient) {
+        if self.gui_built {
+            self.ui.send(UiUpdate::Transient(transient));
+        }
+    }
+
+    /// Sends the whole state again (a resync: revealed values survive, D59).
+    pub(crate) fn resync(&mut self) {
+        if self.gui_built {
+            let snapshot = Box::new(self.snapshot());
+            self.ui.send(UiUpdate::Snapshot(snapshot));
+        }
+    }
+
+    /// Builds the GUI from nothing: a snapshot of everything now shown.
+    pub(crate) fn present(&mut self) {
+        self.gui_built = true;
+        let snapshot = Box::new(self.snapshot());
+        self.ui.send(UiUpdate::Snapshot(snapshot));
+    }
+
+    /// Destroys the GUI's windows (V2).
+    pub(crate) fn release_gui(&mut self) {
+        if self.gui_built {
+            self.gui_built = false;
+            self.ui.send(UiUpdate::Release);
+        }
+    }
+
+    pub(crate) fn ctx(&self) -> Ctx {
+        Ctx {
+            texts: self.texts,
+            utc_offset: self.services.clock.utc_offset_seconds(),
+            now: Timestamp::from_unix_seconds(self.services.clock.unix_seconds()),
+        }
+    }
+
+    pub(crate) fn token(&mut self) -> u64 {
+        let token = self.next_token;
+        self.next_token += 1;
+        token
+    }
+
+    /// Shows a status message.
+    pub(crate) fn notify(&mut self, kind: NoticeKind, msg: Msg) {
+        self.notice = Some((kind, msg));
+        let notice = self.notice_view();
+        self.push_global(StateUpdate::Notice(notice));
+    }
+
+    fn show_main(&mut self) {
+        if self.quit {
+            return;
+        }
+        let surface = if self.db.is_some() {
+            Surface::Main
+        } else {
+            Surface::Unlock
+        };
+        if self.shown && self.gui_built {
+            self.transient(Transient::Raise(surface));
+            return;
+        }
+        self.shown = true;
+        if self.gui_built {
+            // only the popup was up: build the rest
+            self.release_gui();
+        }
+        self.present();
+        self.transient(Transient::Raise(surface));
+    }
+
+    /// Goes to the tray: secrets are hidden, the GUI is released (V2). The editor's draft and
+    /// the open database stay in the app.
+    pub(crate) fn go_tray(&mut self) {
+        if !self.shown {
+            return;
+        }
+        self.shown = false;
+        self.hide_secrets();
+        self.release_gui();
+        if self.popup.is_some() {
+            self.present();
+        }
+    }
+
+    /// Hides every revealed value and TOTP code and empties the password boxes.
+    pub(crate) fn hide_secrets(&mut self) {
+        self.stop_totp_watch();
+        self.reveals.clear();
+        self.transient(Transient::ConcealAll);
+        self.transient(Transient::ClearSecretInputs);
+    }
+
+    /// Locks because the user asked: with unsaved changes, asks first.
+    pub(crate) fn request_leave(&mut self, leaving: Leaving) {
+        let draft_dirty = self.draft.as_ref().is_some_and(|d| d.is_dirty());
+        if self.has_unsaved_changes() || draft_dirty {
+            self.open_dialog(
+                DialogKind::UnsavedChanges,
+                Msg::UnsavedTitle,
+                Msg::UnsavedText(leaving),
+                None,
+                vec![
+                    (
+                        Label::Msg(Msg::ButtonSaveAnd(leaving)),
+                        ChoiceRole::Primary,
+                        Pending::Leave {
+                            leaving,
+                            save: true,
+                        },
+                    ),
+                    (
+                        Label::Msg(Msg::ButtonDiscardAnd(leaving)),
+                        ChoiceRole::Destructive,
+                        Pending::Leave {
+                            leaving,
+                            save: false,
+                        },
+                    ),
+                    (Label::Key(aegis_ui_api::TextKey::Cancel), ChoiceRole::Cancel, Pending::Nothing),
+                ],
+                Some(0),
+                Some(2),
+            );
+        } else {
+            self.leave(leaving);
+        }
+    }
+
+    pub(crate) fn leave(&mut self, leaving: Leaving) {
+        match leaving {
+            Leaving::Lock => self.do_lock(),
+            Leaving::Close | Leaving::Quit => self.do_quit(),
+        }
+    }
+
+    /// Locks without asking (inactivity, screen lock, suspend): the changes that are not saved
+    /// are saved first, best effort; if that fails they are lost (question 151).
+    pub(crate) fn lock_automatically(&mut self) {
+        if self.db.is_none() {
+            return;
+        }
+        if self.has_unsaved_changes() && !self.read_only {
+            let attempts = self.save.attempts;
+            self.save.overwrite = false;
+            self.save_now();
+            let saved = self.save.attempts > attempts && !self.has_unsaved_changes();
+            self.do_lock();
+            if !saved {
+                self.notify(NoticeKind::Warning, Msg::LockedUnsaved);
+            }
+            return;
+        }
+        let lost = self.has_unsaved_changes();
+        self.do_lock();
+        if lost {
+            self.notify(NoticeKind::Warning, Msg::LockedUnsaved);
+        }
+    }
+
+    /// Wipes everything secret and shows the unlock screen.
+    pub(crate) fn do_lock(&mut self) {
+        self.hide_secrets();
+        if self.clipboard_clear_at.take().is_some() {
+            self.services.clipboard.clear();
+        }
+        self.draft = None;
+        self.db_settings = None;
+        self.dialogs.clear();
+        self.save = SaveQueue::keep_counts(&self.save);
+        self.picks.clear();
+        self.reveals.clear();
+        self.notice = None;
+        if let Some(db) = self.db.take() {
+            db.file.lock();
+        }
+        self.read_only = false;
+        self.unlock.after_lock();
+        if let Some(popup) = self.popup.as_mut() {
+            popup.close_results();
+        }
+        if self.gui_built {
+            self.resync();
+        }
+    }
+
+    pub(crate) fn do_quit(&mut self) {
+        self.hide_secrets();
+        if self.clipboard_clear_at.take().is_some() {
+            self.services.clipboard.clear();
+        }
+        self.draft = None;
+        self.db_settings = None;
+        self.dialogs.clear();
+        self.popup = None;
+        if let Some(db) = self.db.take() {
+            db.file.lock();
+        }
+        self.quit = true;
+        self.release_gui();
+    }
+
+    // ---- dialogs -------------------------------------------------------------------------
+
+    /// Opens a dialog on top of the stack. `choices` are `(label, role, what it does)`.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "a dialog is described by exactly these parts; a one-use struct would only move them"
+    )]
+    pub(crate) fn open_dialog(
+        &mut self,
+        kind: DialogKind,
+        title: Msg,
+        message: Msg,
+        detail: Option<String>,
+        choices: Vec<(Label, ChoiceRole, Pending)>,
+        default: Option<usize>,
+        cancel: Option<usize>,
+    ) {
+        let id = DialogId::new(self.token());
+        let choices = choices
+            .into_iter()
+            .map(|(label, role, then)| ChoiceSpec {
+                id: aegis_ui_api::ChoiceId::new(self.token()),
+                label,
+                role,
+                then,
+            })
+            .collect();
+        self.dialogs.push(DialogSpec {
+            id,
+            kind,
+            title,
+            message,
+            detail,
+            choices,
+            default,
+            cancel,
+        });
+        self.push_dialogs();
+        if !self.shown {
+            // a question for the user: bring the window back
+            self.show_main();
+        }
+    }
+
+    fn on_dialog_answer(&mut self, dialog: DialogId, choice: aegis_ui_api::ChoiceId) {
+        // only the top dialog takes input
+        let Some(top) = self.dialogs.last() else {
+            return;
+        };
+        if top.id != dialog {
+            return;
+        }
+        let Some(pending) = top.action_for(choice) else {
+            return;
+        };
+        self.dialogs.pop();
+        self.push_dialogs();
+        self.run_pending(pending);
+    }
+
+    fn run_pending(&mut self, pending: Pending) {
+        match pending {
+            Pending::Nothing => {}
+            Pending::DeleteEntryForever(id) => self.delete_entry_forever(id),
+            Pending::DeleteGroupForever(id) => self.delete_group_forever(id),
+            Pending::EmptyBin => self.empty_bin_confirmed(),
+            Pending::DeleteVersion(entry, index) => self.delete_version_confirmed(entry, index),
+            Pending::RestoreVersion(entry, index) => self.restore_version_confirmed(entry, index),
+            Pending::ClearHistory(entry) => self.clear_history_confirmed(entry),
+            Pending::DeleteIcon(icon) => self.delete_icon_confirmed(icon),
+            Pending::DiscardDraft => self.discard_draft(),
+            Pending::Leave { leaving, save } => self.leave_after(leaving, save),
+            Pending::OverwriteSave => self.overwrite_save(),
+            Pending::ReloadDiscard => self.reload_discarding(),
+            Pending::RetrySave => self.retry_save_now(),
+        }
+    }
+
+    fn leave_after(&mut self, leaving: Leaving, save: bool) {
+        if !save {
+            self.leave(leaving);
+            return;
+        }
+        // save what the editor holds first, then the file; leave when the file is saved
+        if self.draft.as_ref().is_some_and(|d| d.is_dirty()) && !self.apply_draft_for_leave() {
+            return;
+        }
+        self.save.then = Some(leaving);
+        self.request_save(false);
+    }
+
+    /// Saves are requested here; they run at the next [`pump`](Self::pump).
+    pub(crate) fn request_save(&mut self, overwrite: bool) {
+        self.save.requested = true;
+        self.save.overwrite |= overwrite;
+    }
+}

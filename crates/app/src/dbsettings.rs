@@ -1,0 +1,405 @@
+//! The database settings window: name, description, default user name, recycle bin, history
+//! limits, encryption settings and the master key (D13, D45, D46, D55).
+//!
+//! The window edits a **draft** kept by the app, like the entry editor: nothing reaches the vault
+//! until `Apply`. A new master password travels once, in the action, and sits in the draft as a
+//! wiped [`SecretText`] until it is applied or the window is closed. Changing the master key or
+//! the encryption settings saves the file at once (D46); the other settings only mark the
+//! database as having unsaved changes.
+
+use std::path::PathBuf;
+
+use aegis_core::vault::{CryptoSettings, KeyFile};
+use aegis_platform::PickRequest;
+use aegis_ui_api::{
+    CryptoForm, DatabaseSettings, DatabaseSettingsAction, KeyFileChoice, NoticeKind, SecretText,
+    StateUpdate, Surface,
+};
+
+use crate::crypto;
+use crate::errors::{edit_msg, error_msg};
+use crate::text::{Msg, Texts};
+use crate::unlock::PickPurpose;
+use crate::App;
+
+const MIB: usize = 1024 * 1024;
+
+/// What the draft does to the key file of the master key.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum KeyFileDraft {
+    /// Leave it as it is.
+    Keep,
+    /// Remove it.
+    Remove,
+    /// Use the file at this path.
+    Existing(PathBuf),
+    /// Generate a new key file at this path.
+    Generate(PathBuf),
+}
+
+/// The values the window edits that are plain data, to tell whether anything changed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Plain {
+    name: String,
+    description: String,
+    default_username: String,
+    recycle_bin: bool,
+    history_items: Option<u32>,
+    history_size_mib: Option<u64>,
+    crypto: CryptoForm,
+}
+
+/// The draft of the database settings window.
+pub(crate) struct DbSettingsDraft {
+    current: Plain,
+    original: Plain,
+    /// The exact Argon2 memory of the file when it is not a whole number of MiB.
+    exact_memory: Option<u64>,
+    has_password: bool,
+    has_key_file: bool,
+    format: String,
+    new_password: Option<SecretText>,
+    remove_password: bool,
+    key_file: KeyFileDraft,
+    error: Option<Msg>,
+}
+
+impl DbSettingsDraft {
+    /// A draft holding what the open database has now.
+    pub(crate) fn load(vault: &aegis_core::vault::Vault) -> Self {
+        let meta = vault.metadata();
+        let (crypto, exact_memory) = crypto::form_of(vault.crypto_settings());
+        let size = meta.history_max_size();
+        let plain = Plain {
+            name: meta.name().unwrap_or_default().to_owned(),
+            description: meta.description().unwrap_or_default().to_owned(),
+            default_username: meta.default_username().unwrap_or_default().to_owned(),
+            recycle_bin: meta.recycle_bin_enabled(),
+            history_items: meta
+                .history_max_items()
+                .and_then(|items| u32::try_from(items).ok()),
+            history_size_mib: size.map(|bytes| (bytes / MIB) as u64),
+            crypto,
+        };
+        Self {
+            current: plain.clone(),
+            original: plain,
+            exact_memory,
+            has_password: vault.has_password(),
+            has_key_file: vault.has_key_file(),
+            format: vault.format_version().to_string(),
+            new_password: None,
+            remove_password: false,
+            key_file: KeyFileDraft::Keep,
+            error: None,
+        }
+    }
+
+    /// True when the master key would change.
+    fn master_key_changes(&self) -> bool {
+        self.new_password.is_some()
+            || self.remove_password
+            || self.key_file != KeyFileDraft::Keep
+    }
+
+    /// True when the window holds changes not applied.
+    pub(crate) fn is_dirty(&self) -> bool {
+        self.current != self.original || self.master_key_changes()
+    }
+
+    fn password_after(&self) -> bool {
+        self.new_password.is_some() || (self.has_password && !self.remove_password)
+    }
+
+    fn key_file_after(&self) -> bool {
+        match self.key_file {
+            KeyFileDraft::Keep => self.has_key_file,
+            KeyFileDraft::Remove => false,
+            KeyFileDraft::Existing(_) | KeyFileDraft::Generate(_) => true,
+        }
+    }
+
+    /// The window as the GUI draws it.
+    pub(crate) fn view(&self, texts: &Texts) -> DatabaseSettings {
+        DatabaseSettings {
+            name: self.current.name.clone(),
+            description: self.current.description.clone(),
+            default_username: self.current.default_username.clone(),
+            recycle_bin_enabled: self.current.recycle_bin,
+            history_max_items: self.current.history_items,
+            history_max_size_mib: self.current.history_size_mib,
+            crypto: self.current.crypto,
+            crypto_limits: crypto::limits(),
+            has_password: self.password_after(),
+            has_key_file: self.key_file_after(),
+            format: self.format.clone(),
+            dirty: self.is_dirty(),
+            busy: false,
+            error: self.error.as_ref().map(|msg| texts.msg(msg)),
+        }
+    }
+}
+
+impl App {
+    pub(crate) fn open_db_settings(&mut self) {
+        if self.db_settings.is_some() {
+            return;
+        }
+        let Some(db) = self.db.as_ref() else {
+            return;
+        };
+        self.db_settings = Some(DbSettingsDraft::load(db.vault()));
+        self.push_db_settings();
+    }
+
+    pub(crate) fn close_db_settings(&mut self) {
+        if self.db_settings.take().is_some() {
+            self.transient(aegis_ui_api::Transient::ClearSecretInputs);
+            // the draft is gone, so the surface no longer counts as open: send it as global
+            self.push_global(StateUpdate::DatabaseSettings(None));
+        }
+    }
+
+    fn push_db_settings(&mut self) {
+        let view = self
+            .db_settings
+            .as_ref()
+            .map(|draft| Box::new(draft.view(&self.texts)));
+        self.push(Surface::DatabaseSettings, StateUpdate::DatabaseSettings(view));
+    }
+
+    pub(crate) fn db_settings_picked_key_file(&mut self, path: PathBuf) {
+        if let Some(draft) = self.db_settings.as_mut() {
+            draft.key_file = KeyFileDraft::Existing(path);
+            draft.error = None;
+            self.push_db_settings();
+        }
+    }
+
+    pub(crate) fn on_db_settings_action(&mut self, action: DatabaseSettingsAction) {
+        if self.db.is_none() || self.db_settings.is_none() {
+            return;
+        }
+        match action {
+            DatabaseSettingsAction::BrowseKeyFile => {
+                self.request_pick(PickPurpose::DbSettingsKeyFile, PickRequest::OpenKeyFile);
+                return;
+            }
+            DatabaseSettingsAction::Apply => {
+                self.apply_db_settings();
+                return;
+            }
+            DatabaseSettingsAction::Cancel => {
+                self.close_db_settings();
+                return;
+            }
+            other => self.edit_db_settings(other),
+        }
+        self.push_db_settings();
+    }
+
+    fn edit_db_settings(&mut self, action: DatabaseSettingsAction) {
+        let Some(draft) = self.db_settings.as_mut() else {
+            return;
+        };
+        draft.error = None;
+        match action {
+            DatabaseSettingsAction::SetName(name) => draft.current.name = name,
+            DatabaseSettingsAction::SetDescription(text) => draft.current.description = text,
+            DatabaseSettingsAction::SetDefaultUsername(text) => {
+                draft.current.default_username = text;
+            }
+            DatabaseSettingsAction::SetRecycleBinEnabled(on) => draft.current.recycle_bin = on,
+            DatabaseSettingsAction::SetHistoryMaxItems(items) => {
+                draft.current.history_items = items;
+            }
+            DatabaseSettingsAction::SetHistoryMaxSizeMib(mib) => {
+                draft.current.history_size_mib = mib;
+            }
+            DatabaseSettingsAction::SetCrypto(form) => draft.current.crypto = form,
+            DatabaseSettingsAction::ChangePassword {
+                password,
+                confirmation,
+            } => {
+                self.transient(aegis_ui_api::Transient::ClearSecretInputs);
+                let Some(draft) = self.db_settings.as_mut() else {
+                    return;
+                };
+                if password.as_str() != confirmation.as_str() {
+                    draft.error = Some(Msg::PasswordsDiffer);
+                } else if password.is_empty() {
+                    // an empty password is not a password: removing it is its own action
+                    draft.error = Some(Msg::NeedCredentials);
+                } else {
+                    draft.new_password = Some(password);
+                    draft.remove_password = false;
+                }
+            }
+            DatabaseSettingsAction::RemovePassword => {
+                draft.new_password = None;
+                // removing what is not there changes nothing
+                draft.remove_password = draft.has_password;
+                if !draft.key_file_after() && draft.remove_password {
+                    draft.remove_password = false;
+                    draft.error = Some(Msg::KeepOneCredential);
+                }
+            }
+            DatabaseSettingsAction::ChangeKeyFile(choice) => {
+                draft.key_file = match choice {
+                    KeyFileChoice::None => KeyFileDraft::Remove,
+                    KeyFileChoice::Existing(path) => KeyFileDraft::Existing(PathBuf::from(path)),
+                    KeyFileChoice::Generate(path) => KeyFileDraft::Generate(PathBuf::from(path)),
+                };
+                if !draft.password_after() && draft.key_file == KeyFileDraft::Remove {
+                    draft.key_file = KeyFileDraft::Keep;
+                    draft.error = Some(Msg::KeepOneCredential);
+                }
+            }
+            DatabaseSettingsAction::RemoveKeyFile => {
+                // removing what is not there changes nothing
+                draft.key_file = if draft.has_key_file {
+                    KeyFileDraft::Remove
+                } else {
+                    KeyFileDraft::Keep
+                };
+                if !draft.password_after() && draft.key_file == KeyFileDraft::Remove {
+                    draft.key_file = KeyFileDraft::Keep;
+                    draft.error = Some(Msg::KeepOneCredential);
+                }
+            }
+            DatabaseSettingsAction::BrowseKeyFile
+            | DatabaseSettingsAction::Apply
+            | DatabaseSettingsAction::Cancel => {}
+        }
+    }
+
+    /// Applies the draft to the vault. The encryption settings and the key file are checked
+    /// before anything is changed; a text the file cannot hold is refused when its turn comes, and
+    /// what was applied before it stays applied (the window stays open with the reason). A
+    /// change of the master key or of the encryption settings saves the file (D46).
+    fn apply_db_settings(&mut self) {
+        let Some(mut draft) = self.db_settings.take() else {
+            return;
+        };
+        match self.apply_draft_to_vault(&mut draft) {
+            Ok(save_now) => {
+                self.transient(aegis_ui_api::Transient::ClearSecretInputs);
+                self.push_global(StateUpdate::DatabaseSettings(None));
+                self.after_mutation();
+                if save_now && !self.config.autosave {
+                    self.request_save(false);
+                }
+                self.notify(NoticeKind::Success, Msg::SettingsApplied);
+            }
+            Err(msg) => {
+                draft.error = Some(msg);
+                self.db_settings = Some(draft);
+                self.push_db_settings();
+            }
+        }
+    }
+
+    /// Returns whether the file must be saved at once.
+    fn apply_draft_to_vault(&mut self, draft: &mut DbSettingsDraft) -> Result<bool, Msg> {
+        let Some(db) = self.db.as_mut() else {
+            return Ok(false);
+        };
+        // everything that can fail for a reason of the draft alone is checked first
+        let wanted_crypto: Option<CryptoSettings> = if draft.current.crypto != draft.original.crypto
+        {
+            let settings = crypto::settings_of(&draft.current.crypto, draft.exact_memory);
+            settings
+                .validate_replacing(Some(db.vault().crypto_settings()))
+                .map_err(|error| Msg::InvalidCrypto(crypto::problem_of(&error)))?;
+            Some(settings)
+        } else {
+            None
+        };
+        let new_key_file = match &draft.key_file {
+            KeyFileDraft::Keep | KeyFileDraft::Remove => None,
+            KeyFileDraft::Existing(path) => Some(
+                KeyFile::from_path(path)
+                    .map_err(|error| Msg::KeyFileUnreadable(error.to_string()))?,
+            ),
+            KeyFileDraft::Generate(path) => {
+                let key = KeyFile::generate()
+                    .map_err(|error| Msg::KeyFileWriteFailed(error.to_string()))?;
+                key.write_new(path)
+                    .map_err(|error| Msg::KeyFileWriteFailed(error.to_string()))?;
+                Some(key)
+            }
+        };
+        let vault = db.vault_mut();
+        let plain = &draft.current;
+        let original = &draft.original;
+        if plain.name != original.name {
+            vault.set_name(&plain.name).map_err(|e| edit_msg(&e))?;
+        }
+        if plain.description != original.description {
+            vault
+                .set_description(&plain.description)
+                .map_err(|e| edit_msg(&e))?;
+        }
+        if plain.default_username != original.default_username {
+            vault
+                .set_default_username(&plain.default_username)
+                .map_err(|e| edit_msg(&e))?;
+        }
+        if plain.recycle_bin != original.recycle_bin {
+            vault.set_recycle_bin_enabled(plain.recycle_bin);
+        }
+        if plain.history_items != original.history_items {
+            vault
+                .set_history_max_items(plain.history_items.map(|n| n as usize))
+                .map_err(|e| edit_msg(&e))?;
+        }
+        if plain.history_size_mib != original.history_size_mib {
+            let bytes = plain
+                .history_size_mib
+                .map(|mib| usize::try_from(mib).unwrap_or(usize::MAX).saturating_mul(MIB));
+            vault
+                .set_history_max_size(bytes)
+                .map_err(|e| edit_msg(&e))?;
+        }
+        let mut save_now = false;
+        if let Some(settings) = wanted_crypto {
+            vault
+                .set_crypto_settings(&settings)
+                .map_err(|e| error_msg(&e))?;
+            save_now = true;
+        }
+        let mut memo_password: Option<Option<SecretText>> = None;
+        let mut memo_key_file: Option<Option<PathBuf>> = None;
+        // additions first, so that a removal never finds the master key empty
+        if let Some(password) = draft.new_password.take() {
+            vault.set_password(password.as_str());
+            memo_password = Some(Some(password));
+            save_now = true;
+        }
+        if let (KeyFileDraft::Existing(path) | KeyFileDraft::Generate(path), Some(key)) =
+            (&draft.key_file, new_key_file)
+        {
+            vault.set_key_file(key);
+            memo_key_file = Some(Some(path.clone()));
+            save_now = true;
+        }
+        if draft.remove_password {
+            vault.remove_password().map_err(|e| error_msg(&e))?;
+            memo_password = Some(None);
+            save_now = true;
+        }
+        if draft.key_file == KeyFileDraft::Remove {
+            vault.remove_key_file().map_err(|e| error_msg(&e))?;
+            memo_key_file = Some(None);
+            save_now = true;
+        }
+        // what a reload from disk (D7) must use to open the file again
+        if let Some(password) = memo_password {
+            db.memo.password = password;
+        }
+        if let Some(key_file) = memo_key_file {
+            db.memo.key_file = key_file;
+        }
+        Ok(save_now)
+    }
+}

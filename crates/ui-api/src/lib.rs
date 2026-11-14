@@ -50,6 +50,19 @@
 //! password box holds what is typed in it, in non-wiped framework strings): a GUI clears it
 //! when told ([`Transient::ClearSecretInputs`]) and destroys it on release.
 //!
+//! # What a GUI does with snapshots and transients (D59)
+//!
+//! - A [`UiUpdate::Snapshot`] that arrives **without a [`UiUpdate::Release`] before it** is a
+//!   resync (the app sends one when the language changes, when it switches between the unlock
+//!   screen and the main window, and so on). The GUI redraws from it and **keeps** what it is
+//!   showing of the secrets: revealed values and TOTP codes survive a resync. Only
+//!   [`UiUpdate::Release`], [`Transient::Conceal`], [`Transient::ConcealAll`] and
+//!   [`Transient::TotpHidden`] make the GUI drop them (the app sends `ConcealAll` itself before
+//!   anything that must hide secrets, such as a lock).
+//! - A [`Transient::Reveal`], [`Transient::TotpCode`] or [`Transient::Raise`] that arrives while
+//!   the GUI has **no windows** (before the first snapshot, or after a release) is **dropped**
+//!   by the GUI: there is nothing to show it in, and a rebuilt GUI never gets it again.
+//!
 //! # Visible text
 //!
 //! Translations are in the app (D28, step 2.5). Fixed labels are [`TextKey`]s resolved

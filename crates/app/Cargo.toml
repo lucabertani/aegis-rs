@@ -10,3 +10,13 @@ path = "src/lib.rs"
 
 [lints]
 workspace = true
+
+[dependencies]
+aegis-core = { path = "../core" }
+aegis-platform = { path = "../platform" }
+aegis-ui-api = { path = "../ui-api" }
+zeroize = "=1.9.1"
+
+[dev-dependencies]
+# Tests drive the whole app through the fake GUI.
+aegis-ui-null = { path = "../ui-null" }

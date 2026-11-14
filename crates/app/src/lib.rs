@@ -1,1 +1,39 @@
-//! UI-agnostic application logic: state, commands, settings, auto-lock, translations.
+//! UI-agnostic application logic: state, commands, save queue (step 2.2).
+//!
+//! The crate has no GUI framework type and no operating-system code. [`App`] is a plain,
+//! synchronous state machine: it is fed [`Action`](aegis_ui_api::Action)s from the GUI, [`Event`]s
+//! from the platform and from background jobs, and the passing of time, and it sends
+//! [`UiUpdate`](aegis_ui_api::UiUpdate)s through an [`UpdateSink`](aegis_ui_api::UpdateSink).
+//! Everything is tested through `ui-null` with fake services.
+//!
+//! Later steps plug in here: persistent settings (2.4), the translations review (2.5), the
+//! inactivity lock (2.6) and the automatic reload of a changed file (2.7).
+
+mod app;
+mod convert;
+mod crypto;
+mod db;
+mod dbsettings;
+mod dialogs;
+mod editor;
+mod errors;
+mod event;
+mod main_window;
+mod quick;
+pub mod runner;
+mod save;
+mod secrets;
+mod services;
+mod settings;
+mod settings_ui;
+mod text;
+mod unlock;
+
+pub use app::{App, AppConfig, State};
+pub use event::{Event, JobDone};
+pub use services::{Clock, Files, Job, Services, Spawner, StdFiles, SystemClock};
+pub use settings::{
+    default_shortcut, SettingRefusal, Settings, AUTO_LOCK_MINUTES, CLIPBOARD_CLEAR_SECONDS,
+    REVEAL_TIMEOUT_SECONDS,
+};
+pub use text::Texts;
