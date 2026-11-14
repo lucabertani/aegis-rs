@@ -64,6 +64,7 @@ impl App {
             SettingsAction::CancelShortcutCapture => ui.capturing_shortcut = false,
             SettingsAction::Set(change) => {
                 ui.error = None;
+                let was_automatic = self.settings.values.save_automatically;
                 match self.settings.apply(change) {
                     Ok(()) => {
                         if matches!(change, SettingChange::GlobalShortcut(_)) {
@@ -71,7 +72,7 @@ impl App {
                         }
                         self.changed_settings.push(change);
                         self.setting_changed_for_file(change);
-                        self.settings_applied(change);
+                        self.settings_applied(change, was_automatic);
                     }
                     Err(refusal) => {
                         // a refused shortcut leaves the recording on: the user tries another
@@ -84,7 +85,7 @@ impl App {
     }
 
     /// What a setting that was just applied changes in the app itself.
-    fn settings_applied(&mut self, change: SettingChange) {
+    fn settings_applied(&mut self, change: SettingChange, was_automatic: bool) {
         match change {
             SettingChange::Language(language) => {
                 self.texts = Texts::new(language);
@@ -107,9 +108,14 @@ impl App {
             | SettingChange::GlobalShortcut(_)
             | SettingChange::AutoLockMinutes(_)
             | SettingChange::ClipboardClearSeconds(_) => {}
-            // read at every change of the database (`after_mutation`); turning it on does not
-            // save what is already unsaved (question 185)
-            SettingChange::SaveAutomatically(_) => {}
+            // read at every change of the database (`after_mutation`); turned on from off, what
+            // is already unsaved is saved at once through the ordinary save queue (D63/185).
+            // Drafts are not changes until applied, and a locked app has no database.
+            SettingChange::SaveAutomatically(on) => {
+                if on && !was_automatic && self.has_unsaved_changes() {
+                    self.request_save(false);
+                }
+            }
         }
     }
 }

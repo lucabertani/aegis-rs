@@ -306,6 +306,11 @@ struct StoreState {
     fail_load: bool,
     saves: usize,
     attempts: usize,
+    bad: Option<Vec<u8>>,
+    fail_keep: bool,
+    keeps: usize,
+    /// what the file held when the `.bad` copy was made, to check it came before the save
+    saves_at_keep: Option<usize>,
 }
 
 /// The settings file in memory. Clones share the file, so a second app can be started on what
@@ -351,6 +356,29 @@ impl FakeSettingsStore {
         lock(&self.0).fail_save = fail;
     }
 
+    /// The `.bad` copy, when one was made.
+    pub fn bad_bytes(&self) -> Option<Vec<u8>> {
+        lock(&self.0).bad.clone()
+    }
+
+    pub fn set_bad(&self, data: &[u8]) {
+        lock(&self.0).bad = Some(data.to_vec());
+    }
+
+    /// Copies requested, failed ones included.
+    pub fn keeps(&self) -> usize {
+        lock(&self.0).keeps
+    }
+
+    /// Successful saves that had happened when the last copy was requested.
+    pub fn saves_at_keep(&self) -> Option<usize> {
+        lock(&self.0).saves_at_keep
+    }
+
+    pub fn set_failing_keep(&self, fail: bool) {
+        lock(&self.0).fail_keep = fail;
+    }
+
     pub fn set_unreadable(&self, fail: bool) {
         lock(&self.0).fail_load = fail;
     }
@@ -382,6 +410,19 @@ impl SettingsStore for FakeSettingsStore {
         }
         state.saves += 1;
         state.content = Some(data.to_vec());
+        Ok(())
+    }
+
+    fn keep_damaged(&self) -> io::Result<()> {
+        let mut state = lock(&self.0);
+        state.keeps += 1;
+        state.saves_at_keep = Some(state.saves);
+        if state.fail_keep {
+            return Err(io::Error::other("cannot copy"));
+        }
+        if let Some(content) = state.content.clone() {
+            state.bad = Some(content);
+        }
         Ok(())
     }
 }

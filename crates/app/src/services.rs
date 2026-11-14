@@ -118,6 +118,9 @@ impl Files for StdFiles {
 /// Name of the settings file inside the settings folder (D61/168).
 pub const SETTINGS_FILE_NAME: &str = "settings.conf";
 
+/// Name of the copy kept of a damaged settings file (D63/187).
+pub const SETTINGS_BAD_FILE_NAME: &str = "settings.conf.bad";
+
 /// The largest settings file that is read (the real one is a few hundred bytes).
 pub const MAX_SETTINGS_FILE_BYTES: u64 = 256 * 1024;
 
@@ -141,6 +144,16 @@ pub trait SettingsStore: Send {
     ///
     /// The I/O error; the previous file is then untouched.
     fn save(&self, data: &[u8]) -> io::Result<()>;
+
+    /// Keeps the current settings file, byte for byte, as `settings.conf.bad` in the same
+    /// folder, replacing an older `.bad` (D63/187). The settings file itself is not touched, so
+    /// there is always a `settings.conf` whatever happens. Nothing to do (and no error) when
+    /// there is no settings file.
+    ///
+    /// # Errors
+    ///
+    /// The I/O error; any previous `.bad` is then untouched.
+    fn keep_damaged(&self) -> io::Result<()>;
 }
 
 /// [`SettingsStore`] on the standard library's file system, in a folder handed in by the
@@ -183,6 +196,24 @@ impl SettingsStore for StdSettingsStore {
 
     fn save(&self, data: &[u8]) -> io::Result<()> {
         write_atomic(&self.dir, SETTINGS_FILE_NAME, data)
+    }
+
+    /// A copy, not a rename: `settings.conf` stays in place until the save that follows replaces
+    /// it atomically, so a failure halfway never leaves the folder without it. The copy goes to
+    /// a temporary name first and is renamed over the old `.bad`, so a half-made copy never
+    /// replaces a good one.
+    fn keep_damaged(&self) -> io::Result<()> {
+        let temporary = self.dir.join(format!("{SETTINGS_BAD_FILE_NAME}.tmp"));
+        let copied = match std::fs::copy(self.file_path(), &temporary) {
+            Ok(_) => std::fs::rename(&temporary, self.dir.join(SETTINGS_BAD_FILE_NAME)),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+            Err(error) => Err(error),
+        };
+        if copied.is_err() {
+            // nothing to tell if even this fails: the error that matters is the one returned
+            let _ = std::fs::remove_file(&temporary);
+        }
+        copied
     }
 }
 
@@ -299,6 +330,42 @@ mod tests {
         assert!(store.save(b"data").is_err());
         assert!(!dir.0.join(format!("{SETTINGS_FILE_NAME}.tmp")).exists());
         assert!(dir.0.join(SETTINGS_FILE_NAME).is_dir());
+    }
+
+    #[test]
+    fn keep_damaged_copies_the_bytes_replaces_the_older_copy_and_leaves_the_file() {
+        let dir = Dir::new("keep");
+        std::fs::create_dir_all(&dir.0).unwrap();
+        let store = StdSettingsStore::new(&dir.0);
+        // no file: nothing to keep, no error, nothing created
+        store.keep_damaged().unwrap();
+        assert!(!dir.0.join(SETTINGS_BAD_FILE_NAME).exists());
+        let original = b"\xff\xfe bad \r\n\x00 bytes".to_vec();
+        std::fs::write(store.file_path(), &original).unwrap();
+        std::fs::write(dir.0.join(SETTINGS_BAD_FILE_NAME), b"older").unwrap();
+        store.keep_damaged().unwrap();
+        assert_eq!(std::fs::read(dir.0.join(SETTINGS_BAD_FILE_NAME)).unwrap(), original);
+        assert_eq!(std::fs::read(store.file_path()).unwrap(), original);
+        let mut names: Vec<_> = std::fs::read_dir(&dir.0)
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        assert_eq!(names, [SETTINGS_FILE_NAME, SETTINGS_BAD_FILE_NAME]);
+    }
+
+    #[test]
+    fn a_failed_copy_keeps_the_old_copy_and_the_file_and_leaves_no_temporary() {
+        let dir = Dir::new("keepfail");
+        std::fs::create_dir_all(&dir.0).unwrap();
+        let store = StdSettingsStore::new(&dir.0);
+        std::fs::write(store.file_path(), b"data").unwrap();
+        // the target name is a folder: the rename fails
+        std::fs::create_dir(dir.0.join(SETTINGS_BAD_FILE_NAME)).unwrap();
+        assert!(store.keep_damaged().is_err());
+        assert!(!dir.0.join(format!("{SETTINGS_BAD_FILE_NAME}.tmp")).exists());
+        assert_eq!(std::fs::read(store.file_path()).unwrap(), b"data");
     }
 
     #[test]

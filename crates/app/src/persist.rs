@@ -30,6 +30,11 @@
 //! setting keeps its default; every other line is kept. Keys this version does not know are kept
 //! as they are and written back after the known ones. Comments are not kept.
 //!
+//! A file that was damaged in this way (a line skipped, content that is not UTF-8, a file over
+//! the size limit or one that cannot be read) is kept as `settings.conf.bad` just before the
+//! first write of the run replaces it (D63/187); see [`SettingsStore::keep_damaged`](crate::SettingsStore::keep_damaged). Unknown
+//! keys and a newer version are not damage.
+//!
 //! # Writing
 //!
 //! Whenever a setting changes, or the remembered database changes, the whole file is written
@@ -70,6 +75,10 @@ pub(crate) struct Loaded {
     pub extra: Vec<(String, String)>,
     /// The format version found (at least 1).
     pub version: u32,
+    /// The file was damaged: a line was skipped (invalid, malformed or out of bounds), the
+    /// content was not valid UTF-8, it was over the size limit, or it could not be read
+    /// (D63/187). Unknown keys and a newer format version are not damage.
+    pub damaged: bool,
 }
 
 impl Loaded {
@@ -84,6 +93,15 @@ impl Loaded {
             last_key_file: None,
             extra: Vec::new(),
             version: FORMAT_VERSION,
+            damaged: false,
+        }
+    }
+
+    /// A file that exists but could not be read: the defaults, and a damaged file.
+    pub(crate) fn unreadable(defaults: Settings, system_language: Language) -> Self {
+        Self {
+            damaged: true,
+            ..Self::fresh(defaults, system_language)
         }
     }
 }
@@ -101,6 +119,9 @@ pub(crate) struct Persist {
     version: u32,
     /// The file must be written at the next pump.
     dirty: bool,
+    /// The file read at the start was damaged and has not been kept as `.bad` yet; done once,
+    /// just before the first write of this run (D63/187).
+    keep_damaged: bool,
 }
 
 impl Persist {
@@ -112,6 +133,7 @@ impl Persist {
             extra: loaded.extra.clone(),
             version: loaded.version,
             dirty: false,
+            keep_damaged: loaded.damaged,
         }
     }
 }
@@ -140,6 +162,7 @@ pub(crate) fn parse(data: &[u8], defaults: Settings, system_language: Language) 
     let data = data.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(data);
     for raw in data.split(|byte| *byte == b'\n') {
         let Ok(line) = std::str::from_utf8(raw) else {
+            loaded.damaged = true;
             continue;
         };
         let line = line.trim();
@@ -147,13 +170,17 @@ pub(crate) fn parse(data: &[u8], defaults: Settings, system_language: Language) 
             continue;
         }
         let Some((key, value)) = line.split_once('=') else {
+            loaded.damaged = true;
             continue;
         };
         let (key, value) = (key.trim(), value.trim());
         if !is_key(key) {
+            loaded.damaged = true;
             continue;
         }
-        read_entry(&mut loaded, key, value);
+        if !read_entry(&mut loaded, key, value) {
+            loaded.damaged = true;
+        }
     }
     loaded
 }
@@ -165,13 +192,13 @@ fn is_key(key: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'))
 }
 
-fn read_entry(loaded: &mut Loaded, key: &str, value: &str) {
+/// Reads one `key = value`; `false` when the value is unusable (the setting keeps its default).
+fn read_entry(loaded: &mut Loaded, key: &str, value: &str) -> bool {
     let settings = &mut loaded.settings;
-    let mut apply = |change: Option<SettingChange>| {
-        if let Some(change) = change {
-            // a refusal (out of bounds, a shortcut with no Ctrl/Alt/Win) leaves the default
-            let _ = settings.apply(change);
-        }
+    let mut apply = |change: Option<SettingChange>| match change {
+        // a refusal (out of bounds, a shortcut with no Ctrl/Alt/Win) leaves the default
+        Some(change) => settings.apply(change).is_ok(),
+        None => false,
     };
     match key.to_ascii_lowercase().as_str() {
         "format_version" => {
@@ -179,6 +206,9 @@ fn read_entry(loaded: &mut Loaded, key: &str, value: &str) {
                 && version >= 1
             {
                 loaded.version = version;
+                true
+            } else {
+                false
             }
         }
         "start_at_login" => apply(boolean(value).map(SettingChange::StartAtLogin)),
@@ -189,21 +219,34 @@ fn read_entry(loaded: &mut Loaded, key: &str, value: &str) {
         "global_shortcut" => apply(chord_from_text(value).map(SettingChange::GlobalShortcut)),
         "auto_lock_minutes" => apply(number(value).map(SettingChange::AutoLockMinutes)),
         "clipboard_clear_seconds" => {
-            apply(number(value).map(SettingChange::ClipboardClearSeconds));
+            apply(number(value).map(SettingChange::ClipboardClearSeconds))
         }
         "theme" => apply(theme(value).map(SettingChange::Theme)),
         "language" => {
             if let Some(language) = language(value) {
                 loaded.language_chosen = Some(language);
                 loaded.settings.values.language = language;
+                true
+            } else {
+                false
             }
         }
-        "last_database" => loaded.last_database = unquote(value),
-        "last_key_file" => loaded.last_key_file = unquote(value),
+        "last_database" => {
+            loaded.last_database = unquote(value);
+            loaded.last_database.is_some()
+        }
+        "last_key_file" => {
+            loaded.last_key_file = unquote(value);
+            loaded.last_key_file.is_some()
+        }
         _ => {
             loaded.extra.retain(|(known, _)| known != key);
             if loaded.extra.len() < MAX_EXTRA_LINES {
                 loaded.extra.push((key.to_owned(), value.to_owned()));
+                true
+            } else {
+                // dropped for the cap: the rewrite loses it (question 200)
+                false
             }
         }
     }
@@ -495,6 +538,12 @@ impl App {
             return;
         }
         self.persist.dirty = false;
+        if std::mem::take(&mut self.persist.keep_damaged) {
+            // the original is kept before the first write of this run replaces it. A failure
+            // here changes nothing else: the current settings matter more, and no notice is
+            // shown (question 200)
+            let _ = self.services.settings.keep_damaged();
+        }
         let text = render(&self.settings, &self.persist);
         if let Err(error) = self.services.settings.save(text.as_bytes()) {
             self.notify(NoticeKind::Warning, Msg::SettingsNotSaved(error.to_string()));
@@ -693,6 +742,35 @@ mod tests {
         assert_eq!(loaded.last_database, None);
         assert_eq!(loaded.last_key_file.as_deref(), Some("ok.key"));
         assert_eq!(loaded.extra, vec![("weird_future".to_owned(), "{a: 1}".to_owned())]);
+    }
+
+    #[test]
+    fn damage_is_a_skipped_line_not_unknown_keys_or_a_newer_version() {
+        let damaged: [&[u8]; 9] = [
+            b"no equals",
+            b"= v",
+            b"bad key = 1",
+            b"start_minimized = maybe",
+            b"auto_lock_minutes = 0",
+            b"global_shortcut = a",
+            b"last_database = \"x",
+            b"language = fr",
+            b"theme = ok\n\xff\xfe",
+        ];
+        for file in damaged {
+            assert!(parse(file, defaults(), Language::English).damaged, "{file:?}");
+        }
+        let clean: [&[u8]; 4] = [
+            b"",
+            b"# c\r\n\r\n",
+            b"\xef\xbb\xbfformat_version = 9\nnew_key = {a}\nTHEME = light\n",
+            b"auto_lock_minutes = 999\nclipboard_clear_seconds = 5\n",
+        ];
+        for file in clean {
+            assert!(!parse(file, defaults(), Language::English).damaged, "{file:?}");
+        }
+        assert!(Loaded::unreadable(defaults(), Language::English).damaged);
+        assert!(!Loaded::fresh(defaults(), Language::English).damaged);
     }
 
     #[test]

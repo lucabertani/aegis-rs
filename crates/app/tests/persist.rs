@@ -9,7 +9,7 @@ use std::path::Path;
 use aegis_app::{AppConfig, SETTINGS_FILE_NAME, Settings, StdSettingsStore};
 use aegis_core::vault::{Credentials, KeyFile, VaultFile};
 use aegis_ui_api::{
-    Action, AppAction, CryptoForm, Key, KeyChord, KeyFileChoice, KdfChoice, Language, Lifecycle,
+    Action, AppAction, CryptoForm, DatabaseSettingsAction, DialogKind, EditorAction, Key, KeyChord, KeyFileChoice, KdfChoice, Language, Lifecycle,
     MainAction, Modifiers, NoticeKind, SecretText, SettingChange, SettingsAction, SettingsValues,
     Surface, Theme, UnlockAction,
 };
@@ -247,18 +247,115 @@ fn without_the_setting_changes_wait_and_with_it_every_change_is_saved_at_once() 
     assert!(unsaved(&h));
     assert_eq!(h.app(|a| a.save_counts()), (0, 0), "off by default");
 
-    // turning it on does not save what is already waiting (question 185) ...
+    // turning it on saves what is already waiting (D63/185) ...
     set(&h, SettingChange::SaveAutomatically(true));
-    assert_eq!(h.app(|a| a.save_counts()), (0, 0));
-    assert!(unsaved(&h));
-    // ... the next change saves, and with it everything
-    delete(&h, "Shop");
     assert_eq!(h.app(|a| a.save_counts()), (1, 1));
+    assert!(!unsaved(&h));
+    // ... and the next change is saved as well
+    delete(&h, "Shop");
+    assert_eq!(h.app(|a| a.save_counts()), (2, 2));
     assert!(!unsaved(&h));
     assert_eq!(store.value("save_automatically").as_deref(), Some("true"));
 
     // turning it off stops it at once
     set(&h, SettingChange::SaveAutomatically(false));
+}
+
+#[test]
+fn turning_it_on_with_nothing_unsaved_saves_nothing_and_neither_does_turning_it_off_or_on_again() {
+    let store = FakeSettingsStore::default();
+    let h = open_standard(&store);
+    set(&h, SettingChange::SaveAutomatically(true));
+    assert_eq!(h.app(|a| a.save_counts()), (0, 0), "nothing was unsaved");
+    // off: changes wait, and turning it off saves nothing
+    set(&h, SettingChange::SaveAutomatically(false));
+    delete(&h, "Bank");
+    assert!(unsaved(&h));
+    // on again: saved at once (once)
+    set(&h, SettingChange::SaveAutomatically(true));
+    assert_eq!(h.app(|a| a.save_counts()), (1, 1));
+    // on while already on: nothing
+    delete(&h, "Shop");
+    assert_eq!(h.app(|a| a.save_counts()), (2, 2));
+    set(&h, SettingChange::SaveAutomatically(true));
+    assert_eq!(h.app(|a| a.save_counts()), (2, 2));
+}
+
+#[test]
+fn setting_it_off_with_unsaved_changes_and_on_while_already_on_do_not_save() {
+    let store = FakeSettingsStore::with_text("save_automatically = true
+");
+    let h = open_standard(&store);
+    // already on: delete saves at once; then off, a change waits
+    set(&h, SettingChange::SaveAutomatically(false));
+    delete(&h, "Bank");
+    assert!(unsaved(&h));
+    set(&h, SettingChange::SaveAutomatically(false));
+    assert_eq!(h.app(|a| a.save_counts()), (0, 0));
+    assert!(unsaved(&h));
+}
+
+#[test]
+fn turning_it_on_does_not_apply_a_draft_and_does_nothing_when_locked() {
+    let store = FakeSettingsStore::default();
+    let h = open_standard(&store);
+    // an editor draft is not a change until applied
+    h.send(Action::Main(MainAction::EditEntry(h.entry("Bank"))));
+    h.send(Action::Editor(EditorAction::SetTitle("Bank renamed".into())));
+    set(&h, SettingChange::SaveAutomatically(true));
+    assert_eq!(h.app(|a| a.save_counts()), (0, 0));
+    assert!(!unsaved(&h));
+    h.send(Action::Editor(EditorAction::Cancel));
+    set(&h, SettingChange::SaveAutomatically(false));
+
+    // a database-settings draft is not a change either
+    h.send(Action::App(AppAction::OpenDatabaseSettings));
+    h.send(Action::DatabaseSettings(DatabaseSettingsAction::SetName("Draft".into())));
+    set(&h, SettingChange::SaveAutomatically(true));
+    assert_eq!(h.app(|a| a.save_counts()), (0, 0));
+    assert!(!unsaved(&h));
+
+    // locked app: no database, no save, no panic
+    let locked = Harness::with_parts(AppConfig::default(), FakeSettingsStore::default(), FakeLocale::default());
+    locked.start();
+    set(&locked, SettingChange::SaveAutomatically(true));
+    assert_eq!(locked.app(|a| a.save_counts()), (0, 0));
+}
+
+#[test]
+fn turning_it_on_goes_through_the_ordinary_save_queue_read_only_and_changed_on_disk() {
+    // a read-only file: the usual explanation, nothing written
+    let store = FakeSettingsStore::default();
+    let h = open_standard(&store);
+    let path = h.dir.join("std.kdbx");
+    delete(&h, "Bank");
+    let mut permissions = std::fs::metadata(&path).unwrap().permissions();
+    permissions.set_readonly(true);
+    std::fs::set_permissions(&path, permissions).unwrap();
+    set(&h, SettingChange::SaveAutomatically(true));
+    assert_eq!(h.ui.top_dialog().map(|d| d.kind), Some(DialogKind::ReadOnlyFile));
+    assert_eq!(h.app(|a| a.save_counts()), (0, 0));
+    assert!(unsaved(&h));
+    let mut permissions = std::fs::metadata(&path).unwrap().permissions();
+    #[allow(clippy::permissions_set_readonly_false)]
+    permissions.set_readonly(false);
+    std::fs::set_permissions(&path, permissions).unwrap();
+
+    // a file changed on disk: the usual question, no forced overwrite
+    let store = FakeSettingsStore::default();
+    let h = open_standard(&store);
+    let path = h.dir.join("std.kdbx");
+    delete(&h, "Bank");
+    common::change_on_disk(&path, |vault| {
+        let root = vault.root().id();
+        vault
+            .create_entry(root, &aegis_core::vault::EntryFields::new().title("External"))
+            .unwrap();
+    });
+    set(&h, SettingChange::SaveAutomatically(true));
+    assert_eq!(h.ui.top_dialog().map(|d| d.kind), Some(DialogKind::FileChangedOnDisk));
+    assert_eq!(h.app(|a| a.save_counts()), (1, 0));
+    assert!(unsaved(&h));
 }
 
 #[test]
@@ -576,7 +673,15 @@ fn assert_no_stray_files(folder: &Path, allowed: &[&str]) {
 
 #[test]
 fn the_file_never_holds_a_password_or_key_material() {
-    let store = FakeSettingsStore::default();
+    no_secret_in_the_settings_files(FakeSettingsStore::default(), false);
+    // a damaged file at the start: the `.bad` copy holds no secret either
+    no_secret_in_the_settings_files(
+        FakeSettingsStore::with_text("theme = light\nthis line is damaged\n"),
+        true,
+    );
+}
+
+fn no_secret_in_the_settings_files(store: FakeSettingsStore, expect_bad: bool) {
     let h = Harness::with_parts(AppConfig::default(), store.clone(), FakeLocale::default());
     h.start();
     let key_path = h.dir.join("secret.key");
@@ -620,12 +725,204 @@ fn the_file_never_holds_a_password_or_key_material() {
     let text = store.text().expect("the file exists");
     assert!(text.contains("last_key_file"), "{text}");
     assert!(text.contains("last_database"), "{text}");
-    for secret in [password, "a wrong password 123", data.as_str()] {
-        assert!(!text.contains(secret), "a secret is in the settings file: {text}");
+    assert_eq!(store.bad_bytes().is_some(), expect_bad);
+    let bad = store.bad_bytes().map(|b| String::from_utf8(b).expect("UTF-8"));
+    for text in std::iter::once(&text).chain(bad.as_ref()) {
+        for secret in [password, "a wrong password 123", data.as_str()] {
+            assert!(!text.contains(secret), "a secret is in the settings file: {text}");
+        }
+        // the key file's own text is not there either, nor any long run of it
+        assert!(!text.contains("<KeyFile>") && !text.contains("<Key>"), "{text}");
+        for group in &groups {
+            assert!(!text.contains(group), "{text}");
+        }
     }
-    // the key file's own text is not there either, nor any long run of it
-    assert!(!text.contains("<KeyFile>") && !text.contains("<Key>"), "{text}");
-    for group in groups {
-        assert!(!text.contains(group), "{text}");
+}
+
+// ---- the damaged file is kept as .bad (D63/187) ----------------------------------------------------
+
+const DAMAGED: &[u8] = b"# my comment\ntheme = light\nauto_lock_minutes = 5000\n";
+
+fn started(store: &FakeSettingsStore) -> Harness {
+    restart(store, FakeLocale::default())
+}
+
+#[test]
+fn a_damaged_file_is_kept_byte_for_byte_before_the_first_save_overwrites_it() {
+    let damaged_files: [&[u8]; 6] = [
+        DAMAGED,
+        b"theme = light\nno equals sign\n",
+        b"theme = light\n= no key\n",
+        b"theme = light\nauto_lock_minutes = soon\n",
+        b"theme = light\nauto_lock_minutes = \xff\xfe\n\x00\x01",
+        b"format_version = zero\n",
+    ];
+    for original in damaged_files {
+        let store = FakeSettingsStore::default();
+        store.set_bytes(original);
+        let h = started(&store);
+        assert_eq!(store.keeps(), 0, "reading copies nothing");
+        assert!(store.bad_bytes().is_none());
+        set(&h, SettingChange::StartAtLogin(true));
+        assert_eq!(store.bad_bytes().as_deref(), Some(original), "{original:?}");
+        assert_eq!(store.saves_at_keep(), Some(0), "the copy comes before the first write");
+        assert_ne!(store.bytes().as_deref(), Some(original), "the file was rewritten");
+        // once per run
+        set(&h, SettingChange::Theme(Theme::Dark));
+        set(&h, SettingChange::StartAtLogin(false));
+        assert_eq!(store.keeps(), 1);
+        assert_eq!(store.bad_bytes().as_deref(), Some(original), "still the original");
     }
+}
+
+#[test]
+fn an_unreadable_file_is_kept_and_a_file_over_the_limit_too() {
+    let store = FakeSettingsStore::with_text("theme = light\n");
+    store.set_unreadable(true);
+    let h = started(&store);
+    set(&h, SettingChange::Theme(Theme::Light));
+    assert_eq!(store.keeps(), 1, "the file exists but could not be read");
+    assert_eq!(store.bad_bytes().as_deref(), Some(&b"theme = light\n"[..]));
+
+    // the real store reads a file over the limit as an error, and keeps it
+    let scratch = TestDir::new();
+    let folder = scratch.join("Aegis");
+    std::fs::create_dir_all(&folder).unwrap();
+    let big = vec![b'a'; usize::try_from(aegis_app::MAX_SETTINGS_FILE_BYTES).unwrap() + 10];
+    std::fs::write(folder.join(SETTINGS_FILE_NAME), &big).unwrap();
+    let h = Harness::with_store(AppConfig::default(), Box::new(StdSettingsStore::new(&folder)));
+    h.start();
+    set(&h, SettingChange::Theme(Theme::Light));
+    assert_eq!(std::fs::read(folder.join(bad_name())).unwrap(), big);
+    assert!(std::fs::read_to_string(folder.join(SETTINGS_FILE_NAME)).unwrap().contains("theme = light"));
+}
+
+fn bad_name() -> &'static str {
+    aegis_app::SETTINGS_BAD_FILE_NAME
+}
+
+#[test]
+fn clean_files_unknown_keys_newer_versions_and_a_missing_file_never_make_a_bad_copy() {
+    let clean: [&[u8]; 5] = [
+        b"",
+        b"# only a comment\n\n",
+        b"format_version = 1\ntheme = light\nauto_lock_minutes = 999\n",
+        b"format_version = 9\nfuture_key = \"x\"\ntheme = dark\n",
+        b"\xef\xbb\xbftheme = light\r\nlast_database = \"D:\\\\a b.kdbx\"\r\n",
+    ];
+    for original in clean {
+        let store = FakeSettingsStore::default();
+        store.set_bytes(original);
+        let h = started(&store);
+        set(&h, SettingChange::StartAtLogin(true));
+        assert_eq!(store.keeps(), 0, "{original:?}");
+        assert!(store.bad_bytes().is_none(), "{original:?}");
+    }
+    let store = FakeSettingsStore::default();
+    let h = started(&store);
+    set(&h, SettingChange::StartAtLogin(true));
+    assert_eq!(store.keeps(), 0);
+    assert!(store.bad_bytes().is_none());
+}
+
+#[test]
+fn without_a_save_the_damaged_file_stays_untouched_and_nothing_is_copied() {
+    let store = FakeSettingsStore::default();
+    store.set_bytes(DAMAGED);
+    let h = started(&store);
+    h.send(Action::App(AppAction::OpenSettings));
+    h.advance(30);
+    assert_eq!(store.keeps(), 0);
+    assert_eq!(store.attempts(), 0);
+    assert!(store.bad_bytes().is_none());
+    assert_eq!(store.bytes().as_deref(), Some(DAMAGED));
+}
+
+#[test]
+fn if_the_copy_fails_the_settings_are_still_saved_and_the_copy_is_not_retried() {
+    let store = FakeSettingsStore::default();
+    store.set_bytes(DAMAGED);
+    store.set_failing_keep(true);
+    let h = started(&store);
+    set(&h, SettingChange::Theme(Theme::Dark));
+    assert_eq!(store.keeps(), 1);
+    assert!(store.bad_bytes().is_none());
+    assert_eq!(store.value("theme").as_deref(), Some("dark"), "the settings are saved");
+    assert_eq!(h.ui.notice().map(|n| n.kind).filter(|k| *k == NoticeKind::Warning), None);
+    store.set_failing_keep(false);
+    set(&h, SettingChange::StartAtLogin(true));
+    assert_eq!(store.keeps(), 1, "at most once per run");
+}
+
+#[test]
+fn a_failed_settings_write_after_the_copy_leaves_the_original_and_the_copy() {
+    let store = FakeSettingsStore::default();
+    store.set_bytes(DAMAGED);
+    store.set_failing(true);
+    let h = started(&store);
+    set(&h, SettingChange::Theme(Theme::Dark));
+    assert_eq!(store.bad_bytes().as_deref(), Some(DAMAGED));
+    assert_eq!(store.bytes().as_deref(), Some(DAMAGED), "the settings file is untouched");
+    assert_eq!(h.ui.notice().map(|n| n.kind), Some(NoticeKind::Warning));
+}
+
+#[test]
+fn a_second_damaged_start_replaces_the_older_bad_copy() {
+    let store = FakeSettingsStore::default();
+    store.set_bytes(DAMAGED);
+    store.set_bad(b"an older copy");
+    let h = started(&store);
+    set(&h, SettingChange::Theme(Theme::Dark));
+    assert_eq!(store.bad_bytes().as_deref(), Some(DAMAGED));
+    // a later start on the clean file leaves the copy alone
+    let again = started(&store);
+    set(&again, SettingChange::Theme(Theme::Light));
+    assert_eq!(store.bad_bytes().as_deref(), Some(DAMAGED));
+}
+
+#[test]
+fn the_real_store_keeps_the_copy_in_its_folder_and_replaces_an_older_one() {
+    let scratch = TestDir::new();
+    let folder = scratch.join("Aegis");
+    std::fs::create_dir_all(&folder).unwrap();
+    let file = folder.join(SETTINGS_FILE_NAME);
+    let bad = folder.join(bad_name());
+    let mut original = DAMAGED.to_vec();
+    original.extend_from_slice(b"\xff\xfe\r\n\x00");
+    std::fs::write(&file, &original).unwrap();
+    std::fs::write(&bad, b"older").unwrap();
+
+    let h = Harness::with_store(AppConfig::default(), Box::new(StdSettingsStore::new(&folder)));
+    h.start();
+    assert_eq!(std::fs::read(&file).unwrap(), original, "reading changes nothing");
+    assert_eq!(std::fs::read(&bad).unwrap(), b"older");
+    set(&h, SettingChange::Theme(Theme::Light));
+    assert_eq!(std::fs::read(&bad).unwrap(), original, "byte for byte");
+    let written = std::fs::read_to_string(&file).unwrap();
+    assert!(written.contains("theme = light"), "{written}");
+    assert_no_stray_files(&folder, &[SETTINGS_FILE_NAME, bad_name()]);
+
+    // the rewritten file is clean: a new start and a save make no new copy
+    std::fs::write(&bad, b"marker").unwrap();
+    let h2 = Harness::with_store(AppConfig::default(), Box::new(StdSettingsStore::new(&folder)));
+    h2.start();
+    set(&h2, SettingChange::Theme(Theme::Dark));
+    assert_eq!(std::fs::read(&bad).unwrap(), b"marker");
+}
+
+#[test]
+fn if_the_real_copy_fails_the_settings_file_is_still_written() {
+    let scratch = TestDir::new();
+    let folder = scratch.join("Aegis");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join(SETTINGS_FILE_NAME), DAMAGED).unwrap();
+    // the `.bad` name is taken by a folder: the copy cannot replace it
+    std::fs::create_dir(folder.join(bad_name())).unwrap();
+    let h = Harness::with_store(AppConfig::default(), Box::new(StdSettingsStore::new(&folder)));
+    h.start();
+    set(&h, SettingChange::Theme(Theme::Light));
+    let written = std::fs::read_to_string(folder.join(SETTINGS_FILE_NAME)).unwrap();
+    assert!(written.contains("theme = light"), "{written}");
+    assert!(folder.join(bad_name()).is_dir());
+    assert_no_stray_files(&folder, &[SETTINGS_FILE_NAME, bad_name()]);
 }

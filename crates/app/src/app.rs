@@ -183,8 +183,9 @@ impl App {
             .unwrap_or(config.settings.values.language);
         let loaded = match services.settings.load() {
             Ok(Some(data)) => persist::parse(&data, config.settings, system_language),
-            // no file, or one that cannot be read: the defaults
-            Ok(None) | Err(_) => Loaded::fresh(config.settings, system_language),
+            Ok(None) => Loaded::fresh(config.settings, system_language),
+            // a file that cannot be read: the defaults, and it counts as damaged (D63/187)
+            Err(_) => Loaded::unreadable(config.settings, system_language),
         };
         let settings = loaded.settings;
         let (initial_database, initial_key_file) =
