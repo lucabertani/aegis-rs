@@ -238,6 +238,30 @@ fn leaving_button(l: Leaving) -> &'static str {
     }
 }
 
+/// The name of a text field as the core names it (`EditError::InvalidText`), in Italian.
+fn field_name(field: &str) -> &str {
+    match field {
+        "Title" => "titolo",
+        "UserName" => "nome utente",
+        "Password" => "password",
+        "URL" => "indirizzo",
+        "Notes" => "note",
+        "TOTP" => "password monouso",
+        "tag" => "etichetta",
+        "attachment name" => "nome dell'allegato",
+        "custom field value" => "valore del campo personalizzato",
+        "database description" => "descrizione del database",
+        "database name" => "nome del database",
+        "default user name" => "nome utente predefinito",
+        "field name" => "nome del campo",
+        "group name" => "nome del gruppo",
+        "icon name" => "nome dell'icona",
+        "recycle bin name" => "nome del cestino",
+        "root group name" => "nome del gruppo radice",
+        other => other,
+    }
+}
+
 fn plural(n: usize, one: &str, many: &str) -> String {
     if n == 1 {
         format!("{n} {one}")
@@ -280,8 +304,9 @@ pub(super) fn msg(msg: &Msg) -> String {
             CryptoProblem::Parallelism => "Il parallelismo non è nei limiti.".into(),
             CryptoProblem::Other => "Le impostazioni di cifratura non sono valide.".into(),
         },
-        InvalidCharacters(which) => format!(
-            "Il testo «{which}» contiene un carattere che un file KeePass non può contenere."
+        InvalidCharacters(field) => format!(
+            "Il testo «{}» contiene un carattere che un file KeePass non può contenere.",
+            field_name(field)
         ),
         SystemUnlockUnavailable => "Lo sblocco con Windows non è disponibile.".into(),
         BadGroupName => "Il nome non è valido.".into(),
@@ -311,8 +336,18 @@ pub(super) fn msg(msg: &Msg) -> String {
             self::msg(why)
         ),
         FileUnchanged => "Il file su disco non è cambiato.".into(),
-        Copied(w, seconds) => format!("{} copiato, verrà cancellato tra {seconds} s.", what(*w)),
-        Typed(w) => format!("{} digitato.", what(*w)),
+        Copied(w, seconds) => {
+            let (done, cleared) = if *w == What::Password {
+                ("copiata", "cancellata")
+            } else {
+                ("copiato", "cancellato")
+            };
+            format!("{} {done}, verrà {cleared} tra {seconds} s.", what(*w))
+        }
+        Typed(w) => {
+            let done = if *w == What::Password { "digitata" } else { "digitato" };
+            format!("{} {done}.", what(*w))
+        }
         ClipboardCleared => "Appunti svuotati.".into(),
         DeliverFailed(why) => format!("Non è stato possibile inviarlo: {why}"),
         NoTotp => "Questa voce non ha una password monouso utilizzabile.".into(),
@@ -397,15 +432,22 @@ pub(super) fn msg(msg: &Msg) -> String {
             text
         }
         ClearHistoryTitle => "Elimina tutte le versioni".into(),
-        ClearHistoryText(count) => format!(
-            "{} verranno eliminate dalla cronologia.",
-            plural(*count, "versione", "versioni")
-        ),
+        ClearHistoryText(count) => {
+            let (verb, done) = if *count == 1 {
+                ("verrà", "eliminata")
+            } else {
+                ("verranno", "eliminate")
+            };
+            format!("{} {verb} {done} dalla cronologia.", plural(*count, "versione", "versioni"))
+        }
         DeleteIconTitle => "Elimina questa icona".into(),
-        DeleteIconText(uses) => format!(
-            "L'icona verrà tolta dal database e {} torneranno all'icona standard.",
-            plural(*uses, "elemento", "elementi")
-        ),
+        DeleteIconText(uses) => {
+            let back = if *uses == 1 { "tornerà" } else { "torneranno" };
+            format!(
+                "L'icona verrà tolta dal database e {} {back} all'icona standard.",
+                plural(*uses, "elemento", "elementi")
+            )
+        }
         DiscardDraftTitle => "Scarta le modifiche".into(),
         DiscardDraftText => "La voce ha modifiche non salvate. Vuoi scartarle?".into(),
         UnsavedTitle => "Modifiche non salvate".into(),

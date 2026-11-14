@@ -230,6 +230,16 @@ fn leaving_verb(l: Leaving) -> &'static str {
     }
 }
 
+/// The name of a text field as the core names it (`EditError::InvalidText`), in English.
+fn field_name(field: &str) -> &str {
+    match field {
+        "Title" => "title",
+        "UserName" => "user name",
+        "TOTP" => "one-time password",
+        other => other,
+    }
+}
+
 fn plural(n: usize, one: &str, many: &str) -> String {
     if n == 1 {
         format!("{n} {one}")
@@ -268,8 +278,11 @@ pub(super) fn msg(msg: &Msg) -> String {
             CryptoProblem::Parallelism => "The parallelism is out of range.".into(),
             CryptoProblem::Other => "The encryption settings are not valid.".into(),
         },
-        InvalidCharacters(which) => {
-            format!("The {which} contains a character that a KeePass file cannot hold.")
+        InvalidCharacters(field) => {
+            format!(
+                "The {} contains a character that a KeePass file cannot hold.",
+                field_name(field)
+            )
         }
         SystemUnlockUnavailable => "Unlocking with Windows is not available.".into(),
         BadGroupName => "The name is not valid.".into(),

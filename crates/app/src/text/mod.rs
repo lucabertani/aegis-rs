@@ -505,4 +505,315 @@ mod tests {
         assert_eq!(en.chord(&chord), "Ctrl+Shift+Space");
         assert_eq!(it.chord(&chord), "Ctrl+Shift+Spazio");
     }
+
+    /// Number of variants of [`Msg`]; [`position`] numbers them from 0.
+    const VARIANTS: usize = 113;
+
+    /// The number of each variant. No wildcard: a new variant does not compile until it is
+    /// numbered here, and [`every_message_has_a_sample`] then checks that it has a sample.
+    fn position(msg: &Msg) -> usize {
+        use Msg::*;
+        match msg {
+            ChooseDatabase => 0,
+            ChooseNewDatabasePath => 1,
+            NeedCredentials => 2,
+            WrongCredentials => 3,
+            NotKeePass => 4,
+            UnsupportedVersion(_) => 5,
+            UnsupportedContent => 6,
+            CorruptDatabase => 7,
+            CorruptKeyFile => 8,
+            KeyFileUnreadable(_) => 9,
+            KeyFileWriteFailed(_) => 10,
+            DatabaseUnreadable(_) => 11,
+            DatabaseMissing => 12,
+            PasswordsDiffer => 13,
+            AlreadyExists => 14,
+            InvalidCrypto(_) => 15,
+            InvalidCharacters(_) => 16,
+            SystemUnlockUnavailable => 17,
+            BadGroupName => 18,
+            HistoryLimitOutOfRange => 19,
+            KeepOneCredential => 20,
+            Internal(_) => 21,
+            AutoLockRange => 22,
+            ClipboardRange => 23,
+            ShortcutNeedsModifier => 24,
+            SettingsNotSaved(_) => 25,
+            Saved => 26,
+            NothingToSave => 27,
+            Reloaded => 28,
+            ReloadedExternal => 29,
+            ReloadFailed(_) => 30,
+            FileUnchanged => 31,
+            Copied(..) => 32,
+            Typed(_) => 33,
+            ClipboardCleared => 34,
+            DeliverFailed(_) => 35,
+            NoTotp => 36,
+            MovedToBin => 37,
+            NothingToDeliver => 38,
+            UrlSchemeRefused => 39,
+            SettingsApplied => 40,
+            DeletedForGood => 41,
+            Restored => 42,
+            BinEmptied(..) => 43,
+            DatabaseCreated => 44,
+            LockedUnsaved => 45,
+            Refused(_) => 46,
+            RootGroupFixed => 47,
+            MoveIntoItself => 48,
+            NotInRecycleBin => 49,
+            Gone => 50,
+            Reloading => 51,
+            FieldNameEmpty => 52,
+            FieldNameDuplicate => 53,
+            FieldNameStandard => 54,
+            FieldNameTotp => 55,
+            TagEmpty => 56,
+            TagSeparator => 57,
+            ExpiryInvalid => 58,
+            IconNotPng => 59,
+            IconTooLarge => 60,
+            AttachmentNameEmpty => 61,
+            AttachmentNameInvalid => 62,
+            AttachmentNameDuplicate => 63,
+            AttachmentTooLarge => 64,
+            FileReadFailed(_) => 65,
+            FileWriteFailed(_) => 66,
+            TotpInvalid(_) => 67,
+            TotpNoSecret => 68,
+            GeneratorNoClass => 69,
+            GeneratorZeroLength => 70,
+            GeneratorTooShort => 71,
+            GeneratorRandomFailed => 72,
+            EntryGone => 73,
+            DraftOutdated => 74,
+            DeleteForeverTitle => 75,
+            DeleteEntryForeverText(_) => 76,
+            DeleteGroupForeverText(..) => 77,
+            EmptyBinTitle => 78,
+            EmptyBinText(..) => 79,
+            DeleteVersionTitle => 80,
+            DeleteVersionText(_) => 81,
+            RestoreVersionTitle => 82,
+            RestoreVersionText(..) => 83,
+            ClearHistoryTitle => 84,
+            ClearHistoryText(_) => 85,
+            DeleteIconTitle => 86,
+            DeleteIconText(_) => 87,
+            DiscardDraftTitle => 88,
+            DiscardDraftText => 89,
+            UnsavedTitle => 90,
+            UnsavedText(_) => 91,
+            FileChangedTitle => 92,
+            FileChangedText(_) => 93,
+            ReadOnlyTitle => 94,
+            ReadOnlyText => 95,
+            FileLockedTitle => 96,
+            FileLockedText(_) => 97,
+            SaveFailedTitle => 98,
+            SaveFailedText => 99,
+            OpenFailedTitle => 100,
+            ButtonKeepEditing => 101,
+            ButtonDiscard => 102,
+            ButtonSaveAnd(_) => 103,
+            ButtonDiscardAnd(_) => 104,
+            ButtonOverwrite => 105,
+            ButtonReloadDiscard => 106,
+            ButtonRetry => 107,
+            ButtonDeleteForever => 108,
+            ButtonEmpty => 109,
+            ButtonRestoreVersion => 110,
+            AboutTagline => 111,
+            UnknownTime => 112,
+        }
+    }
+
+    /// One message of every variant, and of every case of the enums they carry.
+    fn samples() -> Vec<Msg> {
+        let text = || "sample".to_owned();
+        let mut all = vec![
+            Msg::ChooseDatabase,
+            Msg::ChooseNewDatabasePath,
+            Msg::NeedCredentials,
+            Msg::WrongCredentials,
+            Msg::NotKeePass,
+            Msg::UnsupportedVersion(text()),
+            Msg::UnsupportedContent,
+            Msg::CorruptDatabase,
+            Msg::CorruptKeyFile,
+            Msg::KeyFileUnreadable(text()),
+            Msg::KeyFileWriteFailed(text()),
+            Msg::DatabaseUnreadable(text()),
+            Msg::DatabaseMissing,
+            Msg::PasswordsDiffer,
+            Msg::AlreadyExists,
+            Msg::SystemUnlockUnavailable,
+            Msg::BadGroupName,
+            Msg::HistoryLimitOutOfRange,
+            Msg::KeepOneCredential,
+            Msg::Internal(text()),
+            Msg::InvalidCharacters("recycle bin name".to_owned()),
+            Msg::AutoLockRange,
+            Msg::ClipboardRange,
+            Msg::ShortcutNeedsModifier,
+            Msg::SettingsNotSaved(text()),
+            Msg::Saved,
+            Msg::NothingToSave,
+            Msg::Reloaded,
+            Msg::ReloadedExternal,
+            Msg::ReloadFailed(Box::new(Msg::CorruptDatabase)),
+            Msg::FileUnchanged,
+            Msg::ClipboardCleared,
+            Msg::DeliverFailed(text()),
+            Msg::NoTotp,
+            Msg::MovedToBin,
+            Msg::NothingToDeliver,
+            Msg::UrlSchemeRefused,
+            Msg::SettingsApplied,
+            Msg::DeletedForGood,
+            Msg::Restored,
+            Msg::BinEmptied(1, 2),
+            Msg::DatabaseCreated,
+            Msg::LockedUnsaved,
+            Msg::Refused(text()),
+            Msg::RootGroupFixed,
+            Msg::MoveIntoItself,
+            Msg::NotInRecycleBin,
+            Msg::Gone,
+            Msg::Reloading,
+            Msg::FieldNameEmpty,
+            Msg::FieldNameDuplicate,
+            Msg::FieldNameStandard,
+            Msg::FieldNameTotp,
+            Msg::TagEmpty,
+            Msg::TagSeparator,
+            Msg::ExpiryInvalid,
+            Msg::IconNotPng,
+            Msg::IconTooLarge,
+            Msg::AttachmentNameEmpty,
+            Msg::AttachmentNameInvalid,
+            Msg::AttachmentNameDuplicate,
+            Msg::AttachmentTooLarge,
+            Msg::FileReadFailed(text()),
+            Msg::FileWriteFailed(text()),
+            Msg::TotpInvalid(text()),
+            Msg::TotpNoSecret,
+            Msg::GeneratorNoClass,
+            Msg::GeneratorZeroLength,
+            Msg::GeneratorTooShort,
+            Msg::GeneratorRandomFailed,
+            Msg::EntryGone,
+            Msg::DraftOutdated,
+            Msg::DeleteForeverTitle,
+            Msg::DeleteEntryForeverText(text()),
+            Msg::DeleteGroupForeverText(text(), 3),
+            Msg::EmptyBinTitle,
+            Msg::EmptyBinText(1, 1),
+            Msg::DeleteVersionTitle,
+            Msg::DeleteVersionText(text()),
+            Msg::RestoreVersionTitle,
+            Msg::RestoreVersionText(text(), true),
+            Msg::ClearHistoryTitle,
+            Msg::ClearHistoryText(1),
+            Msg::DeleteIconTitle,
+            Msg::DeleteIconText(1),
+            Msg::DiscardDraftTitle,
+            Msg::DiscardDraftText,
+            Msg::UnsavedTitle,
+            Msg::FileChangedTitle,
+            Msg::ReadOnlyTitle,
+            Msg::ReadOnlyText,
+            Msg::FileLockedTitle,
+            Msg::FileLockedText(2),
+            Msg::SaveFailedTitle,
+            Msg::SaveFailedText,
+            Msg::OpenFailedTitle,
+            Msg::ButtonKeepEditing,
+            Msg::ButtonDiscard,
+            Msg::ButtonOverwrite,
+            Msg::ButtonReloadDiscard,
+            Msg::ButtonRetry,
+            Msg::ButtonDeleteForever,
+            Msg::ButtonEmpty,
+            Msg::ButtonRestoreVersion,
+            Msg::AboutTagline,
+            Msg::UnknownTime,
+        ];
+        for what in [What::Username, What::Password, What::Totp, What::Url, What::Field] {
+            all.push(Msg::Copied(what, 15));
+            all.push(Msg::Typed(what));
+        }
+        for leaving in [Leaving::Lock, Leaving::Close, Leaving::Quit] {
+            all.push(Msg::UnsavedText(leaving));
+            all.push(Msg::ButtonSaveAnd(leaving));
+            all.push(Msg::ButtonDiscardAnd(leaving));
+        }
+        for problem in [
+            CryptoProblem::AesRounds,
+            CryptoProblem::Iterations,
+            CryptoProblem::Memory,
+            CryptoProblem::Parallelism,
+            CryptoProblem::Other,
+        ] {
+            all.push(Msg::InvalidCrypto(problem));
+        }
+        for change in [DiskChange::Changed, DiskChange::Missing, DiskChange::Unreadable] {
+            all.push(Msg::FileChangedText(change));
+        }
+        all
+    }
+
+    #[test]
+    fn every_message_has_a_sample() {
+        let mut seen = [false; VARIANTS];
+        for msg in samples() {
+            seen[position(&msg)] = true;
+        }
+        let missing: Vec<usize> = (0..VARIANTS).filter(|&i| !seen[i]).collect();
+        assert!(missing.is_empty(), "variants without a sample: {missing:?}");
+    }
+
+    #[test]
+    fn every_message_renders_non_empty_in_both_languages() {
+        for language in [Language::English, Language::Italian] {
+            let texts = Texts::new(language);
+            for msg in samples() {
+                let rendered = texts.msg(&msg);
+                assert!(!rendered.trim().is_empty(), "{msg:?} in {language:?}");
+            }
+            assert!(!texts.root_group_name().is_empty(), "{language:?}");
+            assert!(!texts.recycle_bin_name().is_empty(), "{language:?}");
+        }
+    }
+
+    #[test]
+    fn core_field_names_are_translated_in_italian() {
+        // the names `EditError::InvalidText` carries (crates/core, vault/edit.rs and friends)
+        let fields = [
+            "Title",
+            "UserName",
+            "Password",
+            "URL",
+            "Notes",
+            "TOTP",
+            "tag",
+            "attachment name",
+            "custom field value",
+            "database description",
+            "database name",
+            "default user name",
+            "field name",
+            "group name",
+            "icon name",
+            "recycle bin name",
+            "root group name",
+        ];
+        let it = Texts::new(Language::Italian);
+        for field in fields {
+            let text = it.msg(&Msg::InvalidCharacters(field.to_owned()));
+            assert!(!text.contains(&format!("«{field}»")), "{field} is not translated: {text}");
+        }
+    }
 }
