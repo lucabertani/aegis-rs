@@ -6,6 +6,10 @@
 //! wiped [`SecretText`] until it is applied or the window is closed. Changing the master key or
 //! the encryption settings saves the file at once (D46); the other settings only mark the
 //! database as having unsaved changes.
+//!
+//! An automatic lock applies only the other settings of an edited draft: the master key and the
+//! encryption settings are discarded with a warning ([`DbSettingsDraft::discard_sensitive`],
+//! D62/183). A manual lock, close or quit asks first, like for the entry editor (D62/181).
 
 use std::path::PathBuf;
 
@@ -105,6 +109,21 @@ impl DbSettingsDraft {
     /// True when the window holds changes not applied.
     pub(crate) fn is_dirty(&self) -> bool {
         self.current != self.original || self.master_key_changes()
+    }
+
+    /// Drops the sensitive part of the draft: the master key (new or removed password, key file
+    /// set, removed or to be generated) and the encryption settings, which the user's `Apply`
+    /// saves at once (D46). What is left is the other settings. The new password is wiped as it
+    /// is dropped. True when something sensitive was held.
+    ///
+    /// This is the one definition of "sensitive": an automatic lock never applies it (D62/183).
+    pub(crate) fn discard_sensitive(&mut self) -> bool {
+        let held = self.master_key_changes() || self.current.crypto != self.original.crypto;
+        self.new_password = None;
+        self.remove_password = false;
+        self.key_file = KeyFileDraft::Keep;
+        self.current.crypto = self.original.crypto;
+        held
     }
 
     fn password_after(&self) -> bool {

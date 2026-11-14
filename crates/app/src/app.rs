@@ -763,7 +763,8 @@ impl App {
 
     /// Locks because the user asked: with unsaved changes, asks first.
     pub(crate) fn request_leave(&mut self, leaving: Leaving) {
-        let draft_dirty = self.draft.as_ref().is_some_and(|d| d.is_dirty());
+        let draft_dirty = self.draft.as_ref().is_some_and(|d| d.is_dirty())
+            || self.db_settings.as_ref().is_some_and(|d| d.is_dirty());
         if self.has_unsaved_changes() || draft_dirty {
             self.open_dialog(
                 DialogKind::UnsavedChanges,
@@ -844,13 +845,17 @@ impl App {
         }
     }
 
-    /// Applies the entry editor's draft and the database-settings draft exactly as the user's
-    /// own "save" and "Apply" would. True when a draft that was edited could not be applied
-    /// and is discarded.
+    /// Applies the entry editor's draft as the user's own "save" would, and the
+    /// database-settings draft as "Apply" would, except for its master-key and encryption part,
+    /// which is never applied by itself and is discarded (D62/183). True when something the user
+    /// entered is not kept: a draft that could not be applied, or a discarded sensitive part.
     fn apply_dirty_drafts_for_lock(&mut self) -> bool {
         let mut lost = false;
         if self.draft.as_ref().is_some_and(|d| d.is_dirty()) && !self.apply_draft_for_leave() {
             lost = true;
+        }
+        if let Some(draft) = self.db_settings.as_mut() {
+            lost |= draft.discard_sensitive();
         }
         if self.db_settings.as_ref().is_some_and(|d| d.is_dirty()) && !self.apply_db_settings() {
             lost = true;
@@ -990,6 +995,10 @@ impl App {
         }
         // save what the editor holds first, then the file; leave when the file is saved
         if self.draft.as_ref().is_some_and(|d| d.is_dirty()) && !self.apply_draft_for_leave() {
+            return;
+        }
+        // the user chose to save: the whole database-settings draft, as their own `Apply`
+        if self.db_settings.as_ref().is_some_and(|d| d.is_dirty()) && !self.apply_db_settings() {
             return;
         }
         self.save.then = Some(leaving);

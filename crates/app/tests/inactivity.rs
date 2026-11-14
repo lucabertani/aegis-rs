@@ -557,38 +557,145 @@ fn a_database_settings_draft_is_applied_and_saved_before_the_lock() {
     }
 }
 
-#[test]
-fn a_new_master_password_in_the_draft_is_applied_and_saved_by_the_one_attempt() {
-    let (h, path) = open_default();
-    open_db_settings(&h);
-    h.send(dbs(DatabaseSettingsAction::ChangePassword {
-        password: aegis_ui_api::SecretText::copy_of("new-password"),
-        confirmation: aegis_ui_api::SecretText::copy_of("new-password"),
-    }));
-    h.advance(15 * MINUTE);
-    assert!(is_locked(&h));
-    assert!(h.ui.notice().is_none());
-    assert_eq!(h.app(|a| a.save_counts()), (1, 1), "one attempt, no second save");
-    assert!(
-        aegis_core::vault::VaultFile::open(
-            &path,
-            aegis_core::vault::Credentials::new().with_password("new-password")
-        )
-        .is_ok()
-    );
-    assert!(!h.sent_log().contains("new-password"));
-    // and the app unlocks with it
-    h.unlock(&path, "new-password");
-    assert_eq!(state(&h), State::Unlocked);
+/// Opens `path` with `password` and no key file.
+fn opens_with_password(path: &Path, password: &str) -> bool {
+    aegis_core::vault::VaultFile::open(
+        path,
+        aegis_core::vault::Credentials::new().with_password(password),
+    )
+    .is_ok()
+}
+
+fn new_password(text: &str) -> DatabaseSettingsAction {
+    DatabaseSettingsAction::ChangePassword {
+        password: aegis_ui_api::SecretText::copy_of(text),
+        confirmation: aegis_ui_api::SecretText::copy_of(text),
+    }
+}
+
+fn other_crypto(h: &Harness) -> DatabaseSettingsAction {
+    let window = h.snapshot().database_settings.unwrap();
+    DatabaseSettingsAction::SetCrypto(aegis_ui_api::CryptoForm {
+        aes_rounds: window.crypto.aes_rounds + 1,
+        ..window.crypto
+    })
+}
+
+type Sensitive = (&'static str, fn(&Harness, &Path) -> Vec<DatabaseSettingsAction>);
+
+/// D62/183: every kind of master-key or encryption change that a draft can hold.
+fn sensitive_changes() -> Vec<Sensitive> {
+    vec![
+        ("new password", |_, _| vec![new_password("new-password")]),
+        ("encryption", |h, _| vec![other_crypto(h)]),
+        ("generated key file", |_, dir| {
+            vec![DatabaseSettingsAction::ChangeKeyFile(
+                aegis_ui_api::KeyFileChoice::Generate(
+                    dir.join("generated.key").display().to_string(),
+                ),
+            )]
+        }),
+        ("existing key file", |_, dir| {
+            let key = aegis_core::vault::KeyFile::generate().unwrap();
+            key.write_new(&dir.join("existing.key")).unwrap();
+            vec![DatabaseSettingsAction::ChangeKeyFile(
+                aegis_ui_api::KeyFileChoice::Existing(
+                    dir.join("existing.key").display().to_string(),
+                ),
+            )]
+        }),
+        ("password removed for a key file", |_, dir| {
+            vec![
+                DatabaseSettingsAction::ChangeKeyFile(aegis_ui_api::KeyFileChoice::Generate(
+                    dir.join("generated.key").display().to_string(),
+                )),
+                DatabaseSettingsAction::RemovePassword,
+            ]
+        }),
+    ]
 }
 
 #[test]
-fn a_database_settings_draft_that_does_not_validate_is_discarded_with_a_warning() {
+fn master_key_and_encryption_in_the_draft_are_discarded_with_a_warning_and_the_rest_is_saved() {
+    for (what, make) in sensitive_changes() {
+        for (name, cause) in causes() {
+            let label = format!("{what} / {name}");
+            let (h, path) = open_default();
+            let crypto_before = read_db(&path).vault().crypto_settings().clone();
+            open_db_settings(&h);
+            h.send(dbs(DatabaseSettingsAction::SetName("Renamed".into())));
+            for action in make(&h, h.dir.path()) {
+                h.send(dbs(action));
+            }
+            assert!(h.snapshot().database_settings.unwrap().dirty, "{label}");
+            cause(&h);
+            assert!(is_locked(&h), "{label}");
+            assert!(!h.is_open(Surface::DatabaseSettings), "{label}");
+            assert!(h.ui.dialogs().is_empty(), "{label}: no dialog");
+            assert_eq!(h.ui.notice().unwrap().kind, NoticeKind::Warning, "{label}");
+            assert_eq!(h.app(|a| a.save_counts()), (1, 1), "{label}: one attempt");
+            assert_timers(&h, &[]);
+            // the other settings were applied and saved
+            let file = read_db(&path);
+            assert_eq!(file.vault().metadata().name(), Some("Renamed"), "{label}");
+            // the old credentials open it, with the old encryption
+            assert_eq!(file.vault().crypto_settings(), &crypto_before, "{label}");
+            assert!(file.vault().has_password() && !file.vault().has_key_file(), "{label}");
+            drop(file);
+            assert!(!opens_with_password(&path, "new-password"), "{label}");
+            // no key file was generated or written at lock time
+            assert!(!h.dir.join("generated.key").exists(), "{label}");
+            assert!(!h.sent_log().contains("new-password"), "{label}");
+            h.unlock(&path, PASSWORD);
+            assert_eq!(state(&h), State::Unlocked, "{label}");
+            assert!(!h.is_open(Surface::DatabaseSettings), "{label}");
+        }
+    }
+}
+
+#[test]
+fn a_draft_with_only_master_key_or_encryption_changes_saves_nothing_and_warns() {
+    for (what, make) in sensitive_changes() {
+        let (h, path) = open_default();
+        let before = std::fs::read(&path).unwrap();
+        open_db_settings(&h);
+        for action in make(&h, h.dir.path()) {
+            h.send(dbs(action));
+        }
+        h.advance(15 * MINUTE);
+        assert!(is_locked(&h), "{what}");
+        assert_eq!(h.ui.notice().unwrap().kind, NoticeKind::Warning, "{what}");
+        assert_eq!(h.app(|a| a.save_counts()), (0, 0), "{what}: nothing to save");
+        assert_eq!(std::fs::read(&path).unwrap(), before, "{what}: the file is untouched");
+        assert!(!h.dir.join("generated.key").exists(), "{what}");
+        assert_timers(&h, &[]);
+    }
+}
+
+#[test]
+fn other_changes_are_saved_with_unsaved_vault_changes_by_one_attempt_and_one_warning() {
+    let (h, path) = open_default();
+    delete(&h, "Shop");
+    open_db_settings(&h);
+    h.send(dbs(DatabaseSettingsAction::SetDescription("Described".into())));
+    h.send(dbs(new_password("new-password")));
+    h.advance(15 * MINUTE);
+    assert!(is_locked(&h));
+    assert_eq!(h.ui.notice().unwrap().kind, NoticeKind::Warning);
+    assert_eq!(h.app(|a| a.save_counts()), (1, 1), "one attempt");
+    assert!(in_bin(&path, "Shop"));
+    assert_eq!(read_db(&path).vault().metadata().description(), Some("Described"));
+    assert!(!opens_with_password(&path, "new-password"));
+}
+
+#[test]
+fn a_database_settings_draft_with_invalid_encryption_keeps_the_other_settings_and_warns() {
+    // (before D62 the whole draft was refused) the invalid encryption part is discarded
     let (h, path) = open_default();
     delete(&h, "Shop");
     open_db_settings(&h);
     let window = h.snapshot().database_settings.unwrap();
-    h.send(dbs(DatabaseSettingsAction::SetName("Never".into())));
+    h.send(dbs(DatabaseSettingsAction::SetName("Kept".into())));
     h.send(dbs(DatabaseSettingsAction::SetCrypto(aegis_ui_api::CryptoForm {
         aes_rounds: 0,
         ..window.crypto
@@ -599,7 +706,7 @@ fn a_database_settings_draft_that_does_not_validate_is_discarded_with_a_warning(
     assert_eq!(h.ui.notice().unwrap().kind, NoticeKind::Warning);
     assert!(h.ui.dialogs().is_empty());
     assert!(in_bin(&path, "Shop"), "the other changes were saved all the same");
-    assert_ne!(read_db(&path).vault().metadata().name(), Some("Never"));
+    assert_eq!(read_db(&path).vault().metadata().name(), Some("Kept"));
 }
 
 #[test]
@@ -625,6 +732,26 @@ fn in_the_tray_a_database_settings_draft_is_applied_and_saved_without_sending_an
     assert_eq!(h.sent_log().len(), sent, "a released GUI was sent something");
     assert_eq!(read_db(&path).vault().metadata().name(), Some("Renamed"));
     assert_timers(&h, &[]);
+}
+
+#[test]
+fn in_the_tray_a_discarded_master_key_sends_nothing_and_the_warning_waits_for_the_window() {
+    let (h, path) = open_default();
+    open_db_settings(&h);
+    h.send(dbs(DatabaseSettingsAction::SetName("Renamed".into())));
+    h.send(dbs(new_password("new-password")));
+    h.event(Event::HideToTray);
+    let sent = h.sent_log().len();
+    h.advance(15 * MINUTE);
+    assert_eq!(state(&h), State::Locked);
+    assert!(h.ui.is_released());
+    assert_eq!(h.sent_log().len(), sent, "a released GUI was sent something");
+    assert_eq!(read_db(&path).vault().metadata().name(), Some("Renamed"));
+    assert!(!opens_with_password(&path, "new-password"));
+    assert_timers(&h, &[]);
+    h.event(Event::ShowMainWindow);
+    assert_eq!(h.ui.notice().unwrap().kind, NoticeKind::Warning);
+    assert!(!h.sent_log().contains("new-password"));
 }
 
 #[test]
