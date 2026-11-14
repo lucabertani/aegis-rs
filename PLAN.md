@@ -13,13 +13,13 @@ Password manager personale su archivio `.kdbx`: app desktop nativa in Rust + est
 - **Ripreso il 2026-11-13 su richiesta dell'utente.** Toolchain: **Rust 1.100.0** (gate verdi dopo due ritocchi a `vendor/keepass`, vedi Log).
 - **Fase 1 (core): completa** (1.0–1.13 chiusi).
 - **Fase 2: completa** (2.1–2.13 chiusi il 2026-11-14).
-- **Fase 3: in corso dal 2026-11-14.** Scelta dell'utente (D66): `platform` usa **solo la crate `windows`**, nessuna dipendenza nuova. Chiuso il 3.1 (tray e avvio con Windows, D67). Chiuso il 3.2 (shortcut globale, D68). **Formattazione (D69):** tutto il codice nostro è formattato con `cargo fmt` e lo resta sempre (`vendor/keepass` escluso); è un gate. Chiuso il 3.7 (avvio con Windows allineato al registro, D68/211). Chiuso il 3.3 (auto-type, D70 e D68/217). Prossimo: 3.4 (appunti), dopo le domande all'utente. Gli step 3.x vanno uno alla volta perché toccano tutti `crates/platform`.
+- **Fase 3: in corso dal 2026-11-14.** Scelta dell'utente (D66): `platform` usa **solo la crate `windows`**, nessuna dipendenza nuova. Chiuso il 3.1 (tray e avvio con Windows, D67). Chiuso il 3.2 (shortcut globale, D68). **Formattazione (D69):** tutto il codice nostro è formattato con `cargo fmt` e lo resta sempre (`vendor/keepass` escluso); è un gate. Chiuso il 3.7 (avvio con Windows allineato al registro, D68/211). Chiuso il 3.3 (auto-type, D70 e D68/217). Prossimo: 3.4 (appunti, D71), poi 3.8 (due icone della tray, D72, dopo la risposta alla 231). Gli step 3.x vanno uno alla volta perché toccano tutti `crates/platform`.
 - **Prova a mano chiesta all'utente (3.1):** `cargo run --release -p aegis-platform --example tray_demo` mostra l'icona vera con voci dimostrative; da guardare: aspetto dell'icona, clic sinistro, menu col tasto destro, testo al passaggio del mouse. Non scrive nel registro.
 - **Da fare quando si collega l'eseguibile `aegis` (Fase 4):** costruire `WindowsTray::new` e `WindowsAutostart::for_current_executable()` e passarli a `PlatformServices`.
 - **Non più necessario:** prototipo a due processi (tre candidati rispettano V2 nello stesso processo). **Escluso:** variante `gpui-fast` (fork di un mese; ribaltabile dall'utente).
 - **Uso di memcheck:** `cargo run --release -p memcheck -- run <exe> --label <nome> --header` (protocollo completo, chiude ciò che ha avviato); `... -- attach --name KeePassXC.exe --no-scroll --no-minimize` (sola lettura). I prototipi devono trattare la riduzione a icona (`SC_MINIMIZE`) come "vai in tray e rilascia la UI".
 - **Da fare quando si collega l'eseguibile (3.2):** costruire anche `WindowsHotkey::new` e passarlo a `PlatformServices`; la funzione che riceve le pressioni le trasforma in `Event::GlobalShortcut`.
-- **In sospeso:** domande 225–226 (auto-type), non bloccanti. Prova a mano: `cargo run --release -p aegis-platform --example autotype_demo` (dopo 5 secondi digita una frase innocua nella finestra in primo piano). Da ricordare allo step 4.6: la GUI rifiuta, mentre si registra la shortcut, i tasti senza codice fisso (D68/216).
+- **In sospeso:** domanda 231 (aspetto delle due icone della tray, D72). Prova a mano: `cargo run --release -p aegis-platform --example autotype_demo` (dopo 5 secondi digita una frase innocua nella finestra in primo piano). Da ricordare allo step 4.6: la GUI rifiuta, mentre si registra la shortcut, i tasti senza codice fisso (D68/216).
 
 ---
 
@@ -175,6 +175,7 @@ Obiettivo: trovare il framework con **la grafica migliore tra quelli che stanno 
 | 3.4 | Appunti: copia esclusa dalla cronologia di Windows, cancellazione automatica (tempo da D17) | sonnet | 2.2, D17 | — | ⬜ |
 | 3.5 | Custodia della chiave del db legata all'account Windows; avvio già sbloccato senza richieste (D10) | opus | 2.2 | Chiave mai in chiaro su disco; disattivabile; ripiego su master password | ⬜ |
 | 3.6 | Windows Hello come conferma, dove richiesto (D11, D25) | opus | 3.5, D11, D25 | — | ⬜ |
+| 3.8 | Due icone della tray diverse da bloccato e da sbloccato (D72, aspetto dalla domanda 231) | sonnet | 3.1 | — | ⬜ |
 | 3.7 | All'avvio "avvia con Windows" segue il registro: l'impostazione mostrata viene corretta in silenzio (D68/211) | sonnet | 3.1 | — | ✅ |
 
 ### Fase 4 — GUI (`crates/ui-slint`: Slint 1.18.1, renderer software)
@@ -325,6 +326,8 @@ Obiettivo: trovare il framework con **la grafica migliore tra quelli che stanno 
 | D68 | Risposte alle domande 210–218, tray, avvio e shortcut (2026-11-14) | L'utente ha confermato **le raccomandazioni**. 210: "Blocca" resta nel menu, grigia, quando non c'è un db sbloccato. 211: all'avvio vale il registro, l'impostazione mostrata viene corretta in silenzio (step 3.7); un eseguibile spostato risulta "non avviato con Windows". 212: errore di "avvia con Windows" senza codice tecnico in italiano, col dettaglio in inglese. 213: riaprire la finestra dalla tray non conta come attività. 214: portare la finestra davanti alle altre è compito della GUI (Fase 4). 215: shortcut non registrabile all'avvio = solo un errore, l'impostazione resta, l'app funziona senza. 216: i tasti senza codice fisso restano rifiutati da Windows con l'errore generico; la GUI li rifiuta in registrazione (step 4.6). 217: si ricorda l'ultima finestra in primo piano non nostra (nello step 3.3). 218: servizio "non disponibile" trattato come un fallimento qualsiasi |
 | D69 | Formattazione del codice (2026-11-14) | L'utente, dopo il `cargo fmt` eseguito per errore nel 3.2, ha scelto di **tenere la riformattazione nello stesso commit dello step** e ha chiesto di **formattare sempre il codice**. Da ora `cargo fmt` è un gate di ogni step e ogni subagent lo esegue. **Interpretazione dell'orchestratore, dichiarata all'utente:** si formattano le crate nostre (`crates/*`, `tools/memcheck`), non `vendor/keepass`, che è codice di terzi tenuto confrontabile con l'originale |
 | D70 | Risposte alle domande 219–224, auto-type (2026-11-14) | L'utente ha confermato **le raccomandazioni** (step 3.3). 219: i tasti si inviano come caratteri Unicode (limite accettato: alcune finestre, come certi desktop remoti, macchine virtuali e giochi, non li ricevono). 220: pausa fissa di pochi millisecondi tra i caratteri, nessuna impostazione. 221: se `Ctrl`/`Shift`/`Alt`/`Win` sono ancora premuti si attende il rilascio fino a un tempo massimo, poi si rinuncia con un errore. 222: se la finestra di destinazione non c'è più o non ha il focus non si digita nulla e compare un errore. 223: destinazione avviata come amministratore = errore dedicato. 224: dopo il valore non si preme nulla |
+| D71 | Risposte alle domande 225–230, auto-type e appunti (2026-11-14) | L'utente ha confermato **le raccomandazioni**. 225: `Tab` e "a capo" dentro un valore restano digitati come caratteri. 226: restano i tempi scelti dall'orchestratore (5 ms tra i caratteri, 2 s per il rilascio dei tasti, 1 s per il primo piano) e l'arresto a metà se il focus cambia; da rivedere dopo la prova a mano. 227: fuori dalla cronologia di Windows e dalla sincronizzazione tra dispositivi vanno **solo i segreti** (password, TOTP, campi protetti). 228: appunti occupati = si riprova per una frazione di secondo, poi errore. 229: "c'è ancora il nostro valore" si capisce dal contatore delle modifiche degli appunti, senza rileggere il contenuto né tenere una copia. 230: un valore non segreto resta nella cronologia dopo la cancellazione automatica |
+| D72 | Icona della tray (2026-11-14), **cambia D67/209** | Dopo aver provato `tray_demo` (tutto il resto funziona: clic, menu, testo al passaggio del mouse) l'utente vuole **due icone diverse** da bloccato e da sbloccato. Come si distinguono: domanda 231. Step 3.8 |
 | D31 | Modelli subagent | Approvata: `sonnet` default, `haiku` boilerplate, `opus` parti critiche |
 | D32 | Linguaggio estensione | TypeScript + esbuild |
 
@@ -332,12 +335,11 @@ Obiettivo: trovare il framework con **la grafica migliore tra quelli che stanno 
 
 ## Domande aperte
 
-Le nuove domande vanno aggiunte qui, numerate da 227 in poi.
+Le nuove domande vanno aggiunte qui, numerate da 232 in poi.
 
 | # | Domanda | Raccomandazione | Blocca |
 |---|---------|-----------------|--------|
-| 225 | Auto-type: un `Tab` o un "a capo" contenuti nel valore (caso raro: campi personalizzati) sono digitati come caratteri, e alcune finestre li ignorano o li scrivono come testo. Alternativa: inviarli come veri tasti `Tab` / `Invio` (in un modulo farebbero cambiare campo o inviare) | Com'è ora | — |
-| 226 | Auto-type: tempi scelti dall'orchestratore perché D70 non dava numeri: pausa tra i caratteri 5 ms; attesa massima del rilascio dei tasti 2 s; attesa massima che la finestra di destinazione torni in primo piano 1 s. Inoltre, se durante la digitazione il focus cambia o viene premuto un modificatore, ci si ferma con l'errore corrispondente (testo già scritto in parte) | Com'è ora, da rivedere dopo la prova a mano | — |
+| 231 | Come si distinguono le due icone della tray (D72), ancora provvisorie fino al 4.1: (a) colore: scudo blu da sbloccato, grigio da bloccato; (b) scudo pieno da sbloccato, solo contorno da bloccato; (c) stesso scudo con un piccolo lucchetto sovrapposto da bloccato (a 16 pixel si legge male). E senza nessun database: come da bloccato, oppure una terza icona | (a), e "nessun database" come da bloccato | 3.8 |
 
 ---
 
