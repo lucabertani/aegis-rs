@@ -13,12 +13,12 @@ Password manager personale su archivio `.kdbx`: app desktop nativa in Rust + est
 - **Ripreso il 2026-11-13 su richiesta dell'utente.** Toolchain: **Rust 1.100.0** (gate verdi dopo due ritocchi a `vendor/keepass`, vedi Log).
 - **Fase 1 (core): completa** (1.0–1.13 chiusi).
 - **Fase 2: completa** (2.1–2.13 chiusi il 2026-11-14).
-- **Fase 3: in corso dal 2026-11-14.** Scelta dell'utente (D66): `platform` usa **solo la crate `windows`**, nessuna dipendenza nuova. Chiuso il 3.1 (tray e avvio con Windows, D67). **Step in esecuzione: 3.2** (shortcut globale). Gli step 3.x vanno uno alla volta perché toccano tutti `crates/platform`.
+- **Fase 3: in corso dal 2026-11-14.** Scelta dell'utente (D66): `platform` usa **solo la crate `windows`**, nessuna dipendenza nuova. Chiuso il 3.1 (tray e avvio con Windows, D67). **3.2 (shortcut globale): codice scritto ma NON chiuso e NON committato**, fermo in attesa dell'utente: il subagent ha eseguito per errore `cargo fmt` su `app` e `platform`, riformattando 44 file già committati (circa 1.900 righe aggiunte, 500 tolte) mescolati alle modifiche vere dello step. All'utente sono state sottoposte tre strade (A: togliere la riformattazione; B: tenerla in un commit separato prima di quello dello step; C: tenerla mescolata). L'orchestratore non ha ancora rieseguito i gate né letto il diff del 3.2. Gli step 3.x vanno uno alla volta perché toccano tutti `crates/platform`.
 - **Prova a mano chiesta all'utente (3.1):** `cargo run --release -p aegis-platform --example tray_demo` mostra l'icona vera con voci dimostrative; da guardare: aspetto dell'icona, clic sinistro, menu col tasto destro, testo al passaggio del mouse. Non scrive nel registro.
 - **Da fare quando si collega l'eseguibile `aegis` (Fase 4):** costruire `WindowsTray::new` e `WindowsAutostart::for_current_executable()` e passarli a `PlatformServices`.
 - **Non più necessario:** prototipo a due processi (tre candidati rispettano V2 nello stesso processo). **Escluso:** variante `gpui-fast` (fork di un mese; ribaltabile dall'utente).
 - **Uso di memcheck:** `cargo run --release -p memcheck -- run <exe> --label <nome> --header` (protocollo completo, chiude ciò che ha avviato); `... -- attach --name KeePassXC.exe --no-scroll --no-minimize` (sola lettura). I prototipi devono trattare la riduzione a icona (`SC_MINIMIZE`) come "vai in tray e rilascia la UI".
-- **In sospeso:** domande 210–214 (nate dal 3.1), in attesa dell'utente; non bloccano il 3.2.
+- **In sospeso:** domande 210–214 (nate dal 3.1) e 215–218 (nate dal 3.2), in attesa dell'utente.
 
 ---
 
@@ -327,7 +327,7 @@ Obiettivo: trovare il framework con **la grafica migliore tra quelli che stanno 
 
 ## Domande aperte
 
-Le nuove domande vanno aggiunte qui, numerate da 215 in poi.
+Le nuove domande vanno aggiunte qui, numerate da 219 in poi.
 
 | # | Domanda | Raccomandazione | Blocca |
 |---|---------|-----------------|--------|
@@ -336,6 +336,10 @@ Le nuove domande vanno aggiunte qui, numerate da 215 in poi.
 | 212 | Se accendere o spegnere "avvia con Windows" fallisce, l'impostazione non cambia e compare un errore; in italiano senza il codice tecnico di Windows (come D64/193), in inglese col dettaglio. Alternativa: dettaglio anche in italiano | Com'è ora | — |
 | 213 | Riaprire la finestra dalla tray (clic o "Apri Aegis") non conta come attività per il blocco per inattività. Alternativa: conta | Non conta (com'è ora) | — |
 | 214 | Quando "Blocca" o "Esci" dalla tray fanno comparire la domanda sulle modifiche non salvate, la finestra viene mostrata; portarla davanti alle altre è compito della GUI (Fase 4). Alternativa: aggiungere ora la capacità al servizio della tray | Lasciarlo alla GUI | — |
+| 215 | All'avvio la shortcut globale non si riesce a registrare (un altro programma l'ha presa mentre Aegis era chiuso): ora compare un errore, l'impostazione resta com'è e l'app funziona senza shortcut finché l'utente non ne sceglie un'altra. Alternative: aprire anche la finestra impostazioni; provare in silenzio un'altra combinazione; riprovare ogni tanto | Solo l'errore (com'è ora) | — |
+| 216 | Tasti senza un codice fisso su tutte le tastiere (`=`, `,`, `.`, `;`, lettere accentate) usati come shortcut globale: ora Windows non li registra e l'utente vede l'errore generico. Alternative: associarli ai tasti della tastiera americana; risolverli secondo la tastiera in uso; farli rifiutare dalla GUI mentre si registra la combinazione | Com'è ora, e rifiuto nella GUI quando la si costruisce (step 4.6) | — |
+| 217 | Shortcut premuta mentre è in primo piano una finestra di Aegis: la "finestra di prima" ricordata (per i suggerimenti del popup e per l'auto-type) è Aegis stessa. Alternative: ricordare l'ultima finestra in primo piano che non sia nostra; ignorare i suggerimenti quando il titolo è il nostro | Ricordare l'ultima finestra non nostra, da fare nel 3.3 dove la finestra di destinazione conta davvero | — |
+| 218 | (Tecnica) Servizio della shortcut "non disponibile su questo sistema": trattato come un fallimento qualsiasi, col testo generico. Alternativa: un testo dedicato | Com'è ora | — |
 
 ---
 
