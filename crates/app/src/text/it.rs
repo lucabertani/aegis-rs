@@ -238,6 +238,15 @@ fn leaving_button(l: Leaving) -> &'static str {
     }
 }
 
+/// "e", or "ed" before a word that starts with "e" (the button of `leaving_button`).
+fn and_word(l: Leaving) -> &'static str {
+    if leaving_button(l).starts_with('e') {
+        "ed"
+    } else {
+        "e"
+    }
+}
+
 /// The name of a text field as the core names it (`EditError::InvalidText`), in Italian.
 fn field_name(field: &str) -> &str {
     match field {
@@ -287,7 +296,8 @@ pub(super) fn msg(msg: &Msg) -> String {
         }
         CorruptDatabase => "Il file del database è danneggiato o incompleto.".into(),
         CorruptKeyFile => "Il file chiave è danneggiato.".into(),
-        KeyFileUnreadable(why) => format!("Non è stato possibile leggere il file chiave: {why}"),
+        // The technical detail stays in English everywhere, so it is not appended here.
+        KeyFileUnreadable(_) => "Non è stato possibile leggere il file chiave.".into(),
         KeyFileWriteFailed(why) => {
             format!("Non è stato possibile scrivere il file chiave: {why}")
         }
@@ -366,7 +376,7 @@ pub(super) fn msg(msg: &Msg) -> String {
         LockedUnsaved => {
             "Bloccato. Le modifiche che non è stato possibile salvare sono andate perse.".into()
         }
-        Refused(why) => format!("La modifica è stata rifiutata: {why}"),
+        Refused(_) => "La modifica è stata rifiutata.".into(),
         RootGroupFixed => "Il gruppo radice non si può spostare né eliminare.".into(),
         MoveIntoItself => "Un gruppo non si può spostare dentro sé stesso.".into(),
         NotInRecycleBin => "L'elemento non è nel cestino.".into(),
@@ -481,8 +491,8 @@ pub(super) fn msg(msg: &Msg) -> String {
 
         ButtonKeepEditing => "Continua a modificare".into(),
         ButtonDiscard => "Scarta".into(),
-        ButtonSaveAnd(l) => format!("Salva e {}", leaving_button(*l)),
-        ButtonDiscardAnd(l) => format!("Scarta e {}", leaving_button(*l)),
+        ButtonSaveAnd(l) => format!("Salva {} {}", and_word(*l), leaving_button(*l)),
+        ButtonDiscardAnd(l) => format!("Scarta {} {}", and_word(*l), leaving_button(*l)),
         ButtonOverwrite => "Sovrascrivi il file".into(),
         ButtonReloadDiscard => "Rileggi e perdi le mie modifiche".into(),
         ButtonRetry => "Riprova".into(),

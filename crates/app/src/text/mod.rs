@@ -442,13 +442,21 @@ impl Texts {
             Key::Backspace => "Backspace".to_owned(),
             Key::Delete if italian => "Canc".to_owned(),
             Key::Delete => "Delete".to_owned(),
+            Key::Up if italian => "Su".to_owned(),
             Key::Up => "Up".to_owned(),
+            Key::Down if italian => "Giù".to_owned(),
             Key::Down => "Down".to_owned(),
+            Key::Left if italian => "Sinistra".to_owned(),
             Key::Left => "Left".to_owned(),
+            Key::Right if italian => "Destra".to_owned(),
             Key::Right => "Right".to_owned(),
+            Key::Home if italian => "Inizio".to_owned(),
             Key::Home => "Home".to_owned(),
+            Key::End if italian => "Fine".to_owned(),
             Key::End => "End".to_owned(),
+            Key::PageUp if italian => "Pag Su".to_owned(),
             Key::PageUp => "PageUp".to_owned(),
+            Key::PageDown if italian => "Pag Giù".to_owned(),
             Key::PageDown => "PageDown".to_owned(),
             Key::F(n) => format!("F{n}"),
         }
@@ -504,6 +512,69 @@ mod tests {
         };
         assert_eq!(en.chord(&chord), "Ctrl+Shift+Space");
         assert_eq!(it.chord(&chord), "Ctrl+Shift+Spazio");
+    }
+
+    #[test]
+    fn navigation_keys_are_translated_in_italian() {
+        let en = Texts::new(Language::English);
+        let it = Texts::new(Language::Italian);
+        let keys = [
+            (Key::Up, "Up", "Su"),
+            (Key::Down, "Down", "Giù"),
+            (Key::Left, "Left", "Sinistra"),
+            (Key::Right, "Right", "Destra"),
+            (Key::Home, "Home", "Inizio"),
+            (Key::End, "End", "Fine"),
+            (Key::PageUp, "PageUp", "Pag Su"),
+            (Key::PageDown, "PageDown", "Pag Giù"),
+        ];
+        for (key, english, italian) in keys {
+            let chord = KeyChord {
+                modifiers: Modifiers::default(),
+                key,
+            };
+            assert_eq!(en.chord(&chord), english);
+            assert_eq!(it.chord(&chord), italian);
+        }
+        let chord = KeyChord {
+            modifiers: Modifiers {
+                ctrl: true,
+                ..Modifiers::default()
+            },
+            key: Key::PageDown,
+        };
+        assert_eq!(en.chord(&chord), "Ctrl+PageDown");
+        assert_eq!(it.chord(&chord), "Ctrl+Pag Giù");
+    }
+
+    #[test]
+    fn leaving_buttons_use_the_euphonic_ed_in_italian() {
+        let en = Texts::new(Language::English);
+        let it = Texts::new(Language::Italian);
+        let cases = [
+            (Leaving::Lock, "Salva e blocca", "Scarta e blocca"),
+            (Leaving::Close, "Salva e chiudi", "Scarta e chiudi"),
+            (Leaving::Quit, "Salva ed esci", "Scarta ed esci"),
+        ];
+        for (leaving, save, discard) in cases {
+            assert_eq!(it.msg(&Msg::ButtonSaveAnd(leaving)), save);
+            assert_eq!(it.msg(&Msg::ButtonDiscardAnd(leaving)), discard);
+        }
+        assert_eq!(en.msg(&Msg::ButtonSaveAnd(Leaving::Quit)), "Save and quit");
+    }
+
+    #[test]
+    fn italian_key_file_and_refused_messages_drop_the_detail() {
+        let en = Texts::new(Language::English);
+        let it = Texts::new(Language::Italian);
+        let detail = "os error 5 SECRET-DETAIL";
+        assert_eq!(
+            it.msg(&Msg::KeyFileUnreadable(detail.to_owned())),
+            "Non è stato possibile leggere il file chiave."
+        );
+        assert_eq!(it.msg(&Msg::Refused(detail.to_owned())), "La modifica è stata rifiutata.");
+        assert!(en.msg(&Msg::KeyFileUnreadable(detail.to_owned())).contains(detail));
+        assert!(en.msg(&Msg::Refused(detail.to_owned())).contains(detail));
     }
 
     /// Number of variants of [`Msg`]; [`position`] numbers them from 0.
