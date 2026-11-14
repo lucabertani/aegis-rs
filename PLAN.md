@@ -19,7 +19,7 @@ Password manager personale su archivio `.kdbx`: app desktop nativa in Rust + est
 - **Non più necessario:** prototipo a due processi (tre candidati rispettano V2 nello stesso processo). **Escluso:** variante `gpui-fast` (fork di un mese; ribaltabile dall'utente).
 - **Uso di memcheck:** `cargo run --release -p memcheck -- run <exe> --label <nome> --header` (protocollo completo, chiude ciò che ha avviato); `... -- attach --name KeePassXC.exe --no-scroll --no-minimize` (sola lettura). I prototipi devono trattare la riduzione a icona (`SC_MINIMIZE`) come "vai in tray e rilascia la UI".
 - **Da fare quando si collega l'eseguibile (3.2):** costruire anche `WindowsHotkey::new` e passarlo a `PlatformServices`; la funzione che riceve le pressioni le trasforma in `Event::GlobalShortcut`.
-- **In sospeso:** nessuna domanda aperta. Da confermare con l'utente: icona grigia anche senza database (D73, interpretazione). Prova a mano: `cargo run --release -p aegis-platform --example autotype_demo` (dopo 5 secondi digita una frase innocua nella finestra in primo piano). Da ricordare allo step 4.6: la GUI rifiuta, mentre si registra la shortcut, i tasti senza codice fisso (D68/216).
+- **In sospeso:** domande 232 (icona senza database) e 233–238 (custodia della chiave, bloccano il 3.5). Nota tecnica per il 3.5: `crates/core` oggi non sa aprire un database da una chiave derivata, quindi lo step tocca anche il core e forse `vendor/keepass`. Prova a mano: `cargo run --release -p aegis-platform --example autotype_demo` (dopo 5 secondi digita una frase innocua nella finestra in primo piano). Da ricordare allo step 4.6: la GUI rifiuta, mentre si registra la shortcut, i tasti senza codice fisso (D68/216).
 
 ---
 
@@ -336,10 +336,16 @@ Obiettivo: trovare il framework con **la grafica migliore tra quelli che stanno 
 
 ## Domande aperte
 
-Le nuove domande vanno aggiunte qui, numerate da 233 in poi.
+Le nuove domande vanno aggiunte qui, numerate da 239 in poi.
 
 | # | Domanda | Raccomandazione | Blocca |
 |---|---------|-----------------|--------|
+| 233 | Custodia della chiave (3.5): quale meccanismo di Windows la protegge. (a) protezione dati dell'account (DPAPI): un file cifrato nella cartella di Aegis, apribile solo dal tuo account Windows su questo PC, senza alcuna richiesta; (b) Gestione credenziali di Windows: stessa protezione, ma il dato lo conserva Windows ed è visibile nel suo pannello; (c) chiave legata a Windows Hello / TPM: più forte, ma chiede impronta, volto o PIN a ogni avvio, contro D10 | (a) | 3.5 |
+| 234 | Custodia: limite da accettare con (a) e (b). Qualsiasi programma che gira nel tuo account Windows può farsi restituire la chiave e aprire il database, senza conoscere la master password: è il prezzo dell'avvio senza richieste (D10). Quindi: (a) spenta finché non la accendi tu dalle impostazioni; (b) accesa da subito; (c) proposta al primo sblocco con una domanda | (a) | 3.5 |
+| 235 | Custodia e blocco: dopo un blocco (inattività, blocco schermo, sospensione, "Blocca" a mano) D11 vuole Windows Hello, con la master password come ripiego. Finché il 3.6 (Hello) non c'è: (a) dopo un blocco serve la master password, e la custodia vale solo all'avvio del programma; (b) dopo un blocco la custodia riapre senza richieste (il blocco non proteggerebbe più nulla) | (a) | 3.5 |
+| 236 | Custodia e file chiave: con un database che richiede anche un file chiave (per esempio su una chiavetta), la chiave in custodia lo apre senza il file. (a) permesso, con un avviso quando si accende la custodia; (b) custodia non disponibile per i database con file chiave | (a) | 3.5 |
+| 237 | Custodia che non apre più (database salvato da un altro programma o sostituito da una sincronizzazione, master password cambiata altrove): (a) si chiede la master password una volta e la custodia viene rinnovata in silenzio; (b) si chiede la password e la custodia viene spenta, da riaccendere a mano | (a) | 3.5 |
+| 238 | Custodia: quando viene cancellata dal disco. (a) quando la spegni, quando cambi master password o file chiave (D38) e quando togli il database da Aegis; (b) come (a), più a ogni "Esci" dal programma (allora varrebbe solo per i riavvii del PC con Aegis in esecuzione: di fatto inutile) | (a) | 3.5 |
 | 232 | Icona della tray quando non c'è nessun database: grigia come da bloccato (interpretazione dell'orchestratore in D73, realizzata così nel 3.8) oppure una terza icona | Grigia | — |
 
 ---
