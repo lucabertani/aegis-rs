@@ -171,9 +171,6 @@ pub struct App {
     pub(crate) tray_shown: Option<(State, Language)>,
     /// The ticket of the start's open from key custody, while it runs (see `custody`).
     pub(crate) custody_job: Option<u64>,
-    /// The key-custody setting was turned on and no key was written since: the warning about
-    /// a key file is due with the first one (D74/236).
-    pub(crate) custody_warning_due: bool,
 }
 
 impl App {
@@ -258,7 +255,6 @@ impl App {
             auto_locking: false,
             tray_shown: None,
             custody_job: None,
-            custody_warning_due: false,
         };
         app.sync_tray();
         app.register_shortcut_at_start();

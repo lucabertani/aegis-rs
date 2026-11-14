@@ -297,7 +297,10 @@ impl App {
             self.forget_custody();
             return;
         }
-        if std::mem::take(&mut self.custody_warning_due) && flags.has_key_file {
+        let warn = self.persist.custody_warning_due && flags.has_key_file;
+        // due once: whatever the database, the next key written settles it
+        self.set_custody_warning_due(false);
+        if warn {
             self.notify(NoticeKind::Warning, Msg::CustodyKeyFileWarning);
         }
     }
@@ -313,10 +316,10 @@ impl App {
     pub(crate) fn key_custody_changed(&mut self, on: bool) {
         if on {
             // shown with the first key written from now on, if that database has a key file
-            self.custody_warning_due = true;
+            self.set_custody_warning_due(true);
             self.store_custody();
         } else {
-            self.custody_warning_due = false;
+            self.set_custody_warning_due(false);
             if let Err(error) = self.services.settings.remove_custody() {
                 self.notify(
                     NoticeKind::Warning,

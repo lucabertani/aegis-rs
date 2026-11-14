@@ -11,6 +11,7 @@
 //! |-----|-------|
 //! | `format_version` | whole number; this module writes 1 |
 //! | `start_at_login`, `start_minimized`, `close_minimizes`, `minimize_to_tray`, `save_automatically`, `key_custody` | `true` or `false` |
+//! | `key_custody_warning_due` | `true` or `false`; internal state, not a setting: the key-file warning of key custody is still to be shown (D76/243); absent is `false` |
 //! | `global_shortcut` | modifiers and key joined by `+`, e.g. `ctrl+shift+space` (see [`chord_to_text`]) |
 //! | `auto_lock_minutes`, `clipboard_clear_seconds` | whole number within the bounds of the settings window |
 //! | `theme` | `dark` or `light` |
@@ -73,6 +74,8 @@ pub(crate) struct Loaded {
     pub last_database: Option<String>,
     /// The key file of that database.
     pub last_key_file: Option<String>,
+    /// The key-custody warning about a key file is still due (D76/243).
+    pub custody_warning_due: bool,
     /// Lines with keys this version does not know, as found.
     pub extra: Vec<(String, String)>,
     /// The format version found (at least 1).
@@ -93,6 +96,7 @@ impl Loaded {
             language_chosen: None,
             last_database: None,
             last_key_file: None,
+            custody_warning_due: false,
             extra: Vec::new(),
             version: FORMAT_VERSION,
             damaged: false,
@@ -117,6 +121,10 @@ pub(crate) struct Persist {
     pub last_database: Option<String>,
     /// Its key file.
     pub last_key_file: Option<String>,
+    /// The key-custody setting was turned on and no key was written since: the warning about
+    /// a key file is due with the first one (D74/236). Kept in the file so that a restart does
+    /// not lose it (D76/243).
+    pub custody_warning_due: bool,
     extra: Vec<(String, String)>,
     version: u32,
     /// The file must be written at the next pump.
@@ -132,6 +140,7 @@ impl Persist {
             language_chosen: loaded.language_chosen,
             last_database: loaded.last_database.clone(),
             last_key_file: loaded.last_key_file.clone(),
+            custody_warning_due: loaded.custody_warning_due,
             extra: loaded.extra.clone(),
             version: loaded.version,
             dirty: false,
@@ -216,6 +225,14 @@ fn read_entry(loaded: &mut Loaded, key: &str, value: &str) -> bool {
         "minimize_to_tray" => apply(boolean(value).map(SettingChange::MinimizeToTray)),
         "save_automatically" => apply(boolean(value).map(SettingChange::SaveAutomatically)),
         "key_custody" => apply(boolean(value).map(SettingChange::KeyCustody)),
+        "key_custody_warning_due" => {
+            if let Some(due) = boolean(value) {
+                loaded.custody_warning_due = due;
+                true
+            } else {
+                false
+            }
+        }
         "global_shortcut" => apply(chord_from_text(value).map(SettingChange::GlobalShortcut)),
         "auto_lock_minutes" => apply(number(value).map(SettingChange::AutoLockMinutes)),
         "clipboard_clear_seconds" => apply(number(value).map(SettingChange::ClipboardClearSeconds)),
@@ -315,6 +332,10 @@ pub(crate) fn render(settings: &Settings, state: &Persist) -> String {
     );
     line("save_automatically", bool_text(values.save_automatically));
     line("key_custody", bool_text(values.key_custody));
+    line(
+        "key_custody_warning_due",
+        bool_text(state.custody_warning_due),
+    );
     if let Some(chosen) = state.language_chosen {
         line(
             "language",
@@ -521,6 +542,14 @@ impl App {
             self.persist.language_chosen = Some(language);
         }
         self.persist.dirty = true;
+    }
+
+    /// Sets the "key-custody warning due" state; the file is written again when it changes.
+    pub(crate) fn set_custody_warning_due(&mut self, due: bool) {
+        if self.persist.custody_warning_due != due {
+            self.persist.custody_warning_due = due;
+            self.persist.dirty = true;
+        }
     }
 
     /// A database was unlocked (or created): it becomes the one proposed at the next start,
@@ -748,6 +777,7 @@ mod tests {
         loaded.language_chosen = Some(Language::Italian);
         loaded.last_database = Some(r"D:\my dir\a=b #1.kdbx".to_owned());
         loaded.last_key_file = Some("é.key".to_owned());
+        loaded.custody_warning_due = true;
         loaded.extra = vec![("future_key".to_owned(), "\"anything\"".to_owned())];
         let text = render(&settings, &state_of(&loaded));
         let back = parse(text.as_bytes(), defaults(), Language::English);
@@ -755,10 +785,56 @@ mod tests {
         assert_eq!(back.language_chosen, Some(Language::Italian));
         assert_eq!(back.last_database, loaded.last_database);
         assert_eq!(back.last_key_file, loaded.last_key_file);
+        assert!(back.custody_warning_due);
         assert_eq!(back.extra, loaded.extra);
         assert_eq!(back.version, FORMAT_VERSION);
         // and writing it again changes nothing
         assert_eq!(render(&back.settings, &state_of(&back)), text);
+    }
+
+    #[test]
+    fn the_custody_warning_flag_defaults_to_false_and_is_read_and_written() {
+        // an old file without the key
+        let old = parse(
+            b"key_custody = true
+",
+            defaults(),
+            Language::English,
+        );
+        assert!(!old.custody_warning_due && !old.damaged);
+        let text = render(&old.settings, &state_of(&old));
+        assert!(
+            text.contains(
+                "key_custody_warning_due = false
+"
+            ),
+            "{text}"
+        );
+        let on = parse(
+            b"Key_Custody_Warning_Due = TRUE
+",
+            defaults(),
+            Language::English,
+        );
+        assert!(on.custody_warning_due && !on.damaged);
+        let text = render(&on.settings, &state_of(&on));
+        assert!(
+            text.contains(
+                "key_custody_warning_due = true
+"
+            ),
+            "{text}"
+        );
+        // not a setting: the settings do not change; a bad value is damage and reads as false
+        assert_eq!(on.settings, defaults());
+        let bad = parse(
+            b"key_custody_warning_due = 1
+",
+            defaults(),
+            Language::English,
+        );
+        assert!(!bad.custody_warning_due && bad.damaged);
+        assert!(bad.extra.is_empty());
     }
 
     #[test]
@@ -796,7 +872,8 @@ mod tests {
                 "clipboard_clear_seconds",
                 "theme",
                 "save_automatically",
-                "key_custody"
+                "key_custody",
+                "key_custody_warning_due"
             ]
         );
         assert!(text.starts_with("# Aegis settings."));

@@ -921,3 +921,92 @@ fn turned_on_while_locked_the_key_file_warning_comes_with_the_first_kept_key() {
     unlock_keyed(&h, &path, &key_path);
     assert_eq!(h.ui.notice(), None);
 }
+
+// ---- the warning survives a restart (D76/243) ------------------------------------------------
+
+const WARNING_KEY: &str = "key_custody_warning_due";
+
+#[test]
+fn the_pending_warning_survives_a_restart_and_is_shown_once() {
+    let dir = TestDir::new();
+    let (path, key_path) = keyed_db(&dir, "keyed");
+    let store = FakeSettingsStore::default();
+    let protector = FakeKeyProtector::default();
+    let h = start(&store, &protector);
+    set(&h, SettingChange::KeyCustody(true));
+    assert_eq!(store.value(WARNING_KEY).as_deref(), Some("true"));
+    drop(h);
+
+    let again = start(&store, &protector);
+    assert_eq!(again.ui.notice(), None);
+    unlock_keyed(&again, &path, &key_path);
+    assert_eq!(notice_text(&again).as_deref(), Some(KEY_FILE_WARNING));
+    assert!(store.custody().is_some());
+    assert_eq!(store.value(WARNING_KEY).as_deref(), Some("false"));
+    drop(again);
+
+    // the start opens from the kept key and the next unlock with the password stays quiet
+    let third = start(&store, &protector);
+    assert_opened_from_custody(&third);
+    third.ui.lock_database();
+    unlock_keyed(&third, &path, &key_path);
+    assert_eq!(third.ui.notice(), None);
+    assert_eq!(store.value(WARNING_KEY).as_deref(), Some("false"));
+}
+
+#[test]
+fn the_pending_warning_is_settled_by_a_key_written_for_a_database_without_a_key_file() {
+    let dir = TestDir::new();
+    let (plain, _) = standard_db(&dir, "std.kdbx");
+    let (keyed, key_path) = keyed_db(&dir, "keyed");
+    let store = FakeSettingsStore::default();
+    let protector = FakeKeyProtector::default();
+    let h = start(&store, &protector);
+    set(&h, SettingChange::KeyCustody(true));
+    drop(h);
+
+    let again = start(&store, &protector);
+    assert_eq!(store.value(WARNING_KEY).as_deref(), Some("true"));
+    again.unlock(&plain, PASSWORD);
+    assert_ne!(notice_text(&again).as_deref(), Some(KEY_FILE_WARNING));
+    assert_eq!(store.value(WARNING_KEY).as_deref(), Some("false"));
+    // it was not due any more for a later database with a key file
+    again.ui.lock_database();
+    unlock_keyed(&again, &keyed, &key_path);
+    assert_eq!(again.ui.notice(), None);
+}
+
+#[test]
+fn turning_the_switch_off_clears_the_pending_warning_in_the_file() {
+    let dir = TestDir::new();
+    let (path, key_path) = keyed_db(&dir, "keyed");
+    let store = FakeSettingsStore::default();
+    let protector = FakeKeyProtector::default();
+    let h = start(&store, &protector);
+    assert_eq!(store.value(WARNING_KEY), None, "nothing written yet");
+    set(&h, SettingChange::KeyCustody(true));
+    assert_eq!(store.value(WARNING_KEY).as_deref(), Some("true"));
+    set(&h, SettingChange::KeyCustody(false));
+    assert_eq!(store.value(WARNING_KEY).as_deref(), Some("false"));
+    drop(h);
+    // after a restart nothing is due: switched on again later it warns afresh, not before
+    let again = start(&store, &protector);
+    unlock_keyed(&again, &path, &key_path);
+    assert_eq!(again.ui.notice(), None);
+    assert!(store.custody().is_none());
+}
+
+#[test]
+fn an_old_settings_file_without_the_flag_has_no_warning_due() {
+    let dir = TestDir::new();
+    let (path, key_path) = keyed_db(&dir, "keyed");
+    let store = settings_with(&path, true);
+    let protector = FakeKeyProtector::default();
+    let h = start(&store, &protector);
+    unlock_keyed(&h, &path, &key_path);
+    assert_eq!(h.ui.notice(), None);
+    assert!(store.custody().is_some());
+    // the flag is not a setting of the window
+    let flag_in_window = format!("{:?}", h.snapshot().settings);
+    assert!(!flag_in_window.to_lowercase().contains("warning_due"));
+}
