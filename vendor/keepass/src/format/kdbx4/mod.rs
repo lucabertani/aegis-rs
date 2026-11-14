@@ -8,8 +8,8 @@ use crate::{
 };
 
 #[cfg(feature = "save_kdbx4")]
-pub(crate) use crate::format::kdbx4::dump::dump_kdbx4;
-pub(crate) use crate::format::kdbx4::parse::{decrypt_kdbx4, parse_kdbx4};
+pub(crate) use crate::format::kdbx4::dump::{dump_kdbx4, dump_kdbx4_with, SaveKey};
+pub(crate) use crate::format::kdbx4::parse::{decrypt_kdbx4, parse_kdbx4, parse_kdbx4_with, OpenKey};
 
 use zeroize::Zeroizing;
 
@@ -76,9 +76,9 @@ mod kdbx4_tests {
     use crate::format::DatabaseVersion;
     use crate::{
         config::{CompressionConfig, DatabaseConfig, InnerCipherConfig, KdfConfig, OuterCipherConfig},
-        db::Database,
+        db::{Database, DatabaseOpenError, DatabaseSaveError},
         format::KDBX4_CURRENT_MINOR_VERSION,
-        key::DatabaseKey,
+        key::{DatabaseKey, DatabaseKeyError},
     };
 
     fn test_with_config(config: DatabaseConfig) {
@@ -244,6 +244,153 @@ mod kdbx4_tests {
         let decrypted_db = parse_kdbx4(&encrypted_db, &db_key).unwrap();
         assert_eq!(decrypted_db.unknown_header_fields, db.unknown_header_fields);
         assert_eq!(decrypted_db, db);
+    }
+
+    /// Aegis: a small database with a fast KDF, for the derived key tests
+    fn derived_key_db() -> Database {
+        let mut db = Database::with_config(DatabaseConfig {
+            kdf_config: KdfConfig::Aes { rounds: 10 },
+            ..Default::default()
+        });
+        db.root_mut().add_entry().edit(|e| {
+            e.set_unprotected(fields::TITLE, "Derived");
+            e.set_protected(fields::PASSWORD, "secret")
+        });
+        db
+    }
+
+    /// Aegis: the master seed of a KDBX 4 file written by this crate (the first header fields
+    /// are cipher, compression, IV, then master seed; see `KDBX4OuterHeader::dump`)
+    #[allow(clippy::indexing_slicing)] // test helper on a file this crate just wrote
+    fn master_seed_of(data: &[u8]) -> Vec<u8> {
+        use std::convert::TryInto;
+
+        let mut pos = DatabaseVersion::get_version_header_size();
+        loop {
+            let len = u32::from_le_bytes(data[pos + 1..pos + 5].try_into().unwrap()) as usize;
+            if data[pos] == HEADER_MASTER_SEED {
+                return data[pos + 5..pos + 5 + len].to_vec();
+            }
+            pos += 5 + len;
+        }
+    }
+
+    /// Aegis: the derived key returned by a save is the one the open computes, and opens the file
+    /// without the composite key
+    #[test]
+    pub fn test_derived_key_round_trip() {
+        let db = derived_key_db();
+        let db_key = DatabaseKey::new().with_password("test");
+        let mut encrypted_db = Vec::new();
+        let saved = dump_kdbx4_with(&db, SaveKey::Composite(&db_key), &mut encrypted_db).unwrap();
+        assert_eq!(saved.transformed_key().len(), crate::DERIVED_KEY_LEN);
+
+        let (by_password, opened) = parse_kdbx4_with(&encrypted_db, OpenKey::Composite(&db_key)).unwrap();
+        assert_eq!(opened.transformed_key(), saved.transformed_key());
+        assert_eq!(opened.kdf_seed(), saved.kdf_seed());
+        assert_eq!(opened.kdf_config(), &db.config.kdf_config);
+        assert_eq!(by_password, db);
+
+        let (by_key, reopened) =
+            parse_kdbx4_with(&encrypted_db, OpenKey::Transformed(saved.transformed_key())).unwrap();
+        assert_eq!(by_key, db);
+        assert_eq!(reopened.transformed_key(), saved.transformed_key());
+        assert_eq!(reopened.kdf_seed(), saved.kdf_seed());
+
+        assert!(!format!("{saved:?}").contains(&format!("{:?}", saved.transformed_key())));
+    }
+
+    /// Aegis: saving with a derived key writes its KDF seed again and draws a new master seed;
+    /// both the composite key and the derived key open the result
+    #[test]
+    pub fn test_save_with_derived_key_keeps_the_kdf_seed() {
+        let db = derived_key_db();
+        let db_key = DatabaseKey::new().with_password("test");
+        let mut first = Vec::new();
+        let key = dump_kdbx4_with(&db, SaveKey::Composite(&db_key), &mut first).unwrap();
+
+        let mut second = Vec::new();
+        let again = dump_kdbx4_with(&db, SaveKey::Derived(&key), &mut second).unwrap();
+        assert_eq!(again.transformed_key(), key.transformed_key());
+        assert_eq!(again.kdf_seed(), key.kdf_seed());
+        assert_ne!(master_seed_of(&first), master_seed_of(&second));
+        assert_ne!(first, second);
+
+        assert_eq!(parse_kdbx4(&second, &db_key).unwrap(), db);
+        let (_, opened) = parse_kdbx4_with(&second, OpenKey::Composite(&db_key)).unwrap();
+        assert_eq!(opened.transformed_key(), key.transformed_key());
+        let (by_key, _) = parse_kdbx4_with(&second, OpenKey::Transformed(key.transformed_key())).unwrap();
+        assert_eq!(by_key, db);
+    }
+
+    /// Aegis: every save with the composite key draws a new KDF seed, so the derived key of one
+    /// file does not open the next
+    #[test]
+    pub fn test_saves_with_the_composite_key_draw_a_new_kdf_seed() {
+        let db = derived_key_db();
+        let db_key = DatabaseKey::new().with_password("test");
+        let (mut first, mut second) = (Vec::new(), Vec::new());
+        let a = dump_kdbx4_with(&db, SaveKey::Composite(&db_key), &mut first).unwrap();
+        let b = dump_kdbx4_with(&db, SaveKey::Composite(&db_key), &mut second).unwrap();
+        assert_ne!(a.kdf_seed(), b.kdf_seed());
+        assert_ne!(a.transformed_key(), b.transformed_key());
+        assert!(matches!(
+            parse_kdbx4_with(&second, OpenKey::Transformed(a.transformed_key())),
+            Err(DatabaseOpenError::Key(DatabaseKeyError::IncorrectKey))
+        ));
+    }
+
+    /// Aegis: a derived key cannot save a database whose KDF parameters changed; nothing written
+    #[test]
+    pub fn test_save_with_a_derived_key_of_other_kdf_parameters_is_refused() {
+        let mut db = derived_key_db();
+        let db_key = DatabaseKey::new().with_password("test");
+        let mut first = Vec::new();
+        let key = dump_kdbx4_with(&db, SaveKey::Composite(&db_key), &mut first).unwrap();
+        db.config.kdf_config = KdfConfig::Aes { rounds: 11 };
+        let mut out = Vec::new();
+        assert!(matches!(
+            dump_kdbx4_with(&db, SaveKey::Derived(&key), &mut out),
+            Err(DatabaseSaveError::DerivedKeyMismatch)
+        ));
+        assert!(out.is_empty());
+    }
+
+    /// Aegis: wrong transformed keys, of any length, fail as a wrong password does
+    #[test]
+    #[allow(clippy::indexing_slicing)] // the key is always DERIVED_KEY_LEN bytes
+    pub fn test_wrong_transformed_keys_are_an_incorrect_key() {
+        let db = derived_key_db();
+        let db_key = DatabaseKey::new().with_password("test");
+        let mut encrypted_db = Vec::new();
+        let key = dump_kdbx4_with(&db, SaveKey::Composite(&db_key), &mut encrypted_db).unwrap();
+        let mut flipped = key.transformed_key().to_vec();
+        flipped[31] ^= 0x80;
+        let short = &key.transformed_key()[..31];
+        let mut long = key.transformed_key().to_vec();
+        long.push(0);
+        for wrong in [&flipped[..], short, &long[..], &[][..], &[0u8; 32][..]] {
+            assert!(matches!(
+                parse_kdbx4_with(&encrypted_db, OpenKey::Transformed(wrong)),
+                Err(DatabaseOpenError::Key(DatabaseKeyError::IncorrectKey))
+            ));
+        }
+    }
+
+    /// Aegis: only KDBX 4 opens with (or hands out) a derived key
+    #[test]
+    pub fn test_derived_key_functions_refuse_kdbx3() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testdata/xc-ref-keyfile.kdbx");
+        let v3 = std::fs::read(path).unwrap();
+        assert!(matches!(DatabaseVersion::parse(&v3), Ok(DatabaseVersion::KDB3(_))));
+        assert!(matches!(
+            Database::parse_with_derived_key(&v3, &[0u8; 32]),
+            Err(DatabaseOpenError::UnsupportedVersion)
+        ));
+        assert!(matches!(
+            Database::parse_keeping_derived_key(&v3, DatabaseKey::new().with_password("spike-ref-kf")),
+            Err(DatabaseOpenError::UnsupportedVersion)
+        ));
     }
 
     #[test]

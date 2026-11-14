@@ -483,6 +483,72 @@ impl DatabaseKey {
     }
 }
 
+/// Aegis: size of the KDF output of a KDBX 4 file (the "transformed key").
+pub const DERIVED_KEY_LEN: usize = 32;
+
+/// Aegis: the output of the key derivation function of one KDBX 4 file (the "transformed key":
+/// the KDF of the file's header, with its parameters and seed, applied to the composite key), with
+/// the KDF parameters and seed it was computed with.
+///
+/// The file's encryption and HMAC keys are derived from it and the file's master seed, so it opens
+/// every file whose header has the same KDF parameters and seed and that was written with the same
+/// composite key; a file with another KDF seed needs another derived key. It is neither the
+/// composite key nor the password nor the key file, and none of them can be computed from it
+/// (the KDF is one-way; AES-KDF ends with SHA-256).
+///
+/// Got from [Database::parse_keeping_derived_key] / [Database::save_keeping_derived_key], used by
+/// [Database::parse_with_derived_key] / [Database::save_with_derived_key]. The key is zeroized on
+/// drop; `Debug` does not show it. Not `Clone`: a copy is made only on request, by the caller.
+///
+/// [Database::parse_keeping_derived_key]: crate::Database::parse_keeping_derived_key
+/// [Database::save_keeping_derived_key]: crate::Database::save_keeping_derived_key
+/// [Database::parse_with_derived_key]: crate::Database::parse_with_derived_key
+/// [Database::save_with_derived_key]: crate::Database::save_with_derived_key
+pub struct DerivedKey {
+    /// on the heap (exactly [DERIVED_KEY_LEN] bytes, never reallocated), so that moving the value
+    /// out of the scrubbed frames of the open/save moves a pointer, not a copy of the key
+    pub(crate) transformed: Zeroizing<Vec<u8>>,
+    /// the KDF seed (salt) of the header; public, not secret
+    pub(crate) kdf_seed: Vec<u8>,
+    pub(crate) kdf_config: crate::config::KdfConfig,
+}
+
+impl DerivedKey {
+    pub(crate) fn new(transformed: &[u8], kdf_seed: Vec<u8>, kdf_config: crate::config::KdfConfig) -> Self {
+        let mut key = Zeroizing::new(vec![0u8; DERIVED_KEY_LEN]);
+        key.copy_from_slice(transformed);
+        DerivedKey {
+            transformed: key,
+            kdf_seed,
+            kdf_config,
+        }
+    }
+
+    /// The transformed key (always [DERIVED_KEY_LEN] bytes).
+    pub fn transformed_key(&self) -> &[u8] {
+        &self.transformed[..]
+    }
+
+    /// The KDF seed of the header the key belongs to (public, read from the file).
+    pub fn kdf_seed(&self) -> &[u8] {
+        &self.kdf_seed
+    }
+
+    /// The KDF parameters the key was computed with.
+    pub fn kdf_config(&self) -> &crate::config::KdfConfig {
+        &self.kdf_config
+    }
+}
+
+impl std::fmt::Debug for DerivedKey {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("DerivedKey")
+            .field("transformed", &"[redacted]")
+            .field("kdf_config", &self.kdf_config)
+            .finish_non_exhaustive()
+    }
+}
+
 /// Errors that can occur when working with database keys
 #[derive(Debug, Error)]
 #[non_exhaustive]

@@ -1,6 +1,7 @@
 use std::io::Write;
 
 use byteorder::{LittleEndian, WriteBytesExt};
+use hybrid_array::{typenum::U32, Array as GenericArray};
 use zeroize::Zeroizing;
 
 use crate::{
@@ -17,7 +18,7 @@ use crate::{
         },
         variant_dictionary::VariantDictionary,
     },
-    key::DatabaseKey,
+    key::{DatabaseKey, DerivedKey},
     secure::SecretWriter,
 };
 
@@ -33,7 +34,36 @@ pub fn dump_kdbx4(
     db_key: &DatabaseKey,
     writer: &mut dyn Write,
 ) -> Result<(), DatabaseSaveError> {
+    // Aegis: the derived key is dropped (zeroized) here
+    dump_kdbx4_with(db, SaveKey::Composite(db_key), writer).map(|_| ())
+}
+
+/// Aegis: what a KDBX 4 file is written with. `Composite`: the password/key file; a new KDF seed
+/// is drawn and the KDF runs (as upstream). `Derived`: the KDF output of an existing file (see
+/// [DerivedKey]); its KDF seed is written again and the KDF does not run. Everything else (master
+/// seed, IV, inner stream key) is drawn anew in both cases.
+pub(crate) enum SaveKey<'a> {
+    Composite(&'a DatabaseKey),
+    Derived(&'a DerivedKey),
+}
+
+/// Aegis: [dump_kdbx4] with either kind of key; returns the derived key of the file written (a
+/// new one for `Composite`, a copy of the given one for `Derived`). Refuses a `Derived` key whose
+/// KDF parameters are not the database's ([DatabaseSaveError::DerivedKeyMismatch]) before
+/// writing anything.
+pub(crate) fn dump_kdbx4_with(
+    db: &Database,
+    key: SaveKey<'_>,
+    writer: &mut dyn Write,
+) -> Result<DerivedKey, DatabaseSaveError> {
     let version = db.save_version()?;
+
+    // Aegis: a derived key only opens a file written with the KDF parameters it was computed with
+    if let SaveKey::Derived(derived) = &key {
+        if derived.kdf_config != db.config.kdf_config {
+            return Err(DatabaseSaveError::DerivedKeyMismatch);
+        }
+    }
 
     // generate encryption keys and seeds on the fly when saving
     let mut master_seed = vec![0; HEADER_MASTER_SEED_SIZE];
@@ -45,7 +75,19 @@ pub fn dump_kdbx4(
     let mut inner_random_stream_key = Zeroizing::new(vec![0; db.config.inner_cipher_config.get_key_size()]);
     getrandom::fill(&mut inner_random_stream_key)?;
 
-    let (kdf, kdf_seed) = db.config.kdf_config.get_kdf_and_seed()?;
+    // Aegis: a new KDF seed only with the composite key; a derived key keeps the one it belongs to
+    enum Transform<'k> {
+        Run(Box<dyn crate::crypt::kdf::Kdf>, &'k DatabaseKey),
+        Given(&'k DerivedKey),
+    }
+    let (transform, kdf_seed) = match key {
+        SaveKey::Composite(db_key) => {
+            let (kdf, kdf_seed) = db.config.kdf_config.get_kdf_and_seed()?;
+            (Transform::Run(kdf, db_key), kdf_seed)
+        }
+        SaveKey::Derived(derived) => (Transform::Given(derived), derived.kdf_seed.clone()),
+    };
+    let written_kdf_seed = kdf_seed.clone();
 
     // dump the outer header - need to buffer so that SHA256 can be computed
     let mut header_data = Vec::new();
@@ -71,10 +113,21 @@ pub fn dump_kdbx4(
     writer.write_all(&header_sha256)?;
 
     // derive master key from composite key, transform_seed, transform_rounds and master_seed
-    let key_elements = db_key.get_key_elements()?;
-    let key_elements: Vec<&[u8]> = key_elements.iter().map(|v| &v[..]).collect();
-    let composite_key = Zeroizing::new(crypt::calculate_sha256(&key_elements));
-    let transformed_key = Zeroizing::new(kdf.transform_key(&composite_key)?);
+    let transformed_key = match transform {
+        Transform::Run(kdf, db_key) => {
+            let key_elements = db_key.get_key_elements()?;
+            let key_elements: Vec<&[u8]> = key_elements.iter().map(|v| &v[..]).collect();
+            let composite_key = Zeroizing::new(crypt::calculate_sha256(&key_elements));
+            Zeroizing::new(kdf.transform_key(&composite_key)?)
+        }
+        // Aegis: the KDF output is given; the KDF does not run
+        Transform::Given(derived) => {
+            let mut transformed = Zeroizing::new(GenericArray::<u8, U32>::default());
+            transformed.copy_from_slice(&derived.transformed[..]);
+            transformed
+        }
+    };
+    let derived_key = DerivedKey::new(&transformed_key, written_kdf_seed, db.config.kdf_config.clone());
     let master_key = Zeroizing::new(crypt::calculate_sha256(&[&master_seed, &transformed_key]));
 
     // verify credentials
@@ -134,7 +187,7 @@ pub fn dump_kdbx4(
     let payload_hmac = hmac_block_stream::write_hmac_block_stream(&payload_encrypted, &hmac_key);
     writer.write_all(&payload_hmac)?;
 
-    Ok(())
+    Ok(derived_key)
 }
 
 impl KDBX4OuterHeader {

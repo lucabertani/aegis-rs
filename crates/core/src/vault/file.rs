@@ -9,7 +9,7 @@ use std::{
 use sha2::{Digest, Sha256};
 
 use super::{
-    CreateOptions, Credentials, CryptoSettings, Error, Vault,
+    CreateOptions, Credentials, CryptoSettings, Error, FileKey, Vault,
     atomic::{Fs, Stat, StdFs, TempFile, resolve_link},
 };
 
@@ -108,6 +108,30 @@ impl VaultFile {
     /// [`Error::Io`] if the file cannot be read, otherwise as [`Vault::open`].
     pub fn open(path: &Path, credentials: Credentials) -> Result<Self, Error> {
         Self::open_with(&StdFs, path, credentials)
+    }
+
+    /// Reads and opens the database at `path` with its [`FileKey`], as
+    /// [`Vault::open_with_file_key`] does (no password or key file in memory; see there for
+    /// what such a vault can and cannot do), and remembers the file.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Io`] if the file cannot be read, otherwise as [`Vault::open_with_file_key`].
+    pub fn open_with_file_key(path: &Path, key: FileKey) -> Result<Self, Error> {
+        let (data, stat) = StdFs.read_with_stat(path)?;
+        let vault = Vault::open_with_file_key(&data, key)?;
+        Ok(Self {
+            vault,
+            path: path.to_path_buf(),
+            baseline: Some(Fingerprint::new(stat, &data)),
+        })
+    }
+
+    /// The key of the file at [`path`](Self::path) as this handle last read or wrote it
+    /// ([`Vault::file_key`]); `None` before the first save of a new database. Changes at every
+    /// successful save of a vault that holds the password/key file.
+    pub fn file_key(&self) -> Option<FileKey> {
+        self.vault.file_key()
     }
 
     /// Creates a new database ([`Vault::create`]) and writes it to a new file at `path` with
@@ -254,6 +278,42 @@ impl VaultFile {
         self.save_with(&StdFs, options)
     }
 
+    /// [`save`](Self::save), returning the [`FileKey`] of the file just written (what
+    /// [`file_key`](Self::file_key) returns afterwards). A vault that holds the password/key file
+    /// writes a new KDF salt at every save, so a file key stored before the save no longer opens
+    /// the file: whoever keeps the key must replace it with this one. A vault opened with a file
+    /// key returns the same key again.
+    ///
+    /// # Errors
+    ///
+    /// As [`save`](Self::save); on error the file and the file key are unchanged.
+    pub fn save_returning_key(&mut self, options: SaveOptions) -> Result<FileKey, Error> {
+        self.save(options)?;
+        Ok(self.saved_key())
+    }
+
+    /// [`save_as`](Self::save_as), returning the [`FileKey`] of the file just written, as
+    /// [`save_returning_key`](Self::save_returning_key) does.
+    ///
+    /// # Errors
+    ///
+    /// As [`save_as`](Self::save_as).
+    pub fn save_as_returning_key(
+        &mut self,
+        path: &Path,
+        options: SaveOptions,
+    ) -> Result<FileKey, Error> {
+        self.save_as(path, options)?;
+        Ok(self.saved_key())
+    }
+
+    fn saved_key(&self) -> FileKey {
+        match self.vault.file_key() {
+            Some(key) => key,
+            None => unreachable!("a successful save records the key of the file written"),
+        }
+    }
+
     /// Saves the vault to `path` as [`save`](Self::save) does and, on success, binds the handle
     /// to `path`. On error the handle keeps its old path. A `path` other than the current one
     /// counts as not yet written: an existing file there is only replaced with
@@ -317,9 +377,11 @@ impl VaultFile {
         Ok(())
     }
 
-    fn commit(&mut self, path: PathBuf, written: Fingerprint) {
+    fn commit(&mut self, path: PathBuf, (written, key): (Fingerprint, keepass::DerivedKey)) {
         self.path = path;
         self.baseline = Some(written);
+        // the file at `path` now opens with this key (new at every save with credentials)
+        self.vault.set_file_key(key);
         self.vault.mark_written();
         // the only place that clears the unsaved-changes flag: a save to an arbitrary writer
         // with `Vault::save_to` is not a save of the file
@@ -395,14 +457,17 @@ fn ensure_unchanged(
     }
 }
 
-/// The save procedure of [`VaultFile::save`]; returns the fingerprint of the new file.
+/// The save procedure of [`VaultFile::save`]; returns the fingerprint and the derived key of the
+/// new file.
 fn write_file(
     fs: &dyn Fs,
     vault: &Vault,
     path: &Path,
     mut baseline: Option<&mut Fingerprint>,
     options: SaveOptions,
-) -> Result<Fingerprint, Error> {
+) -> Result<(Fingerprint, keepass::DerivedKey), Error> {
+    // a vault that cannot save fails before anything is touched
+    vault.ensure_saveable()?;
     // a symbolic link stays a link: the file it points to is the one replaced
     let target = resolve_link(fs, path).map_err(Error::Write)?;
     let target = target.as_path();
@@ -421,7 +486,7 @@ fn write_file(
     let mut temp = TempFile::create(fs, target).map_err(Error::Write)?;
     // ciphertext only: no need to wipe this buffer
     let mut data = Vec::new();
-    vault.write_to(&mut data)?;
+    let key = vault.write_to(&mut data)?;
     temp.write_synced(&data).map_err(Error::Write)?;
 
     let back = temp.read_back().map_err(Error::Write)?;
@@ -431,7 +496,7 @@ fn write_file(
         )));
     }
     if options.verify {
-        vault.verify_written(&back)?;
+        vault.verify_written_with(&back, Some(&key))?;
     }
     drop(back);
     let stat = temp.stat().map_err(Error::Write)?;
@@ -441,7 +506,7 @@ fn write_file(
         ensure_unchanged(fs, target, baseline)?;
     }
     temp.commit(target).map_err(Error::Replace)?;
-    Ok(Fingerprint::new(stat, &data))
+    Ok((Fingerprint::new(stat, &data), key))
 }
 
 #[cfg(test)]

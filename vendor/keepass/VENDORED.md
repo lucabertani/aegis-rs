@@ -424,3 +424,44 @@ attachments Aegis adds are protected, as KeePassXC writes them.
   an empty version is now refused),
   `tests/regressions.rs::key_file_with_an_unknown_version_or_cut_after_the_key_is_read_like_keepassxc`
   (fails on pristine 0.17.0).
+
+## 15. Derived key of a KDBX 4 file, for key custody (step 3.5a, decisions D38, D74)
+
+Additions; files written and errors returned by the existing functions (`parse`, `save`,
+`get_xml`) are unchanged: they run the same code, which now also builds the derived key and drops
+it (zeroized).
+
+- `key/mod.rs`: new public `DerivedKey` (re-exported at the crate root with `DERIVED_KEY_LEN`,
+  32): the file's transformed key (the KDF of the header, with its parameters and seed, applied to
+  the composite key) together with the KDF seed and `KdfConfig` it belongs to. The key is on the
+  heap in a `Zeroizing<Vec<u8>>` of exactly 32 bytes (moving the value moves a pointer, not the
+  key); `Debug` by hand, redacted; not `Clone`. Getters `transformed_key()`, `kdf_seed()`,
+  `kdf_config()`; built only inside the crate.
+- `format/kdbx4/parse.rs`: new `OpenKey` (`Composite(&DatabaseKey)` | `Transformed(&[u8])`) and
+  `decrypt_kdbx4_with` / `parse_kdbx4_with`, which `decrypt_kdbx4` / `parse_kdbx4` now call with
+  `OpenKey::Composite`. With `Transformed` the KDF does not run; a key that is not 32 bytes is
+  `DatabaseKeyError::IncorrectKey`, after the header hash check (the same place and error as a
+  wrong password). `DecryptedKdbx4` gains `derived_key`, built after the header HMAC matched.
+- `format/kdbx4/dump.rs`: new `SaveKey` (`Composite(&DatabaseKey)` | `Derived(&DerivedKey)`) and
+  `dump_kdbx4_with`, which `dump_kdbx4` now calls with `SaveKey::Composite` and returns the derived
+  key of the file written. `Composite`: as before (master seed, IV, inner stream key and **KDF seed**
+  drawn in the same order, KDF run). `Derived`: the KDF seed of the key is written again and the KDF
+  does not run; master seed, IV and inner stream key are drawn as always. Refused before anything
+  is written (`DatabaseSaveError::DerivedKeyMismatch`, new variant) when the key's `KdfConfig` is
+  not the database's `config.kdf_config`.
+- `db/open.rs`: `Database::parse_keeping_derived_key(data, key)` (as `parse`, also returns the
+  derived key) and `Database::parse_with_derived_key(data, transformed_key)`; both KDBX 4 only,
+  anything else `DatabaseOpenError::UnsupportedVersion` (KDBX 3 derives its keys the same way, but
+  nothing here needs it and it is never written).
+- `db/save.rs`: `Database::save_keeping_derived_key(dest, key)` (writes exactly what `save` writes,
+  returns the new derived key) and `Database::save_with_derived_key(dest, &derived)` (returns a copy
+  of it); both run inside `secure::scrubbed` like `save`.
+- Not changed, on purpose: `save` (and `save_keeping_derived_key`) still draws a new KDF seed at
+  every save (`config.rs` `KdfConfig::get_kdf_and_seed`), as upstream.
+- Tests (`format/kdbx4/mod.rs`, `kdbx4_tests`): `test_derived_key_round_trip`,
+  `test_save_with_derived_key_keeps_the_kdf_seed`,
+  `test_saves_with_the_composite_key_draw_a_new_kdf_seed`,
+  `test_save_with_a_derived_key_of_other_kdf_parameters_is_refused`,
+  `test_wrong_transformed_keys_are_an_incorrect_key`, `test_derived_key_functions_refuse_kdbx3`.
+  No regression test: nothing upstream is fixed. `tests/hygiene.rs` does not look for the derived
+  key (not measured).

@@ -6,10 +6,10 @@ use crate::{
     format::{
         kdb::parse_kdb,
         kdbx3::{decrypt_kdbx3, parse_kdbx3},
-        kdbx4::{decrypt_kdbx4, parse_kdbx4},
+        kdbx4::{decrypt_kdbx4, parse_kdbx4, parse_kdbx4_with, OpenKey},
         DatabaseVersionParseError,
     },
-    DatabaseKey,
+    DatabaseKey, DerivedKey,
 };
 
 impl Database {
@@ -37,6 +37,41 @@ impl Database {
                 DatabaseVersion::KDB3(_) => parse_kdbx3(data, &key),
                 DatabaseVersion::KDB4(_) => parse_kdbx4(data, &key),
             }
+        })
+    }
+
+    /// Aegis: [Database::parse] for a **KDBX 4** file that also returns the file's [DerivedKey]
+    /// (the KDF output computed while opening), so that the file can be opened again without the
+    /// key derivation ([Database::parse_with_derived_key]). Same errors as [Database::parse];
+    /// other versions are refused with [DatabaseOpenError::UnsupportedVersion].
+    pub fn parse_keeping_derived_key(
+        data: &[u8],
+        key: DatabaseKey,
+    ) -> Result<(Database, DerivedKey), DatabaseOpenError> {
+        // `key` moves into the closure and is dropped (zeroized) inside the scrubbed frame
+        crate::secure::scrubbed(move || match DatabaseVersion::parse(data)? {
+            DatabaseVersion::KDB4(_) => parse_kdbx4_with(data, OpenKey::Composite(&key)),
+            _ => Err(DatabaseOpenError::UnsupportedVersion),
+        })
+    }
+
+    /// Aegis: opens a **KDBX 4** file with its transformed key (the bytes of a [DerivedKey] got
+    /// from this file, or from a file with the same KDF parameters, seed and composite key),
+    /// without running the key derivation. Returns the database and the derived key (the given
+    /// bytes, with the file's KDF parameters and seed).
+    ///
+    /// A key that does not belong to the file, of any length, fails as a wrong password does
+    /// ([DatabaseKeyError::IncorrectKey](crate::error::DatabaseKeyError::IncorrectKey), after
+    /// the header hash check). Other versions are refused with
+    /// [DatabaseOpenError::UnsupportedVersion]: KDBX 3 derives its keys the same way, but this
+    /// crate never writes it, and nothing here needs it.
+    pub fn parse_with_derived_key(
+        data: &[u8],
+        transformed_key: &[u8],
+    ) -> Result<(Database, DerivedKey), DatabaseOpenError> {
+        crate::secure::scrubbed(move || match DatabaseVersion::parse(data)? {
+            DatabaseVersion::KDB4(_) => parse_kdbx4_with(data, OpenKey::Transformed(transformed_key)),
+            _ => Err(DatabaseOpenError::UnsupportedVersion),
         })
     }
 

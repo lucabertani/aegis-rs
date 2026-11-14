@@ -32,7 +32,17 @@
 //! [`set_credentials`](Vault::set_credentials) change the master key, and
 //! [`set_crypto_settings`](Vault::set_crypto_settings) the encryption settings. These change the
 //! vault in memory only; the file keeps its old key and settings until the next save. Every save
-//! draws a new master seed, KDF salt, IV and inner stream key, whatever changed.
+//! draws a new master seed, KDF salt, IV and inner stream key, whatever changed (except the KDF
+//! salt of a vault opened with a [`FileKey`], below).
+//!
+//! File keys (key custody, decision D38): [`Vault::file_key`] hands out the [`FileKey`] of the
+//! file as the vault last read or wrote it, and [`Vault::open_with_file_key`] (and its `_path`,
+//! `_reader` and [`VaultFile::open_with_file_key`] siblings) opens a file with it, without the
+//! password or key file and without the key derivation. A vault opened that way holds no password
+//! or key file: it saves with the same KDF salt and file key (new master seed, IV and inner stream
+//! key), and refuses what needs the real master key (a new key derivation setting, a partial
+//! change of the master key) until [`Vault::set_credentials`] gives it one. See
+//! [`Vault::open_with_file_key`] for the states.
 //!
 //! Editing: entries and groups are created, changed, moved and deleted with the methods of
 //! [`Vault`] (`create_entry`, `update_entry`, `move_entry`, `delete_entry`, `create_group`,
@@ -97,6 +107,7 @@ mod dbsettings;
 mod edit;
 mod error;
 mod file;
+mod filekey;
 mod history;
 mod icons;
 mod model;
@@ -118,6 +129,7 @@ pub use credentials::{Credentials, KeyFile};
 pub use edit::{Deletion, EditError, EntryFields, Removed};
 pub use error::{Detail, Error};
 pub use file::{Check, DiskState, SaveOptions, VaultFile};
+pub use filekey::FileKey;
 pub use icons::{CustomIconView, IconUsage, MAX_CUSTOM_ICON_BYTES, STANDARD_ICON_COUNT};
 pub use model::{
     AttachmentInfo, CustomIconId, EntryId, EntryTimes, EntryView, FieldInfo, GroupId, GroupView,
@@ -185,6 +197,14 @@ impl fmt::Display for FileFormat {
     }
 }
 
+/// The version of `data` if Aegis opens it (KDBX 4.0 or 4.1), else the error of [`Vault::open`].
+fn supported_version(data: &[u8]) -> Result<KdbxVersion, Error> {
+    match detect_format(data)? {
+        FileFormat::Kdbx(version @ (KdbxVersion::V4_0 | KdbxVersion::V4_1)) => Ok(version),
+        other => Err(Error::UnsupportedVersion(other)),
+    }
+}
+
 /// Reads the format a KeePass file declares, without decrypting anything.
 ///
 /// # Errors
@@ -221,11 +241,17 @@ pub fn detect_format(data: &[u8]) -> Result<FileFormat, Error> {
 
 /// An unlocked database.
 ///
-/// Holds the decrypted database and the credentials that opened it, all released (secrets
-/// wiped) when the value is dropped or [locked](Vault::lock). `Debug` shows only counts.
+/// Holds the decrypted database and the credentials that opened it (or, opened with a
+/// [`FileKey`], only that key), all released (secrets wiped) when the value is dropped or
+/// [locked](Vault::lock). `Debug` shows only counts.
 pub struct Vault {
     db: keepass::Database,
-    credentials: Credentials,
+    key: MasterKey,
+    /// The derived key (KDF output, seed and KDF parameters) of the file as this vault last read
+    /// it ([`Vault::open`] and friends) or wrote it to its file ([`VaultFile`] saves); `None` for
+    /// a new database not yet saved to a file. Wiped on drop. While `key` is not
+    /// [`MasterKey::Credentials`] it is always `Some` and is also the key saves use.
+    file_key: Option<keepass::DerivedKey>,
     version: KdbxVersion,
     crypto: CryptoSettings,
     /// True when the vault holds changes that were not saved to its file (see
@@ -234,6 +260,21 @@ pub struct Vault {
     /// Name given to the recycle bin group when a deletion has to create it (never applied to a
     /// bin the file already has). See [`Vault::set_recycle_bin_name`].
     recycle_bin_name: String,
+}
+
+/// What a [`Vault`] knows of its master key.
+enum MasterKey {
+    /// The password and/or key file (opened or created with them, or given by
+    /// [`Vault::set_credentials`]). Every save draws a new KDF salt.
+    Credentials(Credentials),
+    /// Opened with a [`FileKey`]: only the file's derived key (in `Vault::file_key`) is known.
+    /// Saves keep the KDF salt and parameters.
+    FileKeyOnly,
+    /// Opened with a [`FileKey`], then part of the master key was replaced
+    /// ([`Vault::set_password`] / [`Vault::set_key_file`]): the new master key is not known in
+    /// full (the other part is not in memory), so nothing can be saved until
+    /// [`Vault::set_credentials`].
+    Incomplete,
 }
 
 impl Vault {
@@ -253,26 +294,124 @@ impl Vault {
     /// - [`Error::Corrupt`]: truncated or damaged file;
     /// - [`Error::UnsupportedContent`]: content Aegis could not keep intact on save.
     pub fn open(data: &[u8], credentials: Credentials) -> Result<Self, Error> {
-        let version = match detect_format(data)? {
-            FileFormat::Kdbx(version @ (KdbxVersion::V4_0 | KdbxVersion::V4_1)) => version,
-            other => return Err(Error::UnsupportedVersion(other)),
-        };
+        let version = supported_version(data)?;
         if credentials.is_empty() {
             return Err(Error::NoCredentials);
         }
         let key = credentials.database_key()?;
-        let db = keepass::Database::parse(data, key).map_err(error::from_open_error)?;
+        // the derived key is computed by the open anyway; kept for `file_key`
+        let (db, derived) = keepass::Database::parse_keeping_derived_key(data, key)
+            .map_err(error::from_open_error)?;
+        Self::opened(db, derived, MasterKey::Credentials(credentials), version)
+    }
+
+    /// Decrypts the KDBX 4 database in `data` with its [`FileKey`] (got earlier from
+    /// [`file_key`](Self::file_key) for this file), without the password or key file and without
+    /// running the key derivation. The key is wiped when the call returns, whatever the result.
+    ///
+    /// The vault holds no password or key file, only the file key, so:
+    ///
+    /// - [`has_password`](Self::has_password) and [`has_key_file`](Self::has_key_file) are false
+    ///   (unknown), [`is_file_key_only`](Self::is_file_key_only) is true;
+    /// - saving works: the file is written with the same key derivation settings and **the same
+    ///   KDF salt**, so the same file key (and the real password/key file) open it; the master
+    ///   seed, the IV and the inner stream key are new, so the file is encrypted under new keys.
+    ///   [`file_key`](Self::file_key) stays the same across these saves;
+    /// - encryption and compression settings can change, the key derivation settings cannot:
+    ///   [`set_crypto_settings`](Self::set_crypto_settings) with another KDF or other KDF
+    ///   parameters fails with [`Error::CredentialsRequired`];
+    /// - [`set_credentials`](Self::set_credentials) gives the vault a full master key: from then
+    ///   on it is an ordinary vault (the next save draws a new KDF salt; the old file key no
+    ///   longer opens the file written);
+    /// - [`remove_password`](Self::remove_password) and [`remove_key_file`](Self::remove_key_file)
+    ///   fail with [`Error::CredentialsRequired`] and change nothing;
+    ///   [`set_password`](Self::set_password) and [`set_key_file`](Self::set_key_file) cannot
+    ///   know the other part of the master key: the vault then refuses every save with
+    ///   [`Error::CredentialsRequired`] ([`needs_credentials`](Self::needs_credentials) is true)
+    ///   until [`set_credentials`](Self::set_credentials) is called.
+    ///
+    /// # Errors
+    ///
+    /// As [`Vault::open`]; a key that does not belong to the file (another file's, an old one,
+    /// any bytes, any length) is [`Error::InvalidCredentials`], after the header was checked
+    /// intact, as a wrong password is. KDBX 3 files are refused with
+    /// [`Error::UnsupportedVersion`], as by [`Vault::open`].
+    pub fn open_with_file_key(data: &[u8], key: FileKey) -> Result<Self, Error> {
+        let version = supported_version(data)?;
+        let (db, derived) = keepass::Database::parse_with_derived_key(data, key.expose_bytes())
+            .map_err(error::from_open_error)?;
+        drop(key);
+        Self::opened(db, derived, MasterKey::FileKeyOnly, version)
+    }
+
+    /// Reads `source` to the end and opens it as [`Vault::open_with_file_key`] does.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Io`] if reading fails, otherwise as [`Vault::open_with_file_key`].
+    pub fn open_reader_with_file_key(source: &mut dyn Read, key: FileKey) -> Result<Self, Error> {
+        // the file is ciphertext: no need to wipe this buffer
+        let mut data = Vec::new();
+        source.read_to_end(&mut data)?;
+        Self::open_with_file_key(&data, key)
+    }
+
+    /// Reads the file at `path` and opens it as [`Vault::open_with_file_key`] does (use
+    /// [`VaultFile::open_with_file_key`] to save back to the file).
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Io`] if the file cannot be read, otherwise as [`Vault::open_with_file_key`].
+    pub fn open_path_with_file_key(path: &Path, key: FileKey) -> Result<Self, Error> {
+        Self::open_reader_with_file_key(&mut File::open(path)?, key)
+    }
+
+    fn opened(
+        db: keepass::Database,
+        derived: keepass::DerivedKey,
+        key: MasterKey,
+        version: KdbxVersion,
+    ) -> Result<Self, Error> {
         let crypto = CryptoSettings::from_config(&db.config).ok_or_else(|| {
             Error::UnsupportedContent(Detail::new("unknown encryption or compression setting"))
         })?;
         Ok(Self {
             db,
-            credentials,
+            key,
+            file_key: Some(derived),
             version,
             crypto,
             unsaved: false,
             recycle_bin_name: options::DEFAULT_RECYCLE_BIN_NAME.to_owned(),
         })
+    }
+
+    /// The key of the file as this vault last read it (open) or wrote it to its file
+    /// ([`VaultFile::save`] / [`VaultFile::save_as`]), as a new copy; `None` for a new database
+    /// not yet saved to a file. [`Vault::save_to`] (any writer, not the file) does not change it.
+    ///
+    /// It opens that file with [`Vault::open_with_file_key`] as long as the file is not rewritten
+    /// (by another program, or by a save of this vault). A vault holding the password/key file
+    /// writes a new KDF salt at every save, so the value changes at every successful
+    /// [`VaultFile`] save: fetch it again after each (or use
+    /// [`VaultFile::save_returning_key`]). Changes of the master key or of the encryption
+    /// settings made in memory do not change it until they are saved.
+    pub fn file_key(&self) -> Option<FileKey> {
+        self.file_key.as_ref().map(FileKey::from_derived)
+    }
+
+    /// True when the vault was opened with a [`FileKey`] and has not been given the password/key
+    /// file since ([`set_credentials`](Self::set_credentials)). See
+    /// [`Vault::open_with_file_key`].
+    pub fn is_file_key_only(&self) -> bool {
+        !matches!(self.key, MasterKey::Credentials(_))
+    }
+
+    /// True when the vault refuses to save until [`set_credentials`](Self::set_credentials) is
+    /// called: it was opened with a [`FileKey`] and then [`set_password`](Self::set_password) or
+    /// [`set_key_file`](Self::set_key_file) changed only part of a master key it does not know.
+    pub fn needs_credentials(&self) -> bool {
+        matches!(self.key, MasterKey::Incomplete)
     }
 
     /// A new, empty KDBX 4.1 database named `name`, protected by `credentials` and encrypted
@@ -342,7 +481,8 @@ impl Vault {
         });
         Ok(Self {
             db,
-            credentials,
+            key: MasterKey::Credentials(credentials),
+            file_key: None,
             version: KdbxVersion::V4_1,
             crypto,
             // it exists only in memory until it is saved
@@ -404,16 +544,22 @@ impl Vault {
     ///
     /// Only ciphertext is written to `out`; plaintext and key material stay in wiped buffers.
     ///
+    /// A vault opened with a [`FileKey`] writes the KDF salt and parameters of its file again
+    /// and runs no key derivation (see [`Vault::open_with_file_key`]). [`file_key`](Self::file_key)
+    /// is not changed by this method, even when the file written has a new key.
+    ///
     /// # Errors
     ///
     /// [`Error::Write`] when `out` fails; [`Error::Serialize`] when the KDBX backend cannot
     /// encode the database; [`Error::CorruptKeyFile`] when the key file of the credentials is a
-    /// damaged version 2.0 XML key file (nothing is written).
+    /// damaged version 2.0 XML key file; [`Error::CredentialsRequired`] when
+    /// [`needs_credentials`](Self::needs_credentials) (in the last two cases nothing is written).
     pub fn save_to(&mut self, out: &mut dyn Write) -> Result<(), Error> {
+        self.ensure_saveable()?;
         let previous = self.begin_save();
         let written = self
             .write_to(out)
-            .and_then(|()| out.flush().map_err(Error::Write));
+            .and_then(|_| out.flush().map_err(Error::Write));
         if let Err(err) = written {
             self.abort_save(previous);
             return Err(err);
@@ -438,11 +584,17 @@ impl Vault {
     /// [`Error::InvalidSettings`] when `settings` does not [validate](CryptoSettings::validate),
     /// except that an Argon2 memory above the ceiling is accepted when it is the one the file
     /// already has ([`CryptoSettings::validate_replacing`], decision D53); the vault is then
+    /// unchanged. [`Error::CredentialsRequired`] when the vault holds no password/key file
+    /// ([`is_file_key_only`](Self::is_file_key_only)) and `settings` change the key derivation
+    /// (function or parameters): the new derivation needs the master key. The vault is then
     /// unchanged.
     pub fn set_crypto_settings(&mut self, settings: &CryptoSettings) -> Result<(), Error> {
         let config = settings
             .to_config(&self.db.config, Some(&self.crypto))
             .map_err(Error::InvalidSettings)?;
+        if self.is_file_key_only() && config.kdf_config != self.db.config.kdf_config {
+            return Err(Error::CredentialsRequired);
+        }
         if config != self.db.config {
             self.db.config = config;
             self.crypto = settings.clone();
@@ -452,20 +604,39 @@ impl Vault {
         Ok(())
     }
 
-    /// True when the master key includes a password.
+    /// True when the master key includes a password. False when the vault was opened with a
+    /// [`FileKey`] and holds no credentials ([`is_file_key_only`](Self::is_file_key_only)): it
+    /// does not know.
     pub fn has_password(&self) -> bool {
-        self.credentials.has_password()
+        match &self.key {
+            MasterKey::Credentials(credentials) => credentials.has_password(),
+            MasterKey::FileKeyOnly | MasterKey::Incomplete => false,
+        }
     }
 
-    /// True when the master key includes a key file.
+    /// True when the master key includes a key file. False when the vault was opened with a
+    /// [`FileKey`] and holds no credentials ([`is_file_key_only`](Self::is_file_key_only)): it
+    /// does not know.
     pub fn has_key_file(&self) -> bool {
-        self.credentials.has_key_file()
+        match &self.key {
+            MasterKey::Credentials(credentials) => credentials.has_key_file(),
+            MasterKey::FileKeyOnly | MasterKey::Incomplete => false,
+        }
     }
 
     /// Adds a password to the master key, or replaces the current one (wiped). Takes effect
     /// with the next save; see [`set_credentials`](Self::set_credentials).
+    ///
+    /// On a vault opened with a [`FileKey`] ([`is_file_key_only`](Self::is_file_key_only)) the
+    /// rest of the master key (is there a key file, which one?) is not known, so the new master
+    /// key cannot be built: the password is not kept, and the vault refuses every save with
+    /// [`Error::CredentialsRequired`] until [`set_credentials`](Self::set_credentials) gives the
+    /// whole new master key ([`needs_credentials`](Self::needs_credentials) tells).
     pub fn set_password(&mut self, password: &str) {
-        self.credentials.replace_password(Some(password));
+        match &mut self.key {
+            MasterKey::Credentials(credentials) => credentials.replace_password(Some(password)),
+            key @ (MasterKey::FileKeyOnly | MasterKey::Incomplete) => *key = MasterKey::Incomplete,
+        }
         self.master_key_changed();
     }
 
@@ -474,13 +645,17 @@ impl Vault {
     /// # Errors
     ///
     /// [`Error::NoCredentials`] when there is no key file (the master key would be empty);
-    /// nothing is changed.
+    /// [`Error::CredentialsRequired`] on a vault opened with a [`FileKey`] (it does not know the
+    /// master key). Nothing is changed.
     pub fn remove_password(&mut self) -> Result<(), Error> {
-        if !self.credentials.has_key_file() {
+        let MasterKey::Credentials(credentials) = &mut self.key else {
+            return Err(Error::CredentialsRequired);
+        };
+        if !credentials.has_key_file() {
             return Err(Error::NoCredentials);
         }
-        if self.credentials.has_password() {
-            self.credentials.replace_password(None);
+        if credentials.has_password() {
+            credentials.replace_password(None);
             self.master_key_changed();
         }
         Ok(())
@@ -491,8 +666,17 @@ impl Vault {
     /// [`Credentials`]). The one exception is found only when the key is used, by the next save
     /// (or an open): a version 2.0 XML key file whose check code does not match its key is
     /// refused with [`Error::CorruptKeyFile`], and the save does not happen.
+    ///
+    /// On a vault opened with a [`FileKey`], as [`set_password`](Self::set_password): the key
+    /// file is not kept and saves are refused until [`set_credentials`](Self::set_credentials).
     pub fn set_key_file(&mut self, key_file: KeyFile) {
-        self.credentials.replace_key_file(Some(key_file));
+        match &mut self.key {
+            MasterKey::Credentials(credentials) => credentials.replace_key_file(Some(key_file)),
+            key @ (MasterKey::FileKeyOnly | MasterKey::Incomplete) => {
+                drop(key_file);
+                *key = MasterKey::Incomplete;
+            }
+        }
         self.master_key_changed();
     }
 
@@ -500,13 +684,17 @@ impl Vault {
     ///
     /// # Errors
     ///
-    /// [`Error::NoCredentials`] when there is no password; nothing is changed.
+    /// [`Error::NoCredentials`] when there is no password; [`Error::CredentialsRequired`] on a
+    /// vault opened with a [`FileKey`]. Nothing is changed.
     pub fn remove_key_file(&mut self) -> Result<(), Error> {
-        if !self.credentials.has_password() {
+        let MasterKey::Credentials(credentials) = &mut self.key else {
+            return Err(Error::CredentialsRequired);
+        };
+        if !credentials.has_password() {
             return Err(Error::NoCredentials);
         }
-        if self.credentials.has_key_file() {
-            self.credentials.replace_key_file(None);
+        if credentials.has_key_file() {
+            credentials.replace_key_file(None);
             self.master_key_changed();
         }
         Ok(())
@@ -519,6 +707,11 @@ impl Vault {
     /// save encrypts with the new key (and verifies with it), while the file on disk still
     /// opens with the old key until then. If that save fails, the vault keeps the new key.
     ///
+    /// On a vault opened with a [`FileKey`] this is the way back to an ordinary vault: from now
+    /// on it holds these credentials, the next save draws a new KDF salt and the old file key no
+    /// longer opens the file written. (The vault cannot check that `credentials` are the old
+    /// master key: they simply become the new one.)
+    ///
     /// # Errors
     ///
     /// [`Error::NoCredentials`] when `credentials` is empty; the vault keeps its key.
@@ -526,7 +719,7 @@ impl Vault {
         if credentials.is_empty() {
             return Err(Error::NoCredentials);
         }
-        self.credentials = credentials;
+        self.key = MasterKey::Credentials(credentials);
         self.master_key_changed();
         Ok(())
     }
@@ -616,10 +809,41 @@ impl Vault {
         self.db.num_entries()
     }
 
-    /// Writes the encrypted database to `out` without changing the vault.
-    pub(crate) fn write_to(&self, out: &mut dyn Write) -> Result<(), Error> {
-        let key = self.credentials.database_key().map_err(Error::Write)?;
-        self.db.save(out, key).map_err(error::from_save_error)
+    /// Fails with [`Error::CredentialsRequired`] when the vault cannot save (see
+    /// [`needs_credentials`](Self::needs_credentials)); called before anything is written.
+    pub(crate) fn ensure_saveable(&self) -> Result<(), Error> {
+        match (&self.key, &self.file_key) {
+            (MasterKey::Credentials(_), _) | (MasterKey::FileKeyOnly, Some(_)) => Ok(()),
+            (MasterKey::FileKeyOnly, None) | (MasterKey::Incomplete, _) => {
+                Err(Error::CredentialsRequired)
+            }
+        }
+    }
+
+    /// Writes the encrypted database to `out` without changing the vault. Returns the derived
+    /// key of what was written: a new one when the vault holds credentials (new KDF salt), a copy
+    /// of [`file_key`](Self::file_key) when it was opened with a file key.
+    pub(crate) fn write_to(&self, out: &mut dyn Write) -> Result<keepass::DerivedKey, Error> {
+        match (&self.key, &self.file_key) {
+            (MasterKey::Credentials(credentials), _) => {
+                let key = credentials.database_key().map_err(Error::Write)?;
+                self.db
+                    .save_keeping_derived_key(out, key)
+                    .map_err(error::from_save_error)
+            }
+            (MasterKey::FileKeyOnly, Some(derived)) => self
+                .db
+                .save_with_derived_key(out, derived)
+                .map_err(error::from_save_error),
+            (MasterKey::FileKeyOnly, None) | (MasterKey::Incomplete, _) => {
+                Err(Error::CredentialsRequired)
+            }
+        }
+    }
+
+    /// Records the derived key of the file the vault was just saved to.
+    pub(crate) fn set_file_key(&mut self, key: keepass::DerivedKey) {
+        self.file_key = Some(key);
     }
 
     /// Records that the database is now stored in the format the backend writes (KDBX 4.1).
@@ -632,21 +856,48 @@ impl Vault {
 
     /// Checks that `data` (a file this vault just wrote) is a KDBX 4.1 file that opens with
     /// this vault's credentials and holds exactly this vault's database. Runs the key derivation
-    /// once.
+    /// once. A vault opened with a file key opens `data` with [`file_key`](Self::file_key) (the
+    /// key its saves write with), without key derivation.
     ///
     /// # Errors
     ///
     /// [`Error::Verify`] with the reason.
+    #[cfg(test)]
     pub(crate) fn verify_written(&self, data: &[u8]) -> Result<(), Error> {
+        self.verify_written_with(data, self.file_key.as_ref())
+    }
+
+    /// [`verify_written`](Self::verify_written) of a file written with the derived key
+    /// `written`, which a vault opened with a file key opens it with.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Verify`] with the reason.
+    pub(crate) fn verify_written_with(
+        &self,
+        data: &[u8],
+        written: Option<&keepass::DerivedKey>,
+    ) -> Result<(), Error> {
         let verify = |what: &str| Error::Verify(Detail::new(what));
         match detect_format(data) {
             Ok(FileFormat::Kdbx(KdbxVersion::V4_1)) => {}
             Ok(other) => return Err(verify(&format!("written as {other}, expected KDBX 4.1"))),
             Err(err) => return Err(verify(&format!("unrecognised header: {err}"))),
         }
-        let key = self.credentials.database_key().map_err(Error::Write)?;
-        let mut reopened = keepass::Database::parse(data, key)
-            .map_err(|err| Error::Verify(Detail::from_source(err)))?;
+        let reopened = match &self.key {
+            MasterKey::Credentials(credentials) => {
+                let key = credentials.database_key().map_err(Error::Write)?;
+                keepass::Database::parse(data, key)
+            }
+            MasterKey::FileKeyOnly | MasterKey::Incomplete => match written {
+                Some(written) => {
+                    keepass::Database::parse_with_derived_key(data, written.transformed_key())
+                        .map(|(db, _)| db)
+                }
+                None => return Err(verify("no key to open the written file with")),
+            },
+        };
+        let mut reopened = reopened.map_err(|err| Error::Verify(Detail::from_source(err)))?;
         // the file is 4.1; the vault may still say 4.0 until the save is committed
         reopened.config.version = self.db.config.version.clone();
         if reopened != self.db {
@@ -673,13 +924,27 @@ impl fmt::Debug for Vault {
             .field("groups", &self.group_count())
             .field("entries", &self.entry_count())
             .field("unsaved", &self.unsaved)
-            .field("credentials", &self.credentials)
+            .field("key", &self.key)
             .finish_non_exhaustive()
+    }
+}
+
+impl fmt::Debug for MasterKey {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Credentials(credentials) => fmt::Debug::fmt(credentials, f),
+            Self::FileKeyOnly => f.write_str("FileKey(<redacted>)"),
+            Self::Incomplete => f.write_str("FileKey(<redacted>, master key change pending)"),
+        }
     }
 }
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+#[path = "filekey_tests.rs"]
+mod filekey_tests;
 
 #[cfg(test)]
 #[path = "edit_tests.rs"]

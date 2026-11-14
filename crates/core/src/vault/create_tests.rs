@@ -649,7 +649,8 @@ fn settings_round_trip_with(name: &str, all: Vec<CryptoSettings>) {
         // a copy of the opened vault (opening again would rerun the file's slow KDF)
         let mut vault = Vault {
             db: pristine.db.clone(),
-            credentials: credentials_for(name),
+            key: MasterKey::Credentials(credentials_for(name)),
+            file_key: None,
             version: pristine.version,
             crypto: pristine.crypto.clone(),
             unsaved: false,

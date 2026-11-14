@@ -18,3 +18,5 @@ mod secure;
 pub use self::db::Database;
 
 pub use self::key::DatabaseKey;
+// Aegis: the KDF output of one file, to open and save it without the composite key
+pub use self::key::{DerivedKey, DERIVED_KEY_LEN};

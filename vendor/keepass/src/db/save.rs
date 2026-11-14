@@ -1,6 +1,6 @@
 use thiserror::Error;
 
-use crate::{config::DatabaseVersion, db::Database, format::KDBX4_CURRENT_MINOR_VERSION, DatabaseKey};
+use crate::{config::DatabaseVersion, db::Database, format::KDBX4_CURRENT_MINOR_VERSION, DatabaseKey, DerivedKey};
 
 impl Database {
     /// Saves the database to the given destination, using the provided key for encryption.
@@ -26,6 +26,38 @@ impl Database {
 
         // Aegis: `key` moves into the closure and is dropped (zeroized) inside the scrubbed frame
         crate::secure::scrubbed(move || dump_kdbx4(self, &key, destination))
+    }
+
+    /// Aegis: [Database::save], and returns the [DerivedKey] of the file written. Writes exactly
+    /// what `save` writes (a new KDF seed is drawn, so the derived key is new at every save and the
+    /// one of the previous file does not open this one).
+    pub fn save_keeping_derived_key(
+        &self,
+        destination: &mut dyn std::io::Write,
+        key: DatabaseKey,
+    ) -> Result<DerivedKey, DatabaseSaveError> {
+        use crate::format::kdbx4::{dump_kdbx4_with, SaveKey};
+
+        crate::secure::scrubbed(move || dump_kdbx4_with(self, SaveKey::Composite(&key), destination))
+    }
+
+    /// Aegis: saves with a [DerivedKey] instead of the password/key file: the file gets the KDF
+    /// parameters and **KDF seed** of `key` again, so `key` (and the composite key it came from)
+    /// opens it; the master seed, the IV and the inner stream key are drawn anew, as by
+    /// [Database::save], so the encryption and HMAC keys (hashes of the master seed and the
+    /// derived key) are new. The key derivation does not run. Returns a copy of the derived key.
+    ///
+    /// Refused with [DatabaseSaveError::DerivedKeyMismatch], before anything is written, when the
+    /// database's KDF parameters (`config.kdf_config`) are not those of `key`: a new KDF setting
+    /// needs the composite key. Otherwise as [Database::save].
+    pub fn save_with_derived_key(
+        &self,
+        destination: &mut dyn std::io::Write,
+        key: &DerivedKey,
+    ) -> Result<DerivedKey, DatabaseSaveError> {
+        use crate::format::kdbx4::{dump_kdbx4_with, SaveKey};
+
+        crate::secure::scrubbed(move || dump_kdbx4_with(self, SaveKey::Derived(key), destination))
     }
 
     /// Aegis: the format version [Database::save] writes for this database: KDBX 4.1 when
@@ -74,4 +106,9 @@ pub enum DatabaseSaveError {
     /// newer than 4.1)
     #[error("Unsupported database version")]
     UnsupportedVersion,
+
+    /// Aegis: [Database::save_with_derived_key] was given a derived key computed with other KDF
+    /// parameters than the database's; saving with new KDF parameters needs the composite key.
+    #[error("The derived key does not belong to the database's key derivation settings")]
+    DerivedKeyMismatch,
 }

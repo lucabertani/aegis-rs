@@ -86,6 +86,14 @@ pub enum Error {
         /// Which text.
         field: &'static str,
     },
+    /// The vault was opened with a [`FileKey`](super::FileKey), so it does not hold the
+    /// password or key file, and the operation needs them: a change of the key derivation
+    /// settings, the removal of a part of the master key, or a save after
+    /// [`Vault::set_password`](super::Vault::set_password) /
+    /// [`Vault::set_key_file`](super::Vault::set_key_file) changed only part of it. Nothing was
+    /// changed or written; [`Vault::set_credentials`](super::Vault::set_credentials) gives the
+    /// vault a full master key.
+    CredentialsRequired,
 }
 
 impl fmt::Display for Error {
@@ -136,6 +144,9 @@ impl fmt::Display for Error {
                     "the {field} contains a character a KeePass file cannot hold"
                 )
             }
+            Self::CredentialsRequired => f.write_str(
+                "the database was unlocked with a stored key; this needs the master password and/or key file",
+            ),
         }
     }
 }
@@ -232,6 +243,8 @@ pub(crate) fn from_save_error(err: DatabaseSaveError) -> Error {
         DatabaseSaveError::Key(
             DatabaseKeyError::KeyFileChecksum | DatabaseKeyError::KeyFileMalformed,
         ) => Error::CorruptKeyFile,
+        // the vault refuses a new key derivation setting before this can happen
+        DatabaseSaveError::DerivedKeyMismatch => Error::CredentialsRequired,
         other => Error::Serialize(Detail::from_source(other)),
     }
 }

@@ -3,6 +3,7 @@
 use std::convert::{TryFrom, TryInto};
 
 use byteorder::{ByteOrder, LittleEndian};
+use hybrid_array::{typenum::U32, Array as GenericArray};
 use thiserror::Error;
 use zeroize::Zeroizing;
 
@@ -21,20 +22,34 @@ use crate::{
         variant_dictionary::VariantDictionary,
         DatabaseVersion,
     },
-    key::{DatabaseKey, DatabaseKeyError},
+    key::{DatabaseKey, DatabaseKeyError, DerivedKey, DERIVED_KEY_LEN},
 };
 
 use super::KDBX4InnerHeader;
 
 /// Open, decrypt and parse a KeePass database from a source and key elements
 pub(crate) fn parse_kdbx4(data: &[u8], db_key: &DatabaseKey) -> Result<Database, DatabaseOpenError> {
+    // Aegis: the derived key is dropped (zeroized) here
+    parse_kdbx4_with(data, OpenKey::Composite(db_key)).map(|(db, _)| db)
+}
+
+/// Aegis: what opens a KDBX 4 file: the password/key file, or the KDF output of that very file
+/// (see [DerivedKey]), which skips the key derivation.
+pub(crate) enum OpenKey<'a> {
+    Composite(&'a DatabaseKey),
+    Transformed(&'a [u8]),
+}
+
+/// Aegis: [parse_kdbx4] with either kind of key; also returns the file's derived key.
+pub(crate) fn parse_kdbx4_with(data: &[u8], key: OpenKey<'_>) -> Result<(Database, DerivedKey), DatabaseOpenError> {
     let DecryptedKdbx4 {
         config,
         header_attachments,
         mut inner_decryptor,
         xml,
         unknown_header_fields,
-    } = decrypt_kdbx4(data, db_key)?;
+        derived_key,
+    } = decrypt_kdbx4_with(data, key)?;
 
     let mut db = crate::format::xml_db::parse_xml(&xml, header_attachments, &mut *inner_decryptor)
         .map_err(|e| DatabaseOpenError::Format(DatabaseFormatError::Kdbx4(Kdbx4OpenError::Xml(e))))?;
@@ -42,7 +57,7 @@ pub(crate) fn parse_kdbx4(data: &[u8], db_key: &DatabaseKey) -> Result<Database,
     db.config = config;
     db.unknown_header_fields = unknown_header_fields;
 
-    Ok(db)
+    Ok((db, derived_key))
 }
 
 /// Aegis: what [decrypt_kdbx4] returns (upstream: a tuple without the unknown header fields).
@@ -53,12 +68,20 @@ pub(crate) struct DecryptedKdbx4 {
     /// the decrypted, decompressed XML document; zeroized on drop
     pub(crate) xml: Zeroizing<Vec<u8>>,
     pub(crate) unknown_header_fields: UnknownHeaderFields,
+    /// the transformed key that opened the file, with the file's KDF parameters and seed
+    pub(crate) derived_key: DerivedKey,
 }
 
 /// Open and decrypt a KeePass KDBX4 database from a source and key elements
 ///
 /// Aegis: every intermediate holding key material or plaintext is zeroized on drop.
 pub(crate) fn decrypt_kdbx4(data: &[u8], db_key: &DatabaseKey) -> Result<DecryptedKdbx4, DatabaseOpenError> {
+    decrypt_kdbx4_with(data, OpenKey::Composite(db_key))
+}
+
+/// Aegis: [decrypt_kdbx4] with the composite key or the file's transformed key (upstream: only
+/// the composite key).
+pub(crate) fn decrypt_kdbx4_with(data: &[u8], key: OpenKey<'_>) -> Result<DecryptedKdbx4, DatabaseOpenError> {
     let version = DatabaseVersion::parse(data)?;
 
     // parse header
@@ -93,15 +116,30 @@ pub(crate) fn decrypt_kdbx4(data: &[u8], db_key: &DatabaseKey) -> Result<Decrypt
     }
 
     // derive master key from composite key, transform_seed, transform_rounds and master_seed
-    let key_elements = db_key.get_key_elements()?;
-    let key_elements: Vec<&[u8]> = key_elements.iter().map(|v| &v[..]).collect();
-    let composite_key = Zeroizing::new(crypt::calculate_sha256(&key_elements));
-    let transformed_key = Zeroizing::new(
-        outer_header
-            .kdf_config
-            .get_kdf_seeded(&outer_header.kdf_seed)
-            .transform_key(&composite_key)?,
-    );
+    let transformed_key = match key {
+        OpenKey::Composite(db_key) => {
+            let key_elements = db_key.get_key_elements()?;
+            let key_elements: Vec<&[u8]> = key_elements.iter().map(|v| &v[..]).collect();
+            let composite_key = Zeroizing::new(crypt::calculate_sha256(&key_elements));
+            Zeroizing::new(
+                outer_header
+                    .kdf_config
+                    .get_kdf_seeded(&outer_header.kdf_seed)
+                    .transform_key(&composite_key)?,
+            )
+        }
+        // Aegis: the caller has the KDF output already; a key of another length cannot be this
+        // file's, and is refused like a wrong password (checked here, after the header hash, as a
+        // wrong password is)
+        OpenKey::Transformed(bytes) => {
+            if bytes.len() != DERIVED_KEY_LEN {
+                return Err(DatabaseKeyError::IncorrectKey.into());
+            }
+            let mut transformed = Zeroizing::new(GenericArray::<u8, U32>::default());
+            transformed.copy_from_slice(bytes);
+            transformed
+        }
+    };
     let master_key = Zeroizing::new(crypt::calculate_sha256(&[
         outer_header.master_seed.as_ref(),
         &transformed_key,
@@ -123,6 +161,14 @@ pub(crate) fn decrypt_kdbx4(data: &[u8], db_key: &DatabaseKey) -> Result<Decrypt
     {
         return Err(DatabaseKeyError::IncorrectKey.into());
     }
+
+    // Aegis: the transformed key that opened the file, handed to the caller with the KDF
+    // parameters and seed it belongs to (dropped, zeroized, by callers that do not want it)
+    let derived_key = DerivedKey::new(
+        &transformed_key,
+        outer_header.kdf_seed.clone(),
+        outer_header.kdf_config.clone(),
+    );
 
     // read encrypted payload from hmac-verified block stream
     let payload_encrypted = hmac_block_stream::read_hmac_block_stream(hmac_block_stream, &hmac_key)
@@ -175,6 +221,7 @@ pub(crate) fn decrypt_kdbx4(data: &[u8], db_key: &DatabaseKey) -> Result<Decrypt
             outer: outer_header.unknown_fields,
             inner: inner_header.unknown_fields,
         },
+        derived_key,
     })
 }
 
