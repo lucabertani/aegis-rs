@@ -451,6 +451,8 @@ impl App {
         self.reveals.clear();
         self.clear_notice();
         self.start_watching();
+        // unlocking restarts the count of the inactivity lock
+        self.note_activity();
         self.refresh_popup();
         self.resync();
     }

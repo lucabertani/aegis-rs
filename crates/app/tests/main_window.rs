@@ -204,7 +204,7 @@ fn deleting_an_entry_conceals_its_revealed_values_and_totp_code_and_clears_the_s
     assert_eq!(h.ui.totp_text(aegis_ui_api::TotpOwner::Entry(bank)), None);
     assert!(h.snapshot().main.unwrap().detail.is_none());
     // no timer keeps running for what is gone
-    common::assert_timers(&h, &[aegis_app::Timer::FilePoll, aegis_app::Timer::NoticeExpiry]);
+    common::assert_timers(&h, &[aegis_app::Timer::FilePoll, aegis_app::Timer::NoticeExpiry, aegis_app::Timer::InactivityLock]);
 }
 
 #[test]

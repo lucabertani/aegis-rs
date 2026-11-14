@@ -61,12 +61,12 @@ fn a_revealed_password_masks_itself_again_after_thirty_seconds() {
     // the app asks to be woken when the value must be masked
     h.send(Action::Reveal(target));
     // (the poll of the file, due within 5 s, comes before the 30 s of the reveal)
-    assert_timers(&h, &[Timer::RevealMask, Timer::FilePoll]);
+    assert_timers(&h, &[Timer::RevealMask, Timer::FilePoll, Timer::InactivityLock]);
     let pending = h.app(|a| a.pending_timers());
     assert_eq!(pending[0].1.as_secs(), 30, "{pending:?}");
     h.send(Action::Conceal(target));
     assert_eq!(h.ui.revealed_text(target), None);
-    assert_timers(&h, &[Timer::FilePoll]);
+    assert_timers(&h, &[Timer::FilePoll, Timer::InactivityLock]);
 }
 
 #[test]
@@ -133,9 +133,9 @@ fn copying_clears_the_clipboard_after_the_configured_time_but_not_what_the_user_
     assert_eq!(h.clipboard.content(), None);
     assert_eq!(h.clipboard.clears(), 1);
     // nothing more is pending but the file poll and the "cleared" notice
-    assert_timers(&h, &[Timer::FilePoll, Timer::NoticeExpiry]);
+    assert_timers(&h, &[Timer::FilePoll, Timer::NoticeExpiry, Timer::InactivityLock]);
     h.advance(6);
-    assert_timers(&h, &[Timer::FilePoll]);
+    assert_timers(&h, &[Timer::FilePoll, Timer::InactivityLock]);
 
     // the user copies something else in between: the clear leaves it alone
     deliver(&h, "Bank", Credential::Password, Delivery::Copy);
@@ -225,9 +225,9 @@ fn nothing_is_copied_when_the_value_is_empty_or_missing_and_a_failing_clipboard_
     deliver(&h, "Bank", Credential::Password, Delivery::Copy);
     assert_eq!(h.ui.notice().unwrap().kind, NoticeKind::Error);
     // no clearing was scheduled for a copy that did not happen: only the error notice waits
-    assert_timers(&h, &[Timer::FilePoll, Timer::NoticeExpiry]);
+    assert_timers(&h, &[Timer::FilePoll, Timer::NoticeExpiry, Timer::InactivityLock]);
     h.advance(6);
-    assert_timers(&h, &[Timer::FilePoll]);
+    assert_timers(&h, &[Timer::FilePoll, Timer::InactivityLock]);
 }
 
 #[test]
@@ -269,7 +269,7 @@ fn a_totp_code_arrives_only_after_a_click_and_is_refreshed_every_second_until_hi
 
     h.send(Action::WatchTotp(None));
     assert_eq!(h.ui.totp_text(owner), None);
-    assert_timers(&h, &[Timer::FilePoll]);
+    assert_timers(&h, &[Timer::FilePoll, Timer::InactivityLock]);
 }
 
 #[test]

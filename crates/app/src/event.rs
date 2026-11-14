@@ -4,6 +4,7 @@
 use std::fmt;
 use std::io;
 use std::path::PathBuf;
+use std::time::Duration;
 
 use aegis_core::vault::{self as core, VaultFile};
 use aegis_platform::Picked;
@@ -20,8 +21,16 @@ pub enum Event {
     ScreenLocked,
     /// The system is going to sleep (D11): the database is locked.
     Suspending,
-    /// The inactivity time ran out (D11). The timer itself is step 2.6; the hook is here.
+    /// The inactivity time ran out (D11): locks like the screen lock does. The app counts the
+    /// time itself (step 2.6, see `inactivity`); this is for a platform layer that knows better.
     InactivityTimeout,
+    /// The platform saw the user do something, in Aegis or anywhere on the computer (Phase 3).
+    /// Counts as activity for the inactivity lock; nothing sends it yet.
+    UserActivity,
+    /// The platform reports how long the whole system has had no input (Phase 3). The last
+    /// activity becomes "now minus this", unless something more recent is known: it never
+    /// shortens what the app already knows. Nothing sends it yet.
+    SystemIdle(Duration),
     /// The global shortcut was pressed: open (or close) the quick-search popup. The title of the
     /// window that was active is given as plain text (D16); the real lookup is Phase 3.
     GlobalShortcut {

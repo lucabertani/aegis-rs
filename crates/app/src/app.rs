@@ -73,6 +73,8 @@ pub enum Timer {
     TotpRefresh,
     /// The status notice is removed (D60/158).
     NoticeExpiry,
+    /// The database locks by itself after the time without activity (D11, step 2.6).
+    InactivityLock,
 }
 
 /// How long a notice of this kind stays before the app removes it (D60/158). `None`: it stays
@@ -146,6 +148,12 @@ pub struct App {
     pub(crate) job_ticket: Option<u64>,
     pub(crate) watch: DiskWatch,
     pub(crate) last_activity_ms: u64,
+    /// The wall-clock reading (unix seconds) at the last activity, for the case in which the
+    /// monotonic clock stopped while the computer slept (see `inactivity`).
+    pub(crate) last_activity_unix: i64,
+    /// An automatic lock is saving what it can: dialogs are not opened (nobody is there to
+    /// answer them and the window must not appear).
+    pub(crate) auto_locking: bool,
 }
 
 impl App {
@@ -156,6 +164,7 @@ impl App {
         let texts = Texts::new(settings.values.language);
         let catalog = Arc::new(texts.catalog());
         let now = services.clock.monotonic_ms();
+        let now_unix = services.clock.unix_seconds();
         let unlock = UnlockState::new(
             config.initial_database.as_deref(),
             config.initial_key_file.as_deref(),
@@ -191,6 +200,8 @@ impl App {
             job_ticket: None,
             watch: DiskWatch::default(),
             last_activity_ms: now,
+            last_activity_unix: now_unix,
+            auto_locking: false,
         }
     }
 
@@ -233,8 +244,8 @@ impl App {
         std::mem::take(&mut self.changed_settings)
     }
 
-    /// The time of the last user activity (monotonic milliseconds), for the inactivity lock of
-    /// step 2.6.
+    /// The time of the last user activity (monotonic milliseconds), as the inactivity lock counts
+    /// it (see the `inactivity` module).
     pub fn last_activity_ms(&self) -> u64 {
         self.last_activity_ms
     }
@@ -323,6 +334,7 @@ impl App {
     /// Handles one action from the GUI. Saves it asks for are queued: call
     /// [`pump`](Self::pump) when the queue of inputs is empty.
     pub fn handle(&mut self, action: Action) {
+        self.on_action_activity(&action);
         match action {
             Action::App(action) => self.on_app_action(action),
             Action::Unlock(action) => self.on_unlock_action(action),
@@ -351,6 +363,14 @@ impl App {
             Event::ScreenLocked | Event::Suspending | Event::InactivityTimeout => {
                 self.lock_automatically();
             }
+            Event::UserActivity => {
+                self.lock_if_inactive();
+                self.note_activity();
+            }
+            Event::SystemIdle(idle) => {
+                self.lock_if_inactive();
+                self.note_activity_ago(idle);
+            }
             Event::GlobalShortcut {
                 active_window_title,
             } => self.toggle_popup(active_window_title),
@@ -362,10 +382,12 @@ impl App {
     }
 
     /// Time has passed: expires revealed values, refreshes TOTP codes being watched, clears the
-    /// clipboard, retries a save that found the file locked. Cheap when nothing is due; call it
+    /// clipboard, retries a save that found the file locked, locks after the time without
+    /// activity. Cheap when nothing is due; call it
     /// whenever [`next_wakeup`](Self::next_wakeup) says, and after any input.
     pub fn tick(&mut self) {
         let now = self.services.clock.monotonic_ms();
+        self.lock_if_inactive();
         self.expire_reveals(now);
         self.refresh_totp();
         self.clear_clipboard_if_due(now);
@@ -410,6 +432,9 @@ impl App {
         if let Some(at) = self.notice_expires_at {
             consider(Timer::NoticeExpiry, at);
         }
+        if let Some(at) = self.inactivity_deadline() {
+            consider(Timer::InactivityLock, at);
+        }
         due.into_iter()
             .map(|(timer, at)| (timer, Duration::from_millis(at.saturating_sub(now))))
             .collect()
@@ -430,9 +455,8 @@ impl App {
                     self.present();
                 }
             }
-            AppAction::Activity => {
-                self.last_activity_ms = self.services.clock.monotonic_ms();
-            }
+            // counted with every other action, before it is dispatched (see `handle`)
+            AppAction::Activity => {}
             AppAction::Lock => self.request_leave(Leaving::Lock),
             AppAction::Save => self.explicit_save(),
             AppAction::OpenSettings => {
@@ -697,24 +721,32 @@ impl App {
         }
     }
 
-    /// Locks without asking (inactivity, screen lock, suspend): the changes that are not saved
-    /// are saved first, best effort; if that fails they are lost (question 151).
+    /// Locks without asking: the one path of the inactivity timeout, the screen lock and the
+    /// suspend. The changes that are not saved are saved first, best effort (question 151); if
+    /// that fails, or an editor holds a draft that was never applied, they are lost and a
+    /// warning says so. No dialog is opened and no window comes up, also in the tray (D59).
     pub(crate) fn lock_automatically(&mut self) {
         if self.db.is_none() {
             return;
         }
-        if self.has_unsaved_changes() && !self.read_only {
-            let attempts = self.save.attempts;
-            self.save.overwrite = false;
-            self.save_now();
-            let saved = self.save.attempts > attempts && !self.has_unsaved_changes();
-            self.do_lock();
-            if !saved {
-                self.notify(NoticeKind::Warning, Msg::LockedUnsaved);
+        let draft_lost = self.draft.as_ref().is_some_and(|d| d.is_dirty())
+            || self.db_settings.as_ref().is_some_and(|d| d.is_dirty());
+        let mut lost = draft_lost;
+        if self.has_unsaved_changes() {
+            if self.read_only {
+                lost = true;
+            } else {
+                self.save.overwrite = false;
+                self.auto_locking = true;
+                self.save_now();
+                self.auto_locking = false;
+                if self.db.is_none() {
+                    // a pending "save and lock/quit" was carried out by that save
+                    return;
+                }
+                lost |= self.has_unsaved_changes();
             }
-            return;
         }
-        let lost = self.has_unsaved_changes();
         self.do_lock();
         if lost {
             self.notify(NoticeKind::Warning, Msg::LockedUnsaved);
@@ -782,6 +814,9 @@ impl App {
         default: Option<usize>,
         cancel: Option<usize>,
     ) {
+        if self.auto_locking {
+            return;
+        }
         let id = DialogId::new(self.token());
         let choices = choices
             .into_iter()

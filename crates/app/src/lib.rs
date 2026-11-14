@@ -6,8 +6,9 @@
 //! [`UiUpdate`](aegis_ui_api::UiUpdate)s through an [`UpdateSink`](aegis_ui_api::UpdateSink).
 //! Everything is tested through `ui-null` with fake services.
 //!
-//! Later steps plug in here: persistent settings (2.4), the translations review (2.5), the
-//! inactivity lock (2.6). The automatic reload of a changed file (2.7) lives in `watch`.
+//! Later steps plug in here: persistent settings (2.4), the translations review (2.5). The
+//! inactivity lock (2.6) lives in `inactivity`, the automatic reload of a changed file (2.7) in
+//! `watch`.
 
 mod app;
 mod convert;
@@ -18,6 +19,7 @@ mod dialogs;
 mod editor;
 mod errors;
 mod event;
+mod inactivity;
 mod main_window;
 mod quick;
 pub mod runner;

@@ -213,14 +213,14 @@ fn a_gui_with_no_windows_is_sent_no_secret_and_no_request_to_raise_anything() {
 }
 
 #[test]
-fn user_activity_is_recorded_for_the_inactivity_lock_of_a_later_step() {
+fn user_activity_is_recorded_and_time_alone_locks_nothing_without_a_database() {
     let h = Harness::new();
     h.start();
     let start = h.app(|a| a.last_activity_ms());
     h.clock.advance_secs(42);
     h.ui.activity();
     assert_eq!(h.app(|a| a.last_activity_ms()), start + 42_000);
-    // 2.6 (the timer itself) is not here: time passing alone locks nothing
+    // no database is open: there is nothing to lock (the lock itself: tests/inactivity.rs)
     h.advance(100_000);
     assert_eq!(h.app(|a| a.state()), aegis_app::State::NoDatabase);
 }

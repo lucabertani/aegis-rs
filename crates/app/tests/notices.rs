@@ -35,7 +35,7 @@ fn a_notice_is_removed_by_the_app_after_six_seconds_and_the_gui_is_told() {
     let h = open_standard();
     copy(&h, "Bank");
     assert_eq!(h.ui.notice().unwrap().kind, NoticeKind::Success);
-    assert_timers(&h, &[Timer::ClipboardClear, Timer::FilePoll, Timer::NoticeExpiry]);
+    assert_timers(&h, &[Timer::ClipboardClear, Timer::FilePoll, Timer::NoticeExpiry, Timer::InactivityLock]);
 
     h.advance_ms(5_900);
     assert!(h.ui.notice().is_some());
@@ -43,7 +43,7 @@ fn a_notice_is_removed_by_the_app_after_six_seconds_and_the_gui_is_told() {
     assert!(h.ui.notice().is_none());
     // the snapshot agrees (checked by `advance_ms` too)
     assert!(h.snapshot().notice.is_none());
-    assert_timers(&h, &[Timer::ClipboardClear, Timer::FilePoll]);
+    assert_timers(&h, &[Timer::ClipboardClear, Timer::FilePoll, Timer::InactivityLock]);
 }
 
 #[test]
@@ -127,7 +127,7 @@ fn nothing_is_sent_to_a_released_gui_when_a_notice_expires_in_the_tray() {
     assert!(h.ui.is_released());
     // the app dropped the notice all the same: the next snapshot has none
     assert!(h.app(|a| a.snapshot().notice).is_none());
-    assert_timers(&h, &[Timer::FilePoll]);
+    assert_timers(&h, &[Timer::FilePoll, Timer::InactivityLock]);
 
     h.event(aegis_app::Event::ShowMainWindow);
     assert!(h.ui.notice().is_none());
