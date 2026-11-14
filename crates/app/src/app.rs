@@ -28,7 +28,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use aegis_core::vault::Timestamp;
-use aegis_platform::{TrayAction, TrayView};
+use aegis_platform::{TrayAction, TrayIcon, TrayView};
 use aegis_ui_api::{
     Action, AppAction, Appearance, Catalog, ChoiceRole, DialogId, DialogKind, Language, Lifecycle,
     Notice, NoticeKind, Snapshot, StateUpdate, Surface, Transient, UiUpdate, UpdateSink,
@@ -586,7 +586,14 @@ impl App {
             State::Locked => Msg::TrayTooltipLocked,
             State::Unlocked => Msg::TrayTooltipUnlocked,
         };
+        // blue only while a database is unlocked; grey when locked or when there is none
+        // (provisional reading of "no database", D73: change the match to change it)
+        let icon = match state {
+            State::Unlocked => TrayIcon::Active,
+            State::Locked | State::NoDatabase => TrayIcon::Inactive,
+        };
         let view = TrayView {
+            icon,
             tooltip: self.texts.msg(&tooltip),
             open_label: self.texts.msg(&Msg::TrayOpen),
             lock_label: self.texts.msg(&Msg::TrayLock),

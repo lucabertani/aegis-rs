@@ -6,7 +6,7 @@ mod common;
 use std::path::PathBuf;
 
 use aegis_app::{AppConfig, Event, State};
-use aegis_platform::TrayAction;
+use aegis_platform::{TrayAction, TrayIcon};
 use aegis_ui_api::{
     Action, AppAction, ChoiceRole, DialogKind, GroupId, Lifecycle, MainAction, NoticeKind,
     SettingChange, SettingsAction, Surface,
@@ -119,6 +119,53 @@ fn unlocking_and_locking_update_the_tooltip_and_the_lock_flag() {
     let view = h.tray.current();
     assert_eq!(view.tooltip, "Aegis \u{2014} locked");
     assert!(!view.lock_available);
+}
+
+#[test]
+fn the_icon_is_blue_only_while_a_database_is_unlocked() {
+    // no database: grey (provisional, D73)
+    let h = Harness::new();
+    assert_eq!(h.tray.current().icon, TrayIcon::Inactive);
+    // a known database that is locked: grey
+    let locked = Harness::with_config(AppConfig {
+        initial_database: Some(PathBuf::from("somewhere.kdbx")),
+        ..AppConfig::default()
+    });
+    assert_eq!(state(&locked), State::Locked);
+    assert_eq!(locked.tray.current().icon, TrayIcon::Inactive);
+    // unlocked: blue
+    let (h, _) = open_standard();
+    assert_eq!(h.tray.current().icon, TrayIcon::Active);
+}
+
+#[test]
+fn every_transition_pushes_a_view_with_the_new_icon() {
+    let h = Harness::new();
+    let (path, _) = standard_db(&h.dir, "std.kdbx");
+    h.start();
+    assert_eq!(h.tray.current().icon, TrayIcon::Inactive);
+    h.unlock(&path, common::PASSWORD);
+    assert_eq!(h.tray.current().icon, TrayIcon::Active);
+    h.send(Action::App(AppAction::Lock));
+    assert_eq!(h.tray.current().icon, TrayIcon::Inactive);
+    h.unlock(&path, common::PASSWORD);
+    assert_eq!(h.tray.current().icon, TrayIcon::Active);
+    h.event(Event::ScreenLocked);
+    assert_eq!(h.tray.current().icon, TrayIcon::Inactive);
+    // the views were pushed in this order: grey, ..., blue, grey, blue, grey
+    let icons: Vec<TrayIcon> = h.tray.views().iter().map(|v| v.icon).collect();
+    let mut changes = icons.clone();
+    changes.dedup();
+    assert_eq!(
+        changes,
+        [
+            TrayIcon::Inactive,
+            TrayIcon::Active,
+            TrayIcon::Inactive,
+            TrayIcon::Active,
+            TrayIcon::Inactive
+        ]
+    );
 }
 
 #[test]

@@ -38,8 +38,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use windows::core::{PCWSTR, w};
 
 use super::wide;
-use crate::icon::shield_bgra;
-use crate::{PlatformError, Tray, TrayAction, TrayHandler, TrayView};
+use crate::icon::icon_bgra;
+use crate::{PlatformError, Tray, TrayAction, TrayHandler, TrayIcon, TrayView};
 
 /// The shell sends this to the window for events on the icon (mouse messages in `lParam`).
 const CALLBACK_MESSAGE: u32 = WM_APP + 1;
@@ -59,7 +59,10 @@ const MAX_TIP_UNITS: usize = 127;
 struct WindowState {
     view: Arc<Mutex<TrayView>>,
     handler: TrayHandler,
-    icon: HICON,
+    /// Both icons, made once in `build` and destroyed once when the loop ends; a change of icon
+    /// only picks the other handle, so nothing leaks however often it changes.
+    active_icon: HICON,
+    inactive_icon: HICON,
     /// The id the system gave to the `TaskbarCreated` broadcast.
     taskbar_created: u32,
 }
@@ -86,6 +89,7 @@ impl WindowsTray {
     /// [`PlatformError`] when the window or the icon image cannot be created.
     pub fn new(handler: TrayHandler) -> Result<Self, PlatformError> {
         let view = Arc::new(Mutex::new(TrayView {
+            icon: TrayIcon::Active,
             tooltip: String::new(),
             open_label: String::new(),
             lock_label: String::new(),
@@ -192,8 +196,11 @@ fn run(
     // SAFETY: `state` came from `Box::into_raw` in `build`; the window is destroyed, so the
     // window procedure can no longer reach it, and this is the only place that frees it.
     let state = unsafe { Box::from_raw(state) };
-    // SAFETY: the icon was made by `create_icon` and belongs to `state` alone.
-    let _ = unsafe { DestroyIcon(state.icon) };
+    // SAFETY: both icons were made by `create_icon` and belong to `state` alone.
+    unsafe {
+        let _ = DestroyIcon(state.active_icon);
+        let _ = DestroyIcon(state.inactive_icon);
+    }
 }
 
 fn state_ref<'a>(state: *mut WindowState) -> &'a WindowState {
@@ -226,7 +233,16 @@ fn build(
             "the tray window class could not be registered",
         ));
     }
-    let icon = create_icon(small_icon_size())?;
+    let size = small_icon_size();
+    let active_icon = create_icon(size, TrayIcon::Active)?;
+    let inactive_icon = match create_icon(size, TrayIcon::Inactive) {
+        Ok(icon) => icon,
+        Err(error) => {
+            // SAFETY: the first icon is ours and not used by anything.
+            let _ = unsafe { DestroyIcon(active_icon) };
+            return Err(error);
+        }
+    };
     // SAFETY: the class is registered; no parent, menu or creation data.
     let hwnd = unsafe {
         CreateWindowExW(
@@ -247,8 +263,11 @@ fn build(
     let hwnd = match hwnd {
         Ok(hwnd) => hwnd,
         Err(error) => {
-            // SAFETY: the icon is ours and not used by anything.
-            let _ = unsafe { DestroyIcon(icon) };
+            // SAFETY: the icons are ours and not used by anything.
+            unsafe {
+                let _ = DestroyIcon(active_icon);
+                let _ = DestroyIcon(inactive_icon);
+            }
             return Err(PlatformError::failed(format!(
                 "the tray window could not be created: {error}"
             )));
@@ -259,7 +278,8 @@ fn build(
     let state = Box::into_raw(Box::new(WindowState {
         view,
         handler,
-        icon,
+        active_icon,
+        inactive_icon,
         taskbar_created,
     }));
     // SAFETY: the window is ours and lives on this thread. The pointer stays valid until the
@@ -390,14 +410,21 @@ fn tip_units(text: &str) -> [u16; 128] {
 
 /// Sends `message` (add, modify, delete) about our icon to the shell. False when it refused.
 fn notify(message: NOTIFY_ICON_MESSAGE, hwnd: HWND, state: &WindowState) -> bool {
+    let (icon, tooltip) = {
+        let view = lock(&state.view);
+        (view.icon, tip_units(&view.tooltip))
+    };
     let data = NOTIFYICONDATAW {
         cbSize: size_of::<NOTIFYICONDATAW>() as u32,
         hWnd: hwnd,
         uID: ICON_ID,
         uFlags: NIF_MESSAGE | NIF_ICON | NIF_TIP,
         uCallbackMessage: CALLBACK_MESSAGE,
-        hIcon: state.icon,
-        szTip: tip_units(&lock(&state.view).tooltip),
+        hIcon: match icon {
+            TrayIcon::Active => state.active_icon,
+            TrayIcon::Inactive => state.inactive_icon,
+        },
+        szTip: tooltip,
         ..NOTIFYICONDATAW::default()
     };
     // SAFETY: `data` is fully initialised, with the right size, and outlives the call.
@@ -411,10 +438,10 @@ fn small_icon_size() -> u32 {
     u32::try_from(metric).unwrap_or(16).clamp(16, 64)
 }
 
-/// Builds an icon of `size` x `size` pixels from the drawing of [`shield_bgra`].
-fn create_icon(size: u32) -> Result<HICON, PlatformError> {
+/// Builds an icon of `size` x `size` pixels from the drawing of [`icon_bgra`].
+fn create_icon(size: u32, which: TrayIcon) -> Result<HICON, PlatformError> {
     let side = i32::try_from(size).unwrap_or(16);
-    let pixels = shield_bgra(size);
+    let pixels = icon_bgra(size, which);
     let info = BITMAPINFO {
         bmiHeader: BITMAPINFOHEADER {
             biSize: size_of::<BITMAPINFOHEADER>() as u32,
@@ -498,6 +525,11 @@ mod tests {
 
     fn view(unlocked: bool) -> TrayView {
         TrayView {
+            icon: if unlocked {
+                TrayIcon::Active
+            } else {
+                TrayIcon::Inactive
+            },
             tooltip: "Aegis test".to_owned(),
             open_label: "Open".to_owned(),
             lock_label: "Lock".to_owned(),
@@ -544,9 +576,26 @@ mod tests {
     #[test]
     fn the_icon_can_be_made_at_the_usual_sizes() {
         for size in [16, 24, 32, 48] {
-            let icon = create_icon(size).expect("an icon");
-            // SAFETY: the icon was just made by `create_icon` and is destroyed once.
-            let _ = unsafe { DestroyIcon(icon) };
+            for which in [TrayIcon::Active, TrayIcon::Inactive] {
+                let icon = create_icon(size, which).expect("an icon");
+                // SAFETY: the icon was just made by `create_icon` and is destroyed once.
+                let _ = unsafe { DestroyIcon(icon) };
+            }
         }
+    }
+
+    #[test]
+    fn changing_the_icon_again_and_again_works() {
+        let mut tray = WindowsTray::new(Box::new(|_| {})).expect("the tray starts");
+        for round in 0..20 {
+            tray.set(&view(round % 2 == 0));
+        }
+        // the shell announcing itself again restores the icon of the last view
+        // SAFETY: as above.
+        unsafe {
+            let id = RegisterWindowMessageW(w!("TaskbarCreated"));
+            PostMessageW(Some(tray.window()), id, WPARAM(0), LPARAM(0)).expect("posted");
+        }
+        drop(tray);
     }
 }

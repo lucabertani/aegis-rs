@@ -211,11 +211,23 @@ pub trait SettingsDirectory: Send {
     fn settings_dir(&self) -> Option<PathBuf>;
 }
 
-/// What the system tray shows: the tooltip, the three menu labels, and whether "lock" can be
-/// chosen. Every text arrives from the app already translated: this crate has no visible string
-/// of its own.
+/// Which of the two tray icons to show. They have the same shape and differ only by colour; the
+/// drawings are provisional until the GUI step.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum TrayIcon {
+    /// The shield in blue.
+    Active,
+    /// The same shield in neutral grey.
+    Inactive,
+}
+
+/// What the system tray shows: the icon, the tooltip, the three menu labels, and whether "lock"
+/// can be chosen. Every text arrives from the app already translated: this crate has no visible
+/// string of its own.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TrayView {
+    /// Which icon to show.
+    pub icon: TrayIcon,
     /// Text shown when the pointer rests on the icon. The system keeps at most 127 UTF-16 units
     /// of it; an implementation cuts a longer text.
     pub tooltip: String,

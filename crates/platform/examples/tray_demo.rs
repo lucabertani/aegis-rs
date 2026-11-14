@@ -1,5 +1,6 @@
 //! Shows the tray icon with hard-coded demo labels, prints every action the user takes with it,
-//! flips "lock available" every few seconds, and exits on "quit".
+//! flips "lock available" every few seconds (the icon changes with it: blue while available,
+//! grey otherwise; the "lock" menu item turns it grey too), and exits on "quit".
 //!
 //! Run: `cargo run -p aegis-platform --example tray_demo` (Windows only). Optional argument
 //! `--exit-after <seconds>` quits by itself, for checks without a mouse.
@@ -11,7 +12,7 @@ fn main() {
     use std::sync::mpsc;
     use std::time::{Duration, Instant};
 
-    use aegis_platform::{Tray, TrayAction, TrayView, WindowsTray};
+    use aegis_platform::{Tray, TrayAction, TrayIcon, TrayView, WindowsTray};
 
     let mut arguments = std::env::args().skip(1);
     let mut exit_after = None;
@@ -36,7 +37,13 @@ fn main() {
         }
     };
 
+    // the icon follows the flag too: blue while "unlocked", grey otherwise
     let view = |unlocked: bool| TrayView {
+        icon: if unlocked {
+            TrayIcon::Active
+        } else {
+            TrayIcon::Inactive
+        },
         tooltip: format!(
             "Aegis demo - {}",
             if unlocked { "unlocked" } else { "locked" }
