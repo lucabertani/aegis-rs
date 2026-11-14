@@ -250,6 +250,7 @@ impl App {
         };
         app.sync_tray();
         app.register_shortcut_at_start();
+        app.align_autostart_at_start();
         app
     }
 

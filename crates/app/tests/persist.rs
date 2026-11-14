@@ -165,11 +165,8 @@ fn every_setting_round_trips_through_save_and_load() {
         "{text}"
     );
 
-    let again = Harness::with_parts(
-        AppConfig::default(),
-        store.clone(),
-        FakeLocale::tag("en-US"),
-    );
+    // the system still has "start with Windows" on (D68/211: at the start the app follows it)
+    let again = Harness::with_autostart_answer(store.clone(), Some(true));
     assert_eq!(values(&again), expected);
     // the platform layer is told nothing at start: the values are simply there
     assert!(again.app(|a| a.take_changed_settings()).is_empty());

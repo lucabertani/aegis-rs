@@ -361,6 +361,8 @@ struct AutostartState {
     /// `enable` and `disable` calls in order: `true` for enable.
     calls: Vec<bool>,
     fail: bool,
+    /// Makes `is_enabled` fail.
+    fail_query: bool,
 }
 
 /// Start with the system, in memory. Like the real one, a failed call changes nothing.
@@ -386,6 +388,11 @@ impl FakeAutostart {
     pub fn set_failing(&self, fail: bool) {
         lock(&self.0).fail = fail;
     }
+
+    /// Makes the question "is it enabled?" fail.
+    pub fn set_query_failing(&self, fail: bool) {
+        lock(&self.0).fail_query = fail;
+    }
 }
 
 impl Autostart for FakeAutostart {
@@ -410,7 +417,11 @@ impl Autostart for FakeAutostart {
     }
 
     fn is_enabled(&self) -> Result<bool, PlatformError> {
-        Ok(lock(&self.0).enabled)
+        let state = lock(&self.0);
+        if state.fail_query {
+            return Err(PlatformError::failed("registry unreadable"));
+        }
+        Ok(state.enabled)
     }
 }
 
@@ -697,6 +708,24 @@ impl Harness {
         )
     }
 
+    /// An app that starts with the settings file `settings` while the system's autostart says
+    /// `system`: `Some(on)` answers `on`, `None` fails to answer.
+    pub fn with_autostart_answer(settings: FakeSettingsStore, system: Option<bool>) -> Self {
+        let autostart = FakeAutostart::default();
+        match system {
+            Some(on) => autostart.set_enabled(on),
+            None => autostart.set_query_failing(true),
+        }
+        Self::build_with(
+            AppConfig::default(),
+            Box::new(settings.clone()),
+            settings,
+            FakeLocale::default(),
+            FakeHotkey::default(),
+            autostart,
+        )
+    }
+
     /// An app whose settings file is `store` (a real one on a temporary folder, for instance);
     /// `self.settings` is then an unused empty fake.
     pub fn with_store(config: AppConfig, store: Box<dyn SettingsStore>) -> Self {
@@ -716,6 +745,24 @@ impl Harness {
         locale: FakeLocale,
         hotkey: FakeHotkey,
     ) -> Self {
+        Self::build_with(
+            config,
+            store,
+            settings,
+            locale,
+            hotkey,
+            FakeAutostart::default(),
+        )
+    }
+
+    fn build_with(
+        config: AppConfig,
+        store: Box<dyn SettingsStore>,
+        settings: FakeSettingsStore,
+        locale: FakeLocale,
+        hotkey: FakeHotkey,
+        autostart: FakeAutostart,
+    ) -> Self {
         let port = SyncPort::new();
         let ui = NullUi::connected(port.clone());
         let log = Arc::new(Mutex::new(String::new()));
@@ -727,7 +774,6 @@ impl Harness {
         let files = FakeFiles::default();
         let spawner = ManualSpawner::default();
         let tray = FakeTray::default();
-        let autostart = FakeAutostart::default();
         autotype.watch(ui.clone());
         let services = Services {
             clock: Box::new(clock.clone()),

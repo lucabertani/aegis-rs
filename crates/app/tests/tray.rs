@@ -437,15 +437,44 @@ fn the_failure_notice_is_in_italian_without_the_english_detail() {
     );
 }
 
-#[test]
-fn at_the_start_a_stored_setting_that_disagrees_with_the_system_is_left_alone() {
-    // question 211: no policy is chosen; nothing is called, nothing is changed
-    let store = FakeSettingsStore::with_text("format_version = 1\nstart_at_login = true\n");
-    let h = Harness::with_parts(AppConfig::default(), store, FakeLocale::default());
-    h.autostart.set_enabled(false);
+/// Starts an app whose file says `stored` and whose system says `system`, and checks that the
+/// start called nothing, showed no notice and wrote no file. Returns the value the app holds.
+fn start_aligned(stored: bool, system: Option<bool>) -> bool {
+    let store = FakeSettingsStore::with_text(&format!(
+        "format_version = 1
+start_at_login = {stored}
+"
+    ));
+    let h = Harness::with_autostart_answer(store, system);
     h.start();
-    assert!(h.app(|a| a.settings().values.start_at_login));
-    assert!(h.autostart.calls().is_empty());
-    assert!(!h.autostart.enabled());
-    assert_eq!(h.settings.saves(), 0);
+    assert!(h.autostart.calls().is_empty(), "no enable or disable call");
+    assert!(h.snapshot().notice.is_none(), "no notice");
+    assert_eq!(h.settings.saves(), 0, "no write of the settings file");
+    assert!(h.app(|a| a.take_changed_settings()).is_empty());
+    if let Some(on) = system {
+        assert_eq!(h.autostart.enabled(), on, "the system is left as it was");
+    }
+    h.app(|a| a.settings().values.start_at_login)
+}
+
+#[test]
+fn at_the_start_a_setting_on_while_the_system_is_off_is_shown_off() {
+    assert!(!start_aligned(true, Some(false)));
+}
+
+#[test]
+fn at_the_start_a_setting_off_while_the_system_is_on_is_shown_on() {
+    assert!(start_aligned(false, Some(true)));
+}
+
+#[test]
+fn at_the_start_a_setting_that_agrees_with_the_system_is_unchanged() {
+    assert!(start_aligned(true, Some(true)));
+    assert!(!start_aligned(false, Some(false)));
+}
+
+#[test]
+fn at_the_start_an_unreadable_system_answer_keeps_the_stored_setting() {
+    assert!(start_aligned(true, None));
+    assert!(!start_aligned(false, None));
 }

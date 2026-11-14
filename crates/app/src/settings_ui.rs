@@ -163,6 +163,16 @@ impl App {
         }
     }
 
+    /// At the start: "start with Windows" follows what the system says (D68/211). A difference is
+    /// corrected silently, in memory only: no `enable`/`disable`, no notice, and the file is not
+    /// marked for writing (the system is asked again at every start). An answer that fails keeps
+    /// the stored value.
+    pub(crate) fn align_autostart_at_start(&mut self) {
+        if let Ok(system) = self.services.autostart.is_enabled() {
+            self.settings.values.start_at_login = system;
+        }
+    }
+
     /// Makes the system start (or not start) the program at login.
     fn set_autostart(&mut self, on: bool) -> Result<(), aegis_platform::PlatformError> {
         if on {
