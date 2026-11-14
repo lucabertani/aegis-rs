@@ -373,6 +373,9 @@ pub enum SettingChange {
     Theme(Theme),
     /// Save the database after every change (D60/152).
     SaveAutomatically(bool),
+    /// Start already unlocked: keep the key of the database Aegis opens at start, protected by
+    /// the Windows account (key custody, D10, D38, D74, D75/242).
+    KeyCustody(bool),
 }
 
 /// Database settings window.

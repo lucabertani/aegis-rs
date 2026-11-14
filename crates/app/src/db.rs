@@ -38,7 +38,15 @@ impl Ctx {
 /// An unlocked database and the state of the main window over it.
 pub(crate) struct Db {
     pub file: VaultFile,
+    /// The credentials the user typed, to read the file again (D7). Empty when the vault was
+    /// opened from key custody (it is then read again with its file key).
     pub memo: CredentialMemo,
+    /// What the master key is made of, when the vault was opened from key custody and cannot
+    /// tell by itself (it holds no password or key file); `None` otherwise.
+    pub custody_flags: Option<crate::custody::KeyFlags>,
+    /// The master password or key file were changed since the unlock (D38): no key is kept
+    /// for the start already unlocked until the next unlock with the master password.
+    pub custody_blocked: bool,
     pub index: SearchIndex,
     pub revision: u64,
     pub table: ui::RowTable,
@@ -62,6 +70,8 @@ impl Db {
             index: SearchIndex::build(file.vault()),
             file,
             memo,
+            custody_flags: None,
+            custody_blocked: false,
             revision: 0,
             table: ui::RowTable::empty(ui::Revision::new(0)),
             positions: HashMap::new(),

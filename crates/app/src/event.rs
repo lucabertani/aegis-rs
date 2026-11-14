@@ -65,6 +65,7 @@ impl fmt::Debug for JobDone {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let what = match &self.0 {
             JobOutcome::Opened { .. } => "Opened",
+            JobOutcome::OpenedFromCustody { .. } => "OpenedFromCustody",
             JobOutcome::Created { .. } => "Created",
             JobOutcome::Reloaded { .. } => "Reloaded",
         };
@@ -114,7 +115,14 @@ pub(crate) enum JobOutcome {
         memo: CredentialMemo,
         result: Result<Box<VaultFile>, Failure>,
     },
-    /// The open database was read again with the credentials kept for it (step 2.7).
+    /// At the start, the database was opened from the key kept by key custody (no password).
+    OpenedFromCustody {
+        ticket: u64,
+        flags: crate::custody::KeyFlags,
+        result: Result<Box<VaultFile>, Failure>,
+    },
+    /// The open database was read again with the credentials kept for it (step 2.7), or with its
+    /// file key when it was opened from key custody.
     Reloaded {
         ticket: u64,
         result: Result<Box<VaultFile>, Failure>,

@@ -22,8 +22,9 @@ use aegis_core::vault::{
     SaveOptions, Vault, VaultFile,
 };
 use aegis_platform::{
-    AutoType, Autostart, Clipboard, FilePicker, GlobalHotkey, Hotkey, PickRequest, PickToken,
-    Picked, PlatformError, PlatformErrorKind, SystemLocale, Tray, TrayView, UrlOpener,
+    AutoType, Autostart, Clipboard, FilePicker, GlobalHotkey, Hotkey, KeyProtector, PickRequest,
+    PickToken, Picked, PlatformError, PlatformErrorKind, SecretBytes, SystemLocale, Tray, TrayView,
+    UrlOpener,
 };
 use aegis_ui_api::{Action, EntryId, EntryRow, Snapshot, Surface, UiUpdate, UpdateSink};
 use aegis_ui_null::NullUi;
@@ -490,6 +491,12 @@ struct StoreState {
     keeps: usize,
     /// what the file held when the `.bad` copy was made, to check it came before the save
     saves_at_keep: Option<usize>,
+    /// the key custody file
+    custody: Option<Vec<u8>>,
+    custody_saves: usize,
+    custody_removes: usize,
+    fail_custody_save: bool,
+    fail_custody_remove: bool,
 }
 
 /// The settings file in memory. Clones share the file, so a second app can be started on what
@@ -563,6 +570,34 @@ impl FakeSettingsStore {
         lock(&self.0).fail_load = fail;
     }
 
+    /// The key custody file, when there is one.
+    pub fn custody(&self) -> Option<Vec<u8>> {
+        lock(&self.0).custody.clone()
+    }
+
+    /// Puts `data` in the key custody file, as if an earlier run (or something else) wrote it.
+    pub fn set_custody(&self, data: Option<&[u8]>) {
+        lock(&self.0).custody = data.map(<[u8]>::to_vec);
+    }
+
+    /// Successful writes of the key custody file.
+    pub fn custody_saves(&self) -> usize {
+        lock(&self.0).custody_saves
+    }
+
+    /// Calls to delete the key custody file, failed ones included.
+    pub fn custody_removes(&self) -> usize {
+        lock(&self.0).custody_removes
+    }
+
+    pub fn set_failing_custody_save(&self, fail: bool) {
+        lock(&self.0).fail_custody_save = fail;
+    }
+
+    pub fn set_failing_custody_remove(&self, fail: bool) {
+        lock(&self.0).fail_custody_remove = fail;
+    }
+
     /// The value of `key` in the file, as written (after ` = `).
     pub fn value(&self, key: &str) -> Option<String> {
         let prefix = format!("{key} = ");
@@ -604,6 +639,103 @@ impl SettingsStore for FakeSettingsStore {
             state.bad = Some(content);
         }
         Ok(())
+    }
+
+    fn load_custody(&self) -> io::Result<Option<Vec<u8>>> {
+        let state = lock(&self.0);
+        if state.fail_load {
+            return Err(io::Error::other("cannot read"));
+        }
+        Ok(state.custody.clone())
+    }
+
+    fn save_custody(&self, data: &[u8]) -> io::Result<()> {
+        let mut state = lock(&self.0);
+        if state.fail_custody_save {
+            // like the real store: the old content stays
+            return Err(io::Error::other("disk full"));
+        }
+        state.custody_saves += 1;
+        state.custody = Some(data.to_vec());
+        Ok(())
+    }
+
+    fn remove_custody(&self) -> io::Result<()> {
+        let mut state = lock(&self.0);
+        state.custody_removes += 1;
+        if state.fail_custody_remove {
+            return Err(io::Error::other("access denied"));
+        }
+        state.custody = None;
+        Ok(())
+    }
+}
+
+/// The first bytes of a blob of [`FakeKeyProtector`].
+pub const FAKE_BLOB_PREFIX: &[u8] = b"FAKE-PROTECTED:";
+
+#[derive(Debug, Default)]
+struct ProtectorState {
+    fail_protect: bool,
+    fail_unprotect: bool,
+    protects: usize,
+    unprotects: usize,
+}
+
+/// Stands in for DPAPI: a reversible transformation (prefix, bytes reversed and XORed), so the
+/// blob never holds the secret as it is; each kind of call can be made to fail. Clones share the
+/// state, so a second app (a restart) unprotects what the first protected.
+#[derive(Debug, Clone, Default)]
+pub struct FakeKeyProtector(Arc<Mutex<ProtectorState>>);
+
+impl FakeKeyProtector {
+    pub fn set_failing_protect(&self, fail: bool) {
+        lock(&self.0).fail_protect = fail;
+    }
+
+    pub fn set_failing_unprotect(&self, fail: bool) {
+        lock(&self.0).fail_unprotect = fail;
+    }
+
+    pub fn protects(&self) -> usize {
+        lock(&self.0).protects
+    }
+
+    pub fn unprotects(&self) -> usize {
+        lock(&self.0).unprotects
+    }
+
+    /// What `protect` would give for `secret` (to build custody files in tests).
+    pub fn blob_of(secret: &[u8]) -> Vec<u8> {
+        let mut blob = FAKE_BLOB_PREFIX.to_vec();
+        blob.extend(secret.iter().rev().map(|b| b ^ 0xA5));
+        blob
+    }
+}
+
+impl KeyProtector for FakeKeyProtector {
+    fn protect(&mut self, secret: &[u8]) -> Result<Vec<u8>, PlatformError> {
+        let mut state = lock(&self.0);
+        state.protects += 1;
+        if state.fail_protect || secret.is_empty() {
+            return Err(PlatformError::failed("protection refused"));
+        }
+        Ok(Self::blob_of(secret))
+    }
+
+    fn unprotect(&mut self, blob: &[u8]) -> Result<SecretBytes, PlatformError> {
+        let mut state = lock(&self.0);
+        state.unprotects += 1;
+        if state.fail_unprotect {
+            return Err(PlatformError::failed("another account"));
+        }
+        let body = blob
+            .strip_prefix(FAKE_BLOB_PREFIX)
+            .filter(|body| !body.is_empty())
+            .ok_or_else(|| PlatformError::failed("not a blob of ours"))?;
+        Ok(SecretBytes::new(
+            body.iter().rev().map(|b| b ^ 0xA5).collect(),
+        ))
     }
 }
 
@@ -677,6 +809,7 @@ pub struct Harness {
     pub tray: FakeTray,
     pub autostart: FakeAutostart,
     pub hotkey: FakeHotkey,
+    pub protector: FakeKeyProtector,
     pub spawner: ManualSpawner,
     pub dir: TestDir,
     log: Arc<Mutex<String>>,
@@ -747,6 +880,20 @@ impl Harness {
         )
     }
 
+    /// An app that starts from the settings file (and key custody file) in `settings`, with the
+    /// protector `protector` (pass clones of an earlier harness's to "restart" the program).
+    pub fn with_custody(settings: FakeSettingsStore, protector: FakeKeyProtector) -> Self {
+        Self::build_full(
+            AppConfig::default(),
+            Box::new(settings.clone()),
+            settings,
+            FakeLocale::default(),
+            FakeHotkey::default(),
+            FakeAutostart::default(),
+            protector,
+        )
+    }
+
     /// An app whose settings file is `store` (a real one on a temporary folder, for instance);
     /// `self.settings` is then an unused empty fake.
     pub fn with_store(config: AppConfig, store: Box<dyn SettingsStore>) -> Self {
@@ -784,6 +931,26 @@ impl Harness {
         hotkey: FakeHotkey,
         autostart: FakeAutostart,
     ) -> Self {
+        Self::build_full(
+            config,
+            store,
+            settings,
+            locale,
+            hotkey,
+            autostart,
+            FakeKeyProtector::default(),
+        )
+    }
+
+    fn build_full(
+        config: AppConfig,
+        store: Box<dyn SettingsStore>,
+        settings: FakeSettingsStore,
+        locale: FakeLocale,
+        hotkey: FakeHotkey,
+        autostart: FakeAutostart,
+        protector: FakeKeyProtector,
+    ) -> Self {
         let port = SyncPort::new();
         let ui = NullUi::connected(port.clone());
         let log = Arc::new(Mutex::new(String::new()));
@@ -808,6 +975,7 @@ impl Harness {
             tray: Box::new(tray.clone()),
             autostart: Box::new(autostart.clone()),
             hotkey: Box::new(hotkey.clone()),
+            protector: Box::new(protector.clone()),
             spawner: Box::new(spawner.clone()),
         };
         let sink = LoggingSink {
@@ -829,6 +997,7 @@ impl Harness {
             tray,
             autostart,
             hotkey,
+            protector,
             spawner,
             dir: TestDir::new(),
             log,

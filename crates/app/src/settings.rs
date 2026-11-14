@@ -40,7 +40,7 @@ pub enum SettingRefusal {
 impl Default for Settings {
     /// Defaults: auto-lock 15 min (D11), clipboard 15 s (D17), dark theme (D2), shortcut
     /// `Ctrl+Shift+Space` (D14), English, and every behaviour switch off, automatic saving
-    /// included (D60/152).
+    /// (D60/152) and the start already unlocked (key custody, D74/234) included.
     fn default() -> Self {
         Self {
             values: SettingsValues {
@@ -54,6 +54,7 @@ impl Default for Settings {
                 language: Language::English,
                 theme: Theme::Dark,
                 save_automatically: false,
+                key_custody: false,
             },
         }
     }
@@ -116,6 +117,7 @@ impl Settings {
             SettingChange::Language(language) => values.language = language,
             SettingChange::Theme(theme) => values.theme = theme,
             SettingChange::SaveAutomatically(on) => values.save_automatically = on,
+            SettingChange::KeyCustody(on) => values.key_custody = on,
         }
         Ok(())
     }
@@ -133,6 +135,7 @@ mod tests {
         assert_eq!(settings.values.theme, Theme::Dark);
         assert_eq!(settings.values.global_shortcut, default_shortcut());
         assert!(!settings.values.save_automatically, "D60/152");
+        assert!(!settings.values.key_custody, "D74/234");
     }
 
     #[test]

@@ -10,6 +10,12 @@
 //! An automatic lock applies only the other settings of an edited draft: the master key and the
 //! encryption settings are discarded with a warning ([`DbSettingsDraft::discard_sensitive`],
 //! D62/183). A manual lock, close or quit asks first, like for the entry editor (D62/181).
+//!
+//! A database opened from key custody (the start already unlocked) holds no password or key
+//! file: changing the master key or the encryption settings is refused with a message that says
+//! to lock and unlock with the master password (D75/240); the other settings work. What the
+//! master key is made of is then taken from the custody file. A change of the master password or
+//! key file deletes the kept key (D38, see `custody`).
 
 use std::path::PathBuf;
 
@@ -66,11 +72,18 @@ pub(crate) struct DbSettingsDraft {
     remove_password: bool,
     key_file: KeyFileDraft,
     error: Option<Msg>,
+    /// The vault was opened from key custody: the master key and the encryption settings cannot
+    /// change (D75/240).
+    custody_only: bool,
 }
 
 impl DbSettingsDraft {
-    /// A draft holding what the open database has now.
-    pub(crate) fn load(vault: &aegis_core::vault::Vault) -> Self {
+    /// A draft holding what the open database has now. `custody_flags`: what the master key is
+    /// made of, for a vault opened from key custody (which cannot tell).
+    pub(crate) fn load(
+        vault: &aegis_core::vault::Vault,
+        custody_flags: Option<crate::custody::KeyFlags>,
+    ) -> Self {
         let meta = vault.metadata();
         let (crypto, exact_memory) = crypto::form_of(vault.crypto_settings());
         let size = meta.history_max_size();
@@ -85,17 +98,40 @@ impl DbSettingsDraft {
             history_size_mib: size.map(|bytes| (bytes / MIB) as u64),
             crypto,
         };
+        let custody_only = vault.is_file_key_only();
+        let (has_password, has_key_file) = match custody_flags {
+            Some(flags) if custody_only => (flags.has_password, flags.has_key_file),
+            _ => (vault.has_password(), vault.has_key_file()),
+        };
         Self {
             current: plain.clone(),
             original: plain,
             exact_memory,
-            has_password: vault.has_password(),
-            has_key_file: vault.has_key_file(),
+            has_password,
+            has_key_file,
             format: vault.format_version().to_string(),
             new_password: None,
             remove_password: false,
             key_file: KeyFileDraft::Keep,
             error: None,
+            custody_only,
+        }
+    }
+
+    /// True when `action` would change the master key or the encryption settings of a vault
+    /// opened from key custody, which is refused (D75/240).
+    fn refuses(&self, action: &DatabaseSettingsAction) -> bool {
+        if !self.custody_only {
+            return false;
+        }
+        match action {
+            DatabaseSettingsAction::ChangePassword { .. }
+            | DatabaseSettingsAction::RemovePassword
+            | DatabaseSettingsAction::ChangeKeyFile(_)
+            | DatabaseSettingsAction::RemoveKeyFile
+            | DatabaseSettingsAction::BrowseKeyFile => true,
+            DatabaseSettingsAction::SetCrypto(form) => *form != self.original.crypto,
+            _ => false,
         }
     }
 
@@ -165,7 +201,7 @@ impl App {
         let Some(db) = self.db.as_ref() else {
             return;
         };
-        self.db_settings = Some(DbSettingsDraft::load(db.vault()));
+        self.db_settings = Some(DbSettingsDraft::load(db.vault(), db.custody_flags));
         self.push_db_settings();
     }
 
@@ -190,14 +226,34 @@ impl App {
 
     pub(crate) fn db_settings_picked_key_file(&mut self, path: PathBuf) {
         if let Some(draft) = self.db_settings.as_mut() {
-            draft.key_file = KeyFileDraft::Existing(path);
-            draft.error = None;
+            if draft.custody_only {
+                draft.error = Some(Msg::CustodyNeedsMasterPassword);
+            } else {
+                draft.key_file = KeyFileDraft::Existing(path);
+                draft.error = None;
+            }
             self.push_db_settings();
         }
     }
 
     pub(crate) fn on_db_settings_action(&mut self, action: DatabaseSettingsAction) {
         if self.db.is_none() || self.db_settings.is_none() {
+            return;
+        }
+        if self
+            .db_settings
+            .as_ref()
+            .is_some_and(|d| d.refuses(&action))
+        {
+            if matches!(action, DatabaseSettingsAction::ChangePassword { .. }) {
+                // the typed password is dropped (wiped) here, and its boxes emptied
+                self.transient(aegis_ui_api::Transient::ClearSecretInputs);
+            }
+            drop(action);
+            if let Some(draft) = self.db_settings.as_mut() {
+                draft.error = Some(Msg::CustodyNeedsMasterPassword);
+            }
+            self.push_db_settings();
             return;
         }
         match action {
@@ -303,6 +359,11 @@ impl App {
         let Some(mut draft) = self.db_settings.take() else {
             return false;
         };
+        if draft.master_key_changes() && !draft.custody_only {
+            // D38: the kept key goes before anything changes (also if the apply then fails
+            // halfway: when in doubt, the master password is asked at the next start)
+            self.custody_master_key_changing();
+        }
         match self.apply_draft_to_vault(&mut draft) {
             Ok(save_now) => {
                 self.transient(aegis_ui_api::Transient::ClearSecretInputs);
@@ -328,6 +389,12 @@ impl App {
         let Some(db) = self.db.as_mut() else {
             return Ok(false);
         };
+        if draft.custody_only
+            && (draft.master_key_changes() || draft.current.crypto != draft.original.crypto)
+        {
+            // never reached through the window, which refuses these edits (D75/240)
+            return Err(Msg::CustodyNeedsMasterPassword);
+        }
         // everything that can fail for a reason of the draft alone is checked first
         let wanted_crypto: Option<CryptoSettings> = if draft.current.crypto != draft.original.crypto
         {

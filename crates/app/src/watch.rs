@@ -289,10 +289,30 @@ impl App {
         if self.watch.reload.is_some() {
             return;
         }
+        if self.db.is_none() {
+            return;
+        }
+        let ticket = self.token();
         let Some(db) = self.db.as_ref() else {
             return;
         };
         let path = db.file.path().to_path_buf();
+        if db.file.vault().is_file_key_only() {
+            // opened from key custody: no password in memory, the file key reads the file again
+            // as long as it was rewritten with the same key (by Aegis from the same custody);
+            // a file saved by another program needs the master password (`finish_reload`)
+            let Some(key) = db.file.file_key() else {
+                return;
+            };
+            self.watch.reload = Some(Reload { ticket, forced });
+            self.services.spawner.spawn(Box::new(move || {
+                let result = VaultFile::open_with_file_key(&path, key)
+                    .map(Box::new)
+                    .map_err(Failure::Core);
+                Event::JobDone(JobDone(JobOutcome::Reloaded { ticket, result }))
+            }));
+            return;
+        }
         // the job gets its own copy of the credentials, wiped when the job ends
         let memo = CredentialMemo {
             password: db
@@ -302,7 +322,6 @@ impl App {
                 .map(|p| aegis_ui_api::SecretText::copy_of(p.as_str())),
             key_file: db.memo.key_file.clone(),
         };
-        let ticket = self.token();
         self.watch.reload = Some(Reload { ticket, forced });
         self.services.spawner.spawn(Box::new(move || {
             let result = memo
@@ -327,9 +346,17 @@ impl App {
         let file = match result {
             Ok(file) => *file,
             Err(Failure::Core(Error::InvalidCredentials)) => {
-                // the master key was changed elsewhere: the old credentials open nothing any more
+                // the master key was changed elsewhere (or, for a vault opened from key custody,
+                // the file was saved by another program): what is in memory opens nothing any
+                // more, and neither does the kept key
+                let from_custody = db.file.vault().is_file_key_only();
                 self.do_lock();
-                self.show_unlock_error(Msg::WrongCredentials);
+                self.forget_custody();
+                self.show_unlock_error(if from_custody {
+                    Msg::CustodyReloadNeedsPassword
+                } else {
+                    Msg::WrongCredentials
+                });
                 return;
             }
             Err(failure) => {
@@ -351,6 +378,9 @@ impl App {
             return;
         }
         self.apply_reloaded(file, reload.forced);
+        // read again with the real credentials: the file has a new key (another program saved
+        // it); a vault read with its file key keeps the one already kept
+        self.store_custody();
     }
 
     fn apply_reloaded(&mut self, mut file: VaultFile, forced: bool) {

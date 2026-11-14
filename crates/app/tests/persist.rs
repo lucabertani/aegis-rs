@@ -157,6 +157,7 @@ fn every_setting_round_trips_through_save_and_load() {
         language: Language::Italian,
         theme: Theme::Light,
         save_automatically: true,
+        key_custody: false,
     };
     assert_eq!(values(&h), expected);
     let text = store.text().expect("the file was written");

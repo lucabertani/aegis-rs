@@ -397,13 +397,22 @@ impl App {
                 self.job_ticket = None;
                 self.unlock.busy = false;
                 match result {
-                    Ok(file) => self.install_db(*file, memo),
+                    Ok(file) => {
+                        self.install_db(*file, memo);
+                        // unlocked with the master password: the key for the next start
+                        self.store_custody();
+                    }
                     Err(failure) => {
                         self.unlock.error = Some(failure_msg(&failure));
                         self.push_unlock();
                     }
                 }
             }
+            JobOutcome::OpenedFromCustody {
+                ticket,
+                flags,
+                result,
+            } => self.finish_custody_open(ticket, flags, result),
             JobOutcome::Reloaded { ticket, result } => self.finish_reload(ticket, result),
             JobOutcome::Created {
                 ticket,
@@ -418,6 +427,8 @@ impl App {
                     Ok(file) => {
                         self.install_db(*file, memo);
                         self.notify(NoticeKind::Success, Msg::DatabaseCreated);
+                        // created with the master password: it is now the database of the start
+                        self.store_custody();
                     }
                     Err(failure) => {
                         if let Some(form) = self.unlock.create.as_mut() {

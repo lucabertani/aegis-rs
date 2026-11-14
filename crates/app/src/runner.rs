@@ -23,7 +23,8 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::{self, JoinHandle};
 
 use aegis_platform::{
-    AutoType, Autostart, Clipboard, FilePicker, GlobalHotkey, SystemLocale, Tray, UrlOpener,
+    AutoType, Autostart, Clipboard, FilePicker, GlobalHotkey, KeyProtector, SystemLocale, Tray,
+    UrlOpener,
 };
 use aegis_ui_api::{Action, ActionSink, UpdateSink};
 
@@ -77,6 +78,8 @@ pub struct PlatformServices {
     pub autostart: Box<dyn Autostart>,
     /// The global keyboard shortcut.
     pub hotkey: Box<dyn GlobalHotkey>,
+    /// The protection of the key kept for the start already unlocked (key custody).
+    pub protector: Box<dyn KeyProtector>,
 }
 
 /// A handle to send [`Event`]s to a running app. Cheap to clone; never blocks.
@@ -146,6 +149,7 @@ impl Runner {
                 tray: platform.tray,
                 autostart: platform.autostart,
                 hotkey: platform.hotkey,
+                protector: platform.protector,
                 spawner: Box::new(spawner),
             };
             let mut app = App::new(config, services, ui);

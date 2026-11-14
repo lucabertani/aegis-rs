@@ -222,6 +222,7 @@ text_keys! {
     SettingsLanguage = "settings.language",
     SettingsTheme = "settings.theme",
     SettingsSaveAutomatically = "settings.save_automatically",
+    SettingsKeyCustody = "settings.key_custody",
     ThemeDark = "theme.dark",
     ThemeLight = "theme.light",
     LanguageItalian = "language.italian",

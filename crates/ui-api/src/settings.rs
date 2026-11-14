@@ -45,6 +45,10 @@ pub struct SettingsValues {
     /// Save the database after every change instead of only on request (D60/152). Off by
     /// default.
     pub save_automatically: bool,
+    /// Start already unlocked: the key of the database Aegis opens at start is kept, protected
+    /// by the Windows account, and used only when the program starts (D10, D38, D74). Off by
+    /// default (D74/234).
+    pub key_custody: bool,
 }
 
 /// The About screen. The GUI adds what its framework requires (Slint's "About Slint", D34).

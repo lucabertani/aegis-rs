@@ -179,6 +179,7 @@ pub(super) fn label(key: TextKey) -> &'static str {
         SettingsLanguage => "Language",
         SettingsTheme => "Theme",
         SettingsSaveAutomatically => "Save after every change",
+        SettingsKeyCustody => "Start already unlocked",
         ThemeDark => "Dark",
         ThemeLight => "Light",
         LanguageItalian => "Italiano",
@@ -464,5 +465,20 @@ pub(super) fn msg(msg: &Msg) -> String {
             "Typing cancelled: release the Ctrl, Shift, Alt and Win keys and try again.".into()
         }
         TypeTargetElevated => "Cannot type into a window that was started as administrator.".into(),
+        CustodyNeedsMasterPassword => {
+            "To change the master password, the key file or the encryption settings, lock the database and unlock it with the master password."
+                .into()
+        }
+        CustodyKeyFileWarning => {
+            "Start already unlocked is on. This database uses a key file: at start it will open without the key file too, for anyone using your Windows account."
+                .into()
+        }
+        CustodyReloadNeedsPassword => {
+            "The database was changed by another program. Enter the master password to open it again."
+                .into()
+        }
+        CustodyNotDeleted(why) => {
+            format!("The key kept for the start already unlocked could not be deleted: {why}")
+        }
     }
 }

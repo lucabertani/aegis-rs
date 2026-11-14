@@ -7,7 +7,7 @@
 //! for the traits and the executable plugs in the implementations; a platform implementation
 //! never has to depend on the application logic.
 //!
-//! The Windows implementations (from step 3.1: the tray icon and start with Windows; from 3.2: the global shortcut) are in the
+//! The Windows implementations (from step 3.1: the tray icon and start with Windows; from 3.2: the global shortcut; from 3.5: the key custody's protection, DPAPI) are in the
 //! private `win` module, behind `cfg(windows)`, and use only the `windows` crate (D66). The
 //! only place of the project where `unsafe` is allowed is this crate.
 //!
@@ -377,6 +377,87 @@ pub trait GlobalHotkey: Send {
     fn unregister(&mut self);
 }
 
+/// Bytes of a secret handed back by a platform service (the key that
+/// [`KeyProtector::unprotect`] recovers).
+///
+/// The bytes are overwritten with zeros when the value is dropped (best effort: volatile writes
+/// on Windows; copies the system or the allocator made earlier are out of reach). `Debug` does not
+/// show them and the type is not `Clone`, so a copy exists only where one is made on purpose.
+pub struct SecretBytes(Vec<u8>);
+
+impl SecretBytes {
+    /// Takes `bytes` over; they are wiped when the value is dropped.
+    pub fn new(bytes: Vec<u8>) -> Self {
+        Self(bytes)
+    }
+
+    /// The bytes. Whoever reads them is responsible for any copy they make.
+    pub fn expose(&self) -> &[u8] {
+        &self.0
+    }
+
+    /// Number of bytes.
+    pub fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    /// True when there are no bytes.
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    /// Overwrites the bytes with zeros now (what dropping does).
+    fn wipe_now(&mut self) {
+        #[cfg(windows)]
+        win::wipe::wipe(&mut self.0);
+        #[cfg(not(windows))]
+        {
+            self.0.fill(0);
+            std::hint::black_box(&mut self.0);
+        }
+    }
+}
+
+impl Drop for SecretBytes {
+    fn drop(&mut self) {
+        self.wipe_now();
+    }
+}
+
+impl fmt::Debug for SecretBytes {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "SecretBytes(<{} bytes redacted>)", self.0.len())
+    }
+}
+
+/// Protects a secret with a key the operating system keeps for the current user (key custody,
+/// D38 and D74: the file key of the database, so that it opens at program start with no prompt).
+///
+/// What [`protect`](Self::protect) returns is meant to be stored on disk: it is useless on
+/// another account or another computer, and [`unprotect`](Self::unprotect) gives the secret back
+/// only to a program running as the same user. It is **not** protection against such a program:
+/// anything that runs in the user's account can ask the system to unprotect the blob (accepted
+/// limit, D74/234).
+///
+/// Neither call ever shows anything to the user.
+pub trait KeyProtector: Send {
+    /// Encrypts `secret` for the current user. The result holds no readable copy of it.
+    ///
+    /// # Errors
+    ///
+    /// [`PlatformError`] when the system refuses (or `secret` is empty). The detail never
+    /// contains the secret.
+    fn protect(&mut self, secret: &[u8]) -> Result<Vec<u8>, PlatformError>;
+
+    /// Decrypts a blob made by [`protect`](Self::protect) for the current user.
+    ///
+    /// # Errors
+    ///
+    /// [`PlatformError`] for an empty, truncated, damaged or foreign blob (another user, another
+    /// computer, another program's): never a panic.
+    fn unprotect(&mut self, blob: &[u8]) -> Result<SecretBytes, PlatformError>;
+}
+
 pub mod icon;
 
 #[cfg(windows)]
@@ -384,6 +465,22 @@ mod win;
 
 #[cfg(windows)]
 pub use win::{
-    ForegroundMemory, RUN_KEY_PATH, RUN_VALUE_NAME, WindowsAutoType, WindowsAutostart,
-    WindowsClipboard, WindowsHotkey, WindowsTray,
+    ForegroundMemory, KEY_CUSTODY_ENTROPY, RUN_KEY_PATH, RUN_VALUE_NAME, WindowsAutoType,
+    WindowsAutostart, WindowsClipboard, WindowsHotkey, WindowsKeyProtector, WindowsTray,
 };
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn secret_bytes_are_wiped_and_never_shown() {
+        let mut secret = SecretBytes::new(vec![0xA5; 32]);
+        assert_eq!(secret.len(), 32);
+        assert!(!format!("{secret:?}").contains("165"));
+        assert!(!format!("{secret:?}").to_lowercase().contains("a5"));
+        secret.wipe_now();
+        assert_eq!(secret.expose(), &[0u8; 32][..]);
+        assert_eq!(secret.len(), 32, "wiped in place, not shortened");
+    }
+}

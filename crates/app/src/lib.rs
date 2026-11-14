@@ -13,6 +13,7 @@
 mod app;
 mod convert;
 mod crypto;
+mod custody;
 mod db;
 mod dbsettings;
 mod dialogs;
@@ -36,8 +37,9 @@ mod watch;
 pub use app::{App, AppConfig, State, Timer};
 pub use event::{Event, JobDone};
 pub use services::{
-    Clock, Files, Job, MAX_SETTINGS_FILE_BYTES, SETTINGS_BAD_FILE_NAME, SETTINGS_FILE_NAME,
-    Services, SettingsStore, Spawner, StdFiles, StdSettingsStore, SystemClock,
+    Clock, Files, Job, KEY_CUSTODY_FILE_NAME, MAX_KEY_CUSTODY_FILE_BYTES, MAX_SETTINGS_FILE_BYTES,
+    SETTINGS_BAD_FILE_NAME, SETTINGS_FILE_NAME, Services, SettingsStore, Spawner, StdFiles,
+    StdSettingsStore, SystemClock,
 };
 pub use settings::{
     AUTO_LOCK_MINUTES, CLIPBOARD_CLEAR_SECONDS, NOTICE_TIMEOUT_SECONDS, REVEAL_TIMEOUT_SECONDS,

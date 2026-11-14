@@ -169,6 +169,11 @@ pub struct App {
     /// What the tray was last told it shows: the tray's texts depend on exactly these two
     /// things, so a change of either is the only reason to tell it again (`sync_tray`).
     pub(crate) tray_shown: Option<(State, Language)>,
+    /// The ticket of the start's open from key custody, while it runs (see `custody`).
+    pub(crate) custody_job: Option<u64>,
+    /// The key-custody setting was turned on and no key was written since: the warning about
+    /// a key file is due with the first one (D74/236).
+    pub(crate) custody_warning_due: bool,
 }
 
 impl App {
@@ -179,6 +184,11 @@ impl App {
     /// fails the start: a missing, unreadable or damaged file gives the defaults for whatever it
     /// does not say validly (see the `persist` module). Nothing is written until something
     /// changes.
+    ///
+    /// With the start already unlocked on (key custody, see the `custody` module) and a kept key
+    /// for the database proposed at start, that database is opened from it in the background
+    /// ([`Services::spawner`]): the app is unlocked once the job's event is handled, with no
+    /// prompt. Any failure leaves the ordinary unlock screen, without a message.
     pub fn new(config: AppConfig, services: Services, ui: Arc<dyn UpdateSink>) -> Self {
         let system_language = services
             .locale
@@ -247,10 +257,14 @@ impl App {
             last_activity_unix: now_unix,
             auto_locking: false,
             tray_shown: None,
+            custody_job: None,
+            custody_warning_due: false,
         };
         app.sync_tray();
         app.register_shortcut_at_start();
         app.align_autostart_at_start();
+        // last: everything the unlock screen proposes is in place
+        app.start_from_custody();
         app
     }
 
@@ -883,6 +897,9 @@ impl App {
     /// says so (D61/176). No dialog is opened and no window comes up, also in the tray (D59).
     pub(crate) fn lock_automatically(&mut self) {
         if self.db.is_none() {
+            // an open from key custody still running at the start is abandoned: after a lock
+            // the master password is asked (D74/235)
+            self.cancel_custody_open();
             return;
         }
         let mut lost = false;

@@ -12,8 +12,8 @@ use aegis_ui_api::{
     Action, AppAction, Lifecycle, Mirror, SecretText, UiUpdate, UnlockAction, UpdateSink,
 };
 use common::{
-    FakeAutoType, FakeAutostart, FakeClipboard, FakeClock, FakeFiles, FakeHotkey, FakeLocale,
-    FakePicker, FakeSettingsStore, FakeTray, FakeUrls, PASSWORD, TestDir, standard_db,
+    FakeAutoType, FakeAutostart, FakeClipboard, FakeClock, FakeFiles, FakeHotkey, FakeKeyProtector,
+    FakeLocale, FakePicker, FakeSettingsStore, FakeTray, FakeUrls, PASSWORD, TestDir, standard_db,
 };
 use std::sync::Arc;
 
@@ -32,6 +32,7 @@ fn platform(clock: FakeClock) -> PlatformServices {
         tray: Box::new(FakeTray::default()),
         autostart: Box::new(FakeAutostart::default()),
         hotkey: Box::new(FakeHotkey::default()),
+        protector: Box::new(FakeKeyProtector::default()),
     }
 }
 

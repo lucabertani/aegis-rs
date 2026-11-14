@@ -179,6 +179,7 @@ pub(super) fn label(key: TextKey) -> &'static str {
         SettingsLanguage => "Lingua",
         SettingsTheme => "Tema",
         SettingsSaveAutomatically => "Salva dopo ogni modifica",
+        SettingsKeyCustody => "Avvia già sbloccato",
         ThemeDark => "Scuro",
         ThemeLight => "Chiaro",
         LanguageItalian => "Italiano",
@@ -528,6 +529,22 @@ pub(super) fn msg(msg: &Msg) -> String {
         }
         TypeTargetElevated => {
             "Non è possibile digitare in una finestra avviata come amministratore.".into()
+        }
+        CustodyNeedsMasterPassword => {
+            "Per cambiare la master password, il file chiave o le impostazioni di cifratura, blocca il database e sbloccalo con la master password."
+                .into()
+        }
+        CustodyKeyFileWarning => {
+            "Avvio già sbloccato attivo. Questo database usa un file chiave: all'avvio si aprirà anche senza il file chiave, per chiunque usi il tuo account Windows."
+                .into()
+        }
+        CustodyReloadNeedsPassword => {
+            "Il database è stato modificato da un altro programma. Inserisci la master password per riaprirlo."
+                .into()
+        }
+        // The technical detail stays in English everywhere, so it is not appended here.
+        CustodyNotDeleted(_) => {
+            "Non è stato possibile eliminare la chiave conservata per l'avvio già sbloccato.".into()
         }
     }
 }

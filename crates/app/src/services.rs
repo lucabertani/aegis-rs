@@ -11,7 +11,8 @@ use std::path::{Path, PathBuf};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use aegis_platform::{
-    AutoType, Autostart, Clipboard, FilePicker, GlobalHotkey, SystemLocale, Tray, UrlOpener,
+    AutoType, Autostart, Clipboard, FilePicker, GlobalHotkey, KeyProtector, SystemLocale, Tray,
+    UrlOpener,
 };
 use zeroize::Zeroizing;
 
@@ -127,6 +128,15 @@ pub const SETTINGS_BAD_FILE_NAME: &str = "settings.conf.bad";
 /// The largest settings file that is read (the real one is a few hundred bytes).
 pub const MAX_SETTINGS_FILE_BYTES: u64 = 256 * 1024;
 
+/// Name of the key custody file inside the settings folder (D74/233): the protected key of the
+/// database Aegis opens at start. Its format is the app's (`custody` module); the store only
+/// keeps the bytes.
+pub const KEY_CUSTODY_FILE_NAME: &str = "key-custody.bin";
+
+/// The largest key custody file that is read (the real one is well under a kilobyte, plus the
+/// path of the database).
+pub const MAX_KEY_CUSTODY_FILE_BYTES: u64 = 64 * 1024;
+
 /// Where the app keeps its settings file: reading it, and replacing it as a whole.
 ///
 /// The app builds the text and hands the bytes over; the store knows the place. A fake in memory
@@ -157,6 +167,29 @@ pub trait SettingsStore: Send {
     ///
     /// The I/O error; any previous `.bad` is then untouched.
     fn keep_damaged(&self) -> io::Result<()>;
+
+    /// The content of the key custody file (`key-custody.bin` in the same folder), or `None`
+    /// when there is none.
+    ///
+    /// # Errors
+    ///
+    /// The I/O error, or `InvalidData` for a file larger than [`MAX_KEY_CUSTODY_FILE_BYTES`].
+    fn load_custody(&self) -> io::Result<Option<Vec<u8>>>;
+
+    /// Replaces the key custody file with `data`, atomically, as [`save`](Self::save) does.
+    ///
+    /// # Errors
+    ///
+    /// The I/O error; the previous file is then untouched.
+    fn save_custody(&self, data: &[u8]) -> io::Result<()>;
+
+    /// Deletes the key custody file, and any temporary file a write interrupted left behind. Not
+    /// an error when there is none.
+    ///
+    /// # Errors
+    ///
+    /// The I/O error of a file that is there and cannot be deleted.
+    fn remove_custody(&self) -> io::Result<()>;
 }
 
 /// [`SettingsStore`] on the standard library's file system, in a folder handed in by the
@@ -219,6 +252,42 @@ impl SettingsStore for StdSettingsStore {
         }
         copied
     }
+
+    fn load_custody(&self) -> io::Result<Option<Vec<u8>>> {
+        let file = match std::fs::File::open(self.dir.join(KEY_CUSTODY_FILE_NAME)) {
+            Ok(file) => file,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(error),
+        };
+        let mut data = Vec::new();
+        file.take(MAX_KEY_CUSTODY_FILE_BYTES + 1)
+            .read_to_end(&mut data)?;
+        if u64::try_from(data.len()).unwrap_or(u64::MAX) > MAX_KEY_CUSTODY_FILE_BYTES {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "the key custody file is too large",
+            ));
+        }
+        Ok(Some(data))
+    }
+
+    fn save_custody(&self, data: &[u8]) -> io::Result<()> {
+        write_atomic(&self.dir, KEY_CUSTODY_FILE_NAME, data)
+    }
+
+    fn remove_custody(&self) -> io::Result<()> {
+        let leftover = self.dir.join(format!("{KEY_CUSTODY_FILE_NAME}.tmp"));
+        match std::fs::remove_file(&leftover) {
+            Ok(()) => {}
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error),
+        }
+        match std::fs::remove_file(self.dir.join(KEY_CUSTODY_FILE_NAME)) {
+            Ok(()) => Ok(()),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+            Err(error) => Err(error),
+        }
+    }
 }
 
 /// Writes `dir/name` through a temporary file in the same folder and a rename, creating the
@@ -277,6 +346,8 @@ pub struct Services {
     pub autostart: Box<dyn Autostart>,
     /// The global keyboard shortcut.
     pub hotkey: Box<dyn GlobalHotkey>,
+    /// The protection of the key kept for the start already unlocked (key custody, D74/233).
+    pub protector: Box<dyn KeyProtector>,
     /// Background work.
     pub spawner: Box<dyn Spawner>,
 }
@@ -382,6 +453,47 @@ mod tests {
         assert!(store.keep_damaged().is_err());
         assert!(!dir.0.join(format!("{SETTINGS_BAD_FILE_NAME}.tmp")).exists());
         assert_eq!(std::fs::read(store.file_path()).unwrap(), b"data");
+    }
+
+    #[test]
+    fn the_custody_file_is_written_atomically_read_back_and_removed() {
+        let dir = Dir::new("custody");
+        let store = StdSettingsStore::new(dir.0.join("Aegis"));
+        assert!(store.load_custody().unwrap().is_none());
+        // removing what is not there is not an error, even without the folder
+        store.remove_custody().unwrap();
+        store.save_custody(b"one").unwrap();
+        assert_eq!(store.load_custody().unwrap().as_deref(), Some(&b"one"[..]));
+        store.save_custody(b"two").unwrap();
+        assert_eq!(store.load_custody().unwrap().as_deref(), Some(&b"two"[..]));
+        // the settings file is another file
+        assert!(store.load().unwrap().is_none());
+        // a temporary file left by an interrupted write goes too
+        std::fs::write(
+            dir.0
+                .join("Aegis")
+                .join(format!("{KEY_CUSTODY_FILE_NAME}.tmp")),
+            b"half",
+        )
+        .unwrap();
+        store.remove_custody().unwrap();
+        assert!(store.load_custody().unwrap().is_none());
+        let left: Vec<_> = std::fs::read_dir(dir.0.join("Aegis"))
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name())
+            .collect();
+        assert!(left.is_empty(), "{left:?}");
+    }
+
+    #[test]
+    fn a_custody_file_over_the_limit_is_an_error_not_a_read() {
+        let dir = Dir::new("custodybig");
+        std::fs::create_dir_all(&dir.0).unwrap();
+        let big = vec![b'a'; usize::try_from(MAX_KEY_CUSTODY_FILE_BYTES).unwrap() + 1];
+        std::fs::write(dir.0.join(KEY_CUSTODY_FILE_NAME), big).unwrap();
+        let error = StdSettingsStore::new(&dir.0).load_custody().unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::InvalidData);
     }
 
     #[test]

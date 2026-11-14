@@ -10,7 +10,7 @@
 //! | key | value |
 //! |-----|-------|
 //! | `format_version` | whole number; this module writes 1 |
-//! | `start_at_login`, `start_minimized`, `close_minimizes`, `minimize_to_tray`, `save_automatically` | `true` or `false` |
+//! | `start_at_login`, `start_minimized`, `close_minimizes`, `minimize_to_tray`, `save_automatically`, `key_custody` | `true` or `false` |
 //! | `global_shortcut` | modifiers and key joined by `+`, e.g. `ctrl+shift+space` (see [`chord_to_text`]) |
 //! | `auto_lock_minutes`, `clipboard_clear_seconds` | whole number within the bounds of the settings window |
 //! | `theme` | `dark` or `light` |
@@ -41,6 +41,8 @@
 //! again at the next [`App::pump`](crate::App::pump), through the injected
 //! [`SettingsStore`](crate::SettingsStore) (atomic). The file never holds a secret: no
 //! password, no key material, no derived key; the key file is remembered by its path only.
+//! `key_custody` only says whether the start already unlocked is wanted: the protected key is
+//! in a file of its own (see the `custody` module).
 
 use aegis_ui_api::{Key, KeyChord, Language, Modifiers, NoticeKind, SettingChange, Theme};
 
@@ -213,6 +215,7 @@ fn read_entry(loaded: &mut Loaded, key: &str, value: &str) -> bool {
         "close_minimizes" => apply(boolean(value).map(SettingChange::CloseMinimizes)),
         "minimize_to_tray" => apply(boolean(value).map(SettingChange::MinimizeToTray)),
         "save_automatically" => apply(boolean(value).map(SettingChange::SaveAutomatically)),
+        "key_custody" => apply(boolean(value).map(SettingChange::KeyCustody)),
         "global_shortcut" => apply(chord_from_text(value).map(SettingChange::GlobalShortcut)),
         "auto_lock_minutes" => apply(number(value).map(SettingChange::AutoLockMinutes)),
         "clipboard_clear_seconds" => apply(number(value).map(SettingChange::ClipboardClearSeconds)),
@@ -311,6 +314,7 @@ pub(crate) fn render(settings: &Settings, state: &Persist) -> String {
         },
     );
     line("save_automatically", bool_text(values.save_automatically));
+    line("key_custody", bool_text(values.key_custody));
     if let Some(chosen) = state.language_chosen {
         line(
             "language",
@@ -737,6 +741,7 @@ mod tests {
         settings.values.clipboard_clear_seconds = 5;
         settings.values.theme = Theme::Light;
         settings.values.save_automatically = true;
+        settings.values.key_custody = true;
         settings.values.language = Language::Italian;
         settings.values.global_shortcut = chord_from_text("alt+win+char:2b").unwrap();
         let mut loaded = Loaded::fresh(defaults(), Language::English);
@@ -790,7 +795,8 @@ mod tests {
                 "auto_lock_minutes",
                 "clipboard_clear_seconds",
                 "theme",
-                "save_automatically"
+                "save_automatically",
+                "key_custody"
             ]
         );
         assert!(text.starts_with("# Aegis settings."));

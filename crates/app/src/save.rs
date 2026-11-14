@@ -140,6 +140,9 @@ impl App {
                 self.save.successes += 1;
                 self.save.retries = 0;
                 self.save.retry_at = None;
+                // a save with the real credentials changes the file key (D75/241); before a
+                // lock or quit that may follow, while the vault is still here
+                self.store_custody();
                 self.push_header();
                 self.notify(NoticeKind::Success, Msg::Saved);
                 if let Some(leaving) = then {

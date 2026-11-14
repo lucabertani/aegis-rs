@@ -326,6 +326,16 @@ pub enum Msg {
     TypeKeysHeld,
     /// Auto-type: the target window runs as administrator and cannot receive keys.
     TypeTargetElevated,
+    /// Key custody: refused change of the master key or encryption settings of a database
+    /// opened from the kept key (D75/240).
+    CustodyNeedsMasterPassword,
+    /// Key custody turned on for a database that needs a key file (D74/236).
+    CustodyKeyFileWarning,
+    /// A database opened from the kept key was changed by another program and the key does not
+    /// open it any more.
+    CustodyReloadNeedsPassword,
+    /// The kept key could not be deleted when the setting was turned off (system reason).
+    CustodyNotDeleted(String),
     /// Details of the About screen.
     AboutTagline,
     /// A version row shown as "<date>" when its time is unknown.
@@ -679,8 +689,49 @@ mod tests {
         );
     }
 
+    #[test]
+    fn key_custody_texts_are_exact_in_both_languages() {
+        let en = Texts::new(Language::English);
+        let it = Texts::new(Language::Italian);
+        let all = [
+            (
+                Msg::CustodyNeedsMasterPassword,
+                "To change the master password, the key file or the encryption settings, lock the database and unlock it with the master password.",
+                "Per cambiare la master password, il file chiave o le impostazioni di cifratura, blocca il database e sbloccalo con la master password.",
+            ),
+            (
+                Msg::CustodyKeyFileWarning,
+                "Start already unlocked is on. This database uses a key file: at start it will open without the key file too, for anyone using your Windows account.",
+                "Avvio già sbloccato attivo. Questo database usa un file chiave: all'avvio si aprirà anche senza il file chiave, per chiunque usi il tuo account Windows.",
+            ),
+            (
+                Msg::CustodyReloadNeedsPassword,
+                "The database was changed by another program. Enter the master password to open it again.",
+                "Il database è stato modificato da un altro programma. Inserisci la master password per riaprirlo.",
+            ),
+        ];
+        for (msg, english, italian) in all {
+            assert_eq!(en.msg(&msg), english);
+            assert_eq!(it.msg(&msg), italian);
+        }
+        let detail = "os error 5 SECRET-DETAIL";
+        assert_eq!(
+            en.msg(&Msg::CustodyNotDeleted(detail.to_owned())),
+            format!("The key kept for the start already unlocked could not be deleted: {detail}")
+        );
+        assert_eq!(
+            it.msg(&Msg::CustodyNotDeleted(detail.to_owned())),
+            "Non è stato possibile eliminare la chiave conservata per l'avvio già sbloccato."
+        );
+        assert_eq!(
+            en.label(TextKey::SettingsKeyCustody),
+            "Start already unlocked"
+        );
+        assert_eq!(it.label(TextKey::SettingsKeyCustody), "Avvia già sbloccato");
+    }
+
     /// Number of variants of [`Msg`]; [`position`] numbers them from 0.
-    const VARIANTS: usize = 127;
+    const VARIANTS: usize = 131;
 
     /// The number of each variant. No wildcard: a new variant does not compile until it is
     /// numbered here, and [`every_message_has_a_sample`] then checks that it has a sample.
@@ -814,6 +865,10 @@ mod tests {
             TypeNoTarget => 124,
             TypeKeysHeld => 125,
             TypeTargetElevated => 126,
+            CustodyNeedsMasterPassword => 127,
+            CustodyKeyFileWarning => 128,
+            CustodyReloadNeedsPassword => 129,
+            CustodyNotDeleted(_) => 130,
         }
     }
 
@@ -941,6 +996,10 @@ mod tests {
             Msg::TypeNoTarget,
             Msg::TypeKeysHeld,
             Msg::TypeTargetElevated,
+            Msg::CustodyNeedsMasterPassword,
+            Msg::CustodyKeyFileWarning,
+            Msg::CustodyReloadNeedsPassword,
+            Msg::CustodyNotDeleted(text()),
         ];
         for what in [
             What::Username,
