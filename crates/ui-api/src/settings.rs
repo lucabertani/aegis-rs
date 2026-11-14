@@ -49,6 +49,11 @@ pub struct SettingsValues {
     /// by the Windows account, and used only when the program starts (D10, D38, D74). Off by
     /// default (D74/234).
     pub key_custody: bool,
+    /// Unlock with Windows Hello after a lock (D11, D76): while a database is locked its file key
+    /// stays in the program's memory, protected by Windows, and Windows Hello is the
+    /// confirmation. On by default (D76/247); has effect only where the system has Windows Hello
+    /// set up.
+    pub hello_unlock: bool,
 }
 
 /// The About screen. The GUI adds what its framework requires (Slint's "About Slint", D34).

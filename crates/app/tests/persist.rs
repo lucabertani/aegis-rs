@@ -158,6 +158,7 @@ fn every_setting_round_trips_through_save_and_load() {
         theme: Theme::Light,
         save_automatically: true,
         key_custody: false,
+        hello_unlock: true,
     };
     assert_eq!(values(&h), expected);
     let text = store.text().expect("the file was written");

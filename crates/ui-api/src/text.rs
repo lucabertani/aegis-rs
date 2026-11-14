@@ -223,6 +223,7 @@ text_keys! {
     SettingsTheme = "settings.theme",
     SettingsSaveAutomatically = "settings.save_automatically",
     SettingsKeyCustody = "settings.key_custody",
+    SettingsHelloUnlock = "settings.hello_unlock",
     ThemeDark = "theme.dark",
     ThemeLight = "theme.light",
     LanguageItalian = "language.italian",

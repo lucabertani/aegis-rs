@@ -20,6 +20,7 @@ mod dialogs;
 mod editor;
 mod errors;
 mod event;
+mod hello;
 mod inactivity;
 mod main_window;
 mod persist;

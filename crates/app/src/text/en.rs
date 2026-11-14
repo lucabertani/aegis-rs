@@ -180,6 +180,7 @@ pub(super) fn label(key: TextKey) -> &'static str {
         SettingsTheme => "Theme",
         SettingsSaveAutomatically => "Save after every change",
         SettingsKeyCustody => "Start already unlocked",
+        SettingsHelloUnlock => "Unlock with Windows Hello",
         ThemeDark => "Dark",
         ThemeLight => "Light",
         LanguageItalian => "Italiano",
@@ -480,5 +481,8 @@ pub(super) fn msg(msg: &Msg) -> String {
         CustodyNotDeleted(why) => {
             format!("The key kept for the start already unlocked could not be deleted: {why}")
         }
+        HelloPrompt => "Unlock the Aegis database".into(),
+        HelloFailed => "Windows Hello did not confirm. Try again or enter the master password.".into(),
+        HelloUnavailable => "Windows Hello is not available. Enter the master password.".into(),
     }
 }

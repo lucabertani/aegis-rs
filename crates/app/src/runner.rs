@@ -23,8 +23,8 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::{self, JoinHandle};
 
 use aegis_platform::{
-    AutoType, Autostart, Clipboard, FilePicker, GlobalHotkey, KeyProtector, SystemLocale, Tray,
-    UrlOpener,
+    AutoType, Autostart, Clipboard, FilePicker, GlobalHotkey, KeyProtector, MemoryProtector,
+    SystemLocale, Tray, UrlOpener, UserVerifier,
 };
 use aegis_ui_api::{Action, ActionSink, UpdateSink};
 
@@ -80,6 +80,11 @@ pub struct PlatformServices {
     pub hotkey: Box<dyn GlobalHotkey>,
     /// The protection of the key kept for the start already unlocked (key custody).
     pub protector: Box<dyn KeyProtector>,
+    /// Windows Hello; its handler must turn each answer into
+    /// [`Event::SystemVerification`] sent through [`Runner::events`].
+    pub verifier: Box<dyn UserVerifier>,
+    /// The in-memory protection of the key kept for Windows Hello.
+    pub memory: Box<dyn MemoryProtector>,
 }
 
 /// A handle to send [`Event`]s to a running app. Cheap to clone; never blocks.
@@ -150,6 +155,8 @@ impl Runner {
                 autostart: platform.autostart,
                 hotkey: platform.hotkey,
                 protector: platform.protector,
+                verifier: platform.verifier,
+                memory: platform.memory,
                 spawner: Box::new(spawner),
             };
             let mut app = App::new(config, services, ui);

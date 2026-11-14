@@ -40,7 +40,8 @@ pub enum SettingRefusal {
 impl Default for Settings {
     /// Defaults: auto-lock 15 min (D11), clipboard 15 s (D17), dark theme (D2), shortcut
     /// `Ctrl+Shift+Space` (D14), English, and every behaviour switch off, automatic saving
-    /// (D60/152) and the start already unlocked (key custody, D74/234) included.
+    /// (D60/152) and the start already unlocked (key custody, D74/234) included, except the
+    /// unlock with Windows Hello after a lock, which is on (D76/247).
     fn default() -> Self {
         Self {
             values: SettingsValues {
@@ -55,6 +56,7 @@ impl Default for Settings {
                 theme: Theme::Dark,
                 save_automatically: false,
                 key_custody: false,
+                hello_unlock: true,
             },
         }
     }
@@ -118,6 +120,7 @@ impl Settings {
             SettingChange::Theme(theme) => values.theme = theme,
             SettingChange::SaveAutomatically(on) => values.save_automatically = on,
             SettingChange::KeyCustody(on) => values.key_custody = on,
+            SettingChange::HelloUnlock(on) => values.hello_unlock = on,
         }
         Ok(())
     }
@@ -136,6 +139,7 @@ mod tests {
         assert_eq!(settings.values.global_shortcut, default_shortcut());
         assert!(!settings.values.save_automatically, "D60/152");
         assert!(!settings.values.key_custody, "D74/234");
+        assert!(settings.values.hello_unlock, "D76/247");
     }
 
     #[test]

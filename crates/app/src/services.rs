@@ -11,8 +11,8 @@ use std::path::{Path, PathBuf};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use aegis_platform::{
-    AutoType, Autostart, Clipboard, FilePicker, GlobalHotkey, KeyProtector, SystemLocale, Tray,
-    UrlOpener,
+    AutoType, Autostart, Clipboard, FilePicker, GlobalHotkey, KeyProtector, MemoryProtector,
+    SystemLocale, Tray, UrlOpener, UserVerifier,
 };
 use zeroize::Zeroizing;
 
@@ -348,6 +348,11 @@ pub struct Services {
     pub hotkey: Box<dyn GlobalHotkey>,
     /// The protection of the key kept for the start already unlocked (key custody, D74/233).
     pub protector: Box<dyn KeyProtector>,
+    /// Windows Hello (D11, D76): its answers come back as
+    /// [`Event::SystemVerification`](crate::Event::SystemVerification).
+    pub verifier: Box<dyn UserVerifier>,
+    /// The in-memory protection of the key kept for Windows Hello while locked (D76/246).
+    pub memory: Box<dyn MemoryProtector>,
     /// Background work.
     pub spawner: Box<dyn Spawner>,
 }

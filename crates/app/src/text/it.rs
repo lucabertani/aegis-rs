@@ -180,6 +180,7 @@ pub(super) fn label(key: TextKey) -> &'static str {
         SettingsTheme => "Tema",
         SettingsSaveAutomatically => "Salva dopo ogni modifica",
         SettingsKeyCustody => "Avvia già sbloccato",
+        SettingsHelloUnlock => "Sblocca con Windows Hello",
         ThemeDark => "Scuro",
         ThemeLight => "Chiaro",
         LanguageItalian => "Italiano",
@@ -546,5 +547,8 @@ pub(super) fn msg(msg: &Msg) -> String {
         CustodyNotDeleted(_) => {
             "Non è stato possibile eliminare la chiave conservata per l'avvio già sbloccato.".into()
         }
+        HelloPrompt => "Sblocca il database di Aegis".into(),
+        HelloFailed => "Windows Hello non ha dato la conferma. Riprova o inserisci la master password.".into(),
+        HelloUnavailable => "Windows Hello non è disponibile. Inserisci la master password.".into(),
     }
 }

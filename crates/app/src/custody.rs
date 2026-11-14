@@ -66,6 +66,15 @@ pub(crate) const MAX_BLOB_BYTES: usize = 16 * 1024;
 const FLAG_PASSWORD: u8 = 0b01;
 const FLAG_KEY_FILE: u8 = 0b10;
 
+/// Where a kept file key comes from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum KeyOrigin {
+    /// The custody file, at the program start.
+    Custody,
+    /// The memory of the program, after a lock (Windows Hello, see the `hello` module).
+    Hello,
+}
+
 /// What a master key is made of, as far as the custody file says.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct KeyFlags {
@@ -200,30 +209,44 @@ impl App {
         // the platform's copy of the key was wiped when `secret` was dropped above; `key` is
         // wiped when the job drops it (the open consumes it), or when the job is dropped unrun
         let path = PathBuf::from(&record.path);
-        let flags = record.flags;
+        self.open_from_file_key(path, key, record.flags, KeyOrigin::Custody);
+    }
+
+    /// Opens the database at `path` from `key` in the background, as an unlock does: the unlock
+    /// screen is busy until [`Event::JobDone`] brings the result to [`Self::finish_key_open`].
+    /// Shared by key custody (start) and Windows Hello (after a lock).
+    pub(crate) fn open_from_file_key(
+        &mut self,
+        path: PathBuf,
+        key: FileKey,
+        flags: KeyFlags,
+        origin: KeyOrigin,
+    ) {
         let ticket = self.token();
         self.job_ticket = Some(ticket);
-        self.custody_job = Some(ticket);
+        self.key_job = Some(ticket);
         self.unlock.busy = true;
         self.unlock.error = None;
         self.services.spawner.spawn(Box::new(move || {
             let result = VaultFile::open_with_file_key(&path, key)
                 .map(Box::new)
                 .map_err(Failure::Core);
-            Event::JobDone(JobDone(crate::event::JobOutcome::OpenedFromCustody {
+            Event::JobDone(JobDone(crate::event::JobOutcome::OpenedFromKey {
                 ticket,
                 flags,
+                origin,
                 result,
             }))
         }));
     }
 
-    /// The open from the kept key finished. A failure of any kind (stale key, file missing or
-    /// replaced, KDBX 3, damaged file) shows the ordinary unlock screen without a message.
-    pub(crate) fn finish_custody_open(
+    /// An open from a kept file key finished: dropped when it is no longer the job the app waits
+    /// for (a lock event cancelled it), otherwise handed to the rules of its origin.
+    pub(crate) fn finish_key_open(
         &mut self,
         ticket: u64,
         flags: KeyFlags,
+        origin: KeyOrigin,
         result: Result<Box<VaultFile>, Failure>,
     ) {
         if self.job_ticket != Some(ticket) {
@@ -231,35 +254,60 @@ impl App {
             return;
         }
         self.job_ticket = None;
-        self.custody_job = None;
+        self.key_job = None;
         self.unlock.busy = false;
-        match result {
-            Ok(file) if file.vault().is_file_key_only() => {
-                let memo = CredentialMemo {
-                    password: None,
-                    key_file: self.unlock.key_file.as_deref().map(PathBuf::from),
-                };
-                self.install_db(*file, memo);
-                if let Some(db) = self.db.as_mut() {
-                    db.custody_flags = Some(flags);
-                }
-            }
-            _ => {
-                self.forget_custody();
-                self.push_unlock();
-            }
+        match origin {
+            KeyOrigin::Custody => self.finish_custody_open(flags, result),
+            KeyOrigin::Hello => self.finish_hello_open(flags, result),
         }
     }
 
-    /// Something that locks arrived while the start was opening the database from the kept key:
-    /// the open is abandoned (its result will be dropped) and the unlock screen waits for the
-    /// master password. The file stays: it is still good for the next start.
-    pub(crate) fn cancel_custody_open(&mut self) {
-        if let Some(ticket) = self.custody_job.take()
+    /// Installs a vault opened from a kept file key, with the flags kept with the key (the vault
+    /// itself cannot tell what its master key is made of). False when `file` is not such a
+    /// vault (nothing is installed then).
+    pub(crate) fn install_from_file_key(&mut self, file: VaultFile, flags: KeyFlags) -> bool {
+        if !file.vault().is_file_key_only() {
+            return false;
+        }
+        let memo = CredentialMemo {
+            password: None,
+            key_file: self.unlock.key_file.as_deref().map(PathBuf::from),
+        };
+        self.install_db(file, memo);
+        if let Some(db) = self.db.as_mut() {
+            db.custody_flags = Some(flags);
+        }
+        true
+    }
+
+    /// The open from the key in custody finished. A failure of any kind (stale key, file missing
+    /// or replaced, KDBX 3, damaged file) shows the ordinary unlock screen without a message.
+    fn finish_custody_open(&mut self, flags: KeyFlags, result: Result<Box<VaultFile>, Failure>) {
+        let installed = match result {
+            Ok(file) => self.install_from_file_key(*file, flags),
+            Err(_) => false,
+        };
+        if !installed {
+            self.forget_custody();
+            self.push_unlock();
+        }
+    }
+
+    /// Something that locks arrived while a database was being opened from a kept key (custody at
+    /// the start, Windows Hello after a lock) or while Windows Hello was being asked: the request
+    /// or the open is abandoned (its late result is dropped) and the unlock screen waits. The
+    /// kept keys stay: the custody file is still good for the next start, and the key kept for
+    /// Windows Hello for the next attempt.
+    pub(crate) fn cancel_key_open(&mut self) {
+        let mut cancelled = self.cancel_hello_request();
+        if let Some(ticket) = self.key_job.take()
             && self.job_ticket == Some(ticket)
         {
             self.job_ticket = None;
             self.unlock.busy = false;
+            cancelled = true;
+        }
+        if cancelled {
             self.push_unlock();
         }
     }

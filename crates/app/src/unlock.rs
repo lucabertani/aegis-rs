@@ -72,11 +72,13 @@ impl UnlockState {
         }
     }
 
-    pub(crate) fn screen(&self, texts: &Texts) -> UnlockScreen {
+    /// The screen as the GUI draws it; `system_unlock` says whether Windows Hello is offered
+    /// (see [`App::system_unlock_available`]).
+    pub(crate) fn screen(&self, texts: &Texts, system_unlock: bool) -> UnlockScreen {
         UnlockScreen {
             database_path: self.path.clone(),
             key_file_path: self.key_file.clone(),
-            system_unlock_available: false,
+            system_unlock_available: system_unlock,
             busy: self.busy,
             error: self.error.as_ref().map(|msg| texts.msg(msg)),
             create: self.create.as_ref().map(|create| {
@@ -106,7 +108,8 @@ fn file_is_read_only(path: &Path) -> bool {
 
 impl App {
     pub(crate) fn push_unlock(&mut self) {
-        let screen = Some(Box::new(self.unlock.screen(&self.texts)));
+        let system = self.system_unlock_available();
+        let screen = Some(Box::new(self.unlock.screen(&self.texts, system)));
         self.push(Surface::Unlock, StateUpdate::Unlock(screen));
     }
 
@@ -120,6 +123,12 @@ impl App {
     pub(crate) fn on_unlock_action(&mut self, action: UnlockAction) {
         if self.db.is_some() {
             return;
+        }
+        if matches!(action, UnlockAction::Submit { .. }) {
+            // the user goes on with the password while Windows Hello is being asked: the
+            // request is abandoned and its answer, whatever it is, never unlocks (conservative
+            // reading, question 250)
+            self.cancel_hello_request();
         }
         let busy = self.unlock.busy || self.unlock.create.as_ref().is_some_and(|c| c.busy);
         if busy {
@@ -136,6 +145,7 @@ impl App {
             UnlockAction::SetDatabasePath(path) => {
                 self.unlock.path = path;
                 self.unlock.error = None;
+                self.hello_path_changed();
             }
             UnlockAction::BrowseDatabase => {
                 self.request_pick(PickPurpose::UnlockDatabase, PickRequest::OpenDatabase);
@@ -155,8 +165,9 @@ impl App {
                 return;
             }
             UnlockAction::UnlockWithSystem => {
-                // key custody and Windows Hello are steps 3.5 and 3.6
-                self.unlock.error = Some(Msg::SystemUnlockUnavailable);
+                // Windows Hello, only on this request of the user (D76/248)
+                self.unlock_with_system();
+                return;
             }
             UnlockAction::StartCreate => {
                 self.unlock.create = Some(CreateState {
@@ -225,6 +236,7 @@ impl App {
             PickPurpose::UnlockDatabase => {
                 self.unlock.path = text;
                 self.unlock.error = None;
+                self.hello_path_changed();
                 self.push_unlock();
             }
             PickPurpose::UnlockKeyFile => {
@@ -408,11 +420,12 @@ impl App {
                     }
                 }
             }
-            JobOutcome::OpenedFromCustody {
+            JobOutcome::OpenedFromKey {
                 ticket,
                 flags,
+                origin,
                 result,
-            } => self.finish_custody_open(ticket, flags, result),
+            } => self.finish_key_open(ticket, flags, origin, result),
             JobOutcome::Reloaded { ticket, result } => self.finish_reload(ticket, result),
             JobOutcome::Created {
                 ticket,
@@ -444,6 +457,9 @@ impl App {
 
     /// Makes `file` the open database and shows the main window.
     pub(crate) fn install_db(&mut self, mut file: VaultFile, memo: CredentialMemo) {
+        // a database is unlocked (this one again, or another, or a new one): the key kept for
+        // Windows Hello goes; the next lock keeps the key of the file as it is then
+        self.forget_hello_key();
         // the name of a bin the file does not have yet follows the language (D49)
         let _ = file
             .vault_mut()

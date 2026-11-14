@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use aegis_core::vault::{self as core, VaultFile};
-use aegis_platform::{Picked, TrayAction};
+use aegis_platform::{Picked, TrayAction, Verification};
 use aegis_ui_api::SecretText;
 
 /// Something that happened outside the GUI, handed to [`App::handle_event`](crate::App).
@@ -44,6 +44,10 @@ pub enum Event {
     Tray(TrayAction),
     /// A file dialog was answered.
     Picked(Picked),
+    /// Windows Hello answered a request of the app ([`UserVerifier`](aegis_platform::UserVerifier)
+    /// handler): only the answer to the request the app is waiting for, with its token, and only
+    /// `Verified`, opens the database (D76/248).
+    SystemVerification(Verification),
     /// "Check the file now": compare the file on disk with the one that was read (the timer of step 2.7
     /// does it on its own, silently).
     CheckFileNow,
@@ -65,7 +69,10 @@ impl fmt::Debug for JobDone {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let what = match &self.0 {
             JobOutcome::Opened { .. } => "Opened",
-            JobOutcome::OpenedFromCustody { .. } => "OpenedFromCustody",
+            JobOutcome::OpenedFromKey { origin, .. } => match origin {
+                crate::custody::KeyOrigin::Custody => "OpenedFromCustody",
+                crate::custody::KeyOrigin::Hello => "OpenedFromHello",
+            },
             JobOutcome::Created { .. } => "Created",
             JobOutcome::Reloaded { .. } => "Reloaded",
         };
@@ -115,10 +122,12 @@ pub(crate) enum JobOutcome {
         memo: CredentialMemo,
         result: Result<Box<VaultFile>, Failure>,
     },
-    /// At the start, the database was opened from the key kept by key custody (no password).
-    OpenedFromCustody {
+    /// The database was opened from a kept file key, without the password: at the start from key
+    /// custody, or after a lock from the key kept for Windows Hello.
+    OpenedFromKey {
         ticket: u64,
         flags: crate::custody::KeyFlags,
+        origin: crate::custody::KeyOrigin,
         result: Result<Box<VaultFile>, Failure>,
     },
     /// The open database was read again with the credentials kept for it (step 2.7), or with its

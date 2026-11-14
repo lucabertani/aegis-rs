@@ -376,6 +376,9 @@ pub enum SettingChange {
     /// Start already unlocked: keep the key of the database Aegis opens at start, protected by
     /// the Windows account (key custody, D10, D38, D74, D75/242).
     KeyCustody(bool),
+    /// Unlock with Windows Hello after a lock (D11, D76/246-247); off forgets the key kept for
+    /// it at once.
+    HelloUnlock(bool),
 }
 
 /// Database settings window.

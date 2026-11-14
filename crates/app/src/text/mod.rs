@@ -336,6 +336,14 @@ pub enum Msg {
     CustodyReloadNeedsPassword,
     /// The kept key could not be deleted when the setting was turned off (system reason).
     CustodyNotDeleted(String),
+    /// The message of the Windows Hello prompt (D76/248).
+    HelloPrompt,
+    /// Windows Hello did not confirm (an error, the device busy, too many attempts); the kept
+    /// key stays and the user can try again or type the master password.
+    HelloFailed,
+    /// Windows Hello cannot be used any more on this computer (not set up, no device, a
+    /// policy); the master password is needed.
+    HelloUnavailable,
     /// Details of the About screen.
     AboutTagline,
     /// A version row shown as "<date>" when its time is unknown.
@@ -730,8 +738,43 @@ mod tests {
         assert_eq!(it.label(TextKey::SettingsKeyCustody), "Avvia già sbloccato");
     }
 
+    #[test]
+    fn windows_hello_texts_are_exact_in_both_languages() {
+        let en = Texts::new(Language::English);
+        let it = Texts::new(Language::Italian);
+        let all = [
+            (
+                Msg::HelloPrompt,
+                "Unlock the Aegis database",
+                "Sblocca il database di Aegis",
+            ),
+            (
+                Msg::HelloFailed,
+                "Windows Hello did not confirm. Try again or enter the master password.",
+                "Windows Hello non ha dato la conferma. Riprova o inserisci la master password.",
+            ),
+            (
+                Msg::HelloUnavailable,
+                "Windows Hello is not available. Enter the master password.",
+                "Windows Hello non è disponibile. Inserisci la master password.",
+            ),
+        ];
+        for (msg, english, italian) in all {
+            assert_eq!(en.msg(&msg), english);
+            assert_eq!(it.msg(&msg), italian);
+        }
+        assert_eq!(
+            en.label(TextKey::SettingsHelloUnlock),
+            "Unlock with Windows Hello"
+        );
+        assert_eq!(
+            it.label(TextKey::SettingsHelloUnlock),
+            "Sblocca con Windows Hello"
+        );
+    }
+
     /// Number of variants of [`Msg`]; [`position`] numbers them from 0.
-    const VARIANTS: usize = 131;
+    const VARIANTS: usize = 134;
 
     /// The number of each variant. No wildcard: a new variant does not compile until it is
     /// numbered here, and [`every_message_has_a_sample`] then checks that it has a sample.
@@ -869,6 +912,9 @@ mod tests {
             CustodyKeyFileWarning => 128,
             CustodyReloadNeedsPassword => 129,
             CustodyNotDeleted(_) => 130,
+            HelloPrompt => 131,
+            HelloFailed => 132,
+            HelloUnavailable => 133,
         }
     }
 
@@ -1000,6 +1046,9 @@ mod tests {
             Msg::CustodyKeyFileWarning,
             Msg::CustodyReloadNeedsPassword,
             Msg::CustodyNotDeleted(text()),
+            Msg::HelloPrompt,
+            Msg::HelloFailed,
+            Msg::HelloUnavailable,
         ];
         for what in [
             What::Username,

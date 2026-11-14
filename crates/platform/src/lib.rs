@@ -7,7 +7,7 @@
 //! for the traits and the executable plugs in the implementations; a platform implementation
 //! never has to depend on the application logic.
 //!
-//! The Windows implementations (from step 3.1: the tray icon and start with Windows; from 3.2: the global shortcut; from 3.5: the key custody's protection, DPAPI) are in the
+//! The Windows implementations (from step 3.1: the tray icon and start with Windows; from 3.2: the global shortcut; from 3.5: the key custody's protection, DPAPI; from 3.6: Windows Hello and the in-memory protection of the key kept while locked) are in the
 //! private `win` module, behind `cfg(windows)`, and use only the `windows` crate (D66). The
 //! only place of the project where `unsafe` is allowed is this crate.
 //!
@@ -458,6 +458,149 @@ pub trait KeyProtector: Send {
     fn unprotect(&mut self, blob: &[u8]) -> Result<SecretBytes, PlatformError>;
 }
 
+/// Whether the system can verify the user (Windows Hello: face, fingerprint or PIN), as the
+/// cheap query of [`UserVerifier::availability`] answers. Only [`Available`](Self::Available)
+/// means that a request may succeed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum VerifierAvailability {
+    /// A verification can be requested.
+    Available,
+    /// No device that can verify the user (no camera, reader or PIN provider).
+    DeviceNotPresent,
+    /// The user has not set Windows Hello up.
+    NotConfigured,
+    /// A policy of the system forbids it.
+    DisabledByPolicy,
+    /// The device is in use right now.
+    DeviceBusy,
+    /// The system did not say: an error, no answer in time, an answer this code does not know,
+    /// or a system without the service. Treated as not available.
+    Unknown,
+}
+
+impl VerifierAvailability {
+    /// True only for [`Available`](Self::Available).
+    pub fn is_available(self) -> bool {
+        self == Self::Available
+    }
+}
+
+/// Identifies a verification request; the answer carries the same token.
+pub type VerifyToken = u64;
+
+/// How a verification ended. **Only [`Verified`](Self::Verified) means that the user proved who
+/// they are**; every other value, an error included, means "not verified".
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum VerificationOutcome {
+    /// The system verified the user (Windows Hello said `Verified`).
+    Verified,
+    /// The user dismissed the prompt.
+    Cancelled,
+    /// Verification cannot be used on this system at all (no device, not set up, forbidden by a
+    /// policy); asking again will not help. The detail is technical, never shown as it stands.
+    Unavailable(String),
+    /// This attempt failed (device busy, too many attempts, an error, an answer not known to
+    /// this code); a later attempt may work. The detail is technical.
+    Failed(String),
+}
+
+impl VerificationOutcome {
+    /// True only for [`Verified`](Self::Verified).
+    pub fn is_verified(&self) -> bool {
+        matches!(self, Self::Verified)
+    }
+}
+
+/// The answer to a verification request, as plain data: the executable turns it into an event of
+/// the app (as it does with [`Picked`]); this crate does not know the app.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Verification {
+    /// The request this answers.
+    pub token: VerifyToken,
+    /// How it ended.
+    pub outcome: VerificationOutcome,
+}
+
+/// Receives the answer of each verification request. Called from a thread of the verifier, so it
+/// must only hand the answer over (to the app's mailbox) and return.
+pub type VerificationHandler = Box<dyn Fn(Verification) + Send>;
+
+/// Verification of the user by the operating system (Windows Hello, D11 and D76): the system's
+/// own prompt (face, fingerprint or PIN, as the system offers), with a message given by the app.
+///
+/// Asking never blocks the caller: [`request`](Self::request) returns at once and the answer
+/// comes back later through the [`VerificationHandler`] the implementation was given when it was
+/// made, carrying the token of the request. The token lets the app recognise an answer it no
+/// longer waits for (the database was locked meanwhile, the user typed the password): the same
+/// model as the file pickers' [`Picked`], with the handler of [`Tray`] and [`GlobalHotkey`] as
+/// the way back, because the answer is produced on a thread of the implementation.
+pub trait UserVerifier: Send {
+    /// Whether a verification can be requested now. Shows nothing; may wait briefly for the
+    /// system (an implementation bounds the wait and answers [`VerifierAvailability::Unknown`]
+    /// when it runs out).
+    fn availability(&mut self) -> VerifierAvailability;
+
+    /// Shows the system's verification prompt with `message` (already translated: this crate has
+    /// no visible string), attached to the window `window` when one is given (a window handle as
+    /// an integer, `HWND` on Windows). The answer arrives through the handler with `token`.
+    ///
+    /// One request at a time: while one is pending another one is refused.
+    ///
+    /// # Errors
+    ///
+    /// [`PlatformError`] when the request cannot start (one is already pending, the thread
+    /// cannot be started); the handler is then not called for `token`.
+    fn request(
+        &mut self,
+        token: VerifyToken,
+        message: &str,
+        window: Option<isize>,
+    ) -> Result<(), PlatformError>;
+}
+
+/// Block size of [`MemoryProtector`]: the length of every buffer it works on is a multiple of it
+/// (the size the Windows API requires, `CRYPTPROTECTMEMORY_BLOCK_SIZE`).
+pub const MEMORY_PROTECTION_BLOCK: usize = 16;
+
+/// Encrypts a buffer **in place**, with a key the operating system keeps for this process only
+/// (Windows: `CryptProtectMemory` with `CRYPTPROTECTMEMORY_SAME_PROCESS`). Used for the file key
+/// Aegis keeps in memory while a database is locked, so that Windows Hello can open it again
+/// (D76/246).
+///
+/// What it does: the bytes in the buffer are not the secret while protected, so a copy of the
+/// process memory taken while the database is locked (a crash dump, the page file, a dump made by
+/// a tool) does not show the key as it is, and the protected bytes cannot be turned back by
+/// another process. What it does **not** do: anything that runs inside Aegis's process (or can
+/// make it run code, such as a debugger) can unprotect the bytes as Aegis does, and while a
+/// database is unlocked the vault is in memory anyway (the limit accepted in D76/246). The key
+/// is lost when the process ends.
+///
+/// The buffer's length must be a non-zero multiple of [`MEMORY_PROTECTION_BLOCK`]. On **any**
+/// failure (a wrong length included) the buffer is overwritten with zeros: whatever it held is
+/// gone, and no plaintext is left behind.
+pub trait MemoryProtector: Send {
+    /// Encrypts `buffer` in place.
+    ///
+    /// # Errors
+    ///
+    /// [`PlatformError`] for a length that is not a non-zero multiple of the block size or when
+    /// the system refuses; the buffer is then all zeros.
+    fn protect(&mut self, buffer: &mut [u8]) -> Result<(), PlatformError>;
+
+    /// Decrypts in place a buffer [`protect`](Self::protect) encrypted in this process.
+    ///
+    /// # Errors
+    ///
+    /// As [`protect`](Self::protect); the buffer is then all zeros.
+    fn unprotect(&mut self, buffer: &mut [u8]) -> Result<(), PlatformError>;
+}
+
+/// The length of a protection buffer able to hold `len` bytes: `len` rounded up to a multiple of
+/// [`MEMORY_PROTECTION_BLOCK`], at least one block.
+pub fn memory_protection_len(len: usize) -> usize {
+    len.max(1).div_ceil(MEMORY_PROTECTION_BLOCK) * MEMORY_PROTECTION_BLOCK
+}
+
 pub mod icon;
 
 #[cfg(windows)]
@@ -466,7 +609,8 @@ mod win;
 #[cfg(windows)]
 pub use win::{
     ForegroundMemory, KEY_CUSTODY_ENTROPY, RUN_KEY_PATH, RUN_VALUE_NAME, WindowsAutoType,
-    WindowsAutostart, WindowsClipboard, WindowsHotkey, WindowsKeyProtector, WindowsTray,
+    WindowsAutostart, WindowsClipboard, WindowsHotkey, WindowsKeyProtector, WindowsMemoryProtector,
+    WindowsTray, WindowsUserVerifier,
 };
 
 #[cfg(test)]
@@ -482,5 +626,37 @@ mod tests {
         secret.wipe_now();
         assert_eq!(secret.expose(), &[0u8; 32][..]);
         assert_eq!(secret.len(), 32, "wiped in place, not shortened");
+    }
+
+    #[test]
+    fn only_verified_is_verified_and_only_available_is_available() {
+        assert!(VerificationOutcome::Verified.is_verified());
+        for other in [
+            VerificationOutcome::Cancelled,
+            VerificationOutcome::Unavailable("x".into()),
+            VerificationOutcome::Failed("x".into()),
+        ] {
+            assert!(!other.is_verified(), "{other:?}");
+        }
+        assert!(VerifierAvailability::Available.is_available());
+        for other in [
+            VerifierAvailability::DeviceNotPresent,
+            VerifierAvailability::NotConfigured,
+            VerifierAvailability::DisabledByPolicy,
+            VerifierAvailability::DeviceBusy,
+            VerifierAvailability::Unknown,
+        ] {
+            assert!(!other.is_available(), "{other:?}");
+        }
+    }
+
+    #[test]
+    fn protection_lengths_are_whole_blocks() {
+        assert_eq!(memory_protection_len(0), 16);
+        assert_eq!(memory_protection_len(1), 16);
+        assert_eq!(memory_protection_len(16), 16);
+        assert_eq!(memory_protection_len(17), 32);
+        assert_eq!(memory_protection_len(32), 32);
+        assert_eq!(memory_protection_len(33), 48);
     }
 }

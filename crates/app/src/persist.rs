@@ -10,7 +10,7 @@
 //! | key | value |
 //! |-----|-------|
 //! | `format_version` | whole number; this module writes 1 |
-//! | `start_at_login`, `start_minimized`, `close_minimizes`, `minimize_to_tray`, `save_automatically`, `key_custody` | `true` or `false` |
+//! | `start_at_login`, `start_minimized`, `close_minimizes`, `minimize_to_tray`, `save_automatically`, `key_custody`, `hello_unlock` | `true` or `false` |
 //! | `key_custody_warning_due` | `true` or `false`; internal state, not a setting: the key-file warning of key custody is still to be shown (D76/243); absent is `false` |
 //! | `global_shortcut` | modifiers and key joined by `+`, e.g. `ctrl+shift+space` (see [`chord_to_text`]) |
 //! | `auto_lock_minutes`, `clipboard_clear_seconds` | whole number within the bounds of the settings window |
@@ -43,7 +43,8 @@
 //! [`SettingsStore`](crate::SettingsStore) (atomic). The file never holds a secret: no
 //! password, no key material, no derived key; the key file is remembered by its path only.
 //! `key_custody` only says whether the start already unlocked is wanted: the protected key is
-//! in a file of its own (see the `custody` module).
+//! in a file of its own (see the `custody` module). `hello_unlock` only says whether the unlock
+//! with Windows Hello is wanted: the key it uses is never on disk (see the `hello` module).
 
 use aegis_ui_api::{Key, KeyChord, Language, Modifiers, NoticeKind, SettingChange, Theme};
 
@@ -225,6 +226,7 @@ fn read_entry(loaded: &mut Loaded, key: &str, value: &str) -> bool {
         "minimize_to_tray" => apply(boolean(value).map(SettingChange::MinimizeToTray)),
         "save_automatically" => apply(boolean(value).map(SettingChange::SaveAutomatically)),
         "key_custody" => apply(boolean(value).map(SettingChange::KeyCustody)),
+        "hello_unlock" => apply(boolean(value).map(SettingChange::HelloUnlock)),
         "key_custody_warning_due" => {
             if let Some(due) = boolean(value) {
                 loaded.custody_warning_due = due;
@@ -336,6 +338,7 @@ pub(crate) fn render(settings: &Settings, state: &Persist) -> String {
         "key_custody_warning_due",
         bool_text(state.custody_warning_due),
     );
+    line("hello_unlock", bool_text(values.hello_unlock));
     if let Some(chosen) = state.language_chosen {
         line(
             "language",
@@ -771,6 +774,7 @@ mod tests {
         settings.values.theme = Theme::Light;
         settings.values.save_automatically = true;
         settings.values.key_custody = true;
+        settings.values.hello_unlock = false;
         settings.values.language = Language::Italian;
         settings.values.global_shortcut = chord_from_text("alt+win+char:2b").unwrap();
         let mut loaded = Loaded::fresh(defaults(), Language::English);
@@ -873,7 +877,8 @@ mod tests {
                 "theme",
                 "save_automatically",
                 "key_custody",
-                "key_custody_warning_due"
+                "key_custody_warning_due",
+                "hello_unlock"
             ]
         );
         assert!(text.starts_with("# Aegis settings."));

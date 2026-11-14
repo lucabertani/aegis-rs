@@ -22,9 +22,10 @@ use aegis_core::vault::{
     SaveOptions, Vault, VaultFile,
 };
 use aegis_platform::{
-    AutoType, Autostart, Clipboard, FilePicker, GlobalHotkey, Hotkey, KeyProtector, PickRequest,
-    PickToken, Picked, PlatformError, PlatformErrorKind, SecretBytes, SystemLocale, Tray, TrayView,
-    UrlOpener,
+    AutoType, Autostart, Clipboard, FilePicker, GlobalHotkey, Hotkey, KeyProtector,
+    MEMORY_PROTECTION_BLOCK, MemoryProtector, PickRequest, PickToken, Picked, PlatformError,
+    PlatformErrorKind, SecretBytes, SystemLocale, Tray, TrayView, UrlOpener, UserVerifier,
+    Verification, VerificationOutcome, VerifierAvailability, VerifyToken,
 };
 use aegis_ui_api::{Action, EntryId, EntryRow, Snapshot, Surface, UiUpdate, UpdateSink};
 use aegis_ui_null::NullUi;
@@ -739,6 +740,152 @@ impl KeyProtector for FakeKeyProtector {
     }
 }
 
+#[derive(Debug)]
+struct VerifierState {
+    availability: VerifierAvailability,
+    availability_queries: usize,
+    /// Requests the app made and the fake has not answered yet, oldest first.
+    pending: Vec<(VerifyToken, String, Option<isize>)>,
+    /// Every request the app made.
+    requests: Vec<(VerifyToken, String, Option<isize>)>,
+    refuse: bool,
+}
+
+impl Default for VerifierState {
+    fn default() -> Self {
+        Self {
+            // not available unless a test says so: the tests of earlier steps see no change
+            availability: VerifierAvailability::NotConfigured,
+            availability_queries: 0,
+            pending: Vec::new(),
+            requests: Vec::new(),
+            refuse: false,
+        }
+    }
+}
+
+/// Stands in for Windows Hello: never shows anything. The availability is what the test says
+/// (not configured by default); a request is recorded, refused while another is pending (as the
+/// real one), and answered when the test says so, through the same path the executable uses for
+/// the real one: an [`Event::SystemVerification`] (see [`Harness::answer_verification`]).
+#[derive(Debug, Clone, Default)]
+pub struct FakeVerifier(Arc<Mutex<VerifierState>>);
+
+impl FakeVerifier {
+    pub fn set_availability(&self, availability: VerifierAvailability) {
+        lock(&self.0).availability = availability;
+    }
+
+    pub fn set_refusing(&self, refuse: bool) {
+        lock(&self.0).refuse = refuse;
+    }
+
+    pub fn availability_queries(&self) -> usize {
+        lock(&self.0).availability_queries
+    }
+
+    /// Every request made, oldest first: token, message, window.
+    pub fn requests(&self) -> Vec<(VerifyToken, String, Option<isize>)> {
+        lock(&self.0).requests.clone()
+    }
+
+    pub fn pending(&self) -> usize {
+        lock(&self.0).pending.len()
+    }
+
+    /// Takes the oldest request not answered yet (the prompt "closes").
+    pub fn take_oldest(&self) -> Option<VerifyToken> {
+        let mut state = lock(&self.0);
+        if state.pending.is_empty() {
+            None
+        } else {
+            Some(state.pending.remove(0).0)
+        }
+    }
+}
+
+impl UserVerifier for FakeVerifier {
+    fn availability(&mut self) -> VerifierAvailability {
+        let mut state = lock(&self.0);
+        state.availability_queries += 1;
+        state.availability
+    }
+
+    fn request(
+        &mut self,
+        token: VerifyToken,
+        message: &str,
+        window: Option<isize>,
+    ) -> Result<(), PlatformError> {
+        let mut state = lock(&self.0);
+        if state.refuse || !state.pending.is_empty() {
+            return Err(PlatformError::failed(
+                "a verification is already being asked",
+            ));
+        }
+        state.pending.push((token, message.to_owned(), window));
+        state.requests.push((token, message.to_owned(), window));
+        Ok(())
+    }
+}
+
+#[derive(Debug, Default)]
+struct MemoryState {
+    fail_protect: bool,
+    fail_unprotect: bool,
+    protects: usize,
+    unprotects: usize,
+}
+
+/// Stands in for `CryptProtectMemory`: XOR with a fixed pattern in place (so the protected
+/// bytes never equal the key), lengths checked and the buffer wiped on any failure, as the real
+/// one does. Each kind of call can be made to fail.
+#[derive(Debug, Clone, Default)]
+pub struct FakeMemoryProtector(Arc<Mutex<MemoryState>>);
+
+impl FakeMemoryProtector {
+    pub fn set_failing_protect(&self, fail: bool) {
+        lock(&self.0).fail_protect = fail;
+    }
+
+    pub fn set_failing_unprotect(&self, fail: bool) {
+        lock(&self.0).fail_unprotect = fail;
+    }
+
+    pub fn protects(&self) -> usize {
+        lock(&self.0).protects
+    }
+
+    pub fn unprotects(&self) -> usize {
+        lock(&self.0).unprotects
+    }
+
+    fn transform(buffer: &mut [u8], fail: bool) -> Result<(), PlatformError> {
+        if fail || buffer.is_empty() || !buffer.len().is_multiple_of(MEMORY_PROTECTION_BLOCK) {
+            buffer.fill(0);
+            return Err(PlatformError::failed("memory protection refused"));
+        }
+        for (i, byte) in buffer.iter_mut().enumerate() {
+            *byte ^= 0x3C ^ (i as u8).wrapping_mul(29);
+        }
+        Ok(())
+    }
+}
+
+impl MemoryProtector for FakeMemoryProtector {
+    fn protect(&mut self, buffer: &mut [u8]) -> Result<(), PlatformError> {
+        let mut state = lock(&self.0);
+        state.protects += 1;
+        Self::transform(buffer, state.fail_protect)
+    }
+
+    fn unprotect(&mut self, buffer: &mut [u8]) -> Result<(), PlatformError> {
+        let mut state = lock(&self.0);
+        state.unprotects += 1;
+        Self::transform(buffer, state.fail_unprotect)
+    }
+}
+
 /// The language of the system, as the test says.
 #[derive(Debug, Clone, Default)]
 pub struct FakeLocale(Option<String>);
@@ -810,6 +957,8 @@ pub struct Harness {
     pub autostart: FakeAutostart,
     pub hotkey: FakeHotkey,
     pub protector: FakeKeyProtector,
+    pub verifier: FakeVerifier,
+    pub memory: FakeMemoryProtector,
     pub spawner: ManualSpawner,
     pub dir: TestDir,
     log: Arc<Mutex<String>>,
@@ -962,6 +1111,8 @@ impl Harness {
         let files = FakeFiles::default();
         let spawner = ManualSpawner::default();
         let tray = FakeTray::default();
+        let verifier = FakeVerifier::default();
+        let memory = FakeMemoryProtector::default();
         autotype.watch(ui.clone());
         let services = Services {
             clock: Box::new(clock.clone()),
@@ -976,6 +1127,8 @@ impl Harness {
             autostart: Box::new(autostart.clone()),
             hotkey: Box::new(hotkey.clone()),
             protector: Box::new(protector.clone()),
+            verifier: Box::new(verifier.clone()),
+            memory: Box::new(memory.clone()),
             spawner: Box::new(spawner.clone()),
         };
         let sink = LoggingSink {
@@ -998,6 +1151,8 @@ impl Harness {
             autostart,
             hotkey,
             protector,
+            verifier,
+            memory,
             spawner,
             dir: TestDir::new(),
             log,
@@ -1059,6 +1214,17 @@ impl Harness {
             path: path.map(PathBuf::from),
         }));
         request
+    }
+
+    /// Answers the oldest verification request with `outcome`, as the executable passes on the
+    /// answer of the real Windows Hello, and returns its token.
+    pub fn answer_verification(&self, outcome: VerificationOutcome) -> VerifyToken {
+        let token = self
+            .verifier
+            .take_oldest()
+            .expect("a verification request is pending");
+        self.event(Event::SystemVerification(Verification { token, outcome }));
+        token
     }
 
     /// The picture the app would give a GUI built now equals the one the fake GUI holds after

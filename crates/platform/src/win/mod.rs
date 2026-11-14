@@ -4,16 +4,20 @@
 mod autostart;
 mod autotype;
 mod clipboard;
+mod hello;
 mod hotkey;
 mod keyprotect;
+mod memprotect;
 mod tray;
 pub(crate) mod wipe;
 
 pub use autostart::{RUN_KEY_PATH, RUN_VALUE_NAME, WindowsAutostart};
 pub use autotype::WindowsAutoType;
 pub use clipboard::WindowsClipboard;
+pub use hello::WindowsUserVerifier;
 pub use hotkey::{ForegroundMemory, WindowsHotkey};
 pub use keyprotect::{KEY_CUSTODY_ENTROPY, WindowsKeyProtector};
+pub use memprotect::WindowsMemoryProtector;
 pub use tray::WindowsTray;
 
 /// A string as the NUL-terminated UTF-16 the system wants.

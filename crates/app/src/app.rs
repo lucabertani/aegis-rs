@@ -169,8 +169,11 @@ pub struct App {
     /// What the tray was last told it shows: the tray's texts depend on exactly these two
     /// things, so a change of either is the only reason to tell it again (`sync_tray`).
     pub(crate) tray_shown: Option<(State, Language)>,
-    /// The ticket of the start's open from key custody, while it runs (see `custody`).
-    pub(crate) custody_job: Option<u64>,
+    /// The ticket of an open from a kept file key (key custody at the start, Windows Hello after
+    /// a lock), while it runs (see `custody`).
+    pub(crate) key_job: Option<u64>,
+    /// Windows Hello: the key kept while locked and the request being asked (see `hello`).
+    pub(crate) hello: crate::hello::HelloState,
 }
 
 impl App {
@@ -254,7 +257,8 @@ impl App {
             last_activity_unix: now_unix,
             auto_locking: false,
             tray_shown: None,
-            custody_job: None,
+            key_job: None,
+            hello: crate::hello::HelloState::default(),
         };
         app.sync_tray();
         app.register_shortcut_at_start();
@@ -343,7 +347,10 @@ impl App {
         }
         if self.shown {
             match &self.db {
-                None => snapshot.unlock = Some(Box::new(self.unlock.screen(&self.texts))),
+                None => {
+                    let system = self.system_unlock_available();
+                    snapshot.unlock = Some(Box::new(self.unlock.screen(&self.texts, system)));
+                }
                 Some(db) => {
                     snapshot.main = Some(Box::new(db.main_window(&ctx, self.read_only)));
                     snapshot.editor = self
@@ -441,6 +448,7 @@ impl App {
             } => self.toggle_popup(active_window_title),
             Event::Tray(action) => self.on_tray_action(action),
             Event::Picked(picked) => self.on_picked(picked),
+            Event::SystemVerification(answer) => self.on_verification(answer),
             Event::CheckFileNow => self.check_disk(Origin::User),
             Event::FileMaybeChanged => self.check_disk(Origin::Hint),
             Event::JobDone(done) => self.on_job_done(done),
@@ -893,9 +901,9 @@ impl App {
     /// says so (D61/176). No dialog is opened and no window comes up, also in the tray (D59).
     pub(crate) fn lock_automatically(&mut self) {
         if self.db.is_none() {
-            // an open from key custody still running at the start is abandoned: after a lock
-            // the master password is asked (D74/235)
-            self.cancel_custody_open();
+            // an open from a kept key still running (key custody at the start, Windows Hello),
+            // or a Windows Hello request being asked, is abandoned: its late answer never unlocks
+            self.cancel_key_open();
             return;
         }
         let mut lost = false;
@@ -946,8 +954,24 @@ impl App {
         lost
     }
 
-    /// Wipes everything secret and shows the unlock screen.
+    /// Wipes everything secret and shows the unlock screen. Every lock of the user and of the
+    /// system goes through here (the lock button and the tray's, after "save and lock", the
+    /// inactivity time, the screen lock, the suspend): while the setting allows it the file key
+    /// is kept for Windows Hello first (D76/246, see `hello`).
     pub(crate) fn do_lock(&mut self) {
+        self.lock_keeping(true);
+    }
+
+    /// [`do_lock`](Self::do_lock); `keep_for_hello` false when the key in memory is known not to
+    /// open the file any more (nothing is kept then, and an older kept key is forgotten).
+    pub(crate) fn lock_keeping(&mut self, keep_for_hello: bool) {
+        // a request still being asked never unlocks after a lock
+        self.cancel_key_open();
+        if keep_for_hello {
+            self.keep_key_for_hello();
+        } else {
+            self.forget_hello_key();
+        }
         self.hide_secrets();
         if self.clipboard_clear_at.take().is_some() {
             self.services.clipboard.clear();
@@ -974,6 +998,9 @@ impl App {
     }
 
     pub(crate) fn do_quit(&mut self) {
+        // the key kept for Windows Hello exists only in memory: it goes now (D76/246)
+        self.cancel_key_open();
+        self.forget_hello_key();
         self.hide_secrets();
         if self.clipboard_clear_at.take().is_some() {
             self.services.clipboard.clear();

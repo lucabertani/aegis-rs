@@ -350,7 +350,8 @@ impl App {
                 // the file was saved by another program): what is in memory opens nothing any
                 // more, and neither does the kept key
                 let from_custody = db.file.vault().is_file_key_only();
-                self.do_lock();
+                // nothing kept for Windows Hello: the key in memory is the one that failed
+                self.lock_keeping(false);
                 self.forget_custody();
                 self.show_unlock_error(if from_custody {
                     Msg::CustodyReloadNeedsPassword

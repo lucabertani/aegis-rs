@@ -219,6 +219,8 @@ impl App {
             // on: the key is kept now if a database is unlocked with the master password,
             // otherwise from the next such unlock; off: the kept key is deleted (D75/242)
             SettingChange::KeyCustody(on) => self.key_custody_changed(on),
+            // off: the key kept for Windows Hello is forgotten at once (D76/247)
+            SettingChange::HelloUnlock(on) => self.hello_unlock_changed(on),
         }
     }
 }
