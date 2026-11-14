@@ -6,7 +6,7 @@
 //! (D58/142: no OK / Cancel); a value outside its bounds is refused, not clamped.
 
 use aegis_ui_api::{
-    Bounds, KeyChord, Key, Language, Modifiers, SettingChange, SettingsValues, Theme,
+    Bounds, Key, KeyChord, Language, Modifiers, SettingChange, SettingsValues, Theme,
 };
 
 /// Accepted auto-lock time in minutes (D11, D58/143: there is no "off").
@@ -72,6 +72,16 @@ pub fn default_shortcut() -> KeyChord {
 }
 
 impl Settings {
+    /// Whether `change` would be accepted, found without changing anything.
+    ///
+    /// # Errors
+    ///
+    /// The [`SettingRefusal`] that [`apply`](Self::apply) would give.
+    pub(crate) fn apply_to_copy(&self, change: SettingChange) -> Result<(), SettingRefusal> {
+        let mut copy = *self;
+        copy.apply(change)
+    }
+
     /// Applies `change` unless it is out of bounds.
     ///
     /// # Errors
@@ -128,7 +138,11 @@ mod tests {
     #[test]
     fn save_automatically_applies_at_once() {
         let mut settings = Settings::default();
-        assert!(settings.apply(SettingChange::SaveAutomatically(true)).is_ok());
+        assert!(
+            settings
+                .apply(SettingChange::SaveAutomatically(true))
+                .is_ok()
+        );
         assert!(settings.values.save_automatically);
     }
 
@@ -149,7 +163,11 @@ mod tests {
             settings.apply(SettingChange::ClipboardClearSeconds(4)),
             Err(SettingRefusal::ClipboardOutOfRange)
         );
-        assert!(settings.apply(SettingChange::ClipboardClearSeconds(5)).is_ok());
+        assert!(
+            settings
+                .apply(SettingChange::ClipboardClearSeconds(5))
+                .is_ok()
+        );
         let bare = KeyChord {
             modifiers: Modifiers {
                 shift: true,

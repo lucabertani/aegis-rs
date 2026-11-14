@@ -106,7 +106,11 @@ impl Report {
     /// Human-readable summary.
     pub fn summary(&self) -> String {
         let mut o = String::new();
-        let _ = writeln!(o, "memcheck: {} ({}, pid {})", self.label, self.mode, self.pid);
+        let _ = writeln!(
+            o,
+            "memcheck: {} ({}, pid {})",
+            self.label, self.mode, self.pid
+        );
         if let Some(ms) = self.startup_ms {
             let _ = writeln!(o, "  startup: {ms:.0} ms");
         }
@@ -210,7 +214,10 @@ pub fn check_thresholds(
     if let (Some(limit), Some(w)) = (max_open_mb, r.worst_open())
         && mb(w) > limit
     {
-        v.push(format!("open private_ws {:.1} MB exceeds --max-open-mb {limit}", mb(w)));
+        v.push(format!(
+            "open private_ws {:.1} MB exceeds --max-open-mb {limit}",
+            mb(w)
+        ));
     }
     if let (Some(limit), Some(d)) = (max_tray_mb, r.d)
         && mb(d.root.private_ws) > limit
@@ -230,8 +237,17 @@ mod tests {
     const M: u64 = 1024 * 1024;
 
     fn s(p: u64) -> Sample {
-        let m = Mem { private_ws: p, ws: p * 2, commit: p * 3, peak_ws: p * 4 };
-        Sample { root: m, tree: m, tree_count: 1 }
+        let m = Mem {
+            private_ws: p,
+            ws: p * 2,
+            commit: p * 3,
+            peak_ws: p * 4,
+        };
+        Sample {
+            root: m,
+            tree: m,
+            tree_count: 1,
+        }
     }
 
     fn rep() -> Report {
@@ -271,7 +287,11 @@ mod tests {
     #[test]
     fn json_escape_and_nulls() {
         assert_eq!(json_str("a\"b\\\n"), "\"a\\\"b\\\\\\n\"");
-        let j = Report { label: "q".into(), ..Default::default() }.to_json();
+        let j = Report {
+            label: "q".into(),
+            ..Default::default()
+        }
+        .to_json();
         assert!(j.contains("\"startup_ms\":null"));
         assert!(j.contains("\"tray\":null"));
     }

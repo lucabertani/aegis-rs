@@ -23,9 +23,9 @@ use std::path::Path;
 use aegis_core::vault::{DiskState, Error, SaveOptions};
 use aegis_ui_api::{ChoiceRole, DialogKind, NoticeKind, TextKey};
 
+use crate::App;
 use crate::dialogs::{Label, Pending};
 use crate::text::{DiskChange, Leaving, Msg};
-use crate::App;
 
 /// How many times a save is retried when another program holds the file.
 const LOCK_RETRIES: u32 = 3;
@@ -156,7 +156,11 @@ impl App {
             Msg::ReadOnlyTitle,
             Msg::ReadOnlyText,
             None,
-            vec![(Label::Key(TextKey::Ok), ChoiceRole::Primary, Pending::Nothing)],
+            vec![(
+                Label::Key(TextKey::Ok),
+                ChoiceRole::Primary,
+                Pending::Nothing,
+            )],
             Some(0),
             Some(0),
         );
@@ -193,7 +197,11 @@ impl App {
                     Msg::SaveFailedText,
                     Some(detail),
                     vec![
-                        (Label::Key(TextKey::Ok), ChoiceRole::Primary, Pending::Nothing),
+                        (
+                            Label::Key(TextKey::Ok),
+                            ChoiceRole::Primary,
+                            Pending::Nothing,
+                        ),
                         (
                             Label::Msg(Msg::ButtonRetry),
                             ChoiceRole::Neutral,
@@ -229,7 +237,11 @@ impl App {
                     ChoiceRole::Primary,
                     Pending::RetrySave,
                 ),
-                (Label::Key(TextKey::Cancel), ChoiceRole::Cancel, Pending::Nothing),
+                (
+                    Label::Key(TextKey::Cancel),
+                    ChoiceRole::Cancel,
+                    Pending::Nothing,
+                ),
             ],
             Some(0),
             Some(1),
@@ -259,7 +271,11 @@ impl App {
                     ChoiceRole::Neutral,
                     Pending::ReloadDiscard,
                 ),
-                (Label::Key(TextKey::Cancel), ChoiceRole::Cancel, Pending::Nothing),
+                (
+                    Label::Key(TextKey::Cancel),
+                    ChoiceRole::Cancel,
+                    Pending::Nothing,
+                ),
             ],
             // Enter does nothing dangerous: the safe answer is the default
             Some(2),

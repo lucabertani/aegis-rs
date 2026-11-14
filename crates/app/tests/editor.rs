@@ -14,11 +14,11 @@ use aegis_ui_api::{
 use common::{Harness, PASSWORD, make_db, read_db, standard_db};
 
 const PNG_1X1: &[u8] = &[
-    0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44,
-    0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1F,
-    0x15, 0xC4, 0x89, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9C, 0x63, 0xF8,
-    0xFF, 0xFF, 0x3F, 0x00, 0x05, 0xFE, 0x02, 0xFE, 0xA7, 0x35, 0x81, 0x84, 0x00, 0x00, 0x00,
-    0x00, 0x49, 0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82,
+    0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52,
+    0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1F, 0x15, 0xC4,
+    0x89, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9C, 0x63, 0xF8, 0xFF, 0xFF, 0x3F,
+    0x00, 0x05, 0xFE, 0x02, 0xFE, 0xA7, 0x35, 0x81, 0x84, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4E,
+    0x44, 0xAE, 0x42, 0x60, 0x82,
 ];
 
 fn open_standard() -> (Harness, PathBuf) {
@@ -43,7 +43,10 @@ fn edit(h: &Harness, title: &str) {
 
 fn save_file(h: &Harness) {
     h.send(Action::App(AppAction::Save));
-    assert!(!h.snapshot().main.unwrap().header.unsaved, "the save did not happen");
+    assert!(
+        !h.snapshot().main.unwrap().header.unsaved,
+        "the save did not happen"
+    );
 }
 
 fn secret(text: &str) -> SecretText {
@@ -87,8 +90,15 @@ fn a_new_entry_is_built_in_a_draft_and_created_when_saved() {
         .expect("saved");
     assert_eq!(found.username(), "dave");
     assert_eq!(found.notes(), "line1\nline2");
-    assert_eq!(found.password().map(|p| p.as_str().to_owned()).as_deref(), Some("gym-pw-1"));
-    assert_eq!(found.history_count(), 0, "a new entry starts with no history");
+    assert_eq!(
+        found.password().map(|p| p.as_str().to_owned()).as_deref(),
+        Some("gym-pw-1")
+    );
+    assert_eq!(
+        found.history_count(),
+        0,
+        "a new entry starts with no history"
+    );
 }
 
 #[test]
@@ -128,16 +138,30 @@ fn an_existing_entry_opens_with_its_password_masked_and_not_loaded() {
     h.send(ed(EditorAction::Save));
     save_file(&h);
     let file = read_db(&path);
-    let found = file.vault().entries().find(|e| e.title() == "Bank 2").expect("renamed");
-    assert_eq!(found.password().map(|p| p.as_str().to_owned()).as_deref(), Some("bank-secret"));
+    let found = file
+        .vault()
+        .entries()
+        .find(|e| e.title() == "Bank 2")
+        .expect("renamed");
+    assert_eq!(
+        found.password().map(|p| p.as_str().to_owned()).as_deref(),
+        Some("bank-secret")
+    );
     // typing a new one replaces it
     edit(&h, "Bank 2");
     h.send(ed(EditorAction::SetPassword(secret("changed-pw"))));
     h.send(ed(EditorAction::Save));
     save_file(&h);
     let file = read_db(&path);
-    let found = file.vault().entries().find(|e| e.title() == "Bank 2").unwrap();
-    assert_eq!(found.password().map(|p| p.as_str().to_owned()).as_deref(), Some("changed-pw"));
+    let found = file
+        .vault()
+        .entries()
+        .find(|e| e.title() == "Bank 2")
+        .unwrap();
+    assert_eq!(
+        found.password().map(|p| p.as_str().to_owned()).as_deref(),
+        Some("changed-pw")
+    );
 }
 
 #[test]
@@ -161,8 +185,16 @@ fn one_save_of_many_changes_leaves_one_history_version() {
     h.send(ed(EditorAction::Save));
     save_file(&h);
     let file = read_db(&path);
-    let found = file.vault().entries().find(|e| e.title() == "Shop 2").expect("saved");
-    assert_eq!(found.history_count(), before + 1, "one version for the whole save");
+    let found = file
+        .vault()
+        .entries()
+        .find(|e| e.title() == "Shop 2")
+        .expect("saved");
+    assert_eq!(
+        found.history_count(),
+        before + 1,
+        "one version for the whole save"
+    );
     assert_eq!(found.username(), "zed");
     assert_eq!(found.tags(), ["a", "b"]);
     // and the version is the state before the edit
@@ -244,9 +276,18 @@ fn custom_fields_are_added_renamed_protected_and_removed() {
     h.send(ed(EditorAction::Save));
     save_file(&h);
     let file = read_db(&path);
-    let shop = file.vault().entries().find(|e| e.title() == "Shop").unwrap();
+    let shop = file
+        .vault()
+        .entries()
+        .find(|e| e.title() == "Shop")
+        .unwrap();
     assert_eq!(shop.unprotected_field("Renamed"), Some("visible"));
-    assert_eq!(shop.field_secret("Hidden").map(|s| s.as_str().to_owned()).as_deref(), Some("hush"));
+    assert_eq!(
+        shop.field_secret("Hidden")
+            .map(|s| s.as_str().to_owned())
+            .as_deref(),
+        Some("hush")
+    );
     drop(file);
 
     // protection can change, fields can go; the stored secret is read on demand, not loaded
@@ -263,14 +304,24 @@ fn custom_fields_are_added_renamed_protected_and_removed() {
         protected: false,
     }));
     assert_eq!(
-        editor(&h).fields.iter().find(|f| f.name == "Hidden").unwrap().value.as_deref(),
+        editor(&h)
+            .fields
+            .iter()
+            .find(|f| f.name == "Hidden")
+            .unwrap()
+            .value
+            .as_deref(),
         Some("hush")
     );
     h.send(ed(EditorAction::RemoveField(renamed_id)));
     h.send(ed(EditorAction::Save));
     save_file(&h);
     let file = read_db(&path);
-    let shop = file.vault().entries().find(|e| e.title() == "Shop").unwrap();
+    let shop = file
+        .vault()
+        .entries()
+        .find(|e| e.title() == "Shop")
+        .unwrap();
     assert_eq!(shop.unprotected_field("Hidden"), Some("hush"));
     assert!(shop.custom_fields().all(|f| f.name != "Renamed"));
 }
@@ -287,8 +338,18 @@ fn a_field_named_like_the_totp_field_is_refused_at_save() {
     // the editor stays open and says where the problem is
     assert!(h.is_open(Surface::Editor));
     let e = editor(&h);
-    assert!(e.errors.iter().any(|error| matches!(error.part, EditorPart::Field(_))));
-    assert!(h.snapshot().main.unwrap().detail.is_none_or(|d| d.totp == TotpStatus::None));
+    assert!(
+        e.errors
+            .iter()
+            .any(|error| matches!(error.part, EditorPart::Field(_)))
+    );
+    assert!(
+        h.snapshot()
+            .main
+            .unwrap()
+            .detail
+            .is_none_or(|d| d.totp == TotpStatus::None)
+    );
 }
 
 #[test]
@@ -323,7 +384,11 @@ fn tags_expiry_and_their_errors() {
     assert!(h.snapshot().main.unwrap().detail.unwrap().expired);
     save_file(&h);
     let file = read_db(&path);
-    let shop = file.vault().entries().find(|e| e.title() == "Shop").unwrap();
+    let shop = file
+        .vault()
+        .entries()
+        .find(|e| e.title() == "Shop")
+        .unwrap();
     assert_eq!(shop.tags(), ["x", "y"]);
     drop(file);
 
@@ -347,7 +412,10 @@ fn attachments_are_added_replaced_renamed_saved_and_removed_through_the_picker()
     h.files.put("docs/report.pdf", b"report-bytes");
     edit(&h, "Bank");
     h.send(ed(EditorAction::AddAttachment));
-    assert_eq!(h.answer_pick(Some("docs/report.pdf")), aegis_platform::PickRequest::OpenAttachment);
+    assert_eq!(
+        h.answer_pick(Some("docs/report.pdf")),
+        aegis_platform::PickRequest::OpenAttachment
+    );
     let e = editor(&h);
     assert_eq!(e.attachments.len(), 1);
     assert_eq!(e.attachments[0].name, "report.pdf");
@@ -398,7 +466,11 @@ fn attachments_are_added_replaced_renamed_saved_and_removed_through_the_picker()
     h.send(ed(EditorAction::Save));
     save_file(&h);
     let file = read_db(&path);
-    let bank = file.vault().entries().find(|e| e.title() == "Bank").unwrap();
+    let bank = file
+        .vault()
+        .entries()
+        .find(|e| e.title() == "Bank")
+        .unwrap();
     assert_eq!(bank.attachments().count(), 0);
 }
 
@@ -449,7 +521,8 @@ fn the_totp_is_set_checked_shown_changed_and_removed_in_its_own_section() {
     // the secret itself can be shown on request
     h.send(Action::Reveal(RevealTarget::EditorTotpSecret));
     assert_eq!(
-        h.ui.revealed_text(RevealTarget::EditorTotpSecret).as_deref(),
+        h.ui.revealed_text(RevealTarget::EditorTotpSecret)
+            .as_deref(),
         Some("GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ")
     );
 
@@ -482,7 +555,11 @@ fn the_totp_is_set_checked_shown_changed_and_removed_in_its_own_section() {
     h.send(ed(EditorAction::Save));
     save_file(&h);
     let file = read_db(&path);
-    let shop = file.vault().entries().find(|e| e.title() == "Shop").unwrap();
+    let shop = file
+        .vault()
+        .entries()
+        .find(|e| e.title() == "Shop")
+        .unwrap();
     assert!(shop.has_totp());
     drop(file);
     // in the detail pane: configured, no code until asked
@@ -504,7 +581,10 @@ fn the_totp_is_set_checked_shown_changed_and_removed_in_its_own_section() {
             steam: false,
         },
     }));
-    assert_eq!(editor(&h).totp.status, TotpStatus::Configured { period: 30 });
+    assert_eq!(
+        editor(&h).totp.status,
+        TotpStatus::Configured { period: 30 }
+    );
     h.send(ed(EditorAction::RemoveTotp));
     assert_eq!(editor(&h).totp.status, TotpStatus::None);
     h.send(ed(EditorAction::Save));
@@ -531,10 +611,9 @@ fn the_generator_proposes_a_password_the_user_can_use_without_it_crossing_the_gu
     let panel = editor(&h).generator.expect("generator panel");
     assert!(panel.has_preview);
     assert!(panel.strength.is_some());
-    let first = h
-        .ui
-        .revealed_text(RevealTarget::GeneratorPreview)
-        .expect("a preview was sent");
+    let first =
+        h.ui.revealed_text(RevealTarget::GeneratorPreview)
+            .expect("a preview was sent");
     assert_eq!(first.chars().count(), panel.options.length as usize);
 
     h.send(ed(EditorAction::Generator(GeneratorAction::SetOptions(
@@ -575,7 +654,11 @@ fn the_generator_proposes_a_password_the_user_can_use_without_it_crossing_the_gu
     h.send(ed(EditorAction::Save));
     save_file(&h);
     let file = read_db(&path);
-    let shop = file.vault().entries().find(|e| e.title() == "Shop").unwrap();
+    let shop = file
+        .vault()
+        .entries()
+        .find(|e| e.title() == "Shop")
+        .unwrap();
     assert_eq!(shop.password().map(|p| p.as_str().to_owned()), Some(wanted));
     drop(file);
 
@@ -597,7 +680,9 @@ fn history_of_an_entry_can_be_restored_trimmed_and_cleared_after_questions() {
         let id = vault
             .create_entry(
                 root,
-                &aegis_core::vault::EntryFields::new().title("Hist").username("u1"),
+                &aegis_core::vault::EntryFields::new()
+                    .title("Hist")
+                    .username("u1"),
             )
             .unwrap();
         for name in ["u2", "u3", "u4"] {
@@ -644,7 +729,10 @@ fn custom_icons_come_from_png_files_and_deleting_one_asks() {
     h.files.put("icons/bad.png", b"GIF89a not a png");
     edit(&h, "Shop");
     h.send(ed(EditorAction::AddCustomIcon));
-    assert_eq!(h.answer_pick(Some("icons/bad.png")), aegis_platform::PickRequest::OpenIcon);
+    assert_eq!(
+        h.answer_pick(Some("icons/bad.png")),
+        aegis_platform::PickRequest::OpenIcon
+    );
     assert!(editor(&h).errors.iter().any(|e| e.part == EditorPart::Icon));
     assert!(h.snapshot().icons.icons.is_empty());
 
@@ -655,7 +743,10 @@ fn custom_icons_come_from_png_files_and_deleting_one_asks() {
     let icon = snapshot.icons.icons[0].id;
     assert_eq!(editor(&h).icon, Some(aegis_ui_api::IconRef::Custom(icon)));
     h.send(ed(EditorAction::Save));
-    assert_eq!(h.row("Shop").icon, Some(aegis_ui_api::IconRef::Custom(icon)));
+    assert_eq!(
+        h.row("Shop").icon,
+        Some(aegis_ui_api::IconRef::Custom(icon))
+    );
 
     edit(&h, "Shop");
     h.send(ed(EditorAction::DeleteCustomIcon(icon)));
@@ -715,8 +806,7 @@ fn only_one_editor_is_open_at_a_time() {
     h.send(Action::Main(MainAction::EditEntry(h.entry("Shop"))));
     assert_eq!(editor(&h).title, "Bank");
     assert!(
-        h.ui
-            .events()
+        h.ui.events()
             .contains(&aegis_ui_null::TransientEvent::Raised(Surface::Editor))
     );
     // actions for a missing editor are ignored

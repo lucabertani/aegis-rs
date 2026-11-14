@@ -91,7 +91,12 @@ fn the_keys_are_ctrl_digits_and_enter_is_bound_to_nothing() {
         );
     }
     // the shortcuts are written on the popup
-    assert!(popup.bindings.iter().all(|b| !b.keys_text.is_empty() && !b.label.is_empty()));
+    assert!(
+        popup
+            .bindings
+            .iter()
+            .all(|b| !b.keys_text.is_empty() && !b.label.is_empty())
+    );
     assert!(popup.bindings.iter().any(|b| b.keys_text == "Ctrl+Shift+2"));
     // Enter, alone or with any modifier, does nothing (D15)
     for modifiers in [
@@ -122,7 +127,10 @@ fn typing_in_the_popup_filters_and_the_selection_follows_the_best_result() {
     shortcut(&h, None);
     h.send(quick(QuickSearchAction::Query("mail".into())));
     assert_eq!(titles(&h), ["Mail account"]);
-    assert_eq!(h.snapshot().quick_search.unwrap().selected, Some(popup_entry(&h, "Mail account")));
+    assert_eq!(
+        h.snapshot().quick_search.unwrap().selected,
+        Some(popup_entry(&h, "Mail account"))
+    );
     assert_eq!(h.snapshot().quick_search.unwrap().query, "mail");
     h.send(quick(QuickSearchAction::Query("zzz".into())));
     assert!(titles(&h).is_empty());
@@ -137,7 +145,10 @@ fn typing_in_the_popup_filters_and_the_selection_follows_the_best_result() {
     // an entry that is not among the results cannot be selected
     h.send(quick(QuickSearchAction::Query("bank".into())));
     h.send(quick(QuickSearchAction::Select(shop)));
-    assert_eq!(h.snapshot().quick_search.unwrap().selected, Some(h.entry("Bank")));
+    assert_eq!(
+        h.snapshot().quick_search.unwrap().selected,
+        Some(h.entry("Bank"))
+    );
 }
 
 #[test]
@@ -145,7 +156,10 @@ fn entries_that_match_the_active_window_come_first_as_suggestions() {
     let h = open_standard(Settings::default());
     shortcut(&h, Some("Shop - Mozilla Firefox"));
     let popup = h.snapshot().quick_search.unwrap();
-    assert_eq!(popup.target_window.as_deref(), Some("Shop - Mozilla Firefox"));
+    assert_eq!(
+        popup.target_window.as_deref(),
+        Some("Shop - Mozilla Firefox")
+    );
     assert_eq!(popup.suggested, 1);
     assert_eq!(titles(&h), ["Shop", "Bank", "Mail account"]);
     assert_eq!(popup.selected, Some(h.entry("Shop")));
@@ -161,10 +175,17 @@ fn copy_and_type_commands_act_on_the_selected_result_and_close_the_popup() {
         credential: Credential::Password,
         delivery: Delivery::Copy,
     })));
-    assert_eq!(h.clipboard.content(), Some(("bank-secret".to_owned(), true)));
+    assert_eq!(
+        h.clipboard.content(),
+        Some(("bank-secret".to_owned(), true))
+    );
     assert!(!h.is_open(Surface::QuickSearch));
     h.advance(15);
-    assert_eq!(h.clipboard.content(), None, "the clipboard clears after D17's time");
+    assert_eq!(
+        h.clipboard.content(),
+        None,
+        "the clipboard clears after D17's time"
+    );
 
     shortcut(&h, None);
     h.send(quick(QuickSearchAction::Query("shop".into())));
@@ -184,7 +205,10 @@ fn copy_and_type_commands_act_on_the_selected_result_and_close_the_popup() {
         credential: Credential::Totp,
         delivery: Delivery::Type,
     })));
-    assert_eq!(h.autotype.typed().last().map(String::as_str), Some("287082"));
+    assert_eq!(
+        h.autotype.typed().last().map(String::as_str),
+        Some("287082")
+    );
     shortcut(&h, None);
     h.send(quick(QuickSearchAction::Query("bank".into())));
     h.send(quick(QuickSearchAction::Run(QuickCommand {

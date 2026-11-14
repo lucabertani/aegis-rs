@@ -59,7 +59,11 @@ pub fn mem(pid: u32) -> Result<Mem, String> {
     // SAFETY: EX2 starts with the PROCESS_MEMORY_COUNTERS layout; `cb` tells the API the
     // real (larger) size of the buffer we pass.
     unsafe {
-        GetProcessMemoryInfo(h.0, (&mut c as *mut PROCESS_MEMORY_COUNTERS_EX2).cast::<PROCESS_MEMORY_COUNTERS>(), cb)
+        GetProcessMemoryInfo(
+            h.0,
+            (&mut c as *mut PROCESS_MEMORY_COUNTERS_EX2).cast::<PROCESS_MEMORY_COUNTERS>(),
+            cb,
+        )
     }
     .map_err(|e| format!("GetProcessMemoryInfo({pid}) failed: {e}"))?;
     Ok(Mem {
@@ -77,11 +81,22 @@ fn processes() -> Vec<(u32, u32, String)> {
         let Ok(snap) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else {
             return out;
         };
-        let mut e = PROCESSENTRY32W { dwSize: size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
+        let mut e = PROCESSENTRY32W {
+            dwSize: size_of::<PROCESSENTRY32W>() as u32,
+            ..Default::default()
+        };
         let mut ok = Process32FirstW(snap, &mut e).is_ok();
         while ok {
-            let len = e.szExeFile.iter().position(|&c| c == 0).unwrap_or(e.szExeFile.len());
-            out.push((e.th32ProcessID, e.th32ParentProcessID, String::from_utf16_lossy(&e.szExeFile[..len])));
+            let len = e
+                .szExeFile
+                .iter()
+                .position(|&c| c == 0)
+                .unwrap_or(e.szExeFile.len());
+            out.push((
+                e.th32ProcessID,
+                e.th32ParentProcessID,
+                String::from_utf16_lossy(&e.szExeFile[..len]),
+            ));
             ok = Process32NextW(snap, &mut e).is_ok();
         }
         let _ = CloseHandle(snap);
@@ -121,7 +136,10 @@ pub fn image_path(pid: u32) -> Option<String> {
     let mut buf = vec![0u16; 32768];
     let mut len = buf.len() as u32;
     // SAFETY: buffer and length describe valid writable memory.
-    unsafe { QueryFullProcessImageNameW(h.0, PROCESS_NAME_WIN32, PWSTR(buf.as_mut_ptr()), &mut len) }.ok()?;
+    unsafe {
+        QueryFullProcessImageNameW(h.0, PROCESS_NAME_WIN32, PWSTR(buf.as_mut_ptr()), &mut len)
+    }
+    .ok()?;
     Some(String::from_utf16_lossy(&buf[..len as usize]))
 }
 
@@ -139,7 +157,11 @@ pub fn sample(root: u32) -> Result<Sample, String> {
             count += 1;
         }
     }
-    Ok(Sample { root: root_mem, tree, tree_count: count })
+    Ok(Sample {
+        root: root_mem,
+        tree,
+        tree_count: count,
+    })
 }
 
 struct Enum<'a> {
@@ -164,7 +186,13 @@ unsafe extern "system" fn enum_cb(hwnd: HWND, lparam: LPARAM) -> windows::core::
             return true.into();
         }
         let mut cloaked = 0u32;
-        if DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED, (&mut cloaked as *mut u32).cast(), size_of::<u32>() as u32).is_ok()
+        if DwmGetWindowAttribute(
+            hwnd,
+            DWMWA_CLOAKED,
+            (&mut cloaked as *mut u32).cast(),
+            size_of::<u32>() as u32,
+        )
+        .is_ok()
             && cloaked != 0
         {
             return true.into();
@@ -191,7 +219,10 @@ pub fn main_window(pids: &[u32]) -> Option<HWND> {
     let mut st = Enum { pids, best: None };
     // SAFETY: the callback only dereferences the pointer during this synchronous call.
     unsafe {
-        let _ = EnumWindows(Some(enum_cb), LPARAM((&mut st as *mut Enum).cast::<()>() as isize));
+        let _ = EnumWindows(
+            Some(enum_cb),
+            LPARAM((&mut st as *mut Enum).cast::<()>() as isize),
+        );
     }
     st.best.map(|(_, h)| h)
 }
@@ -209,7 +240,12 @@ pub fn post_wheel(hwnd: HWND, down: bool) {
     let wparam = (delta as u16 as usize) << 16;
     // SAFETY: PostMessageW is safe to call with any handle; failure is ignored.
     unsafe {
-        let _ = PostMessageW(Some(hwnd), WM_MOUSEWHEEL, WPARAM(wparam), LPARAM(((y << 16) | x) as isize));
+        let _ = PostMessageW(
+            Some(hwnd),
+            WM_MOUSEWHEEL,
+            WPARAM(wparam),
+            LPARAM(((y << 16) | x) as isize),
+        );
     }
 }
 
@@ -240,6 +276,9 @@ pub fn post_close(pids: &[u32]) {
     let st = Close(pids);
     // SAFETY: synchronous enumeration; the pointer outlives the call.
     unsafe {
-        let _ = EnumWindows(Some(cb), LPARAM((&st as *const Close).cast::<()>() as isize));
+        let _ = EnumWindows(
+            Some(cb),
+            LPARAM((&st as *const Close).cast::<()>() as isize),
+        );
     }
 }

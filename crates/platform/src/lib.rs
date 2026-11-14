@@ -7,7 +7,7 @@
 //! for the traits and the executable plugs in the implementations; a platform implementation
 //! never has to depend on the application logic.
 //!
-//! The Windows implementations (from step 3.1: the tray icon and start with Windows) are in the
+//! The Windows implementations (from step 3.1: the tray icon and start with Windows; from 3.2: the global shortcut) are in the
 //! private `win` module, behind `cfg(windows)`, and use only the `windows` crate (D66). The
 //! only place of the project where `unsafe` is allowed is this crate.
 //!
@@ -33,6 +33,9 @@ pub enum PlatformErrorKind {
     Unavailable,
     /// The service exists but the operation failed (clipboard busy, target window gone…).
     Failed,
+    /// A global key combination is already registered by another program (or by another part of
+    /// this one).
+    AlreadyInUse,
 }
 
 impl PlatformError {
@@ -40,6 +43,14 @@ impl PlatformError {
     pub fn unavailable(detail: impl Into<String>) -> Self {
         Self {
             kind: PlatformErrorKind::Unavailable,
+            detail: detail.into(),
+        }
+    }
+
+    /// An error of kind [`PlatformErrorKind::AlreadyInUse`].
+    pub fn already_in_use(detail: impl Into<String>) -> Self {
+        Self {
+            kind: PlatformErrorKind::AlreadyInUse,
             detail: detail.into(),
         }
     }
@@ -239,6 +250,89 @@ pub trait Autostart: Send {
     fn is_enabled(&self) -> Result<bool, PlatformError>;
 }
 
+/// Modifier keys of a [`Hotkey`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub struct HotkeyModifiers {
+    /// Control.
+    pub ctrl: bool,
+    /// Alt.
+    pub alt: bool,
+    /// Shift.
+    pub shift: bool,
+    /// The Windows key.
+    pub win: bool,
+}
+
+/// The key of a [`Hotkey`]. The same keys the application's key chord can express; this crate does
+/// not know that type, so the application converts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum HotkeyKey {
+    /// A letter (lowercase `a` to `z`) or a digit (`0` to `9`).
+    Char(char),
+    /// Enter.
+    Enter,
+    /// Escape.
+    Escape,
+    /// Space bar.
+    Space,
+    /// Tab.
+    Tab,
+    /// Backspace.
+    Backspace,
+    /// Delete.
+    Delete,
+    /// Arrow up.
+    Up,
+    /// Arrow down.
+    Down,
+    /// Arrow left.
+    Left,
+    /// Arrow right.
+    Right,
+    /// Home.
+    Home,
+    /// End.
+    End,
+    /// Page up.
+    PageUp,
+    /// Page down.
+    PageDown,
+    /// Function key, 1 to 24.
+    F(u8),
+}
+
+/// A global key combination: modifiers and one key.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Hotkey {
+    /// Modifier keys held.
+    pub modifiers: HotkeyModifiers,
+    /// The key pressed.
+    pub key: HotkeyKey,
+}
+
+/// Receives each press of the registered global shortcut, with the title of the window that had
+/// the foreground at that moment (`None` when there was none or it has no title). Called from the
+/// hotkey's own thread, so it must only hand the press over (to the app's mailbox) and return.
+pub type HotkeyHandler = Box<dyn Fn(Option<String>) + Send>;
+
+/// A system-wide keyboard shortcut. At most one combination is registered at a time; the presses
+/// come back through the [`HotkeyHandler`] the implementation was given when it was made.
+pub trait GlobalHotkey: Send {
+    /// Registers `hotkey`, replacing the previous one.
+    ///
+    /// When this fails the previous registration, if any, is **left in place and working**.
+    /// Registering the combination that is already registered is not an error.
+    ///
+    /// # Errors
+    ///
+    /// [`PlatformErrorKind::AlreadyInUse`] when another program holds the combination;
+    /// another [`PlatformError`] when the key cannot be expressed or the system refuses.
+    fn register(&mut self, hotkey: Hotkey) -> Result<(), PlatformError>;
+
+    /// Removes the registration, if any, freeing the combination.
+    fn unregister(&mut self);
+}
+
 pub mod icon;
 
 #[cfg(windows)]
@@ -246,5 +340,5 @@ mod win;
 
 #[cfg(windows)]
 pub use win::{
-    WindowsAutostart, WindowsTray, RUN_KEY_PATH, RUN_VALUE_NAME,
+    ForegroundMemory, RUN_KEY_PATH, RUN_VALUE_NAME, WindowsAutostart, WindowsHotkey, WindowsTray,
 };

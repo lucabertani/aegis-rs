@@ -2,9 +2,7 @@
 
 use std::sync::Arc;
 
-use crate::{
-    AttachmentId, EntryId, FieldId, GroupId, IconRef, PasskeyId, RowView, VersionId,
-};
+use crate::{AttachmentId, EntryId, FieldId, GroupId, IconRef, PasskeyId, RowView, VersionId};
 
 /// The main window of an unlocked database.
 #[derive(Debug, Clone, PartialEq)]

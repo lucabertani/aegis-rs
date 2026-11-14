@@ -297,7 +297,11 @@ mod tests {
                 for _ in 0..10 {
                     let pw = generate(&opts).expect("generation succeeds");
                     for c in pw.as_str().bytes() {
-                        assert!(pool.contains(&c), "unexpected char {:?} for {opts:?}", c as char);
+                        assert!(
+                            pool.contains(&c),
+                            "unexpected char {:?} for {opts:?}",
+                            c as char
+                        );
                     }
                 }
             }
@@ -349,10 +353,19 @@ mod tests {
         for _ in 0..500 {
             let pw = generate(&opts).expect("generation succeeds");
             let s = pw.as_str();
-            assert!(s.bytes().any(|c| c.is_ascii_lowercase()), "no lowercase in {s:?}");
-            assert!(s.bytes().any(|c| c.is_ascii_uppercase()), "no uppercase in {s:?}");
+            assert!(
+                s.bytes().any(|c| c.is_ascii_lowercase()),
+                "no lowercase in {s:?}"
+            );
+            assert!(
+                s.bytes().any(|c| c.is_ascii_uppercase()),
+                "no uppercase in {s:?}"
+            );
             assert!(s.bytes().any(|c| c.is_ascii_digit()), "no digit in {s:?}");
-            assert!(s.bytes().any(|c| c.is_ascii_punctuation()), "no symbol in {s:?}");
+            assert!(
+                s.bytes().any(|c| c.is_ascii_punctuation()),
+                "no symbol in {s:?}"
+            );
         }
     }
 
@@ -366,7 +379,10 @@ mod tests {
             let pw = generate(&opts).expect("generation succeeds");
             let s = pw.as_str();
             assert!(s.bytes().any(|c| c.is_ascii_digit()), "no digit in {s:?}");
-            assert!(s.bytes().any(|c| c.is_ascii_punctuation()), "no symbol in {s:?}");
+            assert!(
+                s.bytes().any(|c| c.is_ascii_punctuation()),
+                "no symbol in {s:?}"
+            );
         }
     }
 
@@ -407,12 +423,19 @@ mod tests {
             require_each_class: false,
             ..Options::default()
         };
-        assert_eq!(generate(&opts).expect("generation succeeds").as_str().len(), 3);
+        assert_eq!(
+            generate(&opts).expect("generation succeeds").as_str().len(),
+            3
+        );
     }
 
     #[test]
     fn error_messages_are_meaningful() {
-        assert!(Error::NoCharacterClass.to_string().contains("no character class"));
+        assert!(
+            Error::NoCharacterClass
+                .to_string()
+                .contains("no character class")
+        );
         assert!(Error::ZeroLength.to_string().contains("at least 1"));
         let short = Error::LengthBelowClassCount {
             length: 3,
@@ -467,7 +490,10 @@ mod tests {
     fn entropy_matches_hand_computed_values() {
         // Default: 26 + 26 + 10 + 32 = 94 symbols, 20 * log2(94) = 131.0917770335...
         let default_bits = entropy_bits(&Options::default());
-        assert!((default_bits - 131.091_777_033_552_76).abs() < 1e-9, "got {default_bits}");
+        assert!(
+            (default_bits - 131.091_777_033_552_76).abs() < 1e-9,
+            "got {default_bits}"
+        );
 
         // Lowercase only, ambiguous excluded: 26 - 2 (l, o) = 24, 10 * log2(24) = 45.8496...
         let opts = Options {

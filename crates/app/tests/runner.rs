@@ -12,8 +12,8 @@ use aegis_ui_api::{
     Action, AppAction, Lifecycle, Mirror, SecretText, UiUpdate, UnlockAction, UpdateSink,
 };
 use common::{
-    FakeAutoType, FakeAutostart, FakeClipboard, FakeClock, FakeFiles, FakeLocale, FakePicker,
-    FakeSettingsStore, FakeTray, FakeUrls, PASSWORD, TestDir, standard_db,
+    FakeAutoType, FakeAutostart, FakeClipboard, FakeClock, FakeFiles, FakeHotkey, FakeLocale,
+    FakePicker, FakeSettingsStore, FakeTray, FakeUrls, PASSWORD, TestDir, standard_db,
 };
 use std::sync::Arc;
 
@@ -31,15 +31,12 @@ fn platform(clock: FakeClock) -> PlatformServices {
         locale: Box::new(FakeLocale::default()),
         tray: Box::new(FakeTray::default()),
         autostart: Box::new(FakeAutostart::default()),
+        hotkey: Box::new(FakeHotkey::default()),
     }
 }
 
 /// Folds updates into a mirror until `done` holds, or panics after a timeout.
-fn pump_until(
-    rx: &mpsc::Receiver<UiUpdate>,
-    mirror: &mut Mirror,
-    done: impl Fn(&Mirror) -> bool,
-) {
+fn pump_until(rx: &mpsc::Receiver<UiUpdate>, mirror: &mut Mirror, done: impl Fn(&Mirror) -> bool) {
     while !done(mirror) {
         let update = rx.recv_timeout(WAIT).expect("the app answers in time");
         mirror.apply(update);
@@ -52,7 +49,11 @@ fn an_app_on_its_own_thread_unlocks_in_the_background_and_quits() {
     let (path, _) = standard_db(&dir, "std.kdbx");
     let (tx, rx) = mpsc::channel::<UiUpdate>();
     let ui: Arc<dyn UpdateSink> = Arc::new(tx);
-    let runner = Runner::start(AppConfig::default(), platform(FakeClock::new(1_700_000_000)), ui);
+    let runner = Runner::start(
+        AppConfig::default(),
+        platform(FakeClock::new(1_700_000_000)),
+        ui,
+    );
     let actions = runner.actions();
     let mut mirror = Mirror::new();
 
@@ -68,7 +69,8 @@ fn an_app_on_its_own_thread_unlocks_in_the_background_and_quits() {
     }));
     // the key derivation ran on a thread of its own and its result came back as an event
     pump_until(&rx, &mut mirror, |m| {
-        m.state().is_some_and(|s| s.lifecycle == Lifecycle::Unlocked)
+        m.state()
+            .is_some_and(|s| s.lifecycle == Lifecycle::Unlocked)
     });
     assert!(mirror.state().unwrap().main.is_some());
     assert_eq!(mirror.rejected(), 0);

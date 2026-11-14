@@ -44,9 +44,9 @@
 
 use aegis_ui_api::{Key, KeyChord, Language, Modifiers, NoticeKind, SettingChange, Theme};
 
+use crate::App;
 use crate::settings::Settings;
 use crate::text::Msg;
-use crate::App;
 
 /// The format version this code writes.
 pub(crate) const FORMAT_VERSION: u32 = 1;
@@ -142,10 +142,7 @@ impl Persist {
 /// English for everything else (D28: only these two exist; D60/153).
 pub(crate) fn language_from_tag(tag: &str) -> Language {
     let lower = tag.trim().to_ascii_lowercase();
-    let primary = lower
-        .split(['-', '_', '.', '@'])
-        .next()
-        .unwrap_or("");
+    let primary = lower.split(['-', '_', '.', '@']).next().unwrap_or("");
     if matches!(primary, "it" | "ita" | "italian") {
         Language::Italian
     } else {
@@ -218,9 +215,7 @@ fn read_entry(loaded: &mut Loaded, key: &str, value: &str) -> bool {
         "save_automatically" => apply(boolean(value).map(SettingChange::SaveAutomatically)),
         "global_shortcut" => apply(chord_from_text(value).map(SettingChange::GlobalShortcut)),
         "auto_lock_minutes" => apply(number(value).map(SettingChange::AutoLockMinutes)),
-        "clipboard_clear_seconds" => {
-            apply(number(value).map(SettingChange::ClipboardClearSeconds))
-        }
+        "clipboard_clear_seconds" => apply(number(value).map(SettingChange::ClipboardClearSeconds)),
         "theme" => apply(theme(value).map(SettingChange::Theme)),
         "language" => {
             if let Some(language) = language(value) {
@@ -294,14 +289,20 @@ pub(crate) fn render(settings: &Settings, state: &Persist) -> String {
         // writing to a String cannot fail
         let _ = writeln!(out, "{key} = {value}");
     };
-    line("format_version", &state.version.max(FORMAT_VERSION).to_string());
+    line(
+        "format_version",
+        &state.version.max(FORMAT_VERSION).to_string(),
+    );
     line("start_at_login", bool_text(values.start_at_login));
     line("start_minimized", bool_text(values.start_minimized));
     line("close_minimizes", bool_text(values.close_minimizes));
     line("minimize_to_tray", bool_text(values.minimize_to_tray));
     line("global_shortcut", &chord_to_text(&values.global_shortcut));
     line("auto_lock_minutes", &values.auto_lock_minutes.to_string());
-    line("clipboard_clear_seconds", &values.clipboard_clear_seconds.to_string());
+    line(
+        "clipboard_clear_seconds",
+        &values.clipboard_clear_seconds.to_string(),
+    );
     line(
         "theme",
         match values.theme {
@@ -546,7 +547,10 @@ impl App {
         }
         let text = render(&self.settings, &self.persist);
         if let Err(error) = self.services.settings.save(text.as_bytes()) {
-            self.notify(NoticeKind::Warning, Msg::SettingsNotSaved(error.to_string()));
+            self.notify(
+                NoticeKind::Warning,
+                Msg::SettingsNotSaved(error.to_string()),
+            );
         }
     }
 }
@@ -565,10 +569,26 @@ mod tests {
 
     #[test]
     fn locale_tags_map_to_the_two_languages() {
-        for tag in ["it", "it-IT", "IT_it", "it_CH.UTF-8", "Italian_Italy.1252", " it-IT "] {
+        for tag in [
+            "it",
+            "it-IT",
+            "IT_it",
+            "it_CH.UTF-8",
+            "Italian_Italy.1252",
+            " it-IT ",
+        ] {
             assert_eq!(language_from_tag(tag), Language::Italian, "{tag:?}");
         }
-        for tag in ["en-US", "en", "de-DE", "fr", "", "zh-Hans-CN", "itx", "it x"] {
+        for tag in [
+            "en-US",
+            "en",
+            "de-DE",
+            "fr",
+            "",
+            "zh-Hans-CN",
+            "itx",
+            "it x",
+        ] {
             assert_eq!(language_from_tag(tag), Language::English, "{tag:?}");
         }
     }
@@ -587,7 +607,10 @@ mod tests {
         ];
         for sample in samples {
             let quoted = quote(sample);
-            assert!(!quoted.contains('\n') && !quoted.contains('\r'), "one line: {quoted:?}");
+            assert!(
+                !quoted.contains('\n') && !quoted.contains('\r'),
+                "one line: {quoted:?}"
+            );
             assert_eq!(unquote(&quoted).as_deref(), Some(sample), "{quoted}");
         }
     }
@@ -606,7 +629,10 @@ mod tests {
         ] {
             assert_eq!(unquote(bad), None, "{bad:?}");
         }
-        assert_eq!(unquote(r"D:\typed\by hand.kdbx").as_deref(), Some(r"D:\typed\by hand.kdbx"));
+        assert_eq!(
+            unquote(r"D:\typed\by hand.kdbx").as_deref(),
+            Some(r"D:\typed\by hand.kdbx")
+        );
     }
 
     #[test]
@@ -614,24 +640,66 @@ mod tests {
         let mut chords = vec![
             crate::settings::default_shortcut(),
             KeyChord {
-                modifiers: Modifiers { ctrl: true, alt: true, shift: true, logo: true },
+                modifiers: Modifiers {
+                    ctrl: true,
+                    alt: true,
+                    shift: true,
+                    logo: true,
+                },
                 key: Key::Char('p'),
             },
         ];
         for key in [
-            Key::Char('a'), Key::Char('9'), Key::Char('A'), Key::Char('+'), Key::Char('='),
-            Key::Char('#'), Key::Char(' '), Key::Char('è'), Key::Char('\u{1F512}'), Key::Enter,
-            Key::Escape, Key::Space, Key::Tab, Key::Backspace, Key::Delete, Key::Up, Key::Down,
-            Key::Left, Key::Right, Key::Home, Key::End, Key::PageUp, Key::PageDown, Key::F(1),
-            Key::F(24), Key::F(0), Key::F(255),
+            Key::Char('a'),
+            Key::Char('9'),
+            Key::Char('A'),
+            Key::Char('+'),
+            Key::Char('='),
+            Key::Char('#'),
+            Key::Char(' '),
+            Key::Char('è'),
+            Key::Char('\u{1F512}'),
+            Key::Enter,
+            Key::Escape,
+            Key::Space,
+            Key::Tab,
+            Key::Backspace,
+            Key::Delete,
+            Key::Up,
+            Key::Down,
+            Key::Left,
+            Key::Right,
+            Key::Home,
+            Key::End,
+            Key::PageUp,
+            Key::PageDown,
+            Key::F(1),
+            Key::F(24),
+            Key::F(0),
+            Key::F(255),
         ] {
-            for (ctrl, alt, shift, logo) in [(true, false, false, false), (false, true, true, false), (false, false, false, true)] {
-                chords.push(KeyChord { modifiers: Modifiers { ctrl, alt, shift, logo }, key });
+            for (ctrl, alt, shift, logo) in [
+                (true, false, false, false),
+                (false, true, true, false),
+                (false, false, false, true),
+            ] {
+                chords.push(KeyChord {
+                    modifiers: Modifiers {
+                        ctrl,
+                        alt,
+                        shift,
+                        logo,
+                    },
+                    key,
+                });
             }
         }
         for chord in chords {
             let text = chord_to_text(&chord);
-            assert!(!text.contains(['=', '#', '\n']) && text.is_ascii(), "{text}");
+            assert!(
+                !text.contains(['=', '#', '\n']) && text.is_ascii(),
+                "{text}"
+            );
             assert_eq!(chord_from_text(&text), Some(chord), "{text}");
         }
         // written by hand: case and spaces do not matter
@@ -643,7 +711,19 @@ mod tests {
 
     #[test]
     fn malformed_chords_are_refused() {
-        for bad in ["", "ctrl", "ctrl+", "+space", "ctrl+ctrl+a", "ctrl+a+b", "ctrl+nokey", "ctrl+f1x", "ctrl+char:zz", "ctrl+char:110000", "ctrl+ab"] {
+        for bad in [
+            "",
+            "ctrl",
+            "ctrl+",
+            "+space",
+            "ctrl+ctrl+a",
+            "ctrl+a+b",
+            "ctrl+nokey",
+            "ctrl+f1x",
+            "ctrl+char:zz",
+            "ctrl+char:110000",
+            "ctrl+ab",
+        ] {
             assert_eq!(chord_from_text(bad), None, "{bad:?}");
         }
     }
@@ -701,9 +781,16 @@ mod tests {
         assert_eq!(
             keys,
             [
-                "format_version", "start_at_login", "start_minimized", "close_minimizes",
-                "minimize_to_tray", "global_shortcut", "auto_lock_minutes",
-                "clipboard_clear_seconds", "theme", "save_automatically"
+                "format_version",
+                "start_at_login",
+                "start_minimized",
+                "close_minimizes",
+                "minimize_to_tray",
+                "global_shortcut",
+                "auto_lock_minutes",
+                "clipboard_clear_seconds",
+                "theme",
+                "save_automatically"
             ]
         );
         assert!(text.starts_with("# Aegis settings."));
@@ -736,12 +823,23 @@ mod tests {
         assert!(!v.start_minimized && !v.close_minimizes && !v.minimize_to_tray);
         assert_eq!(v.auto_lock_minutes, 15, "out of range: the default");
         assert_eq!(v.clipboard_clear_seconds, 15, "out of range: the default");
-        assert_eq!(v.global_shortcut, crate::settings::default_shortcut(), "no Ctrl/Alt/Win");
-        assert_eq!(v.theme, Theme::Light, "a later bad value does not undo a good one");
+        assert_eq!(
+            v.global_shortcut,
+            crate::settings::default_shortcut(),
+            "no Ctrl/Alt/Win"
+        );
+        assert_eq!(
+            v.theme,
+            Theme::Light,
+            "a later bad value does not undo a good one"
+        );
         assert!(v.save_automatically);
         assert_eq!(loaded.last_database, None);
         assert_eq!(loaded.last_key_file.as_deref(), Some("ok.key"));
-        assert_eq!(loaded.extra, vec![("weird_future".to_owned(), "{a: 1}".to_owned())]);
+        assert_eq!(
+            loaded.extra,
+            vec![("weird_future".to_owned(), "{a: 1}".to_owned())]
+        );
     }
 
     #[test]
@@ -758,7 +856,10 @@ mod tests {
             b"theme = ok\n\xff\xfe",
         ];
         for file in damaged {
-            assert!(parse(file, defaults(), Language::English).damaged, "{file:?}");
+            assert!(
+                parse(file, defaults(), Language::English).damaged,
+                "{file:?}"
+            );
         }
         let clean: [&[u8]; 4] = [
             b"",
@@ -767,7 +868,10 @@ mod tests {
             b"auto_lock_minutes = 999\nclipboard_clear_seconds = 5\n",
         ];
         for file in clean {
-            assert!(!parse(file, defaults(), Language::English).damaged, "{file:?}");
+            assert!(
+                !parse(file, defaults(), Language::English).damaged,
+                "{file:?}"
+            );
         }
         assert!(Loaded::unreadable(defaults(), Language::English).damaged);
         assert!(!Loaded::fresh(defaults(), Language::English).damaged);
@@ -775,7 +879,14 @@ mod tests {
 
     #[test]
     fn garbage_gives_the_defaults() {
-        for garbage in [&b""[..], b"\0\0\0\0", b"\xff\xfe\xfd", b"no equals here", b"=====", b"#\n#\n"] {
+        for garbage in [
+            &b""[..],
+            b"\0\0\0\0",
+            b"\xff\xfe\xfd",
+            b"no equals here",
+            b"=====",
+            b"#\n#\n",
+        ] {
             let loaded = parse(garbage, defaults(), Language::English);
             assert_eq!(loaded.settings, defaults());
             assert!(loaded.last_database.is_none() && loaded.extra.is_empty());
@@ -806,10 +917,16 @@ mod tests {
             defaults(),
             Language::English,
         );
-        assert_eq!(loaded.version, 7, "an unusable version does not replace a usable one");
+        assert_eq!(
+            loaded.version, 7,
+            "an unusable version does not replace a usable one"
+        );
         assert_eq!(
             loaded.extra,
-            vec![("other".to_owned(), "x".to_owned()), ("new_thing".to_owned(), "2".to_owned())]
+            vec![
+                ("other".to_owned(), "x".to_owned()),
+                ("new_thing".to_owned(), "2".to_owned())
+            ]
         );
         let text = render(&loaded.settings, &state_of(&loaded));
         assert!(text.contains("format_version = 7\n"));

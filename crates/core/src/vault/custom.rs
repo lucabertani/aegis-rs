@@ -478,8 +478,19 @@ mod tests {
         // exact comparison, as KeePassXC
         assert_eq!(check_field_name("title"), Ok(()));
         // the TOTP fields are not custom fields (step 1.12, D56)
-        for name in ["otp", "OTP", "TOTP Seed", "totp settings", "TimeOtp-Secret-Base32", "TimeOtp-Whatever"] {
-            assert_eq!(check_field_name(name), Err(EditError::TotpFieldName), "{name}");
+        for name in [
+            "otp",
+            "OTP",
+            "TOTP Seed",
+            "totp settings",
+            "TimeOtp-Secret-Base32",
+            "TimeOtp-Whatever",
+        ] {
+            assert_eq!(
+                check_field_name(name),
+                Err(EditError::TotpFieldName),
+                "{name}"
+            );
         }
         assert_eq!(check_field_name("otpx"), Ok(()));
         assert_eq!(check_field_name("TimeOtp"), Ok(()));

@@ -87,7 +87,9 @@ fn civil_from_days(days: i64) -> (i32, u8, u8) {
 
 /// The local date and time of `time`, for a clock that is `utc_offset_seconds` ahead of UTC.
 pub(crate) fn civil_from_timestamp(time: Timestamp, utc_offset_seconds: i32) -> ui::CivilDateTime {
-    let local = time.unix_seconds().saturating_add(i64::from(utc_offset_seconds));
+    let local = time
+        .unix_seconds()
+        .saturating_add(i64::from(utc_offset_seconds));
     let days = local.div_euclid(SECONDS_PER_DAY);
     let rest = local.rem_euclid(SECONDS_PER_DAY);
     let (year, month, day) = civil_from_days(days);
@@ -110,7 +112,8 @@ pub(crate) fn timestamp_from_civil(
         return None;
     }
     let days = days_from_civil(civil.year, civil.month, civil.day);
-    let local = days * SECONDS_PER_DAY + i64::from(civil.hour) * 3600 + i64::from(civil.minute) * 60;
+    let local =
+        days * SECONDS_PER_DAY + i64::from(civil.hour) * 3600 + i64::from(civil.minute) * 60;
     Some(Timestamp::from_unix_seconds(
         local - i64::from(utc_offset_seconds),
     ))

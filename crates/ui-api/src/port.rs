@@ -59,7 +59,7 @@ mod tests {
     use std::sync::{Arc, mpsc};
 
     use super::*;
-    use crate::{AppAction, UnlockAction, SecretText};
+    use crate::{AppAction, SecretText, UnlockAction};
 
     #[test]
     fn mpsc_senders_deliver_in_order() {

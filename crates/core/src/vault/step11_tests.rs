@@ -330,12 +330,7 @@ fn the_root_group_is_named_by_the_options() {
     assert_eq!(make(&CreateOptions::default()).root().name(), "Root");
     assert_eq!(make(&CreateOptions::new()).root().name(), "Root");
     assert_eq!(CreateOptions::default().root_group_name, "Root");
-    for name in [
-        "Radice",
-        "  spaced  ",
-        "Wurzel: äöü € 🔐 <&>",
-        "a\tb\nc",
-    ] {
+    for name in ["Radice", "  spaced  ", "Wurzel: äöü € 🔐 <&>", "a\tb\nc"] {
         let mut vault = make(&CreateOptions::new().root_group_name(name));
         assert_eq!(vault.root().name(), name);
         assert_eq!(
@@ -700,8 +695,7 @@ fn a_key_file_with_a_wrong_check_code_is_a_corrupt_key_file_not_a_wrong_password
     Vault::open(&bare, Credentials::new().with_key_file(b"any bytes at all")).unwrap();
     // a version 1.0 file has no check code to verify (a 2.0 file with data that is not hex is
     // refused since step 1.12)
-    let text =
-        "<KeyFile><Meta><Version>1.0</Version></Meta><Key><Data>NXyYiJMHg3ls+eBmjbAjWec9lcOToJiofbhNiFMTJMw=</Data></Key></KeyFile>";
+    let text = "<KeyFile><Meta><Version>1.0</Version></Meta><Key><Data>NXyYiJMHg3ls+eBmjbAjWec9lcOToJiofbhNiFMTJMw=</Data></Key></KeyFile>";
     let data = database_with_key(text.as_bytes());
     Vault::open(&data, Credentials::new().with_key_file(text.as_bytes())).unwrap();
 }

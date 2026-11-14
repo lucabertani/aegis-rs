@@ -10,11 +10,11 @@ use aegis_ui_api::{
     Transient,
 };
 
+use crate::App;
 use crate::convert::core_entry_id;
 use crate::errors::platform_msg;
 use crate::settings::REVEAL_TIMEOUT_SECONDS;
 use crate::text::{Msg, What};
-use crate::App;
 
 /// A value shown in the GUI, and when it is masked again.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -52,8 +52,7 @@ impl App {
         let Some(value) = self.secret_for(target) else {
             return;
         };
-        let deadline_ms =
-            self.services.clock.monotonic_ms() + REVEAL_TIMEOUT_SECONDS * 1000;
+        let deadline_ms = self.services.clock.monotonic_ms() + REVEAL_TIMEOUT_SECONDS * 1000;
         self.reveals.retain(|r| r.target != target);
         self.reveals.push(Reveal {
             target,
@@ -260,9 +259,7 @@ impl App {
         match owner {
             TotpOwner::Entry(id) => {
                 let entry = self.db.as_ref()?.vault().entry(core_entry_id(id))?;
-                let code = entry
-                    .totp_code_at(Timestamp::from_unix_seconds(now))
-                    .ok()?;
+                let code = entry.totp_code_at(Timestamp::from_unix_seconds(now)).ok()?;
                 Some(TotpCode {
                     owner,
                     code: SecretText::copy_of(&code.code),

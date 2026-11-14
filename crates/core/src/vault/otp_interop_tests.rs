@@ -140,7 +140,12 @@ pub(super) fn disagreement(cli: &Path, path: &Path, vault: &Vault, title: &str) 
 }
 
 /// Runs `disagreement` for every title, a few processes at a time.
-pub(super) fn all_disagreements(cli: &Path, path: &Path, vault: &Vault, titles: &[String]) -> Vec<String> {
+pub(super) fn all_disagreements(
+    cli: &Path,
+    path: &Path,
+    vault: &Vault,
+    titles: &[String],
+) -> Vec<String> {
     let found = std::sync::Mutex::new(Vec::new());
     let workers = 6;
     std::thread::scope(|scope| {

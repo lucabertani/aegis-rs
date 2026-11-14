@@ -90,9 +90,9 @@ pub(crate) fn edit_part(error: &EditError) -> EditorPart {
         },
         EditError::EmptyTag | EditError::TagWithSeparator => EditorPart::Tags,
         EditError::InvalidTimestamp => EditorPart::Expiry,
-        EditError::InvalidIconData | EditError::IconTooLarge | EditError::InvalidStandardIcon(_) => {
-            EditorPart::Icon
-        }
+        EditError::InvalidIconData
+        | EditError::IconTooLarge
+        | EditError::InvalidStandardIcon(_) => EditorPart::Icon,
         _ => EditorPart::General,
     }
 }
@@ -143,6 +143,9 @@ mod tests {
     #[test]
     fn any_other_key_file_error_keeps_the_generic_message_with_the_reason() {
         let error = io::Error::other("disk on fire");
-        assert_eq!(key_file_read_msg(&error), Msg::KeyFileUnreadable(error.to_string()));
+        assert_eq!(
+            key_file_read_msg(&error),
+            Msg::KeyFileUnreadable(error.to_string())
+        );
     }
 }

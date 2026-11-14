@@ -67,7 +67,11 @@ fn at_the_start_the_tray_gets_the_english_texts_and_no_lock() {
     assert!(!view.lock_available);
     assert_eq!(h.tray.updates(), 1, "told before the GUI even starts");
     h.start();
-    assert_eq!(h.tray.updates(), 1, "the GUI starting changes nothing for the tray");
+    assert_eq!(
+        h.tray.updates(),
+        1,
+        "the GUI starting changes nothing for the tray"
+    );
 }
 
 #[test]
@@ -147,7 +151,10 @@ fn a_change_of_language_retranslates_every_text_of_the_tray() {
     assert_eq!(view.open_label, "Apri Aegis");
     assert_eq!(view.lock_label, "Blocca");
     assert_eq!(view.quit_label, "Esci");
-    assert!(view.lock_available, "the language does not change what is available");
+    assert!(
+        view.lock_available,
+        "the language does not change what is available"
+    );
     set(&h, SettingChange::Language(aegis_ui_api::Language::English));
     assert_eq!(h.tray.current().tooltip, "Aegis \u{2014} unlocked");
     assert_eq!(h.tray.current().quit_label, "Quit");
@@ -178,7 +185,11 @@ fn a_click_or_open_in_the_tray_shows_the_window_and_raises_it() {
         tray(&h, action);
         assert!(h.app(|a| a.is_shown()), "{action:?}");
         assert!(h.is_open(Surface::Main), "{action:?}");
-        assert!(h.ui.events().contains(&TransientEvent::Raised(Surface::Main)), "{action:?}");
+        assert!(
+            h.ui.events()
+                .contains(&TransientEvent::Raised(Surface::Main)),
+            "{action:?}"
+        );
     }
 }
 
@@ -213,7 +224,10 @@ fn lock_from_the_tray_locks_without_bringing_a_window_up() {
     h.event(Event::HideToTray);
     tray(&h, TrayAction::Lock);
     assert_eq!(state(&h), State::Locked);
-    assert!(!h.app(|a| a.is_shown()), "nothing to ask: the app stays in the tray");
+    assert!(
+        !h.app(|a| a.is_shown()),
+        "nothing to ask: the app stays in the tray"
+    );
     assert!(h.ui.is_released());
     assert!(!h.tray.current().lock_available);
 }
@@ -229,7 +243,11 @@ fn lock_from_the_tray_with_unsaved_changes_brings_the_window_and_asks() {
     assert!(h.is_open(Surface::Main));
     let dialog = h.ui.top_dialog().expect("the unsaved-changes question");
     assert_eq!(dialog.kind, DialogKind::UnsavedChanges);
-    assert_eq!(state(&h), State::Unlocked, "nothing happens before the answer");
+    assert_eq!(
+        state(&h),
+        State::Unlocked,
+        "nothing happens before the answer"
+    );
     // answering "discard and lock" locks
     let discard = dialog
         .choices
@@ -249,11 +267,16 @@ fn lock_from_the_tray_with_an_edited_draft_asks_too() {
     let (h, _) = open_standard();
     let entry = h.entry("Bank");
     h.send(Action::Main(MainAction::EditEntry(entry)));
-    h.send(Action::Editor(aegis_ui_api::EditorAction::SetTitle("Changed".into())));
+    h.send(Action::Editor(aegis_ui_api::EditorAction::SetTitle(
+        "Changed".into(),
+    )));
     h.event(Event::HideToTray);
     tray(&h, TrayAction::Lock);
     assert!(h.app(|a| a.is_shown()));
-    assert_eq!(h.ui.top_dialog().expect("a question").kind, DialogKind::UnsavedChanges);
+    assert_eq!(
+        h.ui.top_dialog().expect("a question").kind,
+        DialogKind::UnsavedChanges
+    );
     assert_eq!(state(&h), State::Unlocked);
 }
 
@@ -295,7 +318,10 @@ fn quit_from_the_tray_with_unsaved_changes_brings_the_window_and_asks() {
     tray(&h, TrayAction::Quit);
     assert!(!h.app(|a| a.should_quit()));
     assert!(h.app(|a| a.is_shown()));
-    assert_eq!(h.ui.top_dialog().expect("a question").kind, DialogKind::UnsavedChanges);
+    assert_eq!(
+        h.ui.top_dialog().expect("a question").kind,
+        DialogKind::UnsavedChanges
+    );
 }
 
 #[test]
@@ -305,7 +331,11 @@ fn the_tray_events_do_not_count_as_activity_for_the_inactivity_lock() {
     h.advance(14 * MINUTE);
     tray(&h, TrayAction::Click);
     h.advance(MINUTE);
-    assert_eq!(state(&h), State::Locked, "showing the window is not activity (as it was)");
+    assert_eq!(
+        state(&h),
+        State::Locked,
+        "showing the window is not activity (as it was)"
+    );
 }
 
 // ---- start with Windows ---------------------------------------------------------------------
@@ -352,8 +382,16 @@ fn a_failed_autostart_change_shows_a_notice_and_the_setting_stays_as_it_was() {
     assert!(!h.app(|a| a.settings().values.start_at_login));
     let notice = h.snapshot().notice.expect("a notice");
     assert_eq!(notice.kind, NoticeKind::Error);
-    assert!(notice.text.contains("Start with Windows"), "{}", notice.text);
-    assert!(notice.text.contains("access denied"), "the detail is in English: {}", notice.text);
+    assert!(
+        notice.text.contains("Start with Windows"),
+        "{}",
+        notice.text
+    );
+    assert!(
+        notice.text.contains("access denied"),
+        "the detail is in English: {}",
+        notice.text
+    );
     // nothing was applied, reported for the platform layer or written to the file
     assert!(h.app(|a| a.take_changed_settings()).is_empty());
     assert_eq!(h.settings.saves(), 0);
@@ -374,7 +412,10 @@ fn a_failed_switching_off_keeps_the_setting_on() {
     set(&h, SettingChange::StartAtLogin(false));
     assert_eq!(h.autostart.calls(), [true, false]);
     assert!(h.snapshot().settings.unwrap().values.start_at_login);
-    assert_eq!(h.snapshot().notice.expect("a notice").kind, NoticeKind::Error);
+    assert_eq!(
+        h.snapshot().notice.expect("a notice").kind,
+        NoticeKind::Error
+    );
     assert!(h.autostart.enabled(), "the system still starts the program");
 }
 

@@ -3,7 +3,7 @@
 //! background work, and (from `aegis-platform`) clipboard, auto-type and file pickers.
 //!
 //! Real implementations of the platform traits arrive in Phase 3 (the tray and the autostart
-//! are in `aegis-platform` since step 3.1); [`SystemClock`], [`StdFiles`]
+//! are in `aegis-platform` since step 3.1, the global shortcut since 3.2); [`SystemClock`], [`StdFiles`]
 //! and the thread spawner of the runner are the real ones that need no OS-specific code.
 
 use std::io::{self, Read, Write};
@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use aegis_platform::{
-    AutoType, Autostart, Clipboard, FilePicker, SystemLocale, Tray, UrlOpener,
+    AutoType, Autostart, Clipboard, FilePicker, GlobalHotkey, SystemLocale, Tray, UrlOpener,
 };
 use zeroize::Zeroizing;
 
@@ -187,7 +187,8 @@ impl SettingsStore for StdSettingsStore {
             Err(error) => return Err(error),
         };
         let mut data = Vec::new();
-        file.take(MAX_SETTINGS_FILE_BYTES + 1).read_to_end(&mut data)?;
+        file.take(MAX_SETTINGS_FILE_BYTES + 1)
+            .read_to_end(&mut data)?;
         if u64::try_from(data.len()).unwrap_or(u64::MAX) > MAX_SETTINGS_FILE_BYTES {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
@@ -274,6 +275,8 @@ pub struct Services {
     pub tray: Box<dyn Tray>,
     /// Start with the operating system.
     pub autostart: Box<dyn Autostart>,
+    /// The global keyboard shortcut.
+    pub hotkey: Box<dyn GlobalHotkey>,
     /// Background work.
     pub spawner: Box<dyn Spawner>,
 }
@@ -286,8 +289,8 @@ mod tests {
 
     impl Dir {
         fn new(tag: &str) -> Self {
-            let path = std::env::temp_dir()
-                .join(format!("aegis-app-store-{}-{tag}", std::process::id()));
+            let path =
+                std::env::temp_dir().join(format!("aegis-app-store-{}-{tag}", std::process::id()));
             let _ = std::fs::remove_dir_all(&path);
             Self(path)
         }
@@ -313,7 +316,10 @@ mod tests {
             .flatten()
             .map(|e| e.file_name())
             .collect();
-        assert_eq!(leftovers, vec![std::ffi::OsString::from(SETTINGS_FILE_NAME)]);
+        assert_eq!(
+            leftovers,
+            vec![std::ffi::OsString::from(SETTINGS_FILE_NAME)]
+        );
     }
 
     #[test]
@@ -351,7 +357,10 @@ mod tests {
         std::fs::write(store.file_path(), &original).unwrap();
         std::fs::write(dir.0.join(SETTINGS_BAD_FILE_NAME), b"older").unwrap();
         store.keep_damaged().unwrap();
-        assert_eq!(std::fs::read(dir.0.join(SETTINGS_BAD_FILE_NAME)).unwrap(), original);
+        assert_eq!(
+            std::fs::read(dir.0.join(SETTINGS_BAD_FILE_NAME)).unwrap(),
+            original
+        );
         assert_eq!(std::fs::read(store.file_path()).unwrap(), original);
         let mut names: Vec<_> = std::fs::read_dir(&dir.0)
             .unwrap()

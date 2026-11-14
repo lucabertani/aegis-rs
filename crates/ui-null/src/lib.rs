@@ -40,7 +40,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use aegis_ui_api::{
     Action, ActionSink, AppAction, ChoiceId, ChoiceRole, Dialog, EntryId, EntryRow, Frontend,
     Lifecycle, MainAction, Mirror, Notice, RevealTarget, RowView, SecretText, Snapshot, Surface,
-    Transient, TotpOwner, UiUpdate, UnlockAction, UpdateSink,
+    TotpOwner, Transient, UiUpdate, UnlockAction, UpdateSink,
 };
 
 mod recorder;
@@ -250,7 +250,8 @@ impl NullUi {
 
     /// The open dialogs, the last one on top.
     pub fn dialogs(&self) -> Vec<Dialog> {
-        self.with_snapshot(|s| s.dialogs.clone()).unwrap_or_default()
+        self.with_snapshot(|s| s.dialogs.clone())
+            .unwrap_or_default()
     }
 
     /// The dialog that takes input, if any.
@@ -319,7 +320,10 @@ impl NullUi {
 
     /// `(seconds_remaining, period)` of the TOTP code shown for `owner`.
     pub fn totp_countdown(&self, owner: TotpOwner) -> Option<(u32, u32)> {
-        self.lock().totp.get(&owner).map(|&(_, left, period)| (left, period))
+        self.lock()
+            .totp
+            .get(&owner)
+            .map(|&(_, left, period)| (left, period))
     }
 
     /// Every transient received so far that the GUI acted on, oldest first.
@@ -460,7 +464,9 @@ impl UpdateSink for NullUi {
 
 /// The rows a view shows, in display order (what a list widget would draw).
 pub fn shown_rows(view: &RowView) -> Vec<EntryRow> {
-    (0..view.len()).filter_map(|i| view.row(i).cloned()).collect()
+    (0..view.len())
+        .filter_map(|i| view.row(i).cloned())
+        .collect()
 }
 
 #[cfg(test)]

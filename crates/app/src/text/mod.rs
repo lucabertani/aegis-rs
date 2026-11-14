@@ -316,6 +316,10 @@ pub enum Msg {
     // ---- misc -------------------------------------------------------------------------
     /// "Start with Windows" could not be changed (system reason); the setting was not changed.
     AutostartFailed(String),
+    /// The global shortcut is already taken by another program; the setting was not changed.
+    ShortcutInUse,
+    /// The global shortcut could not be registered (system reason); the setting was not changed.
+    ShortcutFailed(String),
     /// Details of the About screen.
     AboutTagline,
     /// A version row shown as "<date>" when its time is unknown.
@@ -592,8 +596,14 @@ mod tests {
             it.msg(&Msg::KeyFileUnreadable(detail.to_owned())),
             "Non è stato possibile leggere il file chiave."
         );
-        assert_eq!(it.msg(&Msg::Refused(detail.to_owned())), "La modifica è stata rifiutata.");
-        assert!(en.msg(&Msg::KeyFileUnreadable(detail.to_owned())).contains(detail));
+        assert_eq!(
+            it.msg(&Msg::Refused(detail.to_owned())),
+            "La modifica è stata rifiutata."
+        );
+        assert!(
+            en.msg(&Msg::KeyFileUnreadable(detail.to_owned()))
+                .contains(detail)
+        );
         assert!(en.msg(&Msg::Refused(detail.to_owned())).contains(detail));
     }
 
@@ -601,7 +611,10 @@ mod tests {
     fn dedicated_key_file_messages_have_exact_texts_in_both_languages() {
         let en = Texts::new(Language::English);
         let it = Texts::new(Language::Italian);
-        assert_eq!(it.msg(&Msg::KeyFileMissing), "Il file chiave non è stato trovato.");
+        assert_eq!(
+            it.msg(&Msg::KeyFileMissing),
+            "Il file chiave non è stato trovato."
+        );
         assert_eq!(en.msg(&Msg::KeyFileMissing), "The key file was not found.");
         assert_eq!(
             it.msg(&Msg::KeyFileAccessDenied),
@@ -621,21 +634,47 @@ mod tests {
             (Msg::TrayOpen, "Open Aegis", "Apri Aegis"),
             (Msg::TrayLock, "Lock", "Blocca"),
             (Msg::TrayQuit, "Quit", "Esci"),
-            (Msg::TrayTooltipNoDatabase, "Aegis \u{2014} no database", "Aegis \u{2014} nessun database"),
-            (Msg::TrayTooltipLocked, "Aegis \u{2014} locked", "Aegis \u{2014} bloccato"),
-            (Msg::TrayTooltipUnlocked, "Aegis \u{2014} unlocked", "Aegis \u{2014} sbloccato"),
+            (
+                Msg::TrayTooltipNoDatabase,
+                "Aegis \u{2014} no database",
+                "Aegis \u{2014} nessun database",
+            ),
+            (
+                Msg::TrayTooltipLocked,
+                "Aegis \u{2014} locked",
+                "Aegis \u{2014} bloccato",
+            ),
+            (
+                Msg::TrayTooltipUnlocked,
+                "Aegis \u{2014} unlocked",
+                "Aegis \u{2014} sbloccato",
+            ),
         ];
         for (msg, english, italian) in all {
             assert_eq!(en.msg(&msg), english);
             assert_eq!(it.msg(&msg), italian);
         }
         let detail = "os error 5 SECRET-DETAIL";
-        assert!(en.msg(&Msg::AutostartFailed(detail.to_owned())).contains(detail));
-        assert!(!it.msg(&Msg::AutostartFailed(detail.to_owned())).contains(detail));
+        assert!(
+            en.msg(&Msg::AutostartFailed(detail.to_owned()))
+                .contains(detail)
+        );
+        assert!(
+            !it.msg(&Msg::AutostartFailed(detail.to_owned()))
+                .contains(detail)
+        );
+        assert!(
+            en.msg(&Msg::ShortcutFailed(detail.to_owned()))
+                .contains(detail)
+        );
+        assert!(
+            !it.msg(&Msg::ShortcutFailed(detail.to_owned()))
+                .contains(detail)
+        );
     }
 
     /// Number of variants of [`Msg`]; [`position`] numbers them from 0.
-    const VARIANTS: usize = 122;
+    const VARIANTS: usize = 124;
 
     /// The number of each variant. No wildcard: a new variant does not compile until it is
     /// numbered here, and [`every_message_has_a_sample`] then checks that it has a sample.
@@ -764,6 +803,8 @@ mod tests {
             TrayTooltipLocked => 119,
             TrayTooltipUnlocked => 120,
             AutostartFailed(_) => 121,
+            ShortcutInUse => 122,
+            ShortcutFailed(_) => 123,
         }
     }
 
@@ -886,8 +927,16 @@ mod tests {
             Msg::TrayTooltipLocked,
             Msg::TrayTooltipUnlocked,
             Msg::AutostartFailed(text()),
+            Msg::ShortcutInUse,
+            Msg::ShortcutFailed(text()),
         ];
-        for what in [What::Username, What::Password, What::Totp, What::Url, What::Field] {
+        for what in [
+            What::Username,
+            What::Password,
+            What::Totp,
+            What::Url,
+            What::Field,
+        ] {
             all.push(Msg::Copied(what, 15));
             all.push(Msg::Typed(what));
         }
@@ -905,7 +954,11 @@ mod tests {
         ] {
             all.push(Msg::InvalidCrypto(problem));
         }
-        for change in [DiskChange::Changed, DiskChange::Missing, DiskChange::Unreadable] {
+        for change in [
+            DiskChange::Changed,
+            DiskChange::Missing,
+            DiskChange::Unreadable,
+        ] {
             all.push(Msg::FileChangedText(change));
         }
         all
@@ -959,7 +1012,10 @@ mod tests {
         let it = Texts::new(Language::Italian);
         for field in fields {
             let text = it.msg(&Msg::InvalidCharacters(field.to_owned()));
-            assert!(!text.contains(&format!("«{field}»")), "{field} is not translated: {text}");
+            assert!(
+                !text.contains(&format!("«{field}»")),
+                "{field} is not translated: {text}"
+            );
         }
     }
 }

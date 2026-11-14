@@ -37,7 +37,11 @@ fn main_window(revision: u64) -> MainWindow {
 }
 
 fn unlocked() -> Snapshot {
-    let mut snapshot = Snapshot::new(catalog(Language::Italian), appearance(), Lifecycle::Unlocked);
+    let mut snapshot = Snapshot::new(
+        catalog(Language::Italian),
+        appearance(),
+        Lifecycle::Unlocked,
+    );
     snapshot.main = Some(Box::new(main_window(1)));
     snapshot
 }
@@ -111,10 +115,12 @@ fn stale_or_misdirected_updates_are_refused_without_change() {
 fn surfaces_open_and_close() {
     let mut snapshot = Snapshot::new(catalog(Language::English), appearance(), Lifecycle::Locked);
     assert!(!snapshot.is_open(Surface::About));
-    assert!(snapshot.apply(StateUpdate::About(Some(Box::new(AboutScreen {
-        version: "0.1.0".into(),
-        details: Vec::new(),
-    })))));
+    assert!(
+        snapshot.apply(StateUpdate::About(Some(Box::new(AboutScreen {
+            version: "0.1.0".into(),
+            details: Vec::new(),
+        }))))
+    );
     assert!(snapshot.is_open(Surface::About));
     assert!(snapshot.apply(StateUpdate::About(None)));
     assert!(!snapshot.is_open(Surface::About));
@@ -138,7 +144,11 @@ fn folding_updates_equals_the_app_state() {
     // The GUI's mirror, built from a snapshot and updates.
     let mut mirror = Mirror::new();
     assert!(mirror.state().is_none());
-    assert!(mirror.apply(UiUpdate::Snapshot(Box::new(unlocked()))).is_none());
+    assert!(
+        mirror
+            .apply(UiUpdate::Snapshot(Box::new(unlocked())))
+            .is_none()
+    );
     let mut header = expected.main.as_ref().expect("main").header.clone();
     header.unsaved = true;
     mirror.apply(UiUpdate::Batch(vec![
@@ -150,7 +160,9 @@ fn folding_updates_equals_the_app_state() {
         StateUpdate::Focus(Pane::Search),
         StateUpdate::Header(header),
     ]));
-    mirror.apply(UiUpdate::State(StateUpdate::Notice(expected.notice.clone())));
+    mirror.apply(UiUpdate::State(StateUpdate::Notice(
+        expected.notice.clone(),
+    )));
     assert_eq!(mirror.state(), Some(&expected));
     assert_eq!(mirror.rejected(), 0);
 }

@@ -14,9 +14,11 @@ use std::sync::mpsc;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::{self, JoinHandle};
 
-use windows::Win32::Foundation::{ERROR_CLASS_ALREADY_EXISTS, GetLastError, HWND, LPARAM, LRESULT, POINT, WPARAM};
+use windows::Win32::Foundation::{
+    ERROR_CLASS_ALREADY_EXISTS, GetLastError, HWND, LPARAM, LRESULT, POINT, WPARAM,
+};
 use windows::Win32::Graphics::Gdi::{
-    BITMAPINFO, BITMAPINFOHEADER, BI_RGB, CreateBitmap, CreateDIBSection, DIB_RGB_COLORS,
+    BI_RGB, BITMAPINFO, BITMAPINFOHEADER, CreateBitmap, CreateDIBSection, DIB_RGB_COLORS,
     DeleteObject, HGDIOBJ,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
@@ -108,7 +110,9 @@ impl WindowsTray {
             }
             Err(_) => {
                 let _ = thread.join();
-                Err(PlatformError::failed("the tray thread stopped before it was ready"))
+                Err(PlatformError::failed(
+                    "the tray thread stopped before it was ready",
+                ))
             }
         }
     }
@@ -218,7 +222,9 @@ fn build(
     let atom = unsafe { RegisterClassW(&class) };
     // SAFETY: reads the calling thread's last error, just after the call that may have set it.
     if atom == 0 && unsafe { GetLastError() } != ERROR_CLASS_ALREADY_EXISTS {
-        return Err(PlatformError::failed("the tray window class could not be registered"));
+        return Err(PlatformError::failed(
+            "the tray window class could not be registered",
+        ));
     }
     let icon = create_icon(small_icon_size())?;
     // SAFETY: the class is registered; no parent, menu or creation data.
@@ -243,7 +249,9 @@ fn build(
         Err(error) => {
             // SAFETY: the icon is ours and not used by anything.
             let _ = unsafe { DestroyIcon(icon) };
-            return Err(PlatformError::failed(format!("the tray window could not be created: {error}")));
+            return Err(PlatformError::failed(format!(
+                "the tray window could not be created: {error}"
+            )));
         }
     };
     // SAFETY: a plain registration of a string, no pointers kept.
@@ -436,9 +444,7 @@ fn create_icon(size: u32) -> Result<HICON, PlatformError> {
     // the monochrome mask is ignored for an image with alpha, but it must exist; rows of 16 bits
     let mask_bytes = vec![0_u8; size.div_ceil(16) as usize * 2 * size as usize];
     // SAFETY: the buffer holds the rows of a `size` x `size` 1-bit bitmap and is copied.
-    let mask = unsafe {
-        CreateBitmap(side, side, 1, 1, Some(mask_bytes.as_ptr().cast()))
-    };
+    let mask = unsafe { CreateBitmap(side, side, 1, 1, Some(mask_bytes.as_ptr().cast())) };
     let icon_info = ICONINFO {
         fIcon: true.into(),
         xHotspot: 0,
@@ -519,7 +525,9 @@ mod tests {
             )
             .expect("posted");
         }
-        let action = rx.recv_timeout(std::time::Duration::from_secs(10)).expect("an action");
+        let action = rx
+            .recv_timeout(std::time::Duration::from_secs(10))
+            .expect("an action");
         assert_eq!(action, TrayAction::Click);
         // the shell announcing itself again must not break anything
         // SAFETY: as above; `RegisterWindowMessageW` only takes a static string.

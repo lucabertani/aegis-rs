@@ -45,7 +45,11 @@ fn select(h: &Harness, title: &str) {
 }
 
 fn detail(h: &Harness) -> aegis_ui_api::EntryDetail {
-    *h.snapshot().main.expect("main").detail.expect("a detail pane")
+    *h.snapshot()
+        .main
+        .expect("main")
+        .detail
+        .expect("a detail pane")
 }
 
 #[test]
@@ -95,7 +99,10 @@ fn search_lists_matches_from_the_whole_database_and_clearing_goes_back_to_the_gr
     assert_eq!(h.ui.main_titles(), ["Mail account"]);
     let main = h.snapshot().main.unwrap();
     assert_eq!(main.search_query, "mail");
-    assert_eq!(main.selected_group, None, "a search lists the whole database");
+    assert_eq!(
+        main.selected_group, None,
+        "a search lists the whole database"
+    );
 
     // by URL, by user name, case and accents do not matter
     h.send(Action::Main(MainAction::Search("EXAMPLE.COM".into())));
@@ -137,7 +144,11 @@ fn the_detail_pane_shows_the_entry_without_any_secret_and_hides_the_totp_field()
     let pin = d.fields.iter().find(|f| f.name == "PIN").expect("PIN");
     assert!(pin.protected);
     assert_eq!(pin.value, None);
-    let account = d.fields.iter().find(|f| f.name == "Account").expect("Account");
+    let account = d
+        .fields
+        .iter()
+        .find(|f| f.name == "Account")
+        .expect("Account");
     assert!(!account.protected);
     assert_eq!(account.value.as_deref(), Some("AC-1"));
     assert!(d.created.is_some() && d.modified.is_some());
@@ -195,16 +206,28 @@ fn deleting_an_entry_conceals_its_revealed_values_and_totp_code_and_clears_the_s
     select(&h, "Bank");
     let password = RevealTarget::EntryPassword(bank);
     h.send(Action::Reveal(password));
-    h.send(Action::WatchTotp(Some(aegis_ui_api::TotpOwner::Entry(bank))));
+    h.send(Action::WatchTotp(Some(aegis_ui_api::TotpOwner::Entry(
+        bank,
+    ))));
     assert!(h.ui.revealed_text(password).is_some());
-    assert!(h.ui.totp_text(aegis_ui_api::TotpOwner::Entry(bank)).is_some());
+    assert!(
+        h.ui.totp_text(aegis_ui_api::TotpOwner::Entry(bank))
+            .is_some()
+    );
 
     h.send(Action::Main(MainAction::DeleteEntry(bank)));
     assert_eq!(h.ui.revealed_count(), 0);
     assert_eq!(h.ui.totp_text(aegis_ui_api::TotpOwner::Entry(bank)), None);
     assert!(h.snapshot().main.unwrap().detail.is_none());
     // no timer keeps running for what is gone
-    common::assert_timers(&h, &[aegis_app::Timer::FilePoll, aegis_app::Timer::NoticeExpiry, aegis_app::Timer::InactivityLock]);
+    common::assert_timers(
+        &h,
+        &[
+            aegis_app::Timer::FilePoll,
+            aegis_app::Timer::NoticeExpiry,
+            aegis_app::Timer::InactivityLock,
+        ],
+    );
 }
 
 #[test]
@@ -267,7 +290,10 @@ fn deleting_a_group_clears_an_entry_selected_in_a_search_but_keeps_one_elsewhere
     select(&h, "Bank");
     h.send(Action::Main(MainAction::DeleteGroup(mail)));
     assert_eq!(h.ui.selected_entry(), Some(h.entry("Bank")));
-    assert_eq!(h.snapshot().main.unwrap().selected_group, Some(group(&h, "Root")));
+    assert_eq!(
+        h.snapshot().main.unwrap().selected_group,
+        Some(group(&h, "Root"))
+    );
 }
 
 #[test]
@@ -388,7 +414,10 @@ fn groups_can_be_created_renamed_moved_and_deleted_and_the_root_is_fixed() {
     // deleting a group with entries recycles it, entries included
     h.send(Action::Main(MainAction::DeleteGroup(group(&h, "Office"))));
     assert!(h.ui.dialogs().is_empty());
-    assert!(!group_names(&h).contains(&"Office".to_owned()), "collapsed bin hides it");
+    assert!(
+        !group_names(&h).contains(&"Office".to_owned()),
+        "collapsed bin hides it"
+    );
     let bin = group(&h, "Recycle Bin");
     h.send(Action::Main(MainAction::SetGroupExpanded {
         group: bin,
@@ -481,7 +510,10 @@ fn history_versions_can_be_viewed_and_their_password_revealed() {
         let id = vault
             .create_entry(
                 root,
-                &EntryFields::new().title("Hist").username("u1").password("pw-v1"),
+                &EntryFields::new()
+                    .title("Hist")
+                    .username("u1")
+                    .password("pw-v1"),
             )
             .expect("entry");
         vault
@@ -510,7 +542,9 @@ fn history_versions_can_be_viewed_and_their_password_revealed() {
     assert_eq!(h.ui.revealed_count(), 0);
     assert_eq!(detail(&h).username, "u2");
     // a version that does not exist is ignored
-    h.send(Action::Main(MainAction::ShowVersion(Some(VersionId::new(7)))));
+    h.send(Action::Main(MainAction::ShowVersion(Some(VersionId::new(
+        7,
+    )))));
     assert_eq!(detail(&h).version, None);
 }
 
@@ -518,7 +552,9 @@ fn history_versions_can_be_viewed_and_their_password_revealed() {
 fn an_attachment_of_the_selected_entry_is_saved_through_the_picker_and_never_crosses_to_the_gui() {
     let h = open_standard();
     select(&h, "Shop");
-    h.send(Action::Main(MainAction::SaveAttachment(AttachmentId::new(0))));
+    h.send(Action::Main(MainAction::SaveAttachment(AttachmentId::new(
+        0,
+    ))));
     let request = h.answer_pick(Some("out/copy.txt"));
     assert_eq!(
         request,
@@ -526,10 +562,15 @@ fn an_attachment_of_the_selected_entry_is_saved_through_the_picker_and_never_cro
             suggested_name: "note.txt".into()
         }
     );
-    assert_eq!(h.files.get("out/copy.txt"), Some(b"attachment body".to_vec()));
+    assert_eq!(
+        h.files.get("out/copy.txt"),
+        Some(b"attachment body".to_vec())
+    );
     assert!(!h.sent_log().contains("attachment body"));
     // an attachment that does not exist asks for nothing
-    h.send(Action::Main(MainAction::SaveAttachment(AttachmentId::new(5))));
+    h.send(Action::Main(MainAction::SaveAttachment(AttachmentId::new(
+        5,
+    ))));
     assert!(h.picker.pending().is_empty());
 }
 
@@ -543,7 +584,9 @@ fn actions_for_things_that_no_longer_exist_are_ignored() {
     h.send(Action::Main(MainAction::RestoreEntry(ghost)));
     h.send(Action::Main(MainAction::EditEntry(ghost)));
     h.send(Action::Main(MainAction::OpenUrl(ghost)));
-    h.send(Action::Main(MainAction::SelectGroup(GroupId::from_bytes([9; 16]))));
+    h.send(Action::Main(MainAction::SelectGroup(GroupId::from_bytes(
+        [9; 16],
+    ))));
     assert!(h.ui.dialogs().is_empty());
     assert!(!h.is_open(aegis_ui_api::Surface::Editor));
     assert_eq!(h.ui.main_titles(), ["Bank", "Shop"]);

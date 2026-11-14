@@ -46,7 +46,10 @@ fn the_window_shows_the_defaults_of_the_decisions() {
     assert_eq!(w.values.theme, Theme::Dark, "D2");
     assert_eq!(w.global_shortcut_text, "Ctrl+Shift+Space", "D14");
     assert_eq!((w.auto_lock_minutes.min, w.auto_lock_minutes.max), (1, 999));
-    assert_eq!((w.clipboard_clear_seconds.min, w.clipboard_clear_seconds.max), (5, 999));
+    assert_eq!(
+        (w.clipboard_clear_seconds.min, w.clipboard_clear_seconds.max),
+        (5, 999)
+    );
     assert!(!w.capturing_shortcut && w.error.is_none());
     // opening it twice changes nothing; the close button closes it
     open_settings(&h);
@@ -69,7 +72,10 @@ fn settings_apply_at_once_and_are_reported_for_the_platform_layer() {
     let w = window(&h);
     assert!(w.values.start_at_login && w.values.start_minimized);
     assert!(w.values.close_minimizes && w.values.minimize_to_tray);
-    assert_eq!((w.values.auto_lock_minutes, w.values.clipboard_clear_seconds), (30, 60));
+    assert_eq!(
+        (w.values.auto_lock_minutes, w.values.clipboard_clear_seconds),
+        (30, 60)
+    );
     assert_eq!(h.snapshot().appearance.theme, Theme::Light);
     assert_eq!(h.app(|a| a.settings().values), w.values);
     let changes = h.app(|a| a.take_changed_settings());
@@ -99,12 +105,18 @@ fn out_of_range_values_and_unusable_shortcuts_are_refused_with_a_message() {
     assert!(window(&h).error.is_none());
     set(&h, SettingChange::ClipboardClearSeconds(5));
     assert!(window(&h).error.is_none());
-    assert!(h.app(|a| a.take_changed_settings()).len() == 2, "refused changes are not reported");
+    assert!(
+        h.app(|a| a.take_changed_settings()).len() == 2,
+        "refused changes are not reported"
+    );
 
     // a shortcut with no modifier (or only Shift) would be taken every time it is typed
     h.send(Action::Settings(SettingsAction::BeginShortcutCapture));
     assert!(window(&h).capturing_shortcut);
-    set(&h, SettingChange::GlobalShortcut(chord(false, false, true, Key::Char('a'))));
+    set(
+        &h,
+        SettingChange::GlobalShortcut(chord(false, false, true, Key::Char('a'))),
+    );
     assert!(window(&h).error.is_some());
     assert!(window(&h).capturing_shortcut, "the recording goes on");
     let chosen = chord(true, true, false, Key::Char('p'));

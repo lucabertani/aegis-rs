@@ -30,7 +30,7 @@ use std::time::Duration;
 use aegis_core::vault::Timestamp;
 use aegis_platform::{TrayAction, TrayView};
 use aegis_ui_api::{
-    Action, Appearance, AppAction, Catalog, ChoiceRole, DialogId, DialogKind, Language, Lifecycle,
+    Action, AppAction, Appearance, Catalog, ChoiceRole, DialogId, DialogKind, Language, Lifecycle,
     Notice, NoticeKind, Snapshot, StateUpdate, Surface, Transient, UiUpdate, UpdateSink,
 };
 
@@ -194,7 +194,10 @@ impl App {
         let settings = loaded.settings;
         let (initial_database, initial_key_file) =
             if config.initial_database.is_some() || config.initial_key_file.is_some() {
-                (config.initial_database.clone(), config.initial_key_file.clone())
+                (
+                    config.initial_database.clone(),
+                    config.initial_key_file.clone(),
+                )
             } else {
                 (
                     loaded.last_database.as_ref().map(PathBuf::from),
@@ -206,10 +209,7 @@ impl App {
         let catalog = Arc::new(texts.catalog());
         let now = services.clock.monotonic_ms();
         let now_unix = services.clock.unix_seconds();
-        let unlock = UnlockState::new(
-            initial_database.as_deref(),
-            initial_key_file.as_deref(),
-        );
+        let unlock = UnlockState::new(initial_database.as_deref(), initial_key_file.as_deref());
         let mut app = Self {
             shown: !settings.values.start_minimized,
             config,
@@ -249,6 +249,7 @@ impl App {
             tray_shown: None,
         };
         app.sync_tray();
+        app.register_shortcut_at_start();
         app
     }
 
@@ -334,9 +335,10 @@ impl App {
                 None => snapshot.unlock = Some(Box::new(self.unlock.screen(&self.texts))),
                 Some(db) => {
                     snapshot.main = Some(Box::new(db.main_window(&ctx, self.read_only)));
-                    snapshot.editor = self.draft.as_ref().and_then(|draft| {
-                        self.editor_view(draft).map(Box::new)
-                    });
+                    snapshot.editor = self
+                        .draft
+                        .as_ref()
+                        .and_then(|draft| self.editor_view(draft).map(Box::new));
                     snapshot.database_settings = self
                         .db_settings
                         .as_ref()
@@ -453,7 +455,10 @@ impl App {
 
     /// How long until something needs a [`tick`](Self::tick); `None` when nothing is pending.
     pub fn next_wakeup(&self) -> Option<Duration> {
-        self.pending_timers().into_iter().map(|(_, wait)| wait).min()
+        self.pending_timers()
+            .into_iter()
+            .map(|(_, wait)| wait)
+            .min()
     }
 
     /// Every deadline the app is waiting for and how long until it, ordered by [`Timer`].
@@ -841,7 +846,11 @@ impl App {
                             save: false,
                         },
                     ),
-                    (Label::Key(aegis_ui_api::TextKey::Cancel), ChoiceRole::Cancel, Pending::Nothing),
+                    (
+                        Label::Key(aegis_ui_api::TextKey::Cancel),
+                        ChoiceRole::Cancel,
+                        Pending::Nothing,
+                    ),
                 ],
                 Some(0),
                 Some(2),

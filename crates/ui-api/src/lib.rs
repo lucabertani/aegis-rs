@@ -115,8 +115,8 @@ pub use editor::{
     GeneratorPanel, TotpAlgorithm, TotpEditor, TotpParams,
 };
 pub use ids::{
-    AttachmentId, ChoiceId, CustomIconId, DialogId, EntryId, FieldId, GroupId, PasskeyId,
-    Revision, VersionId,
+    AttachmentId, ChoiceId, CustomIconId, DialogId, EntryId, FieldId, GroupId, PasskeyId, Revision,
+    VersionId,
 };
 pub use list::{EntryRow, RowOrder, RowTable, RowView};
 pub use main_window::{

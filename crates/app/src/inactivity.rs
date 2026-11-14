@@ -95,9 +95,10 @@ impl App {
     /// When the inactivity lock is due on the monotonic clock; `None` while no database is
     /// unlocked.
     pub(crate) fn inactivity_deadline(&self) -> Option<u64> {
-        self.db
-            .is_some()
-            .then(|| self.last_activity_ms.saturating_add(self.inactivity_limit_ms()))
+        self.db.is_some().then(|| {
+            self.last_activity_ms
+                .saturating_add(self.inactivity_limit_ms())
+        })
     }
 
     /// Milliseconds without activity: the larger of the monotonic and the wall-clock reading.
@@ -113,7 +114,9 @@ impl App {
             .unix_seconds()
             .saturating_sub(self.last_activity_unix)
             .saturating_sub(1);
-        let wall = u64::try_from(wall_seconds).unwrap_or(0).saturating_mul(1000);
+        let wall = u64::try_from(wall_seconds)
+            .unwrap_or(0)
+            .saturating_mul(1000);
         mono.max(wall)
     }
 

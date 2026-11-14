@@ -9,9 +9,9 @@ use std::time::Duration;
 
 use aegis_app::{Event, Settings, State, Timer};
 use aegis_ui_api::{
-    Action, AppAction, Credential, DatabaseSettingsAction, Delivery, EditorAction, Lifecycle, MainAction,
-    NoticeKind, QuickSearchAction, RevealTarget, SettingChange, SettingsAction, Surface, TotpOwner,
-    UnlockAction,
+    Action, AppAction, Credential, DatabaseSettingsAction, Delivery, EditorAction, Lifecycle,
+    MainAction, NoticeKind, QuickSearchAction, RevealTarget, SettingChange, SettingsAction,
+    Surface, TotpOwner, UnlockAction,
 };
 use common::{Harness, PASSWORD, assert_timers, change_on_disk, read_db, standard_db};
 
@@ -129,7 +129,10 @@ fn things_that_happen_by_themselves_are_not_activity() {
     change_on_disk(&path, |vault| {
         let root = vault.root().id();
         vault
-            .create_entry(root, &aegis_core::vault::EntryFields::new().title("External"))
+            .create_entry(
+                root,
+                &aegis_core::vault::EntryFields::new().title("External"),
+            )
             .unwrap();
     });
     h.advance(5);
@@ -138,7 +141,10 @@ fn things_that_happen_by_themselves_are_not_activity() {
     h.advance(5 * MINUTE - 5 - 1);
     assert_eq!(state(&h), State::Unlocked);
     h.advance(1);
-    assert!(is_locked(&h), "15 minutes after the last thing the user did");
+    assert!(
+        is_locked(&h),
+        "15 minutes after the last thing the user did"
+    );
 }
 
 #[test]
@@ -252,7 +258,10 @@ fn every_cause_saves_first_and_locks() {
         assert!(h.snapshot().main.unwrap().header.unsaved);
         cause(&h);
         assert!(is_locked(&h), "{name}");
-        assert!(in_bin(&path, "Bank"), "{name}: the changes were saved before locking");
+        assert!(
+            in_bin(&path, "Bank"),
+            "{name}: the changes were saved before locking"
+        );
         assert!(h.ui.notice().is_none(), "{name}");
         assert!(h.ui.dialogs().is_empty(), "{name}");
         assert_timers(&h, &[]);
@@ -268,14 +277,22 @@ fn every_cause_locks_anyway_and_warns_when_the_save_failed() {
         readonly(&path, true);
         cause(&h);
         assert!(is_locked(&h), "{name}");
-        let notice = h.ui.notice().unwrap_or_else(|| panic!("{name}: no warning"));
+        let notice =
+            h.ui.notice()
+                .unwrap_or_else(|| panic!("{name}: no warning"));
         assert_eq!(notice.kind, NoticeKind::Warning, "{name}");
-        assert!(h.ui.dialogs().is_empty(), "{name}: no question is left open");
+        assert!(
+            h.ui.dialogs().is_empty(),
+            "{name}: no question is left open"
+        );
         readonly(&path, false);
         assert!(!in_bin(&path, "Bank"), "{name}: nothing was written");
         texts.push(notice.text);
     }
-    assert!(texts.windows(2).all(|pair| pair[0] == pair[1]), "one path, one message");
+    assert!(
+        texts.windows(2).all(|pair| pair[0] == pair[1]),
+        "one path, one message"
+    );
 }
 
 #[test]
@@ -294,7 +311,14 @@ fn a_file_changed_by_another_program_is_not_overwritten_by_an_automatic_lock() {
     assert!(h.ui.dialogs().is_empty());
     let file = read_db(&path);
     assert!(file.vault().entries().any(|e| e.title() == "Theirs"));
-    assert!(!file.vault().entries().find(|e| e.title() == "Bank").unwrap().in_recycle_bin());
+    assert!(
+        !file
+            .vault()
+            .entries()
+            .find(|e| e.title() == "Bank")
+            .unwrap()
+            .in_recycle_bin()
+    );
 }
 
 // ---- the tray -------------------------------------------------------------------------------
@@ -310,7 +334,11 @@ fn in_the_tray_the_lock_sends_nothing_and_brings_no_window_up() {
     assert_eq!(state(&h), State::Locked);
     assert!(h.ui.is_released());
     assert!(!h.app(|a| a.is_shown()));
-    assert_eq!(h.sent_log().len(), sent, "a released GUI was sent something");
+    assert_eq!(
+        h.sent_log().len(),
+        sent,
+        "a released GUI was sent something"
+    );
     assert_eq!(h.ui.release_count(), releases);
     assert_timers(&h, &[]);
     // the window comes back on the user's request, locked
@@ -329,7 +357,10 @@ fn in_the_tray_a_failed_save_neither_asks_nor_shows_the_window() {
     let sent = h.sent_log().len();
     h.advance(15 * MINUTE);
     assert_eq!(state(&h), State::Locked);
-    assert!(h.ui.is_released(), "the read-only question did not bring the window up");
+    assert!(
+        h.ui.is_released(),
+        "the read-only question did not bring the window up"
+    );
     assert!(!h.app(|a| a.is_shown()));
     assert_eq!(h.sent_log().len(), sent);
     // the warning waits for the window and does not expire by itself (D61/176)
@@ -352,7 +383,10 @@ fn in_the_tray_with_the_popup_open_the_popup_is_locked_and_empty() {
     assert!(!h.ui.popup_rows().is_empty());
     h.advance(15 * MINUTE);
     assert_eq!(state(&h), State::Locked);
-    assert!(h.is_open(Surface::QuickSearch), "the popup is the user's, the app leaves it");
+    assert!(
+        h.is_open(Surface::QuickSearch),
+        "the popup is the user's, the app leaves it"
+    );
     assert!(h.snapshot().quick_search.unwrap().locked);
     assert!(h.ui.popup_rows().is_empty());
     assert!(!h.is_open(Surface::Unlock) && !h.is_open(Surface::Main));
@@ -407,28 +441,43 @@ fn an_editor_with_an_edited_draft_is_applied_and_saved_before_the_lock() {
             .unwrap()
             .history_count();
         h.send(Action::Main(MainAction::EditEntry(h.entry("Bank"))));
-        h.send(Action::Editor(EditorAction::SetTitle("Bank renamed".into())));
+        h.send(Action::Editor(EditorAction::SetTitle(
+            "Bank renamed".into(),
+        )));
         assert!(h.snapshot().editor.unwrap().dirty);
         cause(&h);
         assert!(is_locked(&h), "{name}");
         assert!(!h.is_open(Surface::Editor), "{name}");
-        assert!(h.ui.notice().is_none(), "{name}: nothing was lost, no warning");
+        assert!(
+            h.ui.notice().is_none(),
+            "{name}: nothing was lost, no warning"
+        );
         assert!(h.ui.dialogs().is_empty(), "{name}");
         assert!(!h.app(|a| a.has_unsaved_changes()), "{name}");
         assert_eq!(h.app(|a| a.save_counts()), (1, 1), "{name}: one attempt");
         let file = read_db(&path);
         let titles: Vec<&str> = file.vault().entries().map(|e| e.title()).collect();
-        assert!(titles.contains(&"Bank renamed"), "{name}: the draft was applied and saved");
+        assert!(
+            titles.contains(&"Bank renamed"),
+            "{name}: the draft was applied and saved"
+        );
         assert!(!titles.contains(&"Bank"), "{name}");
         // the same single history version as the user's own save (D60/149)
-        let renamed = file.vault().entries().find(|e| e.title() == "Bank renamed").unwrap();
+        let renamed = file
+            .vault()
+            .entries()
+            .find(|e| e.title() == "Bank renamed")
+            .unwrap();
         assert_eq!(renamed.history_count(), history_before + 1, "{name}");
         drop(file);
         assert_timers(&h, &[]);
         // unlocking again: no editor, no draft
         h.unlock(&path, PASSWORD);
         assert!(!h.is_open(Surface::Editor), "{name}");
-        assert!(h.ui.main_titles().contains(&"Bank renamed".to_owned()), "{name}");
+        assert!(
+            h.ui.main_titles().contains(&"Bank renamed".to_owned()),
+            "{name}"
+        );
     }
 }
 
@@ -459,16 +508,29 @@ fn an_edited_draft_that_does_not_validate_is_discarded_with_a_warning_and_the_re
     delete(&h, "Shop");
     h.send(Action::Main(MainAction::EditEntry(h.entry("Bank"))));
     // a tag with a separator is refused when the draft is applied (as by the user's own save)
-    h.send(Action::Editor(EditorAction::SetTags(vec!["bad,tag".into()])));
+    h.send(Action::Editor(EditorAction::SetTags(vec![
+        "bad,tag".into(),
+    ])));
     h.advance(15 * MINUTE);
     assert!(is_locked(&h));
     assert!(!h.is_open(Surface::Editor));
     assert_eq!(h.ui.notice().unwrap().kind, NoticeKind::Warning);
     assert!(h.ui.dialogs().is_empty());
-    assert!(in_bin(&path, "Shop"), "the other changes were saved all the same");
+    assert!(
+        in_bin(&path, "Shop"),
+        "the other changes were saved all the same"
+    );
     let file = read_db(&path);
-    let bank = file.vault().entries().find(|e| e.title() == "Bank").unwrap();
-    assert_eq!(bank.tags(), tags_before.as_slice(), "the draft was not applied");
+    let bank = file
+        .vault()
+        .entries()
+        .find(|e| e.title() == "Bank")
+        .unwrap();
+    assert_eq!(
+        bank.tags(),
+        tags_before.as_slice(),
+        "the draft was not applied"
+    );
     drop(file);
     assert_timers(&h, &[]);
     h.unlock(&path, PASSWORD);
@@ -479,7 +541,9 @@ fn an_edited_draft_that_does_not_validate_is_discarded_with_a_warning_and_the_re
 fn an_edited_draft_is_not_saved_over_a_file_changed_by_another_program() {
     let (h, path) = open_default();
     h.send(Action::Main(MainAction::EditEntry(h.entry("Bank"))));
-    h.send(Action::Editor(EditorAction::SetTitle("Bank renamed".into())));
+    h.send(Action::Editor(EditorAction::SetTitle(
+        "Bank renamed".into(),
+    )));
     change_on_disk(&path, |vault| {
         let root = vault.root().id();
         vault
@@ -494,22 +558,37 @@ fn an_edited_draft_is_not_saved_over_a_file_changed_by_another_program() {
     assert!(file.vault().entries().any(|e| e.title() == "Theirs"));
     assert!(file.vault().entries().any(|e| e.title() == "Bank"));
     assert!(!file.vault().entries().any(|e| e.title() == "Bank renamed"));
-    assert_eq!(h.app(|a| a.save_counts()), (1, 0), "one attempt, which failed");
+    assert_eq!(
+        h.app(|a| a.save_counts()),
+        (1, 0),
+        "one attempt, which failed"
+    );
 }
 
 #[test]
 fn in_the_tray_an_edited_draft_is_applied_and_saved_without_sending_anything() {
     let (h, path) = open_default();
     h.send(Action::Main(MainAction::EditEntry(h.entry("Bank"))));
-    h.send(Action::Editor(EditorAction::SetTitle("Bank renamed".into())));
+    h.send(Action::Editor(EditorAction::SetTitle(
+        "Bank renamed".into(),
+    )));
     h.event(Event::HideToTray);
     assert!(h.ui.is_released());
     let sent = h.sent_log().len();
     h.advance(15 * MINUTE);
     assert_eq!(state(&h), State::Locked);
     assert!(h.ui.is_released());
-    assert_eq!(h.sent_log().len(), sent, "a released GUI was sent something");
-    assert!(read_db(&path).vault().entries().any(|e| e.title() == "Bank renamed"));
+    assert_eq!(
+        h.sent_log().len(),
+        sent,
+        "a released GUI was sent something"
+    );
+    assert!(
+        read_db(&path)
+            .vault()
+            .entries()
+            .any(|e| e.title() == "Bank renamed")
+    );
     assert_timers(&h, &[]);
     assert!(h.app(|a| a.snapshot().notice).is_none());
 }
@@ -518,16 +597,27 @@ fn in_the_tray_an_edited_draft_is_applied_and_saved_without_sending_anything() {
 fn in_the_tray_a_draft_that_does_not_validate_is_lost_silently_until_the_window_returns() {
     let (h, path) = open_default();
     h.send(Action::Main(MainAction::EditEntry(h.entry("Bank"))));
-    h.send(Action::Editor(EditorAction::SetTags(vec!["bad,tag".into()])));
+    h.send(Action::Editor(EditorAction::SetTags(vec![
+        "bad,tag".into(),
+    ])));
     h.event(Event::HideToTray);
     let sent = h.sent_log().len();
     h.advance(15 * MINUTE);
     assert_eq!(state(&h), State::Locked);
-    assert_eq!(h.sent_log().len(), sent, "a released GUI was sent something");
+    assert_eq!(
+        h.sent_log().len(),
+        sent,
+        "a released GUI was sent something"
+    );
     assert_timers(&h, &[]);
     h.event(Event::ShowMainWindow);
     assert_eq!(h.ui.notice().unwrap().kind, NoticeKind::Warning);
-    assert!(read_db(&path).vault().entries().any(|e| e.title() == "Bank"));
+    assert!(
+        read_db(&path)
+            .vault()
+            .entries()
+            .any(|e| e.title() == "Bank")
+    );
 }
 
 fn open_db_settings(h: &Harness) {
@@ -552,7 +642,11 @@ fn a_database_settings_draft_is_applied_and_saved_before_the_lock() {
         assert!(h.ui.notice().is_none(), "{name}");
         assert!(h.ui.dialogs().is_empty(), "{name}");
         assert_eq!(h.app(|a| a.save_counts()), (1, 1), "{name}: one attempt");
-        assert_eq!(read_db(&path).vault().metadata().name(), Some("Renamed"), "{name}");
+        assert_eq!(
+            read_db(&path).vault().metadata().name(),
+            Some("Renamed"),
+            "{name}"
+        );
         assert_timers(&h, &[]);
     }
 }
@@ -581,7 +675,10 @@ fn other_crypto(h: &Harness) -> DatabaseSettingsAction {
     })
 }
 
-type Sensitive = (&'static str, fn(&Harness, &Path) -> Vec<DatabaseSettingsAction>);
+type Sensitive = (
+    &'static str,
+    fn(&Harness, &Path) -> Vec<DatabaseSettingsAction>,
+);
 
 /// D62/183: every kind of master-key or encryption change that a draft can hold.
 fn sensitive_changes() -> Vec<Sensitive> {
@@ -640,7 +737,10 @@ fn master_key_and_encryption_in_the_draft_are_discarded_with_a_warning_and_the_r
             assert_eq!(file.vault().metadata().name(), Some("Renamed"), "{label}");
             // the old credentials open it, with the old encryption
             assert_eq!(file.vault().crypto_settings(), &crypto_before, "{label}");
-            assert!(file.vault().has_password() && !file.vault().has_key_file(), "{label}");
+            assert!(
+                file.vault().has_password() && !file.vault().has_key_file(),
+                "{label}"
+            );
             drop(file);
             assert!(!opens_with_password(&path, "new-password"), "{label}");
             // no key file was generated or written at lock time
@@ -665,8 +765,16 @@ fn a_draft_with_only_master_key_or_encryption_changes_saves_nothing_and_warns() 
         h.advance(15 * MINUTE);
         assert!(is_locked(&h), "{what}");
         assert_eq!(h.ui.notice().unwrap().kind, NoticeKind::Warning, "{what}");
-        assert_eq!(h.app(|a| a.save_counts()), (0, 0), "{what}: nothing to save");
-        assert_eq!(std::fs::read(&path).unwrap(), before, "{what}: the file is untouched");
+        assert_eq!(
+            h.app(|a| a.save_counts()),
+            (0, 0),
+            "{what}: nothing to save"
+        );
+        assert_eq!(
+            std::fs::read(&path).unwrap(),
+            before,
+            "{what}: the file is untouched"
+        );
         assert!(!h.dir.join("generated.key").exists(), "{what}");
         assert_timers(&h, &[]);
     }
@@ -677,14 +785,19 @@ fn other_changes_are_saved_with_unsaved_vault_changes_by_one_attempt_and_one_war
     let (h, path) = open_default();
     delete(&h, "Shop");
     open_db_settings(&h);
-    h.send(dbs(DatabaseSettingsAction::SetDescription("Described".into())));
+    h.send(dbs(DatabaseSettingsAction::SetDescription(
+        "Described".into(),
+    )));
     h.send(dbs(new_password("new-password")));
     h.advance(15 * MINUTE);
     assert!(is_locked(&h));
     assert_eq!(h.ui.notice().unwrap().kind, NoticeKind::Warning);
     assert_eq!(h.app(|a| a.save_counts()), (1, 1), "one attempt");
     assert!(in_bin(&path, "Shop"));
-    assert_eq!(read_db(&path).vault().metadata().description(), Some("Described"));
+    assert_eq!(
+        read_db(&path).vault().metadata().description(),
+        Some("Described")
+    );
     assert!(!opens_with_password(&path, "new-password"));
 }
 
@@ -696,16 +809,21 @@ fn a_database_settings_draft_with_invalid_encryption_keeps_the_other_settings_an
     open_db_settings(&h);
     let window = h.snapshot().database_settings.unwrap();
     h.send(dbs(DatabaseSettingsAction::SetName("Kept".into())));
-    h.send(dbs(DatabaseSettingsAction::SetCrypto(aegis_ui_api::CryptoForm {
-        aes_rounds: 0,
-        ..window.crypto
-    })));
+    h.send(dbs(DatabaseSettingsAction::SetCrypto(
+        aegis_ui_api::CryptoForm {
+            aes_rounds: 0,
+            ..window.crypto
+        },
+    )));
     h.advance(15 * MINUTE);
     assert!(is_locked(&h));
     assert!(!h.is_open(Surface::DatabaseSettings));
     assert_eq!(h.ui.notice().unwrap().kind, NoticeKind::Warning);
     assert!(h.ui.dialogs().is_empty());
-    assert!(in_bin(&path, "Shop"), "the other changes were saved all the same");
+    assert!(
+        in_bin(&path, "Shop"),
+        "the other changes were saved all the same"
+    );
     assert_eq!(read_db(&path).vault().metadata().name(), Some("Kept"));
 }
 
@@ -729,7 +847,11 @@ fn in_the_tray_a_database_settings_draft_is_applied_and_saved_without_sending_an
     let sent = h.sent_log().len();
     h.advance(15 * MINUTE);
     assert_eq!(state(&h), State::Locked);
-    assert_eq!(h.sent_log().len(), sent, "a released GUI was sent something");
+    assert_eq!(
+        h.sent_log().len(),
+        sent,
+        "a released GUI was sent something"
+    );
     assert_eq!(read_db(&path).vault().metadata().name(), Some("Renamed"));
     assert_timers(&h, &[]);
 }
@@ -745,7 +867,11 @@ fn in_the_tray_a_discarded_master_key_sends_nothing_and_the_warning_waits_for_th
     h.advance(15 * MINUTE);
     assert_eq!(state(&h), State::Locked);
     assert!(h.ui.is_released());
-    assert_eq!(h.sent_log().len(), sent, "a released GUI was sent something");
+    assert_eq!(
+        h.sent_log().len(),
+        sent,
+        "a released GUI was sent something"
+    );
     assert_eq!(read_db(&path).vault().metadata().name(), Some("Renamed"));
     assert!(!opens_with_password(&path, "new-password"));
     assert_timers(&h, &[]);
@@ -759,9 +885,14 @@ fn a_manual_lock_still_asks_about_an_edited_entry_draft() {
     // out of scope of D61/174: the user's own "Lock" keeps asking
     let (h, _) = open_default();
     h.send(Action::Main(MainAction::EditEntry(h.entry("Bank"))));
-    h.send(Action::Editor(EditorAction::SetTitle("Bank renamed".into())));
+    h.send(Action::Editor(EditorAction::SetTitle(
+        "Bank renamed".into(),
+    )));
     h.send(Action::App(AppAction::Lock));
-    assert_eq!(h.ui.top_dialog().unwrap().kind, aegis_ui_api::DialogKind::UnsavedChanges);
+    assert_eq!(
+        h.ui.top_dialog().unwrap().kind,
+        aegis_ui_api::DialogKind::UnsavedChanges
+    );
     assert_eq!(state(&h), State::Unlocked);
 }
 
@@ -781,7 +912,10 @@ fn an_open_question_is_gone_and_what_it_was_about_is_saved() {
     let (h, path) = open_default();
     delete(&h, "Bank");
     h.send(Action::App(AppAction::Lock));
-    assert_eq!(h.ui.top_dialog().unwrap().kind, aegis_ui_api::DialogKind::UnsavedChanges);
+    assert_eq!(
+        h.ui.top_dialog().unwrap().kind,
+        aegis_ui_api::DialogKind::UnsavedChanges
+    );
     h.advance(15 * MINUTE);
     assert!(is_locked(&h));
     assert!(h.ui.dialogs().is_empty());
@@ -795,7 +929,10 @@ fn a_background_reload_that_is_still_running_is_dropped() {
     change_on_disk(&path, |vault| {
         let root = vault.root().id();
         vault
-            .create_entry(root, &aegis_core::vault::EntryFields::new().title("External"))
+            .create_entry(
+                root,
+                &aegis_core::vault::EntryFields::new().title("External"),
+            )
             .unwrap();
     });
     h.advance(5);
@@ -803,7 +940,10 @@ fn a_background_reload_that_is_still_running_is_dropped() {
     h.advance(15 * MINUTE);
     assert!(is_locked(&h));
     h.run_jobs();
-    assert!(is_locked(&h), "the result did not unlock or reload anything");
+    assert!(
+        is_locked(&h),
+        "the result did not unlock or reload anything"
+    );
     assert!(h.ui.dialogs().is_empty());
     assert!(h.ui.notice().is_none());
     assert_timers(&h, &[]);
@@ -886,7 +1026,15 @@ mod held_file {
         delete(&h, "Bank");
         let held = hold(&path);
         h.send(Action::App(AppAction::Save));
-        assert_timers(&h, &[Timer::SaveRetry, Timer::FilePoll, Timer::NoticeExpiry, Timer::InactivityLock]);
+        assert_timers(
+            &h,
+            &[
+                Timer::SaveRetry,
+                Timer::FilePoll,
+                Timer::NoticeExpiry,
+                Timer::InactivityLock,
+            ],
+        );
         h.advance(15 * MINUTE);
         assert!(is_locked(&h));
         assert_eq!(h.ui.notice().unwrap().kind, NoticeKind::Warning);
@@ -941,7 +1089,9 @@ fn the_count_starts_when_the_database_is_open_not_when_the_password_was_sent() {
     let h = Harness::new();
     let (path, _) = standard_db(&h.dir, "std.kdbx");
     h.start();
-    h.send(Action::Unlock(UnlockAction::SetDatabasePath(path.display().to_string())));
+    h.send(Action::Unlock(UnlockAction::SetDatabasePath(
+        path.display().to_string(),
+    )));
     h.send(Action::Unlock(UnlockAction::Submit {
         password: Some(aegis_ui_api::SecretText::copy_of(PASSWORD)),
     }));

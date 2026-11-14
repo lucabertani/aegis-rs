@@ -168,7 +168,10 @@ fn list_rows_follow_the_order_and_search_updates_replace_it() {
     let ui = NullUi::new();
     ui.send_update_for_test(unlocked_snapshot());
     assert_eq!(ui.main_titles(), ["Shop", "Bank", "Mail"]);
-    assert_eq!(ui.find_main_row("Bank").map(|r| r.id), Some(EntryId::from_bytes([0; 16])));
+    assert_eq!(
+        ui.find_main_row("Bank").map(|r| r.id),
+        Some(EntryId::from_bytes([0; 16]))
+    );
     assert!(ui.find_main_row("Nope").is_none());
 
     ui.send_update_for_test(UiUpdate::State(StateUpdate::EntryOrder {
@@ -216,7 +219,10 @@ fn batches_dialogs_and_notices_fold_in() {
     ui.send_update_for_test(UiUpdate::Batch(vec![
         StateUpdate::Dialogs(vec![
             dialog(1, &[(10, ChoiceRole::Primary)]),
-            dialog(2, &[(20, ChoiceRole::Destructive), (21, ChoiceRole::Cancel)]),
+            dialog(
+                2,
+                &[(20, ChoiceRole::Destructive), (21, ChoiceRole::Cancel)],
+            ),
         ]),
         StateUpdate::Notice(Some(Notice {
             kind: aegis_ui_api::NoticeKind::Info,
@@ -402,7 +408,10 @@ fn actions_go_to_the_sink_in_order() {
         other => panic!("unexpected {other:?}"),
     }
     assert!(matches!(&actions[2], Action::Main(MainAction::Search(q)) if q == "ban"));
-    assert!(matches!(actions[4], Action::Reveal(RevealTarget::EditorPassword)));
+    assert!(matches!(
+        actions[4],
+        Action::Reveal(RevealTarget::EditorPassword)
+    ));
     assert!(matches!(actions[7], Action::App(AppAction::Lock)));
 }
 
@@ -418,7 +427,10 @@ fn dialog_helpers_answer_the_top_dialog_only() {
     ui.send_update_for_test(unlocked_snapshot());
     ui.send_update_for_test(UiUpdate::State(StateUpdate::Dialogs(vec![
         dialog(1, &[(10, ChoiceRole::Primary)]),
-        dialog(2, &[(20, ChoiceRole::Destructive), (21, ChoiceRole::Cancel)]),
+        dialog(
+            2,
+            &[(20, ChoiceRole::Destructive), (21, ChoiceRole::Cancel)],
+        ),
     ])));
 
     assert!(ui.answer_top_dialog_with_role(ChoiceRole::Destructive));
@@ -430,7 +442,10 @@ fn dialog_helpers_answer_the_top_dialog_only() {
     assert_eq!(sent.len(), expect.len());
     for (action, (dialog, choice)) in sent.iter().zip(expect) {
         match action {
-            Action::Dialog { dialog: d, choice: c } => {
+            Action::Dialog {
+                dialog: d,
+                choice: c,
+            } => {
                 assert_eq!((*d, *c), (DialogId::new(dialog), ChoiceId::new(choice)));
             }
             other => panic!("unexpected {other:?}"),

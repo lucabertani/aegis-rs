@@ -517,5 +517,7 @@ pub(super) fn msg(msg: &Msg) -> String {
         AutostartFailed(_) => {
             "L'impostazione «Avvia con Windows» non è stata modificata.".into()
         }
+        ShortcutInUse => "La scorciatoia globale è già in uso da un altro programma.".into(),
+        ShortcutFailed(_) => "La scorciatoia globale non è stata registrata.".into(),
     }
 }

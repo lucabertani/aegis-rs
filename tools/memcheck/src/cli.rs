@@ -80,7 +80,8 @@ fn value<'a>(it: &mut impl Iterator<Item = &'a String>, flag: &str) -> Result<&'
 }
 
 fn num<T: std::str::FromStr>(s: &str, flag: &str) -> Result<T, String> {
-    s.parse().map_err(|_| format!("invalid value for {flag}: {s}"))
+    s.parse()
+        .map_err(|_| format!("invalid value for {flag}: {s}"))
 }
 
 /// Parses arguments (excluding argv[0]).
@@ -143,7 +144,10 @@ pub fn parse(args: &[String]) -> Result<Cli, String> {
                 return Err("--pid/--name are only valid with `attach`".into());
             }
             let exe = exe.ok_or("`run` requires an executable path")?;
-            cli.command = Some(Command::Run { exe, args: target_args });
+            cli.command = Some(Command::Run {
+                exe,
+                args: target_args,
+            });
         }
         Some("attach") => {
             if !target_args.is_empty() {
@@ -176,7 +180,10 @@ mod tests {
         assert_eq!(c.idle_secs, 3);
         assert_eq!(
             c.command,
-            Some(Command::Run { exe: "a.exe".into(), args: v(&["--x", "y"]) })
+            Some(Command::Run {
+                exe: "a.exe".into(),
+                args: v(&["--x", "y"])
+            })
         );
     }
 
@@ -184,8 +191,15 @@ mod tests {
     fn attach_needs_exactly_one_target() {
         assert!(parse(&v(&["attach"])).is_err());
         assert!(parse(&v(&["attach", "--pid", "1", "--name", "x"])).is_err());
-        let c = parse(&v(&["attach", "--name", "k.exe", "--no-scroll", "--max-tray-mb", "2.5"]))
-            .unwrap();
+        let c = parse(&v(&[
+            "attach",
+            "--name",
+            "k.exe",
+            "--no-scroll",
+            "--max-tray-mb",
+            "2.5",
+        ]))
+        .unwrap();
         assert!(c.no_scroll);
         assert_eq!(c.max_tray_mb, Some(2.5));
     }

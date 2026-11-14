@@ -24,9 +24,9 @@ fn switch(h: &Harness, language: Language) {
     if !h.is_open(Surface::Settings) {
         h.send(Action::App(AppAction::OpenSettings));
     }
-    h.send(Action::Settings(SettingsAction::Set(SettingChange::Language(
-        language,
-    ))));
+    h.send(Action::Settings(SettingsAction::Set(
+        SettingChange::Language(language),
+    )));
 }
 
 fn notice_text(h: &Harness) -> String {
@@ -69,8 +69,15 @@ fn fast_form(form: CryptoForm) -> CryptoForm {
 /// Creates a database at `target` from the unlock screen, with the names of the current language.
 fn create_db(h: &Harness, target: &Path) {
     h.send(Action::Unlock(UnlockAction::StartCreate));
-    let form = h.snapshot().unlock.expect("unlock screen").create.expect("create form");
-    h.send(Action::Unlock(UnlockAction::CreateSetCrypto(fast_form(form.crypto))));
+    let form = h
+        .snapshot()
+        .unlock
+        .expect("unlock screen")
+        .create
+        .expect("create form");
+    h.send(Action::Unlock(UnlockAction::CreateSetCrypto(fast_form(
+        form.crypto,
+    ))));
     h.send(Action::Unlock(UnlockAction::CreateSetPath(
         target.display().to_string(),
     )));
@@ -80,7 +87,11 @@ fn create_db(h: &Harness, target: &Path) {
         confirmation: password(),
     }));
     h.run_jobs();
-    assert_eq!(h.ui.lifecycle(), Some(Lifecycle::Unlocked), "the database was not created");
+    assert_eq!(
+        h.ui.lifecycle(),
+        Some(Lifecycle::Unlocked),
+        "the database was not created"
+    );
 }
 
 /// Adds an entry to the root group of the database at `path`, while it is locked.
@@ -119,7 +130,10 @@ fn the_language_switches_both_ways_for_labels_messages_and_the_saved_choice() {
     switch(&h, Language::Italian);
     assert_eq!(h.snapshot().catalog.language(), Language::Italian);
     assert_eq!(label(&h, TextKey::AppLock), "Blocca");
-    assert_eq!(notice_text(&h), "Password copiata, verrà cancellata tra 15 s.");
+    assert_eq!(
+        notice_text(&h),
+        "Password copiata, verrà cancellata tra 15 s."
+    );
     assert_eq!(store.value("language").as_deref(), Some("it"));
 
     // and back to English
@@ -130,7 +144,11 @@ fn the_language_switches_both_ways_for_labels_messages_and_the_saved_choice() {
     assert_eq!(store.value("language").as_deref(), Some("en"));
 
     // the saved choice wins over the language of the system at the next start
-    let again = Harness::with_parts(AppConfig::default(), store.clone(), FakeLocale::tag("it-IT"));
+    let again = Harness::with_parts(
+        AppConfig::default(),
+        store.clone(),
+        FakeLocale::tag("it-IT"),
+    );
     again.start();
     assert_eq!(again.snapshot().catalog.language(), Language::English);
     assert_eq!(again.snapshot().appearance.language, Language::English);

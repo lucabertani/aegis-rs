@@ -14,9 +14,9 @@ use aegis_ui_api::{
     Transient,
 };
 
+use crate::App;
 use crate::convert::{core_entry_id, entry_id};
 use crate::db::Db;
-use crate::App;
 
 /// The popup's state.
 #[derive(Debug, Clone)]
@@ -121,9 +121,24 @@ impl App {
         };
         let texts = &self.texts;
         let commands = [
-            ('1', Credential::Username, TextKey::QuickTypeUsername, TextKey::QuickCopyUsername),
-            ('2', Credential::Password, TextKey::QuickTypePassword, TextKey::QuickCopyPassword),
-            ('3', Credential::Totp, TextKey::QuickTypeTotp, TextKey::QuickCopyTotp),
+            (
+                '1',
+                Credential::Username,
+                TextKey::QuickTypeUsername,
+                TextKey::QuickCopyUsername,
+            ),
+            (
+                '2',
+                Credential::Password,
+                TextKey::QuickTypePassword,
+                TextKey::QuickCopyPassword,
+            ),
+            (
+                '3',
+                Credential::Totp,
+                TextKey::QuickTypeTotp,
+                TextKey::QuickCopyTotp,
+            ),
         ];
         // Enter is bound to nothing (D15)
         let mut bindings = Vec::new();

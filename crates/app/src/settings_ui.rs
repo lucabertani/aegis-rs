@@ -1,19 +1,19 @@
 //! The application settings window: what the GUI asks, how a change is applied (at once,
 //! D58/142) and what the app tells the rest of the program about it.
 //!
-//! Every change is also written to the settings file (`persist`); the effects on the operating
-//! system (autostart, the global shortcut: Phase 3) plug in through
-//! [`App::take_changed_settings`].
+//! Every change is also written to the settings file (`persist`). The two settings that are a fact
+//! about the system, autostart and the global shortcut, are first handed to the platform here;
+//! the other effects plug in through [`App::take_changed_settings`].
 
+use aegis_platform::{Hotkey, HotkeyKey, HotkeyModifiers, PlatformError, PlatformErrorKind};
 use aegis_ui_api::{
-    Appearance, NoticeKind, SettingChange, SettingsAction, SettingsWindow, StateUpdate, Surface,
+    Appearance, Key, KeyChord, NoticeKind, SettingChange, SettingsAction, SettingsWindow,
+    StateUpdate, Surface,
 };
 
-use crate::settings::{
-    SettingRefusal, Settings, AUTO_LOCK_MINUTES, CLIPBOARD_CLEAR_SECONDS,
-};
-use crate::text::{Msg, Texts};
 use crate::App;
+use crate::settings::{AUTO_LOCK_MINUTES, CLIPBOARD_CLEAR_SECONDS, SettingRefusal, Settings};
+use crate::text::{Msg, Texts};
 
 /// The state of the open settings window apart from the settings themselves.
 #[derive(Debug, Default)]
@@ -34,6 +34,47 @@ impl SettingsUi {
             global_shortcut_text: texts.chord(&settings.values.global_shortcut),
             capturing_shortcut: self.capturing_shortcut,
             error: self.error.as_ref().map(|msg| texts.msg(msg)),
+        }
+    }
+}
+
+/// The platform's plain description of a key combination.
+pub(crate) fn hotkey_from_chord(chord: &KeyChord) -> Hotkey {
+    let modifiers = chord.modifiers;
+    Hotkey {
+        modifiers: HotkeyModifiers {
+            ctrl: modifiers.ctrl,
+            alt: modifiers.alt,
+            shift: modifiers.shift,
+            win: modifiers.logo,
+        },
+        key: match chord.key {
+            Key::Char(c) => HotkeyKey::Char(c),
+            Key::Enter => HotkeyKey::Enter,
+            Key::Escape => HotkeyKey::Escape,
+            Key::Space => HotkeyKey::Space,
+            Key::Tab => HotkeyKey::Tab,
+            Key::Backspace => HotkeyKey::Backspace,
+            Key::Delete => HotkeyKey::Delete,
+            Key::Up => HotkeyKey::Up,
+            Key::Down => HotkeyKey::Down,
+            Key::Left => HotkeyKey::Left,
+            Key::Right => HotkeyKey::Right,
+            Key::Home => HotkeyKey::Home,
+            Key::End => HotkeyKey::End,
+            Key::PageUp => HotkeyKey::PageUp,
+            Key::PageDown => HotkeyKey::PageDown,
+            Key::F(n) => HotkeyKey::F(n),
+        },
+    }
+}
+
+/// What the user is told when the platform could not register the global shortcut.
+pub(crate) fn shortcut_error_msg(error: PlatformError) -> Msg {
+    match error.kind {
+        PlatformErrorKind::AlreadyInUse => Msg::ShortcutInUse,
+        PlatformErrorKind::Unavailable | PlatformErrorKind::Failed => {
+            Msg::ShortcutFailed(error.detail)
         }
     }
 }
@@ -75,6 +116,20 @@ impl App {
                     self.push_settings();
                     return;
                 }
+                // the same, for the global shortcut: the platform registers the new combination
+                // first (a failed replacement leaves the old one working), and only a combination
+                // the settings would accept is offered to it
+                if let SettingChange::GlobalShortcut(chord) = change
+                    && self.settings.apply_to_copy(change).is_ok()
+                    && let Err(error) = self.services.hotkey.register(hotkey_from_chord(&chord))
+                {
+                    // like a refused shortcut, the recording stays on: the user tries another
+                    if let Some(ui) = self.settings_ui.as_mut() {
+                        ui.error = Some(shortcut_error_msg(error));
+                    }
+                    self.push_settings();
+                    return;
+                }
                 match self.settings.apply(change) {
                     Ok(()) => {
                         if matches!(change, SettingChange::GlobalShortcut(_))
@@ -96,6 +151,16 @@ impl App {
             }
         }
         self.push_settings();
+    }
+
+    /// At the start: registers the shortcut of the settings. A failure (typically: another
+    /// program took the combination while Aegis was closed) is an error notice, the setting stays
+    /// as it is and the app works without the shortcut (provisional, question 215).
+    pub(crate) fn register_shortcut_at_start(&mut self) {
+        let hotkey = hotkey_from_chord(&self.settings.values.global_shortcut);
+        if let Err(error) = self.services.hotkey.register(hotkey) {
+            self.set_notice(NoticeKind::Error, shortcut_error_msg(error));
+        }
     }
 
     /// Makes the system start (or not start) the program at login.

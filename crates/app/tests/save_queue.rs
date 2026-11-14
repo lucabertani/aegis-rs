@@ -39,7 +39,11 @@ fn unsaved(h: &Harness) -> bool {
 
 fn titles_in_file(path: &Path) -> Vec<String> {
     let file = read_db(path);
-    let mut titles: Vec<String> = file.vault().entries().map(|e| e.title().to_owned()).collect();
+    let mut titles: Vec<String> = file
+        .vault()
+        .entries()
+        .map(|e| e.title().to_owned())
+        .collect();
     titles.sort();
     titles
 }
@@ -72,7 +76,10 @@ fn changes_wait_for_a_save_command_and_a_save_with_nothing_to_do_only_says_so() 
     delete(&h, "Bank");
     assert!(unsaved(&h));
     assert_eq!(counts(&h), (0, 0));
-    assert!(titles_in_file(&path).contains(&"Bank".to_owned()), "the file is untouched");
+    assert!(
+        titles_in_file(&path).contains(&"Bank".to_owned()),
+        "the file is untouched"
+    );
 
     save(&h);
     assert_eq!(counts(&h), (1, 1));
@@ -80,7 +87,11 @@ fn changes_wait_for_a_save_command_and_a_save_with_nothing_to_do_only_says_so() 
     assert_eq!(h.ui.notice().unwrap().kind, NoticeKind::Success);
     // the bin keeps the entry, so the file still has it, now in the bin
     let file = read_db(&path);
-    let bank = file.vault().entries().find(|e| e.title() == "Bank").unwrap();
+    let bank = file
+        .vault()
+        .entries()
+        .find(|e| e.title() == "Bank")
+        .unwrap();
     assert!(bank.in_recycle_bin());
 }
 
@@ -95,7 +106,11 @@ fn many_requests_before_the_queue_runs_make_one_save_with_the_latest_state() {
         app.handle(Action::Main(MainAction::DeleteEntry(shop)));
         app.handle(Action::App(AppAction::Save));
         app.handle(Action::App(AppAction::Save));
-        assert_eq!(app.save_counts(), (0, 0), "requests do not save by themselves");
+        assert_eq!(
+            app.save_counts(),
+            (0, 0),
+            "requests do not save by themselves"
+        );
         app.pump();
         assert_eq!(app.save_counts(), (1, 1), "one save for all the requests");
         app.pump();
@@ -122,7 +137,13 @@ fn with_autosave_every_change_is_saved_without_a_command() {
     delete(&h, "Shop");
     assert_eq!(counts(&h), (2, 2));
     let file = read_db(&path);
-    assert_eq!(file.vault().entries().filter(|e| e.in_recycle_bin()).count(), 2);
+    assert_eq!(
+        file.vault()
+            .entries()
+            .filter(|e| e.in_recycle_bin())
+            .count(),
+        2
+    );
 }
 
 #[test]
@@ -190,12 +211,14 @@ mod locked {
             h.advance_ms(1100);
             assert_eq!(counts(&h).0, expected);
         }
-        let dialog = h.ui.top_dialog().expect("after a few tries the user is told");
+        let dialog =
+            h.ui.top_dialog()
+                .expect("after a few tries the user is told");
         assert_eq!(dialog.kind, DialogKind::Error);
         // the retries stopped: more time passing brings no more attempts
-    h.advance(10);
-    assert_eq!(counts(&h).0, 4, "the retries stopped");
-    assert_eq!(h.ui.dialogs().len(), 1);
+        h.advance(10);
+        assert_eq!(counts(&h).0, 4, "the retries stopped");
+        assert_eq!(h.ui.dialogs().len(), 1);
         assert!(unsaved(&h));
 
         // the other program lets go; the user says try again
@@ -238,7 +261,11 @@ fn a_file_changed_on_disk_is_not_overwritten_unless_the_user_says_so() {
     assert_eq!(dialog.kind, DialogKind::FileChangedOnDisk);
     assert_eq!(dialog.choices.len(), 3);
     // the safe answer is the default
-    let cancel = dialog.choices.iter().find(|c| c.role == ChoiceRole::Cancel).unwrap();
+    let cancel = dialog
+        .choices
+        .iter()
+        .find(|c| c.role == ChoiceRole::Cancel)
+        .unwrap();
     assert_eq!(dialog.default_choice, Some(cancel.id));
     assert!(h.ui.dismiss_top_dialog());
     assert!(unsaved(&h));
@@ -305,7 +332,10 @@ fn checking_the_file_reloads_it_when_there_are_no_local_changes_and_asks_when_th
             .unwrap();
     });
     h.event(Event::CheckFileNow);
-    assert_eq!(h.ui.top_dialog().unwrap().kind, DialogKind::FileChangedOnDisk);
+    assert_eq!(
+        h.ui.top_dialog().unwrap().kind,
+        DialogKind::FileChangedOnDisk
+    );
     assert!(h.ui.dismiss_top_dialog());
     assert!(unsaved(&h));
 }
@@ -348,7 +378,14 @@ fn leaving_with_unsaved_changes_asks_and_each_answer_does_what_it_says() {
     h.check_sync();
     assert_eq!(h.ui.lifecycle(), Some(Lifecycle::Locked));
     let file = read_db(&path);
-    assert!(!file.vault().entries().find(|e| e.title() == "Bank").unwrap().in_recycle_bin());
+    assert!(
+        !file
+            .vault()
+            .entries()
+            .find(|e| e.title() == "Bank")
+            .unwrap()
+            .in_recycle_bin()
+    );
     drop(file);
 
     // save and lock
@@ -359,7 +396,13 @@ fn leaving_with_unsaved_changes_asks_and_each_answer_does_what_it_says() {
     h.check_sync();
     assert_eq!(h.ui.lifecycle(), Some(Lifecycle::Locked));
     let file = read_db(&path);
-    assert!(file.vault().entries().find(|e| e.title() == "Bank").unwrap().in_recycle_bin());
+    assert!(
+        file.vault()
+            .entries()
+            .find(|e| e.title() == "Bank")
+            .unwrap()
+            .in_recycle_bin()
+    );
     drop(file);
 
     // quit: save and quit
@@ -370,7 +413,13 @@ fn leaving_with_unsaved_changes_asks_and_each_answer_does_what_it_says() {
     h.check_sync();
     assert!(h.app(|a| a.should_quit()));
     let file = read_db(&path);
-    assert!(file.vault().entries().find(|e| e.title() == "Shop").unwrap().in_recycle_bin());
+    assert!(
+        file.vault()
+            .entries()
+            .find(|e| e.title() == "Shop")
+            .unwrap()
+            .in_recycle_bin()
+    );
 }
 
 #[test]
@@ -381,7 +430,11 @@ fn save_and_lock_stays_unlocked_when_the_save_fails() {
     h.send(Action::App(AppAction::Lock));
     assert!(h.ui.answer_top_dialog_with_role(ChoiceRole::Primary));
     h.check_sync();
-    assert_eq!(h.ui.lifecycle(), Some(Lifecycle::Unlocked), "nothing was lost");
+    assert_eq!(
+        h.ui.lifecycle(),
+        Some(Lifecycle::Unlocked),
+        "nothing was lost"
+    );
     assert_eq!(h.ui.top_dialog().unwrap().kind, DialogKind::ReadOnlyFile);
 }
 
@@ -393,7 +446,11 @@ fn an_automatic_lock_saves_first_and_says_so_when_it_could_not() {
     assert_eq!(h.ui.lifecycle(), Some(Lifecycle::Locked));
     let file = read_db(&path);
     assert!(
-        file.vault().entries().find(|e| e.title() == "Bank").unwrap().in_recycle_bin(),
+        file.vault()
+            .entries()
+            .find(|e| e.title() == "Bank")
+            .unwrap()
+            .in_recycle_bin(),
         "the changes were saved before locking"
     );
     drop(file);
@@ -498,7 +555,9 @@ fn changing_the_encryption_saves_at_once_and_other_settings_only_mark_unsaved_ch
 
     // a name only: unsaved, no save
     h.send(dbs(DatabaseSettingsAction::SetName("Renamed".into())));
-    h.send(dbs(DatabaseSettingsAction::SetDescription("about it".into())));
+    h.send(dbs(DatabaseSettingsAction::SetDescription(
+        "about it".into(),
+    )));
     h.send(dbs(DatabaseSettingsAction::Apply));
     assert_eq!(counts(&h), (0, 0));
     assert!(unsaved(&h));
@@ -559,9 +618,9 @@ fn the_master_key_always_keeps_a_password_or_a_key_file() {
 
     // add a generated key file, then the password may go
     let key = h.dir.join("added.key");
-    h.send(dbs(DatabaseSettingsAction::ChangeKeyFile(KeyFileChoice::Generate(
-        key.display().to_string(),
-    ))));
+    h.send(dbs(DatabaseSettingsAction::ChangeKeyFile(
+        KeyFileChoice::Generate(key.display().to_string()),
+    )));
     assert!(h.snapshot().database_settings.unwrap().has_key_file);
     h.send(dbs(DatabaseSettingsAction::RemovePassword));
     let window = h.snapshot().database_settings.unwrap();
@@ -572,12 +631,16 @@ fn the_master_key_always_keeps_a_password_or_a_key_file() {
     // the file now opens with the key file alone
     let opened = aegis_core::vault::VaultFile::open(
         &path,
-        aegis_core::vault::Credentials::new().with_key_file_path(&key).unwrap(),
+        aegis_core::vault::Credentials::new()
+            .with_key_file_path(&key)
+            .unwrap(),
     );
     assert!(opened.is_ok());
     // and the app can lock and unlock with it
     h.send(Action::App(AppAction::Lock));
-    h.send(Action::Unlock(UnlockAction::SetKeyFilePath(key.display().to_string())));
+    h.send(Action::Unlock(UnlockAction::SetKeyFilePath(
+        key.display().to_string(),
+    )));
     h.send(Action::Unlock(UnlockAction::Submit { password: None }));
     h.run_jobs();
     assert_eq!(h.ui.lifecycle(), Some(Lifecycle::Unlocked));
@@ -587,9 +650,9 @@ fn the_master_key_always_keeps_a_password_or_a_key_file() {
 fn choosing_an_existing_key_file_that_is_not_there_says_it_was_not_found() {
     let (h, _) = open_standard();
     open_db_settings(&h);
-    h.send(dbs(DatabaseSettingsAction::ChangeKeyFile(KeyFileChoice::Existing(
-        h.dir.join("absent.key").display().to_string(),
-    ))));
+    h.send(dbs(DatabaseSettingsAction::ChangeKeyFile(
+        KeyFileChoice::Existing(h.dir.join("absent.key").display().to_string()),
+    )));
     h.send(dbs(DatabaseSettingsAction::Apply));
     let window = h.snapshot().database_settings.unwrap();
     assert_eq!(window.error.as_deref(), Some("The key file was not found."));
@@ -609,7 +672,9 @@ fn the_settings_window_stays_in_step_with_the_database_and_is_closed_by_a_lock()
     assert_eq!(window.history_max_size_mib, None);
     assert!(!window.recycle_bin_enabled);
     // with the bin off, "delete" is final and asks first (D58/146)
-    h.send(Action::App(AppAction::CloseRequested(Surface::DatabaseSettings)));
+    h.send(Action::App(AppAction::CloseRequested(
+        Surface::DatabaseSettings,
+    )));
     delete(&h, "Bank");
     assert_eq!(h.ui.top_dialog().unwrap().kind, DialogKind::Confirm);
     assert!(h.ui.dismiss_top_dialog());

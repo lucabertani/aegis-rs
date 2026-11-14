@@ -8,12 +8,12 @@ use aegis_ui_api::{
     TextKey, VersionId,
 };
 
+use crate::App;
 use crate::convert::{core_entry_id, core_group_id, core_icon_ref, entry_id, group_id};
 use crate::dialogs::{Label, Pending};
 use crate::errors::edit_msg;
 use crate::text::Msg;
 use crate::unlock::PickPurpose;
-use crate::App;
 
 impl App {
     pub(crate) fn on_main_action(&mut self, action: MainAction) {
@@ -33,8 +33,8 @@ impl App {
             MainAction::DeleteEntry(entry) => self.delete_entry(core_entry_id(entry)),
             MainAction::RestoreEntry(entry) => self.restore_entry(core_entry_id(entry)),
             MainAction::MoveEntry { entry, group } => {
-                let result = self
-                    .vault_edit(|v| v.move_entry(core_entry_id(entry), core_group_id(group)));
+                let result =
+                    self.vault_edit(|v| v.move_entry(core_entry_id(entry), core_group_id(group)));
                 self.finish_edit(result);
             }
             MainAction::NewGroup { parent, name } => self.new_group(parent, &name),
@@ -48,8 +48,8 @@ impl App {
                 self.finish_edit(result);
             }
             MainAction::MoveGroup { group, parent } => {
-                let result = self
-                    .vault_edit(|v| v.move_group(core_group_id(group), core_group_id(parent)));
+                let result =
+                    self.vault_edit(|v| v.move_group(core_group_id(group), core_group_id(parent)));
                 if result.is_ok()
                     && let Some(db) = self.db.as_mut()
                 {
@@ -300,7 +300,11 @@ impl App {
                         ChoiceRole::Destructive,
                         Pending::DeleteEntryForever(id),
                     ),
-                    (Label::Key(TextKey::Cancel), ChoiceRole::Cancel, Pending::Nothing),
+                    (
+                        Label::Key(TextKey::Cancel),
+                        ChoiceRole::Cancel,
+                        Pending::Nothing,
+                    ),
                 ],
                 Some(1),
                 Some(1),
@@ -381,7 +385,11 @@ impl App {
                         ChoiceRole::Destructive,
                         Pending::DeleteGroupForever(group),
                     ),
-                    (Label::Key(TextKey::Cancel), ChoiceRole::Cancel, Pending::Nothing),
+                    (
+                        Label::Key(TextKey::Cancel),
+                        ChoiceRole::Cancel,
+                        Pending::Nothing,
+                    ),
                 ],
                 Some(1),
                 Some(1),
@@ -500,7 +508,11 @@ impl App {
                     ChoiceRole::Destructive,
                     Pending::EmptyBin,
                 ),
-                (Label::Key(TextKey::Cancel), ChoiceRole::Cancel, Pending::Nothing),
+                (
+                    Label::Key(TextKey::Cancel),
+                    ChoiceRole::Cancel,
+                    Pending::Nothing,
+                ),
             ],
             Some(1),
             Some(1),

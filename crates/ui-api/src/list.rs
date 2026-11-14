@@ -176,8 +176,14 @@ pub(crate) mod tests {
     fn rows_follow_the_order() {
         let view = view(1, 3, &[2, 0]);
         assert_eq!(view.len(), 2);
-        assert_eq!(view.row(0).map(|r| r.id), Some(EntryId::from_bytes([2; 16])));
-        assert_eq!(view.row(1).map(|r| r.id), Some(EntryId::from_bytes([0; 16])));
+        assert_eq!(
+            view.row(0).map(|r| r.id),
+            Some(EntryId::from_bytes([2; 16]))
+        );
+        assert_eq!(
+            view.row(1).map(|r| r.id),
+            Some(EntryId::from_bytes([0; 16]))
+        );
         assert!(view.row(2).is_none());
         assert_eq!(view.position_of(EntryId::from_bytes([0; 16])), Some(1));
         assert_eq!(view.position_of(EntryId::from_bytes([1; 16])), None);

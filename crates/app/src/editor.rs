@@ -19,21 +19,20 @@ use aegis_ui_api::{
     AttachmentId, AttachmentRow, Bounds, ChoiceRole, CivilDateTime, DialogKind, EditorAction,
     EditorField, EditorPart, EditorTarget, EntryEditor, FieldError, FieldId, GeneratorAction,
     GeneratorOptions, GeneratorPanel, IconRef, NoticeKind, RevealTarget, SecretState, SecretText,
-    StateUpdate, Strength, StrengthLevel, Surface, TextKey, TotpAlgorithm, TotpEditor,
-    TotpParams, TotpStatus, VersionId,
+    StateUpdate, Strength, StrengthLevel, Surface, TextKey, TotpAlgorithm, TotpEditor, TotpParams,
+    TotpStatus, VersionId,
 };
 use zeroize::Zeroizing;
 
+use crate::App;
 use crate::convert::{
-    civil_from_timestamp, core_icon_ref, entry_id, group_id,
-    icon_ref, timestamp_from_civil,
+    civil_from_timestamp, core_icon_ref, entry_id, group_id, icon_ref, timestamp_from_civil,
 };
 use crate::db::{group_paths, history_rows};
 use crate::dialogs::{Label, Pending};
 use crate::errors::{edit_msg, edit_part, totp_error_msg, totp_msg};
 use crate::text::Msg;
 use crate::unlock::PickPurpose;
-use crate::App;
 
 /// Largest file accepted as an attachment, so that one click cannot fill the memory (V1).
 pub(crate) const MAX_ATTACHMENT_BYTES: u64 = 64 * 1024 * 1024;
@@ -159,10 +158,15 @@ impl Draft {
         matches!(self.password, PasswordDraft::Set(_))
             || self.totp.changed
             || self.attachments.iter().any(|a| a.data.is_some())
-            || self
-                .fields
-                .iter()
-                .any(|f| matches!(&f.value, FieldValue::Secret { current: Some(_), .. }))
+            || self.fields.iter().any(|f| {
+                matches!(
+                    &f.value,
+                    FieldValue::Secret {
+                        current: Some(_),
+                        ..
+                    }
+                )
+            })
             || !self.removed_fields.is_empty()
             || !self.removed_attachments.is_empty()
             || self.original.as_ref() != Some(&self.content())
@@ -325,7 +329,10 @@ fn strength_from_bits(bits: f64) -> Strength {
 
 const GENERATOR_LENGTH: Bounds = Bounds { min: 1, max: 256 };
 const TOTP_DIGITS: Bounds = Bounds { min: 6, max: 8 };
-const TOTP_PERIOD: Bounds = Bounds { min: 1, max: 86_400 };
+const TOTP_PERIOD: Bounds = Bounds {
+    min: 1,
+    max: 86_400,
+};
 
 fn generator_options_default() -> GeneratorOptions {
     let defaults = pwgen::Options::default();
@@ -365,7 +372,10 @@ fn totp_params(config: &TotpConfig) -> TotpParams {
     }
 }
 
-fn apply_params(config: &mut TotpConfig, params: &TotpParams) -> Result<(), aegis_core::totp::Error> {
+fn apply_params(
+    config: &mut TotpConfig,
+    params: &TotpParams,
+) -> Result<(), aegis_core::totp::Error> {
     config.set_encoder(if params.steam {
         Encoder::Steam
     } else {
@@ -584,7 +594,12 @@ impl App {
         if db.vault().group(group).is_none() {
             return;
         }
-        let username = db.vault().metadata().default_username().unwrap_or("").to_owned();
+        let username = db
+            .vault()
+            .metadata()
+            .default_username()
+            .unwrap_or("")
+            .to_owned();
         self.draft = Some(Draft::fresh(group, &username));
         self.editor_opened();
     }
@@ -684,7 +699,10 @@ impl App {
                 return;
             }
             EditorAction::AddAttachment => {
-                self.request_pick(PickPurpose::EditorAddAttachment, PickRequest::OpenAttachment);
+                self.request_pick(
+                    PickPurpose::EditorAddAttachment,
+                    PickRequest::OpenAttachment,
+                );
                 return;
             }
             EditorAction::SaveAttachment(attachment) => {
@@ -906,9 +924,13 @@ impl App {
                 current: Some(SecretText::from_string(text)),
                 original_present: false,
             },
-            (FieldValue::Secret { current: Some(text), .. }, false) => {
-                FieldValue::Plain(text.as_str().to_owned())
-            }
+            (
+                FieldValue::Secret {
+                    current: Some(text),
+                    ..
+                },
+                false,
+            ) => FieldValue::Plain(text.as_str().to_owned()),
             (FieldValue::Secret { current: None, .. }, false) => {
                 FieldValue::Plain(stored.unwrap_or_default())
             }
@@ -1052,9 +1074,7 @@ impl App {
         let Some(data) = self.read_picked(path, core::MAX_CUSTOM_ICON_BYTES as u64) else {
             return;
         };
-        let name = path
-            .file_name()
-            .map(|n| n.to_string_lossy().into_owned());
+        let name = path.file_name().map(|n| n.to_string_lossy().into_owned());
         let Some(db) = self.db.as_mut() else {
             return;
         };
@@ -1146,7 +1166,11 @@ impl App {
                     ChoiceRole::Destructive,
                     Pending::DeleteIcon(icon),
                 ),
-                (Label::Key(TextKey::Cancel), ChoiceRole::Cancel, Pending::Nothing),
+                (
+                    Label::Key(TextKey::Cancel),
+                    ChoiceRole::Cancel,
+                    Pending::Nothing,
+                ),
             ],
             Some(1),
             Some(1),
@@ -1162,7 +1186,13 @@ impl App {
                 .draft
                 .as_ref()
                 .and_then(|draft| draft.entry)
-                .and_then(|id| self.db.as_ref()?.vault().entry(id).map(|e| icon_ref(e.icon())))
+                .and_then(|id| {
+                    self.db
+                        .as_ref()?
+                        .vault()
+                        .entry(id)
+                        .map(|e| icon_ref(e.icon()))
+                })
                 .flatten();
             if let Some(draft) = self.draft.as_mut()
                 && draft.icon == Some(gone)
@@ -1209,7 +1239,11 @@ impl App {
                     ChoiceRole::Primary,
                     Pending::RestoreVersion(id, index),
                 ),
-                (Label::Key(TextKey::Cancel), ChoiceRole::Cancel, Pending::Nothing),
+                (
+                    Label::Key(TextKey::Cancel),
+                    ChoiceRole::Cancel,
+                    Pending::Nothing,
+                ),
             ],
             Some(1),
             Some(1),
@@ -1231,7 +1265,11 @@ impl App {
                     ChoiceRole::Destructive,
                     Pending::DeleteVersion(id, index),
                 ),
-                (Label::Key(TextKey::Cancel), ChoiceRole::Cancel, Pending::Nothing),
+                (
+                    Label::Key(TextKey::Cancel),
+                    ChoiceRole::Cancel,
+                    Pending::Nothing,
+                ),
             ],
             Some(1),
             Some(1),
@@ -1261,7 +1299,11 @@ impl App {
                     ChoiceRole::Destructive,
                     Pending::ClearHistory(id),
                 ),
-                (Label::Key(TextKey::Cancel), ChoiceRole::Cancel, Pending::Nothing),
+                (
+                    Label::Key(TextKey::Cancel),
+                    ChoiceRole::Cancel,
+                    Pending::Nothing,
+                ),
             ],
             Some(1),
             Some(1),
@@ -1311,7 +1353,12 @@ impl App {
         let Some(db) = self.db.as_mut() else {
             return;
         };
-        if db.vault().entry(id).and_then(|e| e.history_version(index)).is_none() {
+        if db
+            .vault()
+            .entry(id)
+            .and_then(|e| e.history_version(index))
+            .is_none()
+        {
             return;
         }
         db.selected = Some(id);
@@ -1349,8 +1396,8 @@ impl App {
                 self.conceal(RevealTarget::GeneratorPreview);
             }
             GeneratorAction::SetOptions(mut options) => {
-                options.length = u32::try_from(GENERATOR_LENGTH.clamp(u64::from(options.length)))
-                    .unwrap_or(1);
+                options.length =
+                    u32::try_from(GENERATOR_LENGTH.clamp(u64::from(options.length))).unwrap_or(1);
                 if let Some(generator) = self.draft.as_mut().and_then(|d| d.generator.as_mut()) {
                     generator.options = options;
                 }
@@ -1589,7 +1636,10 @@ fn apply_fields(vault: &mut Vault, draft: &mut Draft, id: core::EntryId) -> Resu
                 let text: Zeroizing<String> = match &draft.fields[index].value {
                     FieldValue::Plain(v) => Zeroizing::new(v.clone()),
                     FieldValue::Secret { current, .. } => Zeroizing::new(
-                        current.as_ref().map(|s| s.as_str().to_owned()).unwrap_or_default(),
+                        current
+                            .as_ref()
+                            .map(|s| s.as_str().to_owned())
+                            .unwrap_or_default(),
                     ),
                 };
                 vault

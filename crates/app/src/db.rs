@@ -200,13 +200,7 @@ impl Db {
         }
     }
 
-    fn walk(
-        &self,
-        group: GroupView<'_>,
-        depth: u16,
-        in_bin: bool,
-        out: &mut Vec<ui::GroupNode>,
-    ) {
+    fn walk(&self, group: GroupView<'_>, depth: u16, in_bin: bool, out: &mut Vec<ui::GroupNode>) {
         let vault = self.vault();
         let id = group.id();
         let is_bin = vault.metadata().recycle_bin() == Some(id);

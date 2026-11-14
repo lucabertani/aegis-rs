@@ -897,7 +897,11 @@ fn custom_icons_are_stored_as_given_and_reused() {
     // a big image is fine up to 256 KB (step 1.12): the core does not look inside
     let mut big = png(3);
     big.extend(std::iter::repeat_n(0xAB, MAX_CUSTOM_ICON_BYTES - big.len()));
-    assert_eq!(big.len(), MAX_CUSTOM_ICON_BYTES, "exactly at the ceiling is fine");
+    assert_eq!(
+        big.len(),
+        MAX_CUSTOM_ICON_BYTES,
+        "exactly at the ceiling is fine"
+    );
     let third = vault.add_custom_icon(&big, None).unwrap();
     let back = assert_round_trip(&mut vault);
     let ids: Vec<_> = back.custom_icons().map(|icon| icon.id()).collect();

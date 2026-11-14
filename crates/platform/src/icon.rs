@@ -78,9 +78,7 @@ pub fn shield_bgra(size: u32) -> Vec<u8> {
                         .unwrap_or(u8::MAX),
                 );
             }
-            pixels.push(
-                u8::try_from(covered * 255 / (SAMPLES * SAMPLES)).unwrap_or(u8::MAX),
-            );
+            pixels.push(u8::try_from(covered * 255 / (SAMPLES * SAMPLES)).unwrap_or(u8::MAX));
         }
     }
     pixels
@@ -98,7 +96,11 @@ mod tests {
     #[test]
     fn the_buffer_has_four_bytes_per_pixel_at_every_size() {
         for size in [1, 16, 20, 24, 32, 48, 64] {
-            assert_eq!(shield_bgra(size).len(), (size * size * 4) as usize, "{size}");
+            assert_eq!(
+                shield_bgra(size).len(),
+                (size * size * 4) as usize,
+                "{size}"
+            );
         }
     }
 
@@ -106,11 +108,27 @@ mod tests {
     fn the_shield_is_drawn_and_is_not_everything() {
         for size in [16, 24, 32, 48] {
             let pixels = shield_bgra(size);
-            let opaque = pixels.as_chunks::<4>().0.iter().filter(|p| p[3] == 255).count();
-            let transparent = pixels.as_chunks::<4>().0.iter().filter(|p| p[3] == 0).count();
+            let opaque = pixels
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .filter(|p| p[3] == 255)
+                .count();
+            let transparent = pixels
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .filter(|p| p[3] == 0)
+                .count();
             let total = (size * size) as usize;
-            assert!(opaque > total / 4, "size {size}: only {opaque} opaque pixels");
-            assert!(transparent > total / 8, "size {size}: only {transparent} transparent pixels");
+            assert!(
+                opaque > total / 4,
+                "size {size}: only {opaque} opaque pixels"
+            );
+            assert!(
+                transparent > total / 8,
+                "size {size}: only {transparent} transparent pixels"
+            );
         }
     }
 
@@ -120,7 +138,11 @@ mod tests {
             let pixels = shield_bgra(size);
             let last = size - 1;
             for (column, row) in [(0, 0), (last, 0), (0, last), (last, last)] {
-                assert_eq!(pixel(&pixels, size, column, row), [0, 0, 0, 0], "size {size}");
+                assert_eq!(
+                    pixel(&pixels, size, column, row),
+                    [0, 0, 0, 0],
+                    "size {size}"
+                );
             }
         }
     }
@@ -129,7 +151,11 @@ mod tests {
     fn the_centre_is_opaque() {
         for size in [16, 32, 48] {
             let pixels = shield_bgra(size);
-            assert_eq!(pixel(&pixels, size, size / 2, size / 2)[3], 255, "size {size}");
+            assert_eq!(
+                pixel(&pixels, size, size / 2, size / 2)[3],
+                255,
+                "size {size}"
+            );
         }
     }
 

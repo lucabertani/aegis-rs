@@ -392,10 +392,7 @@ impl Mirror {
     }
 
     fn fold(&mut self, change: StateUpdate) {
-        let applied = self
-            .state
-            .as_mut()
-            .is_some_and(|state| state.apply(change));
+        let applied = self.state.as_mut().is_some_and(|state| state.apply(change));
         if !applied {
             self.rejected += 1;
         }

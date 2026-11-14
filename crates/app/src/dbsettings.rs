@@ -20,11 +20,11 @@ use aegis_ui_api::{
     StateUpdate, Surface,
 };
 
+use crate::App;
 use crate::crypto;
 use crate::errors::{edit_msg, error_msg};
 use crate::text::{Msg, Texts};
 use crate::unlock::PickPurpose;
-use crate::App;
 
 const MIB: usize = 1024 * 1024;
 
@@ -101,9 +101,7 @@ impl DbSettingsDraft {
 
     /// True when the master key would change.
     fn master_key_changes(&self) -> bool {
-        self.new_password.is_some()
-            || self.remove_password
-            || self.key_file != KeyFileDraft::Keep
+        self.new_password.is_some() || self.remove_password || self.key_file != KeyFileDraft::Keep
     }
 
     /// True when the window holds changes not applied.
@@ -184,7 +182,10 @@ impl App {
             .db_settings
             .as_ref()
             .map(|draft| Box::new(draft.view(&self.texts)));
-        self.push(Surface::DatabaseSettings, StateUpdate::DatabaseSettings(view));
+        self.push(
+            Surface::DatabaseSettings,
+            StateUpdate::DatabaseSettings(view),
+        );
     }
 
     pub(crate) fn db_settings_picked_key_file(&mut self, path: PathBuf) {
@@ -341,7 +342,8 @@ impl App {
         let new_key_file = match &draft.key_file {
             KeyFileDraft::Keep | KeyFileDraft::Remove => None,
             KeyFileDraft::Existing(path) => Some(
-                KeyFile::from_path(path).map_err(|error| crate::errors::key_file_read_msg(&error))?,
+                KeyFile::from_path(path)
+                    .map_err(|error| crate::errors::key_file_read_msg(&error))?,
             ),
             KeyFileDraft::Generate(path) => {
                 let key = KeyFile::generate()
@@ -376,9 +378,11 @@ impl App {
                 .map_err(|e| edit_msg(&e))?;
         }
         if plain.history_size_mib != original.history_size_mib {
-            let bytes = plain
-                .history_size_mib
-                .map(|mib| usize::try_from(mib).unwrap_or(usize::MAX).saturating_mul(MIB));
+            let bytes = plain.history_size_mib.map(|mib| {
+                usize::try_from(mib)
+                    .unwrap_or(usize::MAX)
+                    .saturating_mul(MIB)
+            });
             vault
                 .set_history_max_size(bytes)
                 .map_err(|e| edit_msg(&e))?;

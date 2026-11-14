@@ -14,12 +14,12 @@ use aegis_ui_api::{
     UnlockAction, UnlockScreen,
 };
 
+use crate::App;
 use crate::crypto;
 use crate::db::{Db, file_stem};
 use crate::errors::failure_msg;
 use crate::event::{CredentialMemo, Event, Failure, JobDone, JobOutcome};
 use crate::text::{Msg, Texts};
-use crate::App;
 
 /// What a file the user picks is for.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -291,9 +291,7 @@ impl App {
             let result = memo
                 .credentials()
                 .map_err(Failure::KeyFile)
-                .and_then(|credentials| {
-                    VaultFile::open(&path, credentials).map_err(Failure::Core)
-                })
+                .and_then(|credentials| VaultFile::open(&path, credentials).map_err(Failure::Core))
                 .map(Box::new);
             Event::JobDone(JobDone(JobOutcome::Opened {
                 ticket,

@@ -33,10 +33,10 @@ use std::time::SystemTime;
 use aegis_core::vault::{Check, DiskState, Error, VaultFile};
 use aegis_ui_api::{NoticeKind, StateUpdate};
 
+use crate::App;
 use crate::errors::failure_msg;
 use crate::event::{CredentialMemo, Event, Failure, JobDone, JobOutcome};
 use crate::text::Msg;
-use crate::App;
 
 /// Milliseconds between two polls of the file while a database is unlocked (question 160).
 pub(crate) const POLL_INTERVAL_MS: u64 = 5_000;

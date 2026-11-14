@@ -277,7 +277,9 @@ impl TotpConfig {
                 "digits" if digits.is_none() => digits = Some(read_uint(&value)),
                 "period" if period.is_none() => period = Some(read_uint(&value)),
                 "encoder" if encoder.is_none() => encoder = Some(read_encoder(&value)),
-                "issuer" if issuer_param.is_none() => issuer_param = Some(decode_text(raw_value.unwrap_or(""))),
+                "issuer" if issuer_param.is_none() => {
+                    issuer_param = Some(decode_text(raw_value.unwrap_or("")))
+                }
                 "secret" | "algorithm" | "digits" | "period" | "encoder" | "issuer" => {}
                 _ => extra.push((raw_name.to_owned(), raw_value.map(str::to_owned))),
             }
@@ -385,9 +387,21 @@ impl TotpConfig {
         if let Some(original) = &self.original {
             return original.clone();
         }
-        let issuer = self.issuer.as_deref().filter(|i| !i.is_empty()).unwrap_or(title);
-        let issuer = if issuer.is_empty() { "KeePassXC" } else { issuer };
-        let account = self.account.as_deref().filter(|a| !a.is_empty()).unwrap_or(username);
+        let issuer = self
+            .issuer
+            .as_deref()
+            .filter(|i| !i.is_empty())
+            .unwrap_or(title);
+        let issuer = if issuer.is_empty() {
+            "KeePassXC"
+        } else {
+            issuer
+        };
+        let account = self
+            .account
+            .as_deref()
+            .filter(|a| !a.is_empty())
+            .unwrap_or(username);
         let account = if account.is_empty() { "none" } else { account };
         let secret = encode_base32(&self.key);
         // sized for the longest possible result, so that the buffer that holds the secret is never
@@ -408,7 +422,10 @@ impl TotpConfig {
         for _ in 0..(8 - secret.len() % 8) % 8 {
             uri.push_str("%3D");
         }
-        uri.push_str(&format!("&period={}&digits={}&issuer=", self.period, self.digits));
+        uri.push_str(&format!(
+            "&period={}&digits={}&issuer=",
+            self.period, self.digits
+        ));
         push_encoded(&mut uri, issuer, false);
         if self.encoder == Encoder::Steam {
             uri.push_str("&encoder=steam");
@@ -729,7 +746,11 @@ fn read_algorithm(text: &str) -> Algorithm {
 
 /// KeePassXC's `getEncoderByName`: `steam`, exactly, else the decimal encoder.
 fn read_encoder(text: &str) -> Encoder {
-    if text == "steam" { Encoder::Steam } else { Encoder::Decimal }
+    if text == "steam" {
+        Encoder::Steam
+    } else {
+        Encoder::Decimal
+    }
 }
 
 fn has_prefix_ignore_case(text: &str, prefix: &str) -> bool {
@@ -757,7 +778,12 @@ fn hotp(algorithm: Algorithm, key: &[u8], counter: u64) -> u32 {
         Algorithm::Sha512 => hmac_digest::<Hmac<Sha512>>(key, &message),
     };
     let offset = usize::from(mac[mac.len() - 1] & 0x0f);
-    u32::from_be_bytes([mac[offset], mac[offset + 1], mac[offset + 2], mac[offset + 3]]) & 0x7fff_ffff
+    u32::from_be_bytes([
+        mac[offset],
+        mac[offset + 1],
+        mac[offset + 2],
+        mac[offset + 3],
+    ]) & 0x7fff_ffff
 }
 
 /// `base` to the power `digits`, as KeePassXC computes it: `quint32 digitsPower = pow(base,
@@ -824,7 +850,11 @@ fn decode_base32(text: &[u8]) -> Result<Zeroizing<Vec<u8>>, Error> {
         return Err(Error::InvalidSecret);
     }
     if out.is_empty() {
-        return Err(if chars == 0 { Error::MissingSecret } else { Error::InvalidSecret });
+        return Err(if chars == 0 {
+            Error::MissingSecret
+        } else {
+            Error::InvalidSecret
+        });
     }
     Ok(out)
 }
@@ -842,12 +872,16 @@ fn encode_base32(data: &[u8]) -> Zeroizing<String> {
         bits += 8;
         while bits >= 5 {
             bits -= 5;
-            out.push(char::from(BASE32_ALPHABET[((buffer >> bits) & 0x1f) as usize]));
+            out.push(char::from(
+                BASE32_ALPHABET[((buffer >> bits) & 0x1f) as usize],
+            ));
         }
         buffer &= (1 << bits) - 1;
     }
     if bits > 0 {
-        out.push(char::from(BASE32_ALPHABET[((buffer << (5 - bits)) & 0x1f) as usize]));
+        out.push(char::from(
+            BASE32_ALPHABET[((buffer << (5 - bits)) & 0x1f) as usize],
+        ));
     }
     out
 }
@@ -948,7 +982,11 @@ fn stays_escaped(byte: u8) -> bool {
 /// Appends `%XX` (upper-case hex) for `byte`.
 fn push_escaped(out: &mut Vec<u8>, byte: u8) {
     const HEX: &[u8; 16] = b"0123456789ABCDEF";
-    out.extend_from_slice(&[b'%', HEX[usize::from(byte >> 4)], HEX[usize::from(byte & 0x0f)]]);
+    out.extend_from_slice(&[
+        b'%',
+        HEX[usize::from(byte >> 4)],
+        HEX[usize::from(byte & 0x0f)],
+    ]);
 }
 
 /// Percent-decodes `text` completely, for text shown to a person (the label, the issuer): a
@@ -988,7 +1026,10 @@ fn hex_value(c: u8) -> Option<u8> {
 /// Appends `text` percent-encoded, keeping unreserved characters (and `@` when `keep_at`).
 fn push_encoded(out: &mut String, text: &str, keep_at: bool) {
     for &b in text.as_bytes() {
-        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~') || (keep_at && b == b'@') {
+        if b.is_ascii_alphanumeric()
+            || matches!(b, b'-' | b'_' | b'.' | b'~')
+            || (keep_at && b == b'@')
+        {
             out.push(char::from(b));
         } else {
             out.push_str(&format!("%{b:02X}"));
@@ -1003,7 +1044,14 @@ mod tests {
     const KEY_SHA1: &[u8] = b"12345678901234567890";
     const KEY_SHA256: &[u8] = b"12345678901234567890123456789012";
     const KEY_SHA512: &[u8] = b"1234567890123456789012345678901234567890123456789012345678901234";
-    const RFC_TIMES: [u64; 6] = [59, 1_111_111_109, 1_111_111_111, 1_234_567_890, 2_000_000_000, 20_000_000_000];
+    const RFC_TIMES: [u64; 6] = [
+        59,
+        1_111_111_109,
+        1_111_111_111,
+        1_234_567_890,
+        2_000_000_000,
+        20_000_000_000,
+    ];
 
     fn config(key: &[u8], algorithm: Algorithm, digits: u8, period: u32) -> TotpConfig {
         let mut c = TotpConfig::from_key(key).unwrap();
@@ -1029,7 +1077,10 @@ mod tests {
             673_399_871,
             645_520_489,
         ];
-        let codes = ["755224", "287082", "359152", "969429", "338314", "254676", "287922", "162583", "399871", "520489"];
+        let codes = [
+            "755224", "287082", "359152", "969429", "338314", "254676", "287922", "162583",
+            "399871", "520489",
+        ];
         for (counter, (t, code)) in truncated.iter().zip(codes).enumerate() {
             let value = hotp(Algorithm::Sha1, KEY_SHA1, counter as u64);
             assert_eq!(value, *t, "counter {counter}");
@@ -1040,9 +1091,27 @@ mod tests {
     #[test]
     fn rfc6238_appendix_b_vectors() {
         let cases: [(&[u8], Algorithm, [&str; 6]); 3] = [
-            (KEY_SHA1, Algorithm::Sha1, ["94287082", "07081804", "14050471", "89005924", "69279037", "65353130"]),
-            (KEY_SHA256, Algorithm::Sha256, ["46119246", "68084774", "67062674", "91819424", "90698825", "77737706"]),
-            (KEY_SHA512, Algorithm::Sha512, ["90693936", "25091201", "99943326", "93441116", "38618901", "47863826"]),
+            (
+                KEY_SHA1,
+                Algorithm::Sha1,
+                [
+                    "94287082", "07081804", "14050471", "89005924", "69279037", "65353130",
+                ],
+            ),
+            (
+                KEY_SHA256,
+                Algorithm::Sha256,
+                [
+                    "46119246", "68084774", "67062674", "91819424", "90698825", "77737706",
+                ],
+            ),
+            (
+                KEY_SHA512,
+                Algorithm::Sha512,
+                [
+                    "90693936", "25091201", "99943326", "93441116", "38618901", "47863826",
+                ],
+            ),
         ];
         for (key, algorithm, expected) in cases {
             let c8 = config(key, algorithm, 8, 30);
@@ -1050,8 +1119,16 @@ mod tests {
             let c6 = config(key, algorithm, 6, 30);
             for (time, code) in RFC_TIMES.iter().zip(expected) {
                 assert_eq!(c8.code_at(*time), code, "{algorithm:?} 8 digits t={time}");
-                assert_eq!(c7.code_at(*time), code[1..], "{algorithm:?} 7 digits t={time}");
-                assert_eq!(c6.code_at(*time), code[2..], "{algorithm:?} 6 digits t={time}");
+                assert_eq!(
+                    c7.code_at(*time),
+                    code[1..],
+                    "{algorithm:?} 7 digits t={time}"
+                );
+                assert_eq!(
+                    c6.code_at(*time),
+                    code[2..],
+                    "{algorithm:?} 6 digits t={time}"
+                );
             }
         }
     }
@@ -1059,8 +1136,16 @@ mod tests {
     #[test]
     fn leading_zeros_are_kept() {
         // RFC 6238, SHA-1, t=1111111109 is 07081804.
-        assert_eq!(config(KEY_SHA1, Algorithm::Sha1, 8, 30).code_at(1_111_111_109), "07081804");
-        assert_eq!(config(KEY_SHA1, Algorithm::Sha1, 8, 30).code_at(1_111_111_109).len(), 8);
+        assert_eq!(
+            config(KEY_SHA1, Algorithm::Sha1, 8, 30).code_at(1_111_111_109),
+            "07081804"
+        );
+        assert_eq!(
+            config(KEY_SHA1, Algorithm::Sha1, 8, 30)
+                .code_at(1_111_111_109)
+                .len(),
+            8
+        );
     }
 
     #[test]
@@ -1075,7 +1160,10 @@ mod tests {
         assert_eq!(c.code_at(0), "755224");
         assert_eq!(c.code_at(9), "520489");
         // A period longer than 30 changes which counter RFC time 59 falls into.
-        assert_eq!(config(KEY_SHA1, Algorithm::Sha1, 8, 90).code_at(59), "84755224");
+        assert_eq!(
+            config(KEY_SHA1, Algorithm::Sha1, 8, 90).code_at(59),
+            "84755224"
+        );
     }
 
     #[test]
@@ -1104,7 +1192,10 @@ mod tests {
     #[test]
     fn extreme_times_do_not_panic() {
         let c = config(KEY_SHA1, Algorithm::Sha1, 6, u32::MAX);
-        assert_eq!(c.seconds_remaining(u64::MAX), (u64::from(u32::MAX) - u64::MAX % u64::from(u32::MAX)) as u32);
+        assert_eq!(
+            c.seconds_remaining(u64::MAX),
+            (u64::from(u32::MAX) - u64::MAX % u64::from(u32::MAX)) as u32
+        );
         let _ = c.next_code_at(u64::MAX);
         let _ = c.code_at(u64::MAX);
     }
@@ -1137,11 +1228,31 @@ mod tests {
     #[test]
     fn matches_keepassxc_2_8_0() {
         let cases = [
-            ("otpauth://totp/Example:alice@example.com?secret=JBSWY3DPEHPK3PXP&issuer=Example&period=30&digits=6&algorithm=SHA1", 1_794_432_647u64, "877850"),
-            ("otpauth://totp/Acme:bob?secret=GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ&issuer=Acme&period=60&digits=8&algorithm=SHA256", 1_794_432_669, "71799604"),
-            ("otpauth://totp/x?secret=JBSWY3DPEHPK3PXP&period=45&digits=7&algorithm=SHA512", 1_794_432_670, "8872212"),
-            ("otpauth://totp/Steam:me?secret=JBSWY3DPEHPK3PXP&issuer=Steam&period=30&digits=5&encoder=steam", 1_794_432_669, "B7DF4"),
-            ("otpauth://totp/Steam:me?secret=JBSWY3DPEHPK3PXP&issuer=Steam&encoder=steam&digits=6", 1_794_432_671, "B7DF4N"),
+            (
+                "otpauth://totp/Example:alice@example.com?secret=JBSWY3DPEHPK3PXP&issuer=Example&period=30&digits=6&algorithm=SHA1",
+                1_794_432_647u64,
+                "877850",
+            ),
+            (
+                "otpauth://totp/Acme:bob?secret=GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ&issuer=Acme&period=60&digits=8&algorithm=SHA256",
+                1_794_432_669,
+                "71799604",
+            ),
+            (
+                "otpauth://totp/x?secret=JBSWY3DPEHPK3PXP&period=45&digits=7&algorithm=SHA512",
+                1_794_432_670,
+                "8872212",
+            ),
+            (
+                "otpauth://totp/Steam:me?secret=JBSWY3DPEHPK3PXP&issuer=Steam&period=30&digits=5&encoder=steam",
+                1_794_432_669,
+                "B7DF4",
+            ),
+            (
+                "otpauth://totp/Steam:me?secret=JBSWY3DPEHPK3PXP&issuer=Steam&encoder=steam&digits=6",
+                1_794_432_671,
+                "B7DF4N",
+            ),
             ("jbsw y3dp-ehpk3pxp", 1_794_432_743, "689135"),
         ];
         for (uri, time, code) in cases {
@@ -1163,28 +1274,66 @@ mod tests {
         ];
         for (plain, encoded) in cases {
             assert_eq!(encode_base32(plain.as_bytes()).as_str(), encoded);
-            assert_eq!(decode_base32(encoded.as_bytes()).unwrap().as_slice(), plain.as_bytes());
+            assert_eq!(
+                decode_base32(encoded.as_bytes()).unwrap().as_slice(),
+                plain.as_bytes()
+            );
             let padded = format!("{encoded}{}", "=".repeat((8 - encoded.len() % 8) % 8));
-            assert_eq!(decode_base32(padded.as_bytes()).unwrap().as_slice(), plain.as_bytes());
-            assert_eq!(decode_base32(encoded.to_lowercase().as_bytes()).unwrap().as_slice(), plain.as_bytes());
+            assert_eq!(
+                decode_base32(padded.as_bytes()).unwrap().as_slice(),
+                plain.as_bytes()
+            );
+            assert_eq!(
+                decode_base32(encoded.to_lowercase().as_bytes())
+                    .unwrap()
+                    .as_slice(),
+                plain.as_bytes()
+            );
         }
     }
 
     #[test]
     fn base32_tolerates_spaces_dashes_and_case() {
         let want = b"foobar".as_slice();
-        for text in ["mzxw 6ytb oi", "MZXW-6YTB-OI", "MzXw6yTbOi", " MZXW6YTBOI\n", "MZXW 6YTB OI== "] {
-            assert_eq!(decode_base32(text.as_bytes()).unwrap().as_slice(), want, "{text:?}");
+        for text in [
+            "mzxw 6ytb oi",
+            "MZXW-6YTB-OI",
+            "MzXw6yTbOi",
+            " MZXW6YTBOI\n",
+            "MZXW 6YTB OI== ",
+        ] {
+            assert_eq!(
+                decode_base32(text.as_bytes()).unwrap().as_slice(),
+                want,
+                "{text:?}"
+            );
         }
     }
 
     #[test]
     fn base32_rejects_bad_input() {
-        for text in ["MZXW6YTB1", "MZXW6YT0", "MZ=XW6YTB", "MZXW6YT!", "MZXW6YTBO", "M", "MZX", "MZXW6Y"] {
-            assert_eq!(decode_base32(text.as_bytes()).unwrap_err(), Error::InvalidSecret, "{text:?}");
+        for text in [
+            "MZXW6YTB1",
+            "MZXW6YT0",
+            "MZ=XW6YTB",
+            "MZXW6YT!",
+            "MZXW6YTBO",
+            "M",
+            "MZX",
+            "MZXW6Y",
+        ] {
+            assert_eq!(
+                decode_base32(text.as_bytes()).unwrap_err(),
+                Error::InvalidSecret,
+                "{text:?}"
+            );
         }
         for text in ["", "   ", "====", "- -"] {
-            assert_eq!(decode_base32(text.as_bytes()).unwrap_err(), Error::MissingSecret, "{text:?}");
+            assert_eq!(
+                decode_base32(text.as_bytes()).unwrap_err(),
+                Error::MissingSecret,
+                "{text:?}"
+            );
         }
     }
 
@@ -1193,14 +1342,17 @@ mod tests {
         for len in 1..=40usize {
             let data: Vec<u8> = (0..len).map(|i| (i * 37 + 11) as u8).collect();
             let text = encode_base32(&data);
-            assert_eq!(decode_base32(text.as_bytes()).unwrap().as_slice(), data.as_slice(), "len {len}");
+            assert_eq!(
+                decode_base32(text.as_bytes()).unwrap().as_slice(),
+                data.as_slice(),
+                "len {len}"
+            );
         }
     }
 
     // --- URI parsing ----------------------------------------------------------------------
 
-    const KEEPASSXC_URI: &str =
-        "otpauth://totp/Example:alice@example.com?secret=GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ&period=30&digits=6&issuer=Example&algorithm=SHA1";
+    const KEEPASSXC_URI: &str = "otpauth://totp/Example:alice@example.com?secret=GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ&period=30&digits=6&issuer=Example&algorithm=SHA1";
 
     #[test]
     fn parses_keepassxc_shape() {
@@ -1209,8 +1361,14 @@ mod tests {
         assert_eq!((c.digits(), c.period()), (6, 30));
         assert_eq!(c.issuer(), Some("Example"));
         assert_eq!(c.account(), Some("alice@example.com"));
-        assert_eq!(c.code_at(59), config(KEY_SHA1, Algorithm::Sha1, 6, 30).code_at(59));
-        assert_eq!(c.secret_base32().as_str(), "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ");
+        assert_eq!(
+            c.code_at(59),
+            config(KEY_SHA1, Algorithm::Sha1, 6, 30).code_at(59)
+        );
+        assert_eq!(
+            c.secret_base32().as_str(),
+            "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ"
+        );
     }
 
     #[test]
@@ -1224,7 +1382,11 @@ mod tests {
 
     #[test]
     fn label_and_issuer_are_optional() {
-        for uri in ["otpauth://totp/?secret=MZXW6YTB", "otpauth://totp?secret=MZXW6YTB", "otpauth://totp/?secret=MZXW6YTB&issuer="] {
+        for uri in [
+            "otpauth://totp/?secret=MZXW6YTB",
+            "otpauth://totp?secret=MZXW6YTB",
+            "otpauth://totp/?secret=MZXW6YTB&issuer=",
+        ] {
             let c = TotpConfig::parse(uri).unwrap();
             assert_eq!((c.issuer(), c.account()), (None, None), "{uri}");
         }
@@ -1244,20 +1406,40 @@ mod tests {
 
     #[test]
     fn percent_encoding_in_label_and_params() {
-        let c = TotpConfig::parse("otpauth://totp/My%20Co:j%C3%BCrgen%40x.org?issuer=My%20Co&secret=MZXW%36YTB").unwrap();
-        assert_eq!((c.issuer(), c.account()), (Some("My Co"), Some("jürgen@x.org")));
+        let c = TotpConfig::parse(
+            "otpauth://totp/My%20Co:j%C3%BCrgen%40x.org?issuer=My%20Co&secret=MZXW%36YTB",
+        )
+        .unwrap();
+        assert_eq!(
+            (c.issuer(), c.account()),
+            (Some("My Co"), Some("jürgen@x.org"))
+        );
         assert_eq!(c.secret_base32().as_str(), "MZXW6YTB");
-        let c = TotpConfig::parse("otpauth://totp/x?secret=MZXW6YTB&%61lgorithm=%53HA256&digits=%38").unwrap();
+        let c =
+            TotpConfig::parse("otpauth://totp/x?secret=MZXW6YTB&%61lgorithm=%53HA256&digits=%38")
+                .unwrap();
         assert_eq!((c.algorithm(), c.digits()), (Algorithm::Sha256, 8));
     }
 
     #[test]
     fn parameters_in_any_order_and_case() {
         // scheme and type in any case, values in any case, parameter names in lower case
-        let c = TotpConfig::parse("OTPAUTH://TOTP/x?algorithm=sha512&digits=8&period=60&secret=mzxw6ytb").unwrap();
-        assert_eq!((c.algorithm(), c.digits(), c.period()), (Algorithm::Sha512, 8, 60));
-        let c = TotpConfig::parse("otpauth://totp/x?period=60&secret=mzxw6ytb&digits=7&algorithm=SHA256").unwrap();
-        assert_eq!((c.algorithm(), c.digits(), c.period()), (Algorithm::Sha256, 7, 60));
+        let c = TotpConfig::parse(
+            "OTPAUTH://TOTP/x?algorithm=sha512&digits=8&period=60&secret=mzxw6ytb",
+        )
+        .unwrap();
+        assert_eq!(
+            (c.algorithm(), c.digits(), c.period()),
+            (Algorithm::Sha512, 8, 60)
+        );
+        let c = TotpConfig::parse(
+            "otpauth://totp/x?period=60&secret=mzxw6ytb&digits=7&algorithm=SHA256",
+        )
+        .unwrap();
+        assert_eq!(
+            (c.algorithm(), c.digits(), c.period()),
+            (Algorithm::Sha256, 7, 60)
+        );
         for (text, want) in [
             ("sha1", Algorithm::Sha1),
             ("Sha256", Algorithm::Sha256),
@@ -1272,7 +1454,10 @@ mod tests {
             ("MD5", Algorithm::Sha1),
             ("", Algorithm::Sha1),
         ] {
-            let c = TotpConfig::parse(&format!("otpauth://totp/x?secret=MZXW6YTB&algorithm={text}")).unwrap();
+            let c = TotpConfig::parse(&format!(
+                "otpauth://totp/x?secret=MZXW6YTB&algorithm={text}"
+            ))
+            .unwrap();
             assert_eq!(c.algorithm(), want, "{text}");
         }
     }
@@ -1280,18 +1465,41 @@ mod tests {
     #[test]
     fn parameter_names_are_case_sensitive() {
         // as in KeePassXC: `Secret=` is not `secret`, `DIGITS=` is not `digits`
-        let c = TotpConfig::parse("otpauth://totp/x?secret=MZXW6YTB&DIGITS=8&Period=60&ALGORITHM=SHA256&Encoder=steam").unwrap();
-        assert_eq!((c.algorithm(), c.digits(), c.period(), c.encoder()), (Algorithm::Sha1, 6, 30, Encoder::Decimal));
-        assert_eq!(TotpConfig::parse("otpauth://totp/x?Secret=MZXW6YTB").unwrap_err(), Error::MissingSecret);
-        assert_eq!(TotpConfig::parse("otpauth://totp/x?SECRET=MZXW6YTB").unwrap_err(), Error::MissingSecret);
+        let c = TotpConfig::parse(
+            "otpauth://totp/x?secret=MZXW6YTB&DIGITS=8&Period=60&ALGORITHM=SHA256&Encoder=steam",
+        )
+        .unwrap();
+        assert_eq!(
+            (c.algorithm(), c.digits(), c.period(), c.encoder()),
+            (Algorithm::Sha1, 6, 30, Encoder::Decimal)
+        );
+        assert_eq!(
+            TotpConfig::parse("otpauth://totp/x?Secret=MZXW6YTB").unwrap_err(),
+            Error::MissingSecret
+        );
+        assert_eq!(
+            TotpConfig::parse("otpauth://totp/x?SECRET=MZXW6YTB").unwrap_err(),
+            Error::MissingSecret
+        );
     }
 
     #[test]
     fn secret_forms_in_uri() {
         let want = b"foobar".as_slice();
-        for secret in ["MZXW6YTBOI", "mzxw6ytboi", "MZXW6YTBOI======", "MZXW%206YTB%20OI", "MZXW-6YTB-OI", "mzxw 6ytb oi"] {
+        for secret in [
+            "MZXW6YTBOI",
+            "mzxw6ytboi",
+            "MZXW6YTBOI======",
+            "MZXW%206YTB%20OI",
+            "MZXW-6YTB-OI",
+            "mzxw 6ytb oi",
+        ] {
             let uri = format!("otpauth://totp/x?secret={secret}");
-            assert_eq!(TotpConfig::parse(&uri).unwrap().key.as_slice(), want, "{secret}");
+            assert_eq!(
+                TotpConfig::parse(&uri).unwrap().key.as_slice(),
+                want,
+                "{secret}"
+            );
         }
     }
 
@@ -1313,11 +1521,23 @@ mod tests {
     fn rejections() {
         let err = |uri: &str| TotpConfig::parse(uri).unwrap_err();
         assert_eq!(err("http://totp/x?secret=MZXW6YTB"), Error::NotOtpauth);
-        assert_eq!(err("otpauth-migration://offline?data=AAAA"), Error::NotOtpauth);
+        assert_eq!(
+            err("otpauth-migration://offline?data=AAAA"),
+            Error::NotOtpauth
+        );
         assert_eq!(err("otpauth:totp/x?secret=MZXW6YTB"), Error::NotOtpauth);
-        assert_eq!(err("otpauth://hotp/x?secret=MZXW6YTB&counter=1"), Error::UnsupportedHotp);
-        assert_eq!(err("otpauth://HOTP/x?secret=MZXW6YTB"), Error::UnsupportedHotp);
-        assert_eq!(err("otpauth://steam/x?secret=MZXW6YTB"), Error::UnsupportedType("steam".into()));
+        assert_eq!(
+            err("otpauth://hotp/x?secret=MZXW6YTB&counter=1"),
+            Error::UnsupportedHotp
+        );
+        assert_eq!(
+            err("otpauth://HOTP/x?secret=MZXW6YTB"),
+            Error::UnsupportedHotp
+        );
+        assert_eq!(
+            err("otpauth://steam/x?secret=MZXW6YTB"),
+            Error::UnsupportedType("steam".into())
+        );
         assert_eq!(err("otpauth://totp/x"), Error::MissingSecret);
         assert_eq!(err("otpauth://totp/x?secret="), Error::MissingSecret);
         assert_eq!(err("otpauth://totp/x?issuer=a"), Error::MissingSecret);
@@ -1325,8 +1545,14 @@ mod tests {
         // lengths base32 cannot have (1, 3 or 6 more than a multiple of 8), after the clean-up
         assert_eq!(err("otpauth://totp/x?secret=M"), Error::InvalidSecret);
         assert_eq!(err("otpauth://totp/x?secret=MZXW6Y"), Error::InvalidSecret);
-        assert_eq!(err("otpauth://totp/x?secret=%25%25%25"), Error::InvalidSecret); // "252525"
-        assert_eq!(err("otpauth://totp/x?secret=99999&digits=6"), Error::MissingSecret);
+        assert_eq!(
+            err("otpauth://totp/x?secret=%25%25%25"),
+            Error::InvalidSecret
+        ); // "252525"
+        assert_eq!(
+            err("otpauth://totp/x?secret=99999&digits=6"),
+            Error::MissingSecret
+        );
         assert_eq!(err("otpauth://totp/x?secret=-%20=="), Error::MissingSecret);
         assert_eq!(err(""), Error::MissingSecret);
     }
@@ -1336,14 +1562,26 @@ mod tests {
         for text in ["MZXW6YTBOI", "mzxw 6ytb oi", " MZXW-6YTB-OI== \n"] {
             let c = TotpConfig::parse(text).unwrap();
             assert_eq!(c.key.as_slice(), b"foobar");
-            assert_eq!((c.algorithm(), c.digits(), c.period()), (Algorithm::Sha1, 6, 30));
+            assert_eq!(
+                (c.algorithm(), c.digits(), c.period()),
+                (Algorithm::Sha1, 6, 30)
+            );
             assert_eq!(
                 c.to_uri().as_str(),
                 "otpauth://totp/?secret=MZXW6YTBOI&period=30&digits=6&algorithm=SHA1"
             );
         }
-        assert_eq!(TotpConfig::parse("not base32!").unwrap_err(), Error::InvalidSecret);
-        assert_eq!(TotpConfig::from_base32("MZXW6YTBOI").unwrap().key.as_slice(), b"foobar");
+        assert_eq!(
+            TotpConfig::parse("not base32!").unwrap_err(),
+            Error::InvalidSecret
+        );
+        assert_eq!(
+            TotpConfig::from_base32("MZXW6YTBOI")
+                .unwrap()
+                .key
+                .as_slice(),
+            b"foobar"
+        );
     }
 
     // --- Reading as KeePassXC does --------------------------------------------------------
@@ -1385,11 +1623,21 @@ mod tests {
             ("%", 1),
             ("1%207", 1),
         ] {
-            assert_eq!(read(&format!("&digits={value}")).digits(), want, "digits={value:?}");
+            assert_eq!(
+                read(&format!("&digits={value}")).digits(),
+                want,
+                "digits={value:?}"
+            );
         }
         assert_eq!(read("").digits(), 6, "absent");
         // Steam: absent is 6 (decision D51), the rest as above
-        for (params, want) in [("&encoder=steam", 6), ("&encoder=steam&digits=5", 5), ("&encoder=steam&digits=8", 8), ("&encoder=steam&digits=0", 1), ("&encoder=steam&digits=99", 10)] {
+        for (params, want) in [
+            ("&encoder=steam", 6),
+            ("&encoder=steam&digits=5", 5),
+            ("&encoder=steam&digits=8", 8),
+            ("&encoder=steam&digits=0", 1),
+            ("&encoder=steam&digits=99", 10),
+        ] {
             assert_eq!(read(params).digits(), want, "{params}");
         }
     }
@@ -1416,7 +1664,11 @@ mod tests {
             ("6%200", 1),
             ("6%0A", 1),
         ] {
-            assert_eq!(read(&format!("&period={value}")).period(), want, "period={value:?}");
+            assert_eq!(
+                read(&format!("&period={value}")).period(),
+                want,
+                "period={value:?}"
+            );
         }
         assert_eq!(read("").period(), 30, "absent");
         // period=0 is one second: no division by zero anywhere
@@ -1430,15 +1682,33 @@ mod tests {
 
     #[test]
     fn encoder_and_algorithm_follow_keepassxc() {
-        for (value, want) in [("steam", Encoder::Steam), ("STEAM", Encoder::Decimal), ("Steam", Encoder::Decimal), ("foo", Encoder::Decimal), ("", Encoder::Decimal)] {
-            assert_eq!(read(&format!("&encoder={value}")).encoder(), want, "encoder={value:?}");
+        for (value, want) in [
+            ("steam", Encoder::Steam),
+            ("STEAM", Encoder::Decimal),
+            ("Steam", Encoder::Decimal),
+            ("foo", Encoder::Decimal),
+            ("", Encoder::Decimal),
+        ] {
+            assert_eq!(
+                read(&format!("&encoder={value}")).encoder(),
+                want,
+                "encoder={value:?}"
+            );
         }
-        assert_eq!(read("&encoder=steam&digits=5").code_at(1_794_477_153).len(), 5);
+        assert_eq!(
+            read("&encoder=steam&digits=5").code_at(1_794_477_153).len(),
+            5
+        );
     }
 
     #[test]
     fn secret_is_cleaned_up_like_keepassxc() {
-        let key = |secret: &str| TotpConfig::parse(&format!("otpauth://totp/x?secret={secret}")).unwrap().key.to_vec();
+        let key = |secret: &str| {
+            TotpConfig::parse(&format!("otpauth://totp/x?secret={secret}"))
+                .unwrap()
+                .key
+                .to_vec()
+        };
         let want = key("MZXW6YTL"); // "fooba" with a trailing L
         // 0, 1 and 8 read as O, L and B; anything that is not a letter or 2-7 is dropped
         assert_eq!(key("MZXW6YT1"), want);
@@ -1458,7 +1728,9 @@ mod tests {
         // the first secret wins
         assert_eq!(key("MZXW6YTL&secret=GEZDGNBVGY3TQOJQ"), want);
         // whatever is in the secret, reading never panics
-        for secret in ["%", "%%", "%2", "%C3", "%C3%28", "%FF%FE", "é", "\u{0}", "%00", "\n", "%zz"] {
+        for secret in [
+            "%", "%%", "%2", "%C3", "%C3%28", "%FF%FE", "é", "\u{0}", "%00", "\n", "%zz",
+        ] {
             let _ = TotpConfig::parse(&format!("otpauth://totp/x?secret={secret}MZXW6YTB"));
         }
     }
@@ -1500,7 +1772,9 @@ mod tests {
         for digits in [0, 1, 5, 6, 9, 10, 11, 4_000_000_000u32] {
             for period in [0u32, 1, 30, 86_400, 4_000_000_000] {
                 for encoder in ["", "&encoder=steam"] {
-                    let uri = format!("otpauth://totp/x?secret=MZXW6YTB&digits={digits}&period={period}{encoder}");
+                    let uri = format!(
+                        "otpauth://totp/x?secret=MZXW6YTB&digits={digits}&period={period}{encoder}"
+                    );
                     let c = TotpConfig::parse(&uri).unwrap();
                     assert!((1..=10).contains(&c.digits()) && (1..=86_400).contains(&c.period()));
                     for time in [0, 1, 29, 30, u64::from(u32::MAX), u64::MAX] {
@@ -1518,14 +1792,25 @@ mod tests {
     fn deliberate_differences_from_keepassxc() {
         let err = |uri: &str| TotpConfig::parse(uri).unwrap_err();
         // KeePassXC computes a time-based code for every type; hotp would be a wrong code
-        assert_eq!(err("otpauth://hotp/x?secret=MZXW6YTB&counter=1"), Error::UnsupportedHotp);
-        assert_eq!(err("otpauth://foo/x?secret=MZXW6YTB"), Error::UnsupportedType("foo".into()));
+        assert_eq!(
+            err("otpauth://hotp/x?secret=MZXW6YTB&counter=1"),
+            Error::UnsupportedHotp
+        );
+        assert_eq!(
+            err("otpauth://foo/x?secret=MZXW6YTB"),
+            Error::UnsupportedType("foo".into())
+        );
         // KeePassXC computes a code from an empty key for these
         assert_eq!(err("otpauth://totp/x?secret="), Error::MissingSecret);
         assert_eq!(err("otpauth://totp/x"), Error::MissingSecret);
         assert_eq!(err("otpauth://totp/x?secret=MZX"), Error::InvalidSecret);
         // KeePassXC shows 6 characters for Steam without `digits` (decision D51)
-        assert_eq!(TotpConfig::parse("otpauth://totp/x?secret=MZXW6YTB&encoder=steam").unwrap().digits(), 6);
+        assert_eq!(
+            TotpConfig::parse("otpauth://totp/x?secret=MZXW6YTB&encoder=steam")
+                .unwrap()
+                .digits(),
+            6
+        );
         // KeePassXC ignores an `otp` field with leading white space
         assert!(TotpConfig::parse("  otpauth://totp/x?secret=MZXW6YTB").is_ok());
         // writing keeps the strict limits
@@ -1533,12 +1818,22 @@ mod tests {
         assert_eq!(c.set_digits(10), Err(Error::DigitsOutOfRange(10)));
         assert_eq!(c.set_digits(5), Err(Error::DigitsOutOfRange(5)));
         assert_eq!(c.set_period(0), Err(Error::ZeroPeriod));
-        assert_eq!(TotpConfig::from_base32("MZXW6YT1").unwrap_err(), Error::InvalidSecret);
-        assert_eq!(TotpConfig::parse("MZXW6YT0").unwrap_err(), Error::InvalidSecret);
+        assert_eq!(
+            TotpConfig::from_base32("MZXW6YT1").unwrap_err(),
+            Error::InvalidSecret
+        );
+        assert_eq!(
+            TotpConfig::parse("MZXW6YT0").unwrap_err(),
+            Error::InvalidSecret
+        );
         // a parsed URI with 3 digits is read as such, and a modified one is written back as is
-        let mut c = TotpConfig::parse("otpauth://totp/x?secret=MZXW6YTB&digits=3&period=0").unwrap();
+        let mut c =
+            TotpConfig::parse("otpauth://totp/x?secret=MZXW6YTB&digits=3&period=0").unwrap();
         c.set_issuer(Some("I"));
-        assert_eq!(c.to_uri().as_str(), "otpauth://totp/I:x?secret=MZXW6YTB&period=1&digits=3&issuer=I&algorithm=SHA1");
+        assert_eq!(
+            c.to_uri().as_str(),
+            "otpauth://totp/I:x?secret=MZXW6YTB&period=1&digits=3&issuer=I&algorithm=SHA1"
+        );
     }
 
     // --- Serialisation --------------------------------------------------------------------
@@ -1576,13 +1871,21 @@ mod tests {
             "otpauth://totp/My%20Co%20%26%20Sons:j%C3%BCrgen%3Ax%20y?secret=MZXW6YTB&period=60&digits=8&issuer=My%20Co%20%26%20Sons&algorithm=SHA256"
         );
         let back = TotpConfig::parse(&uri).unwrap();
-        assert_eq!((back.issuer(), back.account()), (Some("My Co & Sons"), Some("jürgen:x y")));
-        assert_eq!((back.algorithm(), back.digits(), back.period()), (Algorithm::Sha256, 8, 60));
+        assert_eq!(
+            (back.issuer(), back.account()),
+            (Some("My Co & Sons"), Some("jürgen:x y"))
+        );
+        assert_eq!(
+            (back.algorithm(), back.digits(), back.period()),
+            (Algorithm::Sha256, 8, 60)
+        );
     }
 
     #[test]
     fn modification_regenerates_and_keeps_unknown_parameters() {
-        let mut c = TotpConfig::parse("otpauth://totp/Acme:bob?secret=MZXW6YTB&image=a%2Fb&foo&Lock=1").unwrap();
+        let mut c =
+            TotpConfig::parse("otpauth://totp/Acme:bob?secret=MZXW6YTB&image=a%2Fb&foo&Lock=1")
+                .unwrap();
         c.set_period(60).unwrap();
         assert_eq!(
             c.to_uri().as_str(),
@@ -1605,7 +1908,10 @@ mod tests {
             b.set_period(a.period()).unwrap();
             let c = TotpConfig::parse(&b.to_uri()).unwrap();
             assert_eq!(c.key.as_slice(), a.key.as_slice());
-            assert_eq!((c.algorithm(), c.digits(), c.period()), (a.algorithm(), a.digits(), a.period()));
+            assert_eq!(
+                (c.algorithm(), c.digits(), c.period()),
+                (a.algorithm(), a.digits(), a.period())
+            );
             assert_eq!((c.issuer(), c.account()), (a.issuer(), a.account()));
             assert_eq!(c.code_at(1_234_567_890), a.code_at(1_234_567_890));
         }
@@ -1613,7 +1919,10 @@ mod tests {
 
     #[test]
     fn steam_uri_round_trip() {
-        let c = TotpConfig::parse("otpauth://totp/Steam:me?secret=MZXW6YTB&digits=5&issuer=Steam&encoder=steam").unwrap();
+        let c = TotpConfig::parse(
+            "otpauth://totp/Steam:me?secret=MZXW6YTB&digits=5&issuer=Steam&encoder=steam",
+        )
+        .unwrap();
         assert_eq!((c.encoder(), c.digits()), (Encoder::Steam, 5));
         let mut m = c.clone();
         m.set_account(Some("you"));
@@ -1622,7 +1931,8 @@ mod tests {
             "otpauth://totp/Steam:you?secret=MZXW6YTB&period=30&digits=5&issuer=Steam&algorithm=SHA1&encoder=steam"
         );
         // Steam code length follows `digits` (as in KeePassXC); default 6 without `digits` (D51).
-        let c = TotpConfig::parse("otpauth://totp/s?secret=MZXW6YTB&encoder=STEAM&digits=8").unwrap();
+        let c =
+            TotpConfig::parse("otpauth://totp/s?secret=MZXW6YTB&encoder=STEAM&digits=8").unwrap();
         assert_eq!((c.digits(), c.code_at(0).len()), (8, 8));
         let c = TotpConfig::parse("otpauth://totp/s?secret=MZXW6YTB&encoder=steam").unwrap();
         assert_eq!((c.digits(), c.code_at(0).len()), (6, 6));
@@ -1662,9 +1972,16 @@ mod tests {
 
     #[test]
     fn error_display_is_specific() {
-        assert_eq!(Error::UnsupportedHotp.to_string(), "counter-based (HOTP) codes are not supported");
+        assert_eq!(
+            Error::UnsupportedHotp.to_string(),
+            "counter-based (HOTP) codes are not supported"
+        );
         assert!(Error::DigitsOutOfRange(9).to_string().contains('9'));
-        assert!(Error::UnsupportedType("foo".into()).to_string().contains("foo"));
+        assert!(
+            Error::UnsupportedType("foo".into())
+                .to_string()
+                .contains("foo")
+        );
     }
 
     // ---- KeePassXC storage forms (step 1.7) -------------------------------------------------
@@ -1676,7 +1993,9 @@ mod tests {
         let mut c = TotpConfig::from_base32(RFC_B32).unwrap();
         assert_eq!(
             c.to_stored_uri("Mail", "me@x.org").as_str(),
-            format!("otpauth://totp/Mail:me%40x.org?secret={RFC_B32}&period=30&digits=6&issuer=Mail")
+            format!(
+                "otpauth://totp/Mail:me%40x.org?secret={RFC_B32}&period=30&digits=6&issuer=Mail"
+            )
         );
         c.set_algorithm(Algorithm::Sha256);
         c.set_encoder(Encoder::Steam);
@@ -1687,15 +2006,27 @@ mod tests {
             )
         );
         // 10 bytes: 16 characters, no padding; 6 bytes: 10 characters and six `=`
-        assert!(!TotpConfig::from_key(&[1; 10]).unwrap().to_stored_uri("t", "u").contains("%3D"));
-        let six = TotpConfig::from_key(&[1; 6]).unwrap().to_stored_uri("t", "u");
+        assert!(
+            !TotpConfig::from_key(&[1; 10])
+                .unwrap()
+                .to_stored_uri("t", "u")
+                .contains("%3D")
+        );
+        let six = TotpConfig::from_key(&[1; 6])
+            .unwrap()
+            .to_stored_uri("t", "u");
         assert_eq!(six.matches("%3D").count(), 6);
         assert!(six.contains("?secret=AEAQCAIBAE%3D%3D%3D%3D%3D%3D&"));
         // the configuration's own label and issuer win over the entry's
-        let parsed = TotpConfig::parse(&format!("otpauth://totp/Acme:bob?secret={RFC_B32}")).unwrap();
+        let parsed =
+            TotpConfig::parse(&format!("otpauth://totp/Acme:bob?secret={RFC_B32}")).unwrap();
         let mut changed = parsed.clone();
         changed.set_period(60).unwrap();
-        assert!(changed.to_stored_uri("t", "u").starts_with("otpauth://totp/Acme:bob?secret="));
+        assert!(
+            changed
+                .to_stored_uri("t", "u")
+                .starts_with("otpauth://totp/Acme:bob?secret=")
+        );
         // an unmodified URI is returned as it is
         assert_eq!(
             parsed.to_stored_uri("t", "u").as_str(),
@@ -1710,21 +2041,43 @@ mod tests {
 
     #[test]
     fn legacy_and_keeotp_settings_follow_parse_settings() {
-        let read = |settings: &str, seed: &str| TotpConfig::parse_keepassxc_settings(settings, seed);
+        let read =
+            |settings: &str, seed: &str| TotpConfig::parse_keepassxc_settings(settings, seed);
         assert!(read("", "").unwrap().is_none());
         let c = read("60;8", RFC_B32).unwrap().unwrap();
-        assert_eq!((c.period(), c.digits(), c.encoder()), (60, 8, Encoder::Decimal));
+        assert_eq!(
+            (c.period(), c.digits(), c.encoder()),
+            (60, 8, Encoder::Decimal)
+        );
         let c = read("45;S", RFC_B32).unwrap().unwrap();
-        assert_eq!((c.period(), c.digits(), c.encoder()), (30, 5, Encoder::Steam));
+        assert_eq!(
+            (c.period(), c.digits(), c.encoder()),
+            (30, 5, Encoder::Steam)
+        );
         let c = read("", RFC_B32).unwrap().unwrap();
         assert_eq!((c.period(), c.digits()), (30, 6));
         let c = read("0;99", RFC_B32).unwrap().unwrap();
         assert_eq!((c.period(), c.digits()), (1, 10));
-        let c = read(&format!("key={RFC_B32}&size=8&step=60&otpHashMode=SHA512"), "").unwrap().unwrap();
-        assert_eq!((c.period(), c.digits(), c.algorithm()), (60, 8, Algorithm::Sha512));
+        let c = read(
+            &format!("key={RFC_B32}&size=8&step=60&otpHashMode=SHA512"),
+            "",
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(
+            (c.period(), c.digits(), c.algorithm()),
+            (60, 8, Algorithm::Sha512)
+        );
         // a URI ignores the seed; leading white space is not a URI
         let uri = format!("otpauth://totp/x?secret={RFC_B32}");
-        assert_eq!(read(&uri, "JBSWY3DP").unwrap().unwrap().secret_base32().as_str(), RFC_B32);
+        assert_eq!(
+            read(&uri, "JBSWY3DP")
+                .unwrap()
+                .unwrap()
+                .secret_base32()
+                .as_str(),
+            RFC_B32
+        );
         assert_eq!(read(&format!(" {uri}"), "").err(), Some(Error::NotOtpauth));
         // no seed, not a KeeOtp text: nothing to compute
         assert_eq!(read("30;6", "").err(), Some(Error::NotOtpauth));
@@ -1737,13 +2090,28 @@ mod tests {
         let read = TotpConfig::from_keepass2_fields;
         assert!(read("", "HMAC-SHA-1", "6", "30").unwrap().is_none());
         let c = read(RFC_B32, "HMAC-SHA-256", "8", "60").unwrap().unwrap();
-        assert_eq!((c.algorithm(), c.digits(), c.period()), (Algorithm::Sha256, 8, 60));
+        assert_eq!(
+            (c.algorithm(), c.digits(), c.period()),
+            (Algorithm::Sha256, 8, 60)
+        );
         let c = read(RFC_B32, "", "", "").unwrap().unwrap();
-        assert_eq!((c.algorithm(), c.digits(), c.period()), (Algorithm::Sha1, 6, 30));
+        assert_eq!(
+            (c.algorithm(), c.digits(), c.period()),
+            (Algorithm::Sha1, 6, 30)
+        );
         // the period is not limited to a day, as in KeePassXC
-        assert_eq!(read(RFC_B32, "", "", "100000").unwrap().unwrap().period(), 100_000);
-        assert_eq!(read(RFC_B32, "", "0", "").unwrap_err(), Error::DigitsOutOfRange(0));
-        assert_eq!(read(RFC_B32, "", "11", "").unwrap_err(), Error::DigitsOutOfRange(11));
+        assert_eq!(
+            read(RFC_B32, "", "", "100000").unwrap().unwrap().period(),
+            100_000
+        );
+        assert_eq!(
+            read(RFC_B32, "", "0", "").unwrap_err(),
+            Error::DigitsOutOfRange(0)
+        );
+        assert_eq!(
+            read(RFC_B32, "", "11", "").unwrap_err(),
+            Error::DigitsOutOfRange(11)
+        );
         assert_eq!(read(RFC_B32, "", "", "0").unwrap_err(), Error::ZeroPeriod);
         assert_eq!(read("J", "", "", "").unwrap_err(), Error::InvalidSecret);
     }

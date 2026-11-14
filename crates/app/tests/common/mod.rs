@@ -22,12 +22,10 @@ use aegis_core::vault::{
     SaveOptions, Vault, VaultFile,
 };
 use aegis_platform::{
-    AutoType, Autostart, Clipboard, FilePicker, PickRequest, PickToken, Picked, PlatformError,
-    SystemLocale, Tray, TrayView, UrlOpener,
+    AutoType, Autostart, Clipboard, FilePicker, GlobalHotkey, Hotkey, PickRequest, PickToken,
+    Picked, PlatformError, PlatformErrorKind, SystemLocale, Tray, TrayView, UrlOpener,
 };
-use aegis_ui_api::{
-    Action, EntryId, EntryRow, Snapshot, Surface, UiUpdate, UpdateSink,
-};
+use aegis_ui_api::{Action, EntryId, EntryRow, Snapshot, Surface, UiUpdate, UpdateSink};
 use aegis_ui_null::NullUi;
 use zeroize::Zeroizing;
 
@@ -279,7 +277,9 @@ impl FakeTray {
 
     /// The view the tray shows now.
     pub fn current(&self) -> TrayView {
-        self.views().pop().expect("the app told the tray what to show")
+        self.views()
+            .pop()
+            .expect("the app told the tray what to show")
     }
 
     /// How many times the app told the tray anything.
@@ -291,6 +291,67 @@ impl FakeTray {
 impl Tray for FakeTray {
     fn set(&mut self, view: &TrayView) {
         lock(&self.0).push(view.clone());
+    }
+}
+
+#[derive(Debug, Default)]
+struct HotkeyState {
+    registered: Option<Hotkey>,
+    /// Every `register` call in order, failed ones included.
+    calls: Vec<Hotkey>,
+    /// Number of `unregister` calls.
+    unregisters: usize,
+    /// The kind of error `register` gives; `None` lets it work.
+    fail: Option<PlatformErrorKind>,
+}
+
+/// The global shortcut, in memory. Like the real one, a failed `register` leaves the previous
+/// registration where it was.
+#[derive(Debug, Clone, Default)]
+pub struct FakeHotkey(Arc<Mutex<HotkeyState>>);
+
+impl FakeHotkey {
+    /// The combination that is registered now.
+    pub fn registered(&self) -> Option<Hotkey> {
+        lock(&self.0).registered
+    }
+
+    /// The `register` calls the app made, failed ones included.
+    pub fn calls(&self) -> Vec<Hotkey> {
+        lock(&self.0).calls.clone()
+    }
+
+    pub fn unregisters(&self) -> usize {
+        lock(&self.0).unregisters
+    }
+
+    /// Makes `register` fail with `kind` (`None`: work again).
+    pub fn set_failing(&self, kind: Option<PlatformErrorKind>) {
+        lock(&self.0).fail = kind;
+    }
+}
+
+impl GlobalHotkey for FakeHotkey {
+    fn register(&mut self, hotkey: Hotkey) -> Result<(), PlatformError> {
+        let mut state = lock(&self.0);
+        state.calls.push(hotkey);
+        match state.fail {
+            Some(PlatformErrorKind::AlreadyInUse) => {
+                Err(PlatformError::already_in_use("taken by SECRET-PROGRAM"))
+            }
+            Some(PlatformErrorKind::Unavailable) => Err(PlatformError::unavailable("not here")),
+            Some(PlatformErrorKind::Failed) => Err(PlatformError::failed("os error 5")),
+            None => {
+                state.registered = Some(hotkey);
+                Ok(())
+            }
+        }
+    }
+
+    fn unregister(&mut self) {
+        let mut state = lock(&self.0);
+        state.unregisters += 1;
+        state.registered = None;
     }
 }
 
@@ -421,7 +482,8 @@ impl FakeSettingsStore {
     }
 
     pub fn text(&self) -> Option<String> {
-        self.bytes().map(|b| String::from_utf8(b).expect("the settings file is UTF-8"))
+        self.bytes()
+            .map(|b| String::from_utf8(b).expect("the settings file is UTF-8"))
     }
 
     pub fn exists(&self) -> bool {
@@ -582,6 +644,7 @@ pub struct Harness {
     pub settings: FakeSettingsStore,
     pub tray: FakeTray,
     pub autostart: FakeAutostart,
+    pub hotkey: FakeHotkey,
     pub spawner: ManualSpawner,
     pub dir: TestDir,
     log: Arc<Mutex<String>>,
@@ -606,13 +669,44 @@ impl Harness {
 
     /// An app that starts from the settings file in `settings` and the system language `locale`.
     pub fn with_parts(config: AppConfig, settings: FakeSettingsStore, locale: FakeLocale) -> Self {
-        Self::build(config, Box::new(settings.clone()), settings, locale)
+        Self::build(
+            config,
+            Box::new(settings.clone()),
+            settings,
+            locale,
+            FakeHotkey::default(),
+        )
+    }
+
+    /// An app whose global shortcut cannot be registered from the start, with `kind` as the reason.
+    pub fn with_failing_hotkey(kind: PlatformErrorKind) -> Self {
+        Self::with_failing_hotkey_and_locale(kind, "en")
+    }
+
+    /// As [`with_failing_hotkey`](Self::with_failing_hotkey), with the system language `tag`.
+    pub fn with_failing_hotkey_and_locale(kind: PlatformErrorKind, tag: &str) -> Self {
+        let hotkey = FakeHotkey::default();
+        hotkey.set_failing(Some(kind));
+        let settings = FakeSettingsStore::default();
+        Self::build(
+            AppConfig::default(),
+            Box::new(settings.clone()),
+            settings,
+            FakeLocale::tag(tag),
+            hotkey,
+        )
     }
 
     /// An app whose settings file is `store` (a real one on a temporary folder, for instance);
     /// `self.settings` is then an unused empty fake.
     pub fn with_store(config: AppConfig, store: Box<dyn SettingsStore>) -> Self {
-        Self::build(config, store, FakeSettingsStore::default(), FakeLocale::default())
+        Self::build(
+            config,
+            store,
+            FakeSettingsStore::default(),
+            FakeLocale::default(),
+            FakeHotkey::default(),
+        )
     }
 
     fn build(
@@ -620,6 +714,7 @@ impl Harness {
         store: Box<dyn SettingsStore>,
         settings: FakeSettingsStore,
         locale: FakeLocale,
+        hotkey: FakeHotkey,
     ) -> Self {
         let port = SyncPort::new();
         let ui = NullUi::connected(port.clone());
@@ -645,6 +740,7 @@ impl Harness {
             locale: Box::new(locale),
             tray: Box::new(tray.clone()),
             autostart: Box::new(autostart.clone()),
+            hotkey: Box::new(hotkey.clone()),
             spawner: Box::new(spawner.clone()),
         };
         let sink = LoggingSink {
@@ -665,6 +761,7 @@ impl Harness {
             settings,
             tray,
             autostart,
+            hotkey,
             spawner,
             dir: TestDir::new(),
             log,
@@ -717,7 +814,10 @@ impl Harness {
     /// Answers the oldest file-picker request with `path` (`None`: cancelled), as the platform
     /// would, and returns what was asked.
     pub fn answer_pick(&self, path: Option<&str>) -> PickRequest {
-        let (token, request) = self.picker.take_oldest().expect("a file request is pending");
+        let (token, request) = self
+            .picker
+            .take_oldest()
+            .expect("a file request is pending");
         self.event(Event::Picked(Picked {
             token,
             path: path.map(PathBuf::from),
@@ -737,7 +837,10 @@ impl Harness {
         let actual = actual.expect("the GUI has no state although it was built");
         assert_eq!(self.ui.rejected_updates(), 0, "the GUI refused an update");
         let diff = diff(&expected, &actual);
-        assert!(diff.is_empty(), "the GUI is out of sync with the app: {diff:?}");
+        assert!(
+            diff.is_empty(),
+            "the GUI is out of sync with the app: {diff:?}"
+        );
     }
 
     /// Everything the app ever sent, as `Debug` text.

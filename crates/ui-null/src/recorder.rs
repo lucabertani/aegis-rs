@@ -25,7 +25,10 @@ impl ActionRecorder {
 
     /// How many actions are waiting.
     pub fn len(&self) -> usize {
-        self.actions.lock().unwrap_or_else(PoisonError::into_inner).len()
+        self.actions
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .len()
     }
 
     /// True when no action is waiting.

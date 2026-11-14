@@ -115,6 +115,9 @@ mod tests {
             Some(copy_user)
         );
         assert_eq!(popup.command_for(&chord(false, false, Key::Enter)), None);
-        assert_eq!(popup.command_for(&chord(false, false, Key::Char('1'))), None);
+        assert_eq!(
+            popup.command_for(&chord(false, false, Key::Char('1'))),
+            None
+        );
     }
 }

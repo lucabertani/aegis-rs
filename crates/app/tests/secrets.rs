@@ -3,11 +3,11 @@
 
 mod common;
 
+use aegis_app::Timer;
 use aegis_ui_api::{
     Action, Credential, Delivery, Language, MainAction, NoticeKind, RevealTarget, SettingChange,
     SettingsAction, TotpOwner,
 };
-use aegis_app::Timer;
 use common::{Harness, assert_timers, make_db, standard_db};
 
 fn open_standard() -> Harness {
@@ -61,7 +61,10 @@ fn a_revealed_password_masks_itself_again_after_thirty_seconds() {
     // the app asks to be woken when the value must be masked
     h.send(Action::Reveal(target));
     // (the poll of the file, due within 5 s, comes before the 30 s of the reveal)
-    assert_timers(&h, &[Timer::RevealMask, Timer::FilePoll, Timer::InactivityLock]);
+    assert_timers(
+        &h,
+        &[Timer::RevealMask, Timer::FilePoll, Timer::InactivityLock],
+    );
     let pending = h.app(|a| a.pending_timers());
     assert_eq!(pending[0].1.as_secs(), 30, "{pending:?}");
     h.send(Action::Conceal(target));
@@ -99,9 +102,9 @@ fn a_resync_keeps_revealed_values_and_only_release_lock_and_conceal_remove_them(
     h.send(Action::Reveal(target));
     h.send(Action::App(aegis_ui_api::AppAction::OpenSettings));
     // changing the language sends a whole new snapshot, without a release (D59)
-    h.send(Action::Settings(SettingsAction::Set(SettingChange::Language(
-        Language::Italian,
-    ))));
+    h.send(Action::Settings(SettingsAction::Set(
+        SettingChange::Language(Language::Italian),
+    )));
     assert_eq!(h.ui.release_count(), 0);
     assert_eq!(h.snapshot().catalog.language(), Language::Italian);
     assert_eq!(h.ui.revealed_text(target).as_deref(), Some("bank-secret"));
@@ -119,7 +122,10 @@ fn a_resync_keeps_revealed_values_and_only_release_lock_and_conceal_remove_them(
 fn copying_clears_the_clipboard_after_the_configured_time_but_not_what_the_user_copied_since() {
     let h = open_standard();
     deliver(&h, "Bank", Credential::Password, Delivery::Copy);
-    assert_eq!(h.clipboard.content(), Some(("bank-secret".to_owned(), true)));
+    assert_eq!(
+        h.clipboard.content(),
+        Some(("bank-secret".to_owned(), true))
+    );
     let notice = h.ui.notice().expect("a notice");
     assert_eq!(notice.kind, NoticeKind::Success);
     assert!(notice.text.contains("15"), "{}", notice.text);
@@ -133,7 +139,10 @@ fn copying_clears_the_clipboard_after_the_configured_time_but_not_what_the_user_
     assert_eq!(h.clipboard.content(), None);
     assert_eq!(h.clipboard.clears(), 1);
     // nothing more is pending but the file poll and the "cleared" notice
-    assert_timers(&h, &[Timer::FilePoll, Timer::NoticeExpiry, Timer::InactivityLock]);
+    assert_timers(
+        &h,
+        &[Timer::FilePoll, Timer::NoticeExpiry, Timer::InactivityLock],
+    );
     h.advance(6);
     assert_timers(&h, &[Timer::FilePoll, Timer::InactivityLock]);
 
@@ -181,7 +190,12 @@ fn every_kind_of_value_can_be_copied_and_only_secrets_are_marked_sensitive() {
     select(&h, "Bank");
     let detail = *h.snapshot().main.unwrap().detail.unwrap();
     let pin = detail.fields.iter().find(|f| f.name == "PIN").unwrap().id;
-    let account = detail.fields.iter().find(|f| f.name == "Account").unwrap().id;
+    let account = detail
+        .fields
+        .iter()
+        .find(|f| f.name == "Account")
+        .unwrap()
+        .id;
     deliver(&h, "Bank", Credential::Field(pin), Delivery::Copy);
     deliver(&h, "Bank", Credential::Field(account), Delivery::Copy);
     assert_eq!(
@@ -202,10 +216,7 @@ fn nothing_is_copied_when_the_value_is_empty_or_missing_and_a_failing_clipboard_
     let path = make_db(&h.dir, "bare.kdbx", common::PASSWORD, |vault| {
         let root = vault.root().id();
         vault
-            .create_entry(
-                root,
-                &aegis_core::vault::EntryFields::new().title("Bare"),
-            )
+            .create_entry(root, &aegis_core::vault::EntryFields::new().title("Bare"))
             .unwrap();
     });
     h.open(&path);
@@ -225,7 +236,10 @@ fn nothing_is_copied_when_the_value_is_empty_or_missing_and_a_failing_clipboard_
     deliver(&h, "Bank", Credential::Password, Delivery::Copy);
     assert_eq!(h.ui.notice().unwrap().kind, NoticeKind::Error);
     // no clearing was scheduled for a copy that did not happen: only the error notice waits
-    assert_timers(&h, &[Timer::FilePoll, Timer::NoticeExpiry, Timer::InactivityLock]);
+    assert_timers(
+        &h,
+        &[Timer::FilePoll, Timer::NoticeExpiry, Timer::InactivityLock],
+    );
     h.advance(6);
     assert_timers(&h, &[Timer::FilePoll, Timer::InactivityLock]);
 }

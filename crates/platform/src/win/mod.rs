@@ -2,9 +2,11 @@
 //! small and with a `SAFETY` comment.
 
 mod autostart;
+mod hotkey;
 mod tray;
 
-pub use autostart::{WindowsAutostart, RUN_KEY_PATH, RUN_VALUE_NAME};
+pub use autostart::{RUN_KEY_PATH, RUN_VALUE_NAME, WindowsAutostart};
+pub use hotkey::{ForegroundMemory, WindowsHotkey};
 pub use tray::WindowsTray;
 
 /// A string as the NUL-terminated UTF-16 the system wants.

@@ -32,7 +32,10 @@ fn wait(secs: u64, pid: u32, what: &str) -> Result<(), String> {
 
 fn take(pid: u32, name: &str) -> Result<Sample, String> {
     let s = win::sample(pid)?;
-    log(&format!("sample {name}: private_ws {} bytes", s.root.private_ws));
+    log(&format!(
+        "sample {name}: private_ws {} bytes",
+        s.root.private_ws
+    ));
     Ok(s)
 }
 
@@ -77,12 +80,16 @@ fn do_run(cli: &Cli, exe: &str, args: &[String]) -> Result<Report, String> {
     let mut cmd = std::process::Command::new(exe);
     cmd.args(args);
     let t0 = Instant::now();
-    let mut child = cmd.spawn().map_err(|e| format!("cannot launch {exe}: {e}"))?;
+    let mut child = cmd
+        .spawn()
+        .map_err(|e| format!("cannot launch {exe}: {e}"))?;
     let pid = child.id();
     log(&format!("launched {exe} as pid {pid}"));
     let mut r = Report {
         label: cli.label.clone().unwrap_or_else(|| {
-            std::path::Path::new(exe).file_stem().map_or_else(|| exe.into(), |s| s.to_string_lossy().into_owned())
+            std::path::Path::new(exe)
+                .file_stem()
+                .map_or_else(|| exe.into(), |s| s.to_string_lossy().into_owned())
         }),
         mode: "run".into(),
         pid,
@@ -95,7 +102,11 @@ fn do_run(cli: &Cli, exe: &str, args: &[String]) -> Result<Report, String> {
         let deadline = t0 + Duration::from_secs(60);
         let mut n = 0u32;
         loop {
-            let pids = if n.is_multiple_of(20) { win::tree_pids(pid) } else { vec![pid] };
+            let pids = if n.is_multiple_of(20) {
+                win::tree_pids(pid)
+            } else {
+                vec![pid]
+            };
             n += 1;
             if win::main_window(&pids).is_some() {
                 r.startup_ms = Some(t0.elapsed().as_secs_f64() * 1000.0);
@@ -112,7 +123,10 @@ fn do_run(cli: &Cli, exe: &str, args: &[String]) -> Result<Report, String> {
             }
             sleep(Duration::from_millis(1));
         }
-        log(&format!("window visible after {:.0} ms", r.startup_ms.unwrap_or(0.0)));
+        log(&format!(
+            "window visible after {:.0} ms",
+            r.startup_ms.unwrap_or(0.0)
+        ));
         wait(cli.settle_secs, pid, "settle")?;
         r.a = Some(take(pid, "after_start")?);
         wait(cli.idle_secs, pid, "idle")?;
@@ -146,11 +160,18 @@ fn do_attach(cli: &Cli, pid: Option<u32>, name: Option<&str>) -> Result<Report, 
                 [p] => *p,
                 many => {
                     // Prefer the single process that owns a main window.
-                    let with_win: Vec<u32> =
-                        many.iter().copied().filter(|p| win::main_window(&[*p]).is_some()).collect();
+                    let with_win: Vec<u32> = many
+                        .iter()
+                        .copied()
+                        .filter(|p| win::main_window(&[*p]).is_some())
+                        .collect();
                     match with_win.as_slice() {
                         [p] => *p,
-                        _ => return Err(format!("several processes named {n}: {many:?}; use --pid")),
+                        _ => {
+                            return Err(format!(
+                                "several processes named {n}: {many:?}; use --pid"
+                            ));
+                        }
                     }
                 }
             }

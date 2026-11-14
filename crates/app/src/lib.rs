@@ -36,11 +36,11 @@ mod watch;
 pub use app::{App, AppConfig, State, Timer};
 pub use event::{Event, JobDone};
 pub use services::{
-    Clock, Files, Job, Services, SettingsStore, Spawner, StdFiles, StdSettingsStore, SystemClock,
-    MAX_SETTINGS_FILE_BYTES, SETTINGS_BAD_FILE_NAME, SETTINGS_FILE_NAME,
+    Clock, Files, Job, MAX_SETTINGS_FILE_BYTES, SETTINGS_BAD_FILE_NAME, SETTINGS_FILE_NAME,
+    Services, SettingsStore, Spawner, StdFiles, StdSettingsStore, SystemClock,
 };
 pub use settings::{
-    default_shortcut, SettingRefusal, Settings, AUTO_LOCK_MINUTES, CLIPBOARD_CLEAR_SECONDS,
-    NOTICE_TIMEOUT_SECONDS, REVEAL_TIMEOUT_SECONDS,
+    AUTO_LOCK_MINUTES, CLIPBOARD_CLEAR_SECONDS, NOTICE_TIMEOUT_SECONDS, REVEAL_TIMEOUT_SECONDS,
+    SettingRefusal, Settings, default_shortcut,
 };
 pub use text::Texts;

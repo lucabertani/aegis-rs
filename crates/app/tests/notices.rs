@@ -4,9 +4,7 @@
 mod common;
 
 use aegis_app::{NOTICE_TIMEOUT_SECONDS, Settings, Timer};
-use aegis_ui_api::{
-    Action, AppAction, Credential, Delivery, MainAction, NoticeKind,
-};
+use aegis_ui_api::{Action, AppAction, Credential, Delivery, MainAction, NoticeKind};
 use common::{Harness, assert_timers, standard_db};
 
 fn open_standard() -> Harness {
@@ -35,7 +33,15 @@ fn a_notice_is_removed_by_the_app_after_six_seconds_and_the_gui_is_told() {
     let h = open_standard();
     copy(&h, "Bank");
     assert_eq!(h.ui.notice().unwrap().kind, NoticeKind::Success);
-    assert_timers(&h, &[Timer::ClipboardClear, Timer::FilePoll, Timer::NoticeExpiry, Timer::InactivityLock]);
+    assert_timers(
+        &h,
+        &[
+            Timer::ClipboardClear,
+            Timer::FilePoll,
+            Timer::NoticeExpiry,
+            Timer::InactivityLock,
+        ],
+    );
 
     h.advance_ms(5_900);
     assert!(h.ui.notice().is_some());
@@ -43,7 +49,14 @@ fn a_notice_is_removed_by_the_app_after_six_seconds_and_the_gui_is_told() {
     assert!(h.ui.notice().is_none());
     // the snapshot agrees (checked by `advance_ms` too)
     assert!(h.snapshot().notice.is_none());
-    assert_timers(&h, &[Timer::ClipboardClear, Timer::FilePoll, Timer::InactivityLock]);
+    assert_timers(
+        &h,
+        &[
+            Timer::ClipboardClear,
+            Timer::FilePoll,
+            Timer::InactivityLock,
+        ],
+    );
 }
 
 #[test]
@@ -123,7 +136,11 @@ fn nothing_is_sent_to_a_released_gui_when_a_notice_expires_in_the_tray() {
     assert!(h.ui.is_released());
     let sent = h.sent_log().len();
     h.advance(7);
-    assert_eq!(h.sent_log().len(), sent, "the released GUI was sent something");
+    assert_eq!(
+        h.sent_log().len(),
+        sent,
+        "the released GUI was sent something"
+    );
     assert!(h.ui.is_released());
     // the app dropped the notice all the same: the next snapshot has none
     assert!(h.app(|a| a.snapshot().notice).is_none());
@@ -187,7 +204,11 @@ fn in_the_tray_the_warning_waits_for_the_window_and_showing_it_does_not_remove_i
     let sent = h.sent_log().len();
     h.advance(15 * MINUTE);
     readonly(&path, false);
-    assert_eq!(h.sent_log().len(), sent, "a released GUI was sent something");
+    assert_eq!(
+        h.sent_log().len(),
+        sent,
+        "a released GUI was sent something"
+    );
     assert_timers(&h, &[]);
     h.advance(3600);
     // the popup is a window of the user's, but not the one that shows the warning: its action
@@ -195,7 +216,9 @@ fn in_the_tray_the_warning_waits_for_the_window_and_showing_it_does_not_remove_i
     h.event(aegis_app::Event::GlobalShortcut {
         active_window_title: None,
     });
-    h.send(Action::QuickSearch(aegis_ui_api::QuickSearchAction::Query("x".into())));
+    h.send(Action::QuickSearch(aegis_ui_api::QuickSearchAction::Query(
+        "x".into(),
+    )));
     assert!(h.app(|a| a.snapshot().notice).is_some());
 
     h.event(aegis_app::Event::ShowMainWindow);
@@ -232,7 +255,15 @@ fn another_notice_replaces_the_sticky_warning_and_expires_normally() {
     h.unlock(&path, common::PASSWORD);
     copy(&h, "Bank");
     assert_eq!(h.ui.notice().unwrap().kind, NoticeKind::Success);
-    assert_timers(&h, &[Timer::ClipboardClear, Timer::FilePoll, Timer::NoticeExpiry, Timer::InactivityLock]);
+    assert_timers(
+        &h,
+        &[
+            Timer::ClipboardClear,
+            Timer::FilePoll,
+            Timer::NoticeExpiry,
+            Timer::InactivityLock,
+        ],
+    );
     h.advance(6);
     assert!(h.ui.notice().is_none());
 }

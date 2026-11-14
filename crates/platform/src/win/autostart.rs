@@ -7,7 +7,8 @@
 use std::path::{Path, PathBuf};
 
 use windows::Win32::Foundation::{
-    ERROR_FILE_NOT_FOUND, ERROR_MORE_DATA, ERROR_PATH_NOT_FOUND, ERROR_UNSUPPORTED_TYPE, WIN32_ERROR,
+    ERROR_FILE_NOT_FOUND, ERROR_MORE_DATA, ERROR_PATH_NOT_FOUND, ERROR_UNSUPPORTED_TYPE,
+    WIN32_ERROR,
 };
 use windows::Win32::System::Registry::{
     HKEY, HKEY_CURRENT_USER, KEY_QUERY_VALUE, KEY_SET_VALUE, REG_OPTION_NON_VOLATILE, REG_SZ,
@@ -40,8 +41,9 @@ impl WindowsAutostart {
     ///
     /// [`PlatformError`] when the path of the running executable is not known.
     pub fn for_current_executable() -> Result<Self, PlatformError> {
-        let exe = std::env::current_exe()
-            .map_err(|e| PlatformError::failed(format!("the path of the program is not known: {e}")))?;
+        let exe = std::env::current_exe().map_err(|e| {
+            PlatformError::failed(format!("the path of the program is not known: {e}"))
+        })?;
         Ok(Self::with_location(RUN_KEY_PATH, RUN_VALUE_NAME, exe))
     }
 
@@ -139,7 +141,8 @@ impl Autostart for WindowsAutostart {
             .collect();
         // SAFETY: the key is open; `name` is NUL-terminated; `data` is a NUL-terminated UTF-16
         // string as `REG_SZ` requires, and both outlive the call.
-        let code = unsafe { RegSetValueExW(key.0, PCWSTR(name.as_ptr()), None, REG_SZ, Some(&data)) };
+        let code =
+            unsafe { RegSetValueExW(key.0, PCWSTR(name.as_ptr()), None, REG_SZ, Some(&data)) };
         if code.0 == 0 {
             Ok(())
         } else {
@@ -209,7 +212,10 @@ impl Autostart for WindowsAutostart {
             return Err(failure("the startup entry could not be read", code));
         }
         let units = (capacity as usize / 2).min(buffer.len());
-        let end = buffer[..units].iter().position(|&u| u == 0).unwrap_or(units);
+        let end = buffer[..units]
+            .iter()
+            .position(|&u| u == 0)
+            .unwrap_or(units);
         let stored = String::from_utf16_lossy(&buffer[..end]);
         // Windows paths do not distinguish case
         Ok(stored.to_lowercase() == self.command().to_lowercase())
@@ -240,8 +246,14 @@ mod tests {
         fn new(tag: &str) -> Self {
             let serial = SERIAL.lock().unwrap_or_else(PoisonError::into_inner);
             let key = format!(r"Software\AegisTests\{}-{tag}", std::process::id());
-            assert!(!key.to_lowercase().contains("currentversion"), "never the real key");
-            Self { key, _serial: serial }
+            assert!(
+                !key.to_lowercase().contains("currentversion"),
+                "never the real key"
+            );
+            Self {
+                key,
+                _serial: serial,
+            }
         }
 
         fn autostart(&self, value: &str, exe: &str) -> WindowsAutostart {
@@ -290,7 +302,10 @@ mod tests {
     fn enable_writes_the_quoted_path_and_is_enabled_sees_it() {
         let scratch = Scratch::new("enable");
         let mut autostart = scratch.autostart("Aegis", EXE);
-        assert!(!autostart.is_enabled().unwrap(), "nothing there yet, not even the key");
+        assert!(
+            !autostart.is_enabled().unwrap(),
+            "nothing there yet, not even the key"
+        );
         autostart.enable().unwrap();
         assert_eq!(
             scratch.raw("Aegis").as_deref(),
@@ -312,7 +327,10 @@ mod tests {
         autostart.disable().unwrap();
         assert!(!autostart.is_enabled().unwrap());
         assert_eq!(scratch.raw("Aegis"), None);
-        assert!(other.is_enabled().unwrap(), "another value of the key is untouched");
+        assert!(
+            other.is_enabled().unwrap(),
+            "another value of the key is untouched"
+        );
     }
 
     #[test]
@@ -362,7 +380,10 @@ mod tests {
     #[test]
     fn the_real_location_is_the_current_user_run_key() {
         // only the constants: nothing is written to the real key
-        assert_eq!(RUN_KEY_PATH, r"Software\Microsoft\Windows\CurrentVersion\Run");
+        assert_eq!(
+            RUN_KEY_PATH,
+            r"Software\Microsoft\Windows\CurrentVersion\Run"
+        );
         assert_eq!(RUN_VALUE_NAME, "Aegis");
         let real = WindowsAutostart::for_current_executable().unwrap();
         assert_eq!(real.key_path, RUN_KEY_PATH);

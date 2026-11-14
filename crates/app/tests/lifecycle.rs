@@ -72,7 +72,11 @@ fn wrong_credentials_are_refused_then_the_right_ones_open_the_database() {
     h.send(Action::Unlock(UnlockAction::Submit {
         password: pw(PASSWORD),
     }));
-    assert_eq!(h.spawner.pending(), 1, "a submit while busy must be ignored");
+    assert_eq!(
+        h.spawner.pending(),
+        1,
+        "a submit while busy must be ignored"
+    );
     h.run_jobs();
     let unlock = h.snapshot().unlock.expect("still the unlock screen");
     assert!(!unlock.busy);
@@ -101,9 +105,7 @@ fn unlock_screen_refuses_incomplete_input_and_unusable_files() {
     let h = Harness::new();
     h.start();
     // no path
-    h.send(Action::Unlock(UnlockAction::Submit {
-        password: pw("x"),
-    }));
+    h.send(Action::Unlock(UnlockAction::Submit { password: pw("x") }));
     let no_path = h.snapshot().unlock.expect("unlock").error;
     assert!(no_path.is_some());
     assert_eq!(h.spawner.pending(), 0);
@@ -148,7 +150,9 @@ fn a_key_file_alone_unlocks_and_a_missing_key_file_is_reported() {
     VaultFile::create(
         &db_path,
         "Keyed",
-        Credentials::new().with_key_file_path(&key_path).expect("key"),
+        Credentials::new()
+            .with_key_file_path(&key_path)
+            .expect("key"),
         &fast_crypto(),
         &aegis_core::vault::CreateOptions::new(),
     )
@@ -273,7 +277,10 @@ fn creating_a_database_validates_the_form_then_creates_and_opens_it() {
     assert!(target.exists());
     let main = h.snapshot().main.expect("main");
     assert_eq!(main.header.name, "created");
-    assert!(!main.header.unsaved, "a created database is already on disk");
+    assert!(
+        !main.header.unsaved,
+        "a created database is already on disk"
+    );
     assert!(h.ui.notice().is_some());
     // the group tree has just the root
     assert_eq!(main.groups.nodes.len(), 1);
@@ -342,9 +349,14 @@ fn creating_with_a_generated_key_file_writes_both_files() {
     assert!(key_path.exists());
     let opened = VaultFile::open(
         &target,
-        Credentials::new().with_key_file_path(&key_path).expect("key"),
+        Credentials::new()
+            .with_key_file_path(&key_path)
+            .expect("key"),
     );
-    assert!(opened.is_ok(), "the new database opens with its key file alone");
+    assert!(
+        opened.is_ok(),
+        "the new database opens with its key file alone"
+    );
 }
 
 #[test]
@@ -387,8 +399,12 @@ fn going_to_the_tray_releases_the_gui_and_coming_back_rebuilds_it_without_reveal
     let (path, _) = standard_db(&h.dir, "std.kdbx");
     h.open(&path);
     let bank = h.entry("Bank");
-    h.send(Action::Main(aegis_ui_api::MainAction::SelectEntry(Some(bank))));
-    h.send(Action::Reveal(aegis_ui_api::RevealTarget::EntryPassword(bank)));
+    h.send(Action::Main(aegis_ui_api::MainAction::SelectEntry(Some(
+        bank,
+    ))));
+    h.send(Action::Reveal(aegis_ui_api::RevealTarget::EntryPassword(
+        bank,
+    )));
     assert_eq!(
         h.ui.revealed_text(aegis_ui_api::RevealTarget::EntryPassword(bank)),
         Some("bank-secret".to_owned())
@@ -405,7 +421,9 @@ fn going_to_the_tray_releases_the_gui_and_coming_back_rebuilds_it_without_reveal
     assert_eq!(h.app(|a| a.state()), State::Unlocked);
 
     // nothing is sent to a GUI that has no windows, and a reveal asked for it is dropped
-    h.send(Action::Reveal(aegis_ui_api::RevealTarget::EntryPassword(bank)));
+    h.send(Action::Reveal(aegis_ui_api::RevealTarget::EntryPassword(
+        bank,
+    )));
     assert!(!h.ui.has_state());
     assert_eq!(h.ui.revealed_count(), 0);
 
@@ -415,8 +433,7 @@ fn going_to_the_tray_releases_the_gui_and_coming_back_rebuilds_it_without_reveal
     assert_eq!(h.ui.revealed_count(), 0);
     assert_eq!(h.ui.main_titles(), ["Bank", "Shop"]);
     assert!(
-        h.ui
-            .events()
+        h.ui.events()
             .contains(&aegis_ui_null::TransientEvent::Raised(Surface::Main))
     );
     // the selection survived, the revealed value did not come back
@@ -465,8 +482,7 @@ fn starting_minimized_shows_nothing_until_asked() {
     h.ui.take_events();
     h.event(Event::ShowMainWindow);
     assert!(
-        h.ui
-            .events()
+        h.ui.events()
             .contains(&aegis_ui_null::TransientEvent::Raised(Surface::Unlock))
     );
 }
@@ -557,11 +573,22 @@ fn passwords_and_secrets_never_show_in_debug_output_or_in_anything_sent() {
         h.event(event);
     }
     let bank = h.entry("Bank");
-    h.send(Action::Reveal(aegis_ui_api::RevealTarget::EntryPassword(bank)));
+    h.send(Action::Reveal(aegis_ui_api::RevealTarget::EntryPassword(
+        bank,
+    )));
     assert!(!format!("{:?}", h.ui).contains("bank-secret"));
     let log = h.sent_log();
-    for secret in [PASSWORD, "bank-secret", "mail-secret", "shop-secret", "pin-4821x"] {
-        assert!(!log.contains(secret), "{secret:?} was sent in a readable form");
+    for secret in [
+        PASSWORD,
+        "bank-secret",
+        "mail-secret",
+        "shop-secret",
+        "pin-4821x",
+    ] {
+        assert!(
+            !log.contains(secret),
+            "{secret:?} was sent in a readable form"
+        );
     }
     assert!(!format!("{:?}", h.snapshot()).contains("bank-secret"));
 }

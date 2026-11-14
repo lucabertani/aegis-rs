@@ -81,7 +81,9 @@ fn a_change_with_nothing_unsaved_is_reloaded_in_the_background_and_the_place_is_
     // the user is looking at the Mail group, an entry selected, the tree expanded
     let mail = group(&h, "Mail");
     h.send(Action::Main(MainAction::SelectGroup(mail)));
-    h.send(Action::Main(MainAction::SelectEntry(Some(h.entry("Mail account")))));
+    h.send(Action::Main(MainAction::SelectEntry(Some(
+        h.entry("Mail account"),
+    ))));
     let selected = h.ui.selected_entry();
 
     external_entry(&path, "External");
@@ -107,7 +109,11 @@ fn a_change_with_nothing_unsaved_is_reloaded_in_the_background_and_the_place_is_
     assert_eq!(h.ui.selected_entry(), selected, "same entry");
     assert_eq!(h.ui.main_titles(), ["Mail account"]);
     h.send(Action::Main(MainAction::SelectGroup(group(&h, "Root"))));
-    assert_eq!(h.ui.main_titles(), ["Bank", "External", "Shop"], "the row table was rebuilt");
+    assert_eq!(
+        h.ui.main_titles(),
+        ["Bank", "External", "Shop"],
+        "the row table was rebuilt"
+    );
 
     // the same file is not read again
     h.advance(POLL);
@@ -125,7 +131,11 @@ fn the_search_text_and_the_search_index_follow_the_reload() {
     h.run_jobs();
     let main = h.snapshot().main.unwrap();
     assert_eq!(main.search_query, "bank");
-    assert_eq!(h.ui.main_titles(), ["Bank", "Bank two"], "the index sees the new entry");
+    assert_eq!(
+        h.ui.main_titles(),
+        ["Bank", "Bank two"],
+        "the index sees the new entry"
+    );
 }
 
 #[test]
@@ -158,12 +168,24 @@ fn with_unsaved_changes_the_app_asks_once_per_change_with_the_save_dialog() {
     delete(&h, "Bank");
     external_entry(&path, "External");
     h.advance(POLL);
-    assert_eq!(h.spawner.pending(), 0, "nothing is read over unsaved changes");
+    assert_eq!(
+        h.spawner.pending(),
+        0,
+        "nothing is read over unsaved changes"
+    );
     let dialog = h.ui.top_dialog().expect("a question");
     assert_eq!(dialog.kind, DialogKind::FileChangedOnDisk);
     assert_eq!(dialog.choices.len(), 3);
-    let cancel = dialog.choices.iter().find(|c| c.role == ChoiceRole::Cancel).unwrap();
-    assert_eq!(dialog.default_choice, Some(cancel.id), "the safe answer is the default");
+    let cancel = dialog
+        .choices
+        .iter()
+        .find(|c| c.role == ChoiceRole::Cancel)
+        .unwrap();
+    assert_eq!(
+        dialog.default_choice,
+        Some(cancel.id),
+        "the safe answer is the default"
+    );
 
     // many polls: still one dialog, never two
     for _ in 0..5 {
@@ -181,11 +203,17 @@ fn with_unsaved_changes_the_app_asks_once_per_change_with_the_save_dialog() {
     // another change: asked again
     external_entry(&path, "External 2");
     h.advance(POLL);
-    assert_eq!(h.ui.top_dialog().unwrap().kind, DialogKind::FileChangedOnDisk);
+    assert_eq!(
+        h.ui.top_dialog().unwrap().kind,
+        DialogKind::FileChangedOnDisk
+    );
     // the user's own "check now" asks even for a change already answered
     assert!(h.ui.dismiss_top_dialog());
     h.event(Event::CheckFileNow);
-    assert_eq!(h.ui.top_dialog().unwrap().kind, DialogKind::FileChangedOnDisk);
+    assert_eq!(
+        h.ui.top_dialog().unwrap().kind,
+        DialogKind::FileChangedOnDisk
+    );
     assert!(h.ui.dismiss_top_dialog());
 }
 
@@ -201,7 +229,11 @@ fn answering_reload_loses_the_local_changes_and_answering_overwrite_keeps_them()
     assert_eq!(h.ui.main_titles(), ["Bank", "External", "Shop"]);
     assert!(!unsaved(&h));
     assert_eq!(dialog_count(&h), 0);
-    assert!(notice_text(&h).contains("read again"), "{}", notice_text(&h));
+    assert!(
+        notice_text(&h).contains("read again"),
+        "{}",
+        notice_text(&h)
+    );
     h.advance(POLL);
     assert_eq!(h.spawner.pending(), 0);
 
@@ -233,7 +265,10 @@ fn a_change_found_by_a_save_is_not_asked_again_by_the_timer() {
     delete(&h, "Bank");
     external_entry(&path, "External");
     h.send(Action::App(AppAction::Save));
-    assert_eq!(h.ui.top_dialog().unwrap().kind, DialogKind::FileChangedOnDisk);
+    assert_eq!(
+        h.ui.top_dialog().unwrap().kind,
+        DialogKind::FileChangedOnDisk
+    );
     assert!(h.ui.dismiss_top_dialog());
     for _ in 0..4 {
         h.advance(POLL);
@@ -256,17 +291,26 @@ fn an_open_editor_with_edits_is_a_local_change_and_one_with_none_is_left_alone()
     assert!(h.is_open(Surface::Editor));
     h.send(Action::App(AppAction::CloseRequested(Surface::Editor)));
     h.advance(POLL);
-    assert_eq!(h.spawner.pending(), 1, "picked up once the editor is closed");
+    assert_eq!(
+        h.spawner.pending(),
+        1,
+        "picked up once the editor is closed"
+    );
     h.run_jobs();
     assert_eq!(h.ui.main_titles(), ["Bank", "External", "Shop"]);
 
     // an edited draft: asked, and the draft is still there after "cancel"
     h.send(Action::Main(MainAction::EditEntry(h.entry("Bank"))));
-    h.send(Action::Editor(EditorAction::SetTitle("Bank renamed".into())));
+    h.send(Action::Editor(EditorAction::SetTitle(
+        "Bank renamed".into(),
+    )));
     external_entry(&path, "External 2");
     h.advance(POLL);
     assert_eq!(h.spawner.pending(), 0);
-    assert_eq!(h.ui.top_dialog().unwrap().kind, DialogKind::FileChangedOnDisk);
+    assert_eq!(
+        h.ui.top_dialog().unwrap().kind,
+        DialogKind::FileChangedOnDisk
+    );
     assert!(h.ui.dismiss_top_dialog());
     assert!(h.is_open(Surface::Editor));
     assert_eq!(h.snapshot().editor.unwrap().title, "Bank renamed");
@@ -290,7 +334,10 @@ fn a_master_key_changed_elsewhere_locks_with_the_reason_and_leaves_nothing_open(
     h.run_jobs();
     assert_eq!(h.ui.lifecycle(), Some(Lifecycle::Locked));
     assert!(h.snapshot().unlock.unwrap().error.is_some());
-    assert!(h.app(|a| a.next_wakeup()).is_none(), "nothing is watched while locked");
+    assert!(
+        h.app(|a| a.next_wakeup()).is_none(),
+        "nothing is watched while locked"
+    );
     for _ in 0..3 {
         h.advance(POLL);
     }
@@ -319,7 +366,10 @@ fn a_deleted_file_is_reported_once_and_with_local_changes_it_is_asked() {
     // local changes: asked (the file can be forced back with "overwrite", D43)
     delete(&h, "Bank");
     h.advance(POLL);
-    assert_eq!(h.ui.top_dialog().unwrap().kind, DialogKind::FileChangedOnDisk);
+    assert_eq!(
+        h.ui.top_dialog().unwrap().kind,
+        DialogKind::FileChangedOnDisk
+    );
     assert!(h.ui.answer_top_dialog_with_role(ChoiceRole::Destructive));
     h.check_sync();
     assert!(!unsaved(&h));
@@ -353,7 +403,10 @@ fn a_file_that_cannot_be_read_is_a_change_that_can_be_forced() {
     // unsaved: asked
     delete(&h, "Bank");
     h.event(Event::FileMaybeChanged);
-    assert_eq!(h.ui.top_dialog().unwrap().kind, DialogKind::FileChangedOnDisk);
+    assert_eq!(
+        h.ui.top_dialog().unwrap().kind,
+        DialogKind::FileChangedOnDisk
+    );
     assert!(h.ui.dismiss_top_dialog());
     drop(held);
     // readable again and as it was: no question any more
@@ -379,7 +432,11 @@ fn a_file_that_does_not_open_leaves_the_database_as_it_is_and_is_not_retried_in_
     for _ in 0..4 {
         h.advance(POLL);
     }
-    assert_eq!(h.spawner.pending(), 0, "the same bad file is not read over and over");
+    assert_eq!(
+        h.spawner.pending(),
+        0,
+        "the same bad file is not read over and over"
+    );
 
     // the tool finishes: a new state of the file is read
     std::fs::copy(&good, &path).unwrap();
@@ -415,7 +472,11 @@ fn locking_while_a_reload_runs_drops_its_result() {
     h.send(Action::App(AppAction::Lock));
     assert_eq!(h.ui.lifecycle(), Some(Lifecycle::Locked));
     h.run_jobs();
-    assert_eq!(h.ui.lifecycle(), Some(Lifecycle::Locked), "the result opened nothing");
+    assert_eq!(
+        h.ui.lifecycle(),
+        Some(Lifecycle::Locked),
+        "the result opened nothing"
+    );
     // unlocking later shows the file as it is
     h.unlock(&path, common::PASSWORD);
     assert_eq!(h.ui.main_titles(), ["Bank", "External", "Shop"]);
@@ -430,7 +491,10 @@ fn an_edit_made_while_the_file_is_being_read_is_not_thrown_away() {
     delete(&h, "Bank");
     h.run_jobs();
     assert!(unsaved(&h), "the edit is still there");
-    assert_eq!(h.ui.top_dialog().unwrap().kind, DialogKind::FileChangedOnDisk);
+    assert_eq!(
+        h.ui.top_dialog().unwrap().kind,
+        DialogKind::FileChangedOnDisk
+    );
     assert!(!h.ui.main_titles().contains(&"External".to_owned()));
 }
 
@@ -447,7 +511,11 @@ fn in_the_tray_the_reload_sends_nothing_and_a_question_waits_for_the_window() {
     assert_eq!(h.spawner.pending(), 1);
     h.run_jobs();
     assert!(h.ui.is_released());
-    assert_eq!(h.sent_log().len(), log, "nothing sent to a GUI without windows");
+    assert_eq!(
+        h.sent_log().len(),
+        log,
+        "nothing sent to a GUI without windows"
+    );
     h.event(Event::ShowMainWindow);
     assert_eq!(h.ui.main_titles(), ["Bank", "External", "Shop"]);
     assert!(notice_text(&h).contains("reloaded"));
@@ -463,7 +531,10 @@ fn in_the_tray_the_reload_sends_nothing_and_a_question_waits_for_the_window() {
     assert_eq!(h.sent_log().len(), log);
     assert_eq!(h.spawner.pending(), 0);
     h.event(Event::ShowMainWindow);
-    assert_eq!(h.ui.top_dialog().unwrap().kind, DialogKind::FileChangedOnDisk);
+    assert_eq!(
+        h.ui.top_dialog().unwrap().kind,
+        DialogKind::FileChangedOnDisk
+    );
     assert_eq!(dialog_count(&h), 1);
     assert!(h.ui.dismiss_top_dialog());
     h.advance(POLL);

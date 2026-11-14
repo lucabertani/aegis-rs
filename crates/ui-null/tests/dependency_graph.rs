@@ -126,7 +126,10 @@ enum Section {
         target: Option<String>,
     },
     /// `[dependencies.foo]`: the keys that follow are fields of dependency `index`.
-    DepTable { workspace: bool, index: usize },
+    DepTable {
+        workspace: bool,
+        index: usize,
+    },
 }
 
 /// `#` comment removed, ignoring a `#` inside quotes.
@@ -249,10 +252,7 @@ fn string_array(value: &str) -> Vec<String> {
 }
 
 fn classify_header(inner: &str) -> Section {
-    let parts: Vec<String> = split_top(inner, '.')
-        .into_iter()
-        .map(unquote)
-        .collect();
+    let parts: Vec<String> = split_top(inner, '.').into_iter().map(unquote).collect();
     let mut rest: &[String] = &parts;
     let mut workspace = false;
     let mut target = None;
@@ -337,8 +337,7 @@ fn parse_manifest(text: &str) -> Manifest {
                 } else {
                     &mut manifest.deps
                 };
-                let key_parts: Vec<String> =
-                    split_top(key, '.').into_iter().map(unquote).collect();
+                let key_parts: Vec<String> = split_top(key, '.').into_iter().map(unquote).collect();
                 let name = &key_parts[0];
                 let index = find_or_add(list, name, *kind, target);
                 match key_parts.len() {
@@ -434,7 +433,11 @@ struct Crate {
 impl Crate {
     fn is_ui(&self) -> bool {
         self.name.starts_with("aegis-ui-")
-            || self.dir.rsplit('/').next().is_some_and(|d| d.starts_with("ui-"))
+            || self
+                .dir
+                .rsplit('/')
+                .next()
+                .is_some_and(|d| d.starts_with("ui-"))
     }
 }
 
@@ -455,8 +458,10 @@ fn join_path(base: &str, relative: &str) -> String {
 
 fn load(root_text: &str, sources: &[Source]) -> Vec<Crate> {
     let root = parse_manifest(root_text);
-    let parsed: Vec<(&Source, Manifest)> =
-        sources.iter().map(|s| (s, parse_manifest(&s.text))).collect();
+    let parsed: Vec<(&Source, Manifest)> = sources
+        .iter()
+        .map(|s| (s, parse_manifest(&s.text)))
+        .collect();
     let by_dir: BTreeMap<String, String> = parsed
         .iter()
         .filter_map(|(s, m)| Some((join_path("", &s.dir), m.package_name.clone()?)))
@@ -655,7 +660,11 @@ fn ui_crates_depend_only_on_the_contract() {
     let (_, root_text, sources) = read_workspace();
     let crates = load(&root_text, &sources);
     // Guard against a vacuous pass: the crates the rules are about must have been found.
-    let ui: Vec<&str> = crates.iter().filter(|c| c.is_ui()).map(|c| c.name.as_str()).collect();
+    let ui: Vec<&str> = crates
+        .iter()
+        .filter(|c| c.is_ui())
+        .map(|c| c.name.as_str())
+        .collect();
     assert!(ui.contains(&UI_API), "ui-api not found among {ui:?}");
     assert!(ui.contains(&UI_NULL), "ui-null not found among {ui:?}");
     assert!(
@@ -663,21 +672,32 @@ fn ui_crates_depend_only_on_the_contract() {
         "workspace crates not discovered"
     );
     let problems = check_workspace(&root_text, &sources);
-    assert!(problems.is_empty(), "V8 violated:\n  {}", problems.join("\n  "));
+    assert!(
+        problems.is_empty(),
+        "V8 violated:\n  {}",
+        problems.join("\n  ")
+    );
 }
 
 #[test]
 fn ui_crates_have_no_unexpected_external_dependency() {
     let (_, root_text, sources) = read_workspace();
     let problems = check_external(&root_text, &sources);
-    assert!(problems.is_empty(), "V8 violated:\n  {}", problems.join("\n  "));
+    assert!(
+        problems.is_empty(),
+        "V8 violated:\n  {}",
+        problems.join("\n  ")
+    );
 }
 
 #[test]
 fn every_ui_directory_is_a_workspace_member() {
     let (root, root_text, _) = read_workspace();
     let members = member_dirs(&root, &root_text);
-    for entry in fs::read_dir(root.join("crates")).expect("crates directory").flatten() {
+    for entry in fs::read_dir(root.join("crates"))
+        .expect("crates directory")
+        .flatten()
+    {
         let name = entry.file_name().to_string_lossy().into_owned();
         if name.starts_with("ui-") && entry.path().join("Cargo.toml").is_file() {
             assert!(
@@ -695,7 +715,10 @@ mod reader {
     use super::*;
 
     fn dep<'a>(m: &'a Manifest, key: &str) -> &'a Dep {
-        m.deps.iter().find(|d| d.key == key).unwrap_or_else(|| panic!("no dep {key}"))
+        m.deps
+            .iter()
+            .find(|d| d.key == key)
+            .unwrap_or_else(|| panic!("no dep {key}"))
     }
 
     #[test]
@@ -738,7 +761,10 @@ t = "1"
         assert_eq!(dep(&m, "b").kind, Kind::Build);
         let w = dep(&m, "w");
         assert_eq!(w.kind, Kind::Normal);
-        assert_eq!(w.target.as_deref(), Some(r#"cfg(all(windows, target_arch = "x86_64"))"#));
+        assert_eq!(
+            w.target.as_deref(),
+            Some(r#"cfg(all(windows, target_arch = "x86_64"))"#)
+        );
         assert_eq!(w.path.as_deref(), Some("../w"));
         let t = dep(&m, "t");
         assert_eq!(t.kind, Kind::Dev);
@@ -768,7 +794,10 @@ path = "../tt"
         assert_eq!(dep(&m, "dotted").path.as_deref(), Some("../platform"));
         assert!(dep(&m, "inherited").inherited);
         let table = dep(&m, "table");
-        assert_eq!((table.package_name(), table.path.as_deref()), ("aegis-ipc", Some("../ipc")));
+        assert_eq!(
+            (table.package_name(), table.path.as_deref()),
+            ("aegis-ipc", Some("../ipc"))
+        );
         let tt = dep(&m, "tt");
         assert_eq!(tt.target.as_deref(), Some("cfg(unix)"));
         assert_eq!(tt.path.as_deref(), Some("../tt"));
@@ -795,7 +824,10 @@ path = "crates/other"
 version = "0.1.0"
 "#,
         );
-        assert_eq!(m.members, ["crates/core", "crates/ui-api", "vendor/keepass"]);
+        assert_eq!(
+            m.members,
+            ["crates/core", "crates/ui-api", "vendor/keepass"]
+        );
         assert_eq!(m.workspace_deps.len(), 2);
         assert_eq!(m.workspace_deps[1].path.as_deref(), Some("crates/other"));
         assert!(m.deps.is_empty());
@@ -894,14 +926,18 @@ aegis-platform = { path = "crates/platform" }
 
     #[test]
     fn a_clean_workspace_passes() {
-        let members = with_ui_null(&ui_null("[dependencies]\naegis-ui-api = { path = \"../ui-api\" }\n"));
+        let members = with_ui_null(&ui_null(
+            "[dependencies]\naegis-ui-api = { path = \"../ui-api\" }\n",
+        ));
         assert_eq!(problems(&members), Vec::<String>::new());
         assert_eq!(check_external(ROOT, &members), Vec::<String>::new());
     }
 
     #[test]
     fn a_framework_crate_next_to_the_contract_passes() {
-        let mut members = with_ui_null(&ui_null("[dependencies]\naegis-ui-api = { path = \"../ui-api\" }\n"));
+        let mut members = with_ui_null(&ui_null(
+            "[dependencies]\naegis-ui-api = { path = \"../ui-api\" }\n",
+        ));
         members.push(src(
             "crates/ui-slint",
             "[package]\nname = \"aegis-ui-slint\"\n[dependencies]\naegis-ui-api = { path = \"../ui-api\" }\nslint = \"1\"\n[build-dependencies]\nslint-build = \"1\"\n",
@@ -911,12 +947,18 @@ aegis-platform = { path = "crates/platform" }
 
     #[test]
     fn direct_dependency_on_core_is_caught() {
-        assert_caught("[dependencies]\naegis-core = { path = \"../core\" }\n", "aegis-core");
+        assert_caught(
+            "[dependencies]\naegis-core = { path = \"../core\" }\n",
+            "aegis-core",
+        );
     }
 
     #[test]
     fn direct_dependency_on_platform_by_name_is_caught() {
-        assert_caught("[dependencies]\naegis-platform = \"0.1\"\n", "aegis-platform");
+        assert_caught(
+            "[dependencies]\naegis-platform = \"0.1\"\n",
+            "aegis-platform",
+        );
     }
 
     #[test]
@@ -933,7 +975,10 @@ aegis-platform = { path = "crates/platform" }
 
     #[test]
     fn renamed_path_dependency_without_package_is_caught_by_its_path() {
-        assert_caught("[dependencies]\nharmless = { path = \"../platform\" }\n", "aegis-platform");
+        assert_caught(
+            "[dependencies]\nharmless = { path = \"../platform\" }\n",
+            "aegis-platform",
+        );
     }
 
     #[test]
@@ -946,14 +991,26 @@ aegis-platform = { path = "crates/platform" }
 
     #[test]
     fn dev_and_build_dependencies_are_caught() {
-        assert_caught("[dev-dependencies]\naegis-core = { path = \"../core\" }\n", "dev-dependencies");
-        assert_caught("[build-dependencies]\naegis-platform = { path = \"../platform\" }\n", "build-dependencies");
+        assert_caught(
+            "[dev-dependencies]\naegis-core = { path = \"../core\" }\n",
+            "dev-dependencies",
+        );
+        assert_caught(
+            "[build-dependencies]\naegis-platform = { path = \"../platform\" }\n",
+            "build-dependencies",
+        );
     }
 
     #[test]
     fn dotted_forms_are_caught() {
-        assert_caught("[dependencies.aegis-core]\npath = \"../core\"\n", "aegis-core");
-        assert_caught("[dependencies]\naegis-core.path = \"../core\"\n", "aegis-core");
+        assert_caught(
+            "[dependencies.aegis-core]\npath = \"../core\"\n",
+            "aegis-core",
+        );
+        assert_caught(
+            "[dependencies]\naegis-core.path = \"../core\"\n",
+            "aegis-core",
+        );
         assert_caught(
             "[target.'cfg(unix)'.dependencies.x]\npackage = \"aegis-platform\"\npath = \"../platform\"\n",
             "aegis-platform",
@@ -962,19 +1019,32 @@ aegis-platform = { path = "crates/platform" }
 
     #[test]
     fn workspace_inherited_dependency_is_caught() {
-        assert_caught("[dependencies]\naegis-core = { workspace = true }\n", "aegis-core");
-        assert_caught("[dependencies]\nshort = { workspace = true, package = \"aegis-platform\" }\n", "aegis-platform");
+        assert_caught(
+            "[dependencies]\naegis-core = { workspace = true }\n",
+            "aegis-core",
+        );
+        assert_caught(
+            "[dependencies]\nshort = { workspace = true, package = \"aegis-platform\" }\n",
+            "aegis-platform",
+        );
     }
 
     #[test]
     fn another_ui_crate_other_than_the_contract_is_caught() {
-        let mut members = with_ui_null(&ui_null("[dependencies]\naegis-ui-api = { path = \"../ui-api\" }\n"));
+        let mut members = with_ui_null(&ui_null(
+            "[dependencies]\naegis-ui-api = { path = \"../ui-api\" }\n",
+        ));
         members.push(src(
             "crates/ui-slint",
             "[package]\nname = \"aegis-ui-slint\"\n[dev-dependencies]\naegis-ui-null = { path = \"../ui-null\" }\n",
         ));
         let found = check_workspace(ROOT, &members);
-        assert!(found.iter().any(|p| p.contains("aegis-ui-slint") && p.contains("aegis-ui-null")), "{found:#?}");
+        assert!(
+            found
+                .iter()
+                .any(|p| p.contains("aegis-ui-slint") && p.contains("aegis-ui-null")),
+            "{found:#?}"
+        );
     }
 
     #[test]
@@ -985,7 +1055,12 @@ aegis-platform = { path = "crates/platform" }
             "[package]\nname = \"odd\"\n[dependencies]\naegis-core = { path = \"../core\" }\n",
         ));
         let found = check_workspace(ROOT, &members);
-        assert!(found.iter().any(|p| p.starts_with("odd ") && p.contains("aegis-core")), "{found:#?}");
+        assert!(
+            found
+                .iter()
+                .any(|p| p.starts_with("odd ") && p.contains("aegis-core")),
+            "{found:#?}"
+        );
     }
 
     #[test]
@@ -1000,18 +1075,28 @@ aegis-platform = { path = "crates/platform" }
             &ui_null("[dependencies]\naegis-ui-api = { path = \"../ui-api\" }\n"),
         ));
         let found = check_workspace(ROOT, &members);
-        assert!(found.iter().any(|p| p.starts_with("aegis-ui-api depends on workspace crate aegis-core")), "{found:#?}");
+        assert!(
+            found
+                .iter()
+                .any(|p| p.starts_with("aegis-ui-api depends on workspace crate aegis-core")),
+            "{found:#?}"
+        );
         // ... and ui-null, which is clean itself, is flagged for reaching it through the contract.
         assert!(
-            found.iter().any(|p| p.contains("aegis-ui-null reaches workspace crate aegis-core")
-                && p.contains("aegis-ui-null -> aegis-ui-api -> aegis-core")),
+            found.iter().any(
+                |p| p.contains("aegis-ui-null reaches workspace crate aegis-core")
+                    && p.contains("aegis-ui-null -> aegis-ui-api -> aegis-core")
+            ),
             "{found:#?}"
         );
     }
 
     #[test]
     fn a_path_dependency_outside_the_workspace_is_caught() {
-        assert_caught("[dependencies]\nelsewhere = { path = \"../../other/lib\" }\n", "outside the workspace");
+        assert_caught(
+            "[dependencies]\nelsewhere = { path = \"../../other/lib\" }\n",
+            "outside the workspace",
+        );
     }
 
     #[test]
@@ -1028,7 +1113,9 @@ aegis-platform = { path = "crates/platform" }
         let found = check_external(ROOT, &members);
         assert_eq!(found.len(), 2, "{found:#?}");
 
-        let mut members = with_ui_null(&ui_null("[dependencies]\naegis-ui-api = { path = \"../ui-api\" }\n"));
+        let mut members = with_ui_null(&ui_null(
+            "[dependencies]\naegis-ui-api = { path = \"../ui-api\" }\n",
+        ));
         members[3] = src(
             "crates/ui-api",
             "[package]\nname = \"aegis-ui-api\"\n[dependencies]\nzeroize = \"1\"\nserde = \"1\"\n",
