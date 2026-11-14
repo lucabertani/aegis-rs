@@ -19,7 +19,7 @@ Password manager personale su archivio `.kdbx`: app desktop nativa in Rust + est
 - **Non più necessario:** prototipo a due processi (tre candidati rispettano V2 nello stesso processo). **Escluso:** variante `gpui-fast` (fork di un mese; ribaltabile dall'utente).
 - **Uso di memcheck:** `cargo run --release -p memcheck -- run <exe> --label <nome> --header` (protocollo completo, chiude ciò che ha avviato); `... -- attach --name KeePassXC.exe --no-scroll --no-minimize` (sola lettura). I prototipi devono trattare la riduzione a icona (`SC_MINIMIZE`) come "vai in tray e rilascia la UI".
 - **Da fare quando si collega l'eseguibile (3.2):** costruire anche `WindowsHotkey::new` e passarlo a `PlatformServices`; la funzione che riceve le pressioni le trasforma in `Event::GlobalShortcut`.
-- **In sospeso:** nessuna domanda aperta (232–238 chiuse in D74). Nota tecnica per il 3.5: `crates/core` oggi non sa aprire un database da una chiave derivata, quindi lo step tocca anche il core e forse `vendor/keepass`. Prova a mano: `cargo run --release -p aegis-platform --example autotype_demo` (dopo 5 secondi digita una frase innocua nella finestra in primo piano). Da ricordare allo step 4.6: la GUI rifiuta, mentre si registra la shortcut, i tasti senza codice fisso (D68/216).
+- **In sospeso:** domande 239–242 (custodia, bloccano il 3.5b). 3.5a chiuso. Nota tecnica per il 3.5: `crates/core` oggi non sa aprire un database da una chiave derivata, quindi lo step tocca anche il core e forse `vendor/keepass`. Prova a mano: `cargo run --release -p aegis-platform --example autotype_demo` (dopo 5 secondi digita una frase innocua nella finestra in primo piano). Da ricordare allo step 4.6: la GUI rifiuta, mentre si registra la shortcut, i tasti senza codice fisso (D68/216).
 
 ---
 
@@ -337,10 +337,14 @@ Obiettivo: trovare il framework con **la grafica migliore tra quelli che stanno 
 
 ## Domande aperte
 
-Le nuove domande vanno aggiunte qui, numerate da 239 in poi.
+Le nuove domande vanno aggiunte qui, numerate da 243 in poi.
 
 | # | Domanda | Raccomandazione | Blocca |
 |---|---------|-----------------|--------|
+| 239 | Custodia: salvare un database aperto dalla sola custodia (la master password non è in memoria). (a) com'è nel 3.5a: il file viene riscritto con la stessa chiave in custodia e chiavi di cifratura nuove; contro: una chiave in custodia rubata continua ad aprire i salvataggi successivi, finché non sblocchi una volta con la master password; (b) sola lettura finché non dai la master password | (a) | 3.5b |
+| 240 | Custodia: cambiare master password, file chiave o impostazioni di cifratura su un database aperto dalla sola custodia (servono le credenziali attuali, che non ci sono). (a) funzioni non disponibili, con un messaggio che dice di bloccare e sbloccare con la master password; (b) la finestra chiede lì la master password attuale (e il file chiave), la verifica e poi procede: richiede campi nuovi nella finestra | (a) ora; (b) eventualmente con la GUI | 3.5b |
+| 241 | Custodia: la chiave cambia a ogni salvataggio normale, quindi il file della custodia viene riscritto a ogni salvataggio. Se quella scrittura fallisce: (a) in silenzio; al prossimo avvio verrà chiesta la master password e la custodia rinnovata (come D74/237); (b) un avviso | (a) | 3.5b |
+| 242 | Custodia: l'interruttore nelle impostazioni è (a) uno solo, vale per il database che Aegis apre all'avvio; se lo accendi senza un database sbloccato vale dal prossimo sblocco con master password; (b) uno per ogni database (nelle impostazioni del database) | (a) | 3.5b |
 
 ---
 
