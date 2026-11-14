@@ -340,6 +340,7 @@ Le nuove domande vanno aggiunte qui, numerate da 233 in poi.
 
 | # | Domanda | Raccomandazione | Blocca |
 |---|---------|-----------------|--------|
+| 232 | Icona della tray quando non c'è nessun database: grigia come da bloccato (interpretazione dell'orchestratore in D73, realizzata così nel 3.8) oppure una terza icona | Grigia | — |
 
 ---
 
