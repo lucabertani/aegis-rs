@@ -341,8 +341,7 @@ impl App {
         let new_key_file = match &draft.key_file {
             KeyFileDraft::Keep | KeyFileDraft::Remove => None,
             KeyFileDraft::Existing(path) => Some(
-                KeyFile::from_path(path)
-                    .map_err(|error| Msg::KeyFileUnreadable(error.to_string()))?,
+                KeyFile::from_path(path).map_err(|error| crate::errors::key_file_read_msg(&error))?,
             ),
             KeyFileDraft::Generate(path) => {
                 let key = KeyFile::generate()

@@ -298,6 +298,11 @@ pub(super) fn msg(msg: &Msg) -> String {
         CorruptKeyFile => "Il file chiave è danneggiato.".into(),
         // The technical detail stays in English everywhere, so it is not appended here.
         KeyFileUnreadable(_) => "Non è stato possibile leggere il file chiave.".into(),
+        KeyFileMissing => "Il file chiave non è stato trovato.".into(),
+        KeyFileAccessDenied => {
+            "Accesso al file chiave negato: mancano i permessi o il file è in uso da un altro programma."
+                .into()
+        }
         KeyFileWriteFailed(why) => {
             format!("Non è stato possibile scrivere il file chiave: {why}")
         }

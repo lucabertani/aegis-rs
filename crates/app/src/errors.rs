@@ -15,16 +15,18 @@ use crate::text::Msg;
 pub(crate) fn failure_msg(failure: &Failure) -> Msg {
     match failure {
         Failure::Core(error) => error_msg(error),
-        Failure::KeyFile(error) => Msg::KeyFileUnreadable(error.to_string()),
+        Failure::KeyFile(error) => key_file_read_msg(error),
         Failure::KeyFileWrite(error) => Msg::KeyFileWriteFailed(error.to_string()),
     }
 }
 
-fn io_msg(error: &io::Error, other: fn(String) -> Msg) -> Msg {
-    if error.kind() == io::ErrorKind::NotFound {
-        Msg::DatabaseMissing
-    } else {
-        other(error.to_string())
+/// The message for a key file that could not be read: dedicated texts for a file that is not
+/// there and for a refused access, the generic one (with the system reason) for the rest.
+pub(crate) fn key_file_read_msg(error: &io::Error) -> Msg {
+    match error.kind() {
+        io::ErrorKind::NotFound => Msg::KeyFileMissing,
+        io::ErrorKind::PermissionDenied => Msg::KeyFileAccessDenied,
+        _ => Msg::KeyFileUnreadable(error.to_string()),
     }
 }
 
@@ -112,4 +114,35 @@ pub(crate) fn totp_msg(error: &totp::Error) -> Msg {
 /// The message for a platform service that failed.
 pub(crate) fn platform_msg(error: &PlatformError) -> Msg {
     Msg::DeliverFailed(error.detail.clone())
+}
+
+fn io_msg(error: &io::Error, other: fn(String) -> Msg) -> Msg {
+    if error.kind() == io::ErrorKind::NotFound {
+        Msg::DatabaseMissing
+    } else {
+        other(error.to_string())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_missing_key_file_has_its_own_message() {
+        let error = io::Error::from(io::ErrorKind::NotFound);
+        assert_eq!(key_file_read_msg(&error), Msg::KeyFileMissing);
+    }
+
+    #[test]
+    fn a_refused_key_file_has_its_own_message() {
+        let error = io::Error::from(io::ErrorKind::PermissionDenied);
+        assert_eq!(key_file_read_msg(&error), Msg::KeyFileAccessDenied);
+    }
+
+    #[test]
+    fn any_other_key_file_error_keeps_the_generic_message_with_the_reason() {
+        let error = io::Error::other("disk on fire");
+        assert_eq!(key_file_read_msg(&error), Msg::KeyFileUnreadable(error.to_string()));
+    }
 }

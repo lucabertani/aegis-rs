@@ -266,6 +266,11 @@ pub(super) fn msg(msg: &Msg) -> String {
         CorruptDatabase => "The database file is damaged or incomplete.".into(),
         CorruptKeyFile => "The key file is damaged.".into(),
         KeyFileUnreadable(why) => format!("The key file could not be read: {why}"),
+        KeyFileMissing => "The key file was not found.".into(),
+        KeyFileAccessDenied => {
+            "Access to the key file was denied: permissions are missing or the file is in use by another program."
+                .into()
+        }
         KeyFileWriteFailed(why) => format!("The key file could not be written: {why}"),
         DatabaseUnreadable(why) => format!("The database file could not be read: {why}"),
         DatabaseMissing => "The database file does not exist.".into(),

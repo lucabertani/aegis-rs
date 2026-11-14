@@ -81,6 +81,10 @@ pub enum Msg {
     CorruptKeyFile,
     /// The key file could not be read (system reason).
     KeyFileUnreadable(String),
+    /// The key file does not exist (moved or deleted).
+    KeyFileMissing,
+    /// Access to the key file was denied (no rights, or the file is in use by another program).
+    KeyFileAccessDenied,
     /// The key file could not be written (system reason).
     KeyFileWriteFailed(String),
     /// The database file could not be read (system reason).
@@ -577,8 +581,24 @@ mod tests {
         assert!(en.msg(&Msg::Refused(detail.to_owned())).contains(detail));
     }
 
+    #[test]
+    fn dedicated_key_file_messages_have_exact_texts_in_both_languages() {
+        let en = Texts::new(Language::English);
+        let it = Texts::new(Language::Italian);
+        assert_eq!(it.msg(&Msg::KeyFileMissing), "Il file chiave non è stato trovato.");
+        assert_eq!(en.msg(&Msg::KeyFileMissing), "The key file was not found.");
+        assert_eq!(
+            it.msg(&Msg::KeyFileAccessDenied),
+            "Accesso al file chiave negato: mancano i permessi o il file è in uso da un altro programma."
+        );
+        assert_eq!(
+            en.msg(&Msg::KeyFileAccessDenied),
+            "Access to the key file was denied: permissions are missing or the file is in use by another program."
+        );
+    }
+
     /// Number of variants of [`Msg`]; [`position`] numbers them from 0.
-    const VARIANTS: usize = 113;
+    const VARIANTS: usize = 115;
 
     /// The number of each variant. No wildcard: a new variant does not compile until it is
     /// numbered here, and [`every_message_has_a_sample`] then checks that it has a sample.
@@ -698,6 +718,8 @@ mod tests {
             ButtonRestoreVersion => 110,
             AboutTagline => 111,
             UnknownTime => 112,
+            KeyFileMissing => 113,
+            KeyFileAccessDenied => 114,
         }
     }
 
@@ -715,6 +737,8 @@ mod tests {
             Msg::CorruptDatabase,
             Msg::CorruptKeyFile,
             Msg::KeyFileUnreadable(text()),
+            Msg::KeyFileMissing,
+            Msg::KeyFileAccessDenied,
             Msg::KeyFileWriteFailed(text()),
             Msg::DatabaseUnreadable(text()),
             Msg::DatabaseMissing,

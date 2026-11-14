@@ -584,6 +584,18 @@ fn the_master_key_always_keeps_a_password_or_a_key_file() {
 }
 
 #[test]
+fn choosing_an_existing_key_file_that_is_not_there_says_it_was_not_found() {
+    let (h, _) = open_standard();
+    open_db_settings(&h);
+    h.send(dbs(DatabaseSettingsAction::ChangeKeyFile(KeyFileChoice::Existing(
+        h.dir.join("absent.key").display().to_string(),
+    ))));
+    h.send(dbs(DatabaseSettingsAction::Apply));
+    let window = h.snapshot().database_settings.unwrap();
+    assert_eq!(window.error.as_deref(), Some("The key file was not found."));
+}
+
+#[test]
 fn the_settings_window_stays_in_step_with_the_database_and_is_closed_by_a_lock() {
     let (h, _) = open_standard();
     open_db_settings(&h);

@@ -163,7 +163,10 @@ fn a_key_file_alone_unlocks_and_a_missing_key_file_is_reported() {
     )));
     h.send(Action::Unlock(UnlockAction::Submit { password: None }));
     h.run_jobs();
-    assert!(h.snapshot().unlock.expect("unlock").error.is_some());
+    assert_eq!(
+        h.snapshot().unlock.expect("unlock").error.as_deref(),
+        Some("The key file was not found.")
+    );
 
     h.send(Action::Unlock(UnlockAction::SetKeyFilePath(
         key_path.display().to_string(),
