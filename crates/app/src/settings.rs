@@ -14,6 +14,8 @@ pub const AUTO_LOCK_MINUTES: Bounds = Bounds { min: 1, max: 999 };
 pub const CLIPBOARD_CLEAR_SECONDS: Bounds = Bounds { min: 5, max: 999 };
 /// Seconds after which a revealed value is masked again (D58/144).
 pub const REVEAL_TIMEOUT_SECONDS: u64 = 30;
+/// Seconds after which a status notice is removed by the app (D60/158: 5 to 8 seconds).
+pub const NOTICE_TIMEOUT_SECONDS: u64 = 6;
 
 /// The settings the app reads. Wraps the GUI-visible [`SettingsValues`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

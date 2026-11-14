@@ -382,7 +382,7 @@ impl App {
         } else {
             Msg::ReloadedExternal
         };
-        self.notice = Some((NoticeKind::Success, msg));
+        self.set_notice(NoticeKind::Success, msg);
         if self.shown {
             self.resync();
         } else {

@@ -30,11 +30,11 @@ mod text;
 mod unlock;
 mod watch;
 
-pub use app::{App, AppConfig, State};
+pub use app::{App, AppConfig, State, Timer};
 pub use event::{Event, JobDone};
 pub use services::{Clock, Files, Job, Services, Spawner, StdFiles, SystemClock};
 pub use settings::{
     default_shortcut, SettingRefusal, Settings, AUTO_LOCK_MINUTES, CLIPBOARD_CLEAR_SECONDS,
-    REVEAL_TIMEOUT_SECONDS,
+    NOTICE_TIMEOUT_SECONDS, REVEAL_TIMEOUT_SECONDS,
 };
 pub use text::Texts;

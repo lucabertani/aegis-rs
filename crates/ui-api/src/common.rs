@@ -212,7 +212,9 @@ pub enum NoticeKind {
 }
 
 /// A short message in the status area of the main window or the popup, e.g. "Password copied,
-/// cleared in 15 s". The app replaces or removes it; the GUI does not time it out.
+/// cleared in 15 s". The app replaces it, or removes it by itself a few seconds after showing
+/// it (D60/158, by sending the notice as `None`); the GUI does not time it out, it only shows
+/// what the state holds.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Notice {
     /// Kind of message.

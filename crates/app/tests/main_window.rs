@@ -165,8 +165,10 @@ fn deleting_an_entry_moves_it_to_the_recycle_bin_without_asking_and_restore_brin
     assert_eq!(h.ui.main_titles(), ["Shop"]);
     let main = h.snapshot().main.unwrap();
     assert!(main.header.unsaved);
-    // the entry is still selected, now shown as being in the bin
-    assert!(main.detail.expect("detail").in_recycle_bin);
+    // D60/157: nothing is selected and the detail pane is empty
+    assert!(main.detail.is_none());
+    assert!(main.list.selected.is_none());
+    assert_eq!(h.ui.selected_entry(), None);
     assert!(h.ui.notice().is_some());
     let bin = main
         .groups
@@ -183,6 +185,118 @@ fn deleting_an_entry_moves_it_to_the_recycle_bin_without_asking_and_restore_brin
     assert!(h.ui.main_titles().is_empty(), "the bin is empty again");
     h.send(Action::Main(MainAction::SelectGroup(group(&h, "Root"))));
     assert_eq!(h.ui.main_titles(), ["Bank", "Shop"]);
+}
+
+#[test]
+fn deleting_an_entry_conceals_its_revealed_values_and_totp_code_and_clears_the_selection() {
+    let h = open_standard();
+    h.clock.set_unix(59);
+    let bank = h.entry("Bank");
+    select(&h, "Bank");
+    let password = RevealTarget::EntryPassword(bank);
+    h.send(Action::Reveal(password));
+    h.send(Action::WatchTotp(Some(aegis_ui_api::TotpOwner::Entry(bank))));
+    assert!(h.ui.revealed_text(password).is_some());
+    assert!(h.ui.totp_text(aegis_ui_api::TotpOwner::Entry(bank)).is_some());
+
+    h.send(Action::Main(MainAction::DeleteEntry(bank)));
+    assert_eq!(h.ui.revealed_count(), 0);
+    assert_eq!(h.ui.totp_text(aegis_ui_api::TotpOwner::Entry(bank)), None);
+    assert!(h.snapshot().main.unwrap().detail.is_none());
+    // no timer keeps running for what is gone
+    common::assert_timers(&h, &[aegis_app::Timer::FilePoll, aegis_app::Timer::NoticeExpiry]);
+}
+
+#[test]
+fn deleting_for_good_clears_the_selection_too() {
+    let h = open_standard();
+    let bank = h.entry("Bank");
+    h.send(Action::Main(MainAction::DeleteEntry(bank)));
+    let bin = group(&h, "Recycle Bin");
+    h.send(Action::Main(MainAction::SelectGroup(bin)));
+    let in_bin = h.row("Bank").id;
+    h.send(Action::Main(MainAction::SelectEntry(Some(in_bin))));
+    assert!(h.snapshot().main.unwrap().detail.is_some());
+    h.send(Action::Main(MainAction::DeleteEntry(in_bin)));
+    assert!(h.ui.answer_top_dialog_with_role(ChoiceRole::Destructive));
+    h.check_sync();
+    assert!(h.snapshot().main.unwrap().detail.is_none());
+    assert_eq!(h.ui.selected_entry(), None);
+}
+
+#[test]
+fn deleting_an_entry_that_is_not_selected_leaves_the_selection_alone() {
+    let h = open_standard();
+    select(&h, "Shop");
+    h.send(Action::Main(MainAction::DeleteEntry(h.entry("Bank"))));
+    assert_eq!(h.ui.selected_entry(), Some(h.entry("Shop")));
+    assert_eq!(detail(&h).title, "Shop");
+}
+
+#[test]
+fn deleting_the_group_that_is_listed_moves_the_list_to_its_parent_and_clears_the_entry() {
+    let h = open_standard();
+    let mail = group(&h, "Mail");
+    h.send(Action::Main(MainAction::SelectGroup(mail)));
+    select(&h, "Mail account");
+    assert!(h.snapshot().main.unwrap().detail.is_some());
+
+    h.send(Action::Main(MainAction::DeleteGroup(mail)));
+    let main = h.snapshot().main.unwrap();
+    // question 167: the parent of the deleted group, not the group that is now in the bin
+    assert_eq!(main.selected_group, Some(group(&h, "Root")));
+    assert!(main.detail.is_none());
+    assert_eq!(h.ui.selected_entry(), None);
+    assert_eq!(h.ui.main_titles(), ["Bank", "Shop"]);
+}
+
+#[test]
+fn deleting_a_group_clears_an_entry_selected_in_a_search_but_keeps_one_elsewhere() {
+    let h = open_standard();
+    let mail = group(&h, "Mail");
+    // an entry of Mail selected while a search lists the whole database
+    h.send(Action::Main(MainAction::Search("mail".into())));
+    select(&h, "Mail account");
+    h.send(Action::Main(MainAction::DeleteGroup(mail)));
+    assert_eq!(h.ui.selected_entry(), None);
+    assert!(h.snapshot().main.unwrap().detail.is_none());
+
+    // an entry outside the deleted group stays selected
+    let h = open_standard();
+    let mail = group(&h, "Mail");
+    select(&h, "Bank");
+    h.send(Action::Main(MainAction::DeleteGroup(mail)));
+    assert_eq!(h.ui.selected_entry(), Some(h.entry("Bank")));
+    assert_eq!(h.snapshot().main.unwrap().selected_group, Some(group(&h, "Root")));
+}
+
+#[test]
+fn deleting_a_group_for_good_also_moves_the_list_to_its_parent() {
+    let h = open_standard();
+    let root = group(&h, "Root");
+    h.send(Action::Main(MainAction::NewGroup {
+        parent: group(&h, "Mail"),
+        name: "Inner".into(),
+    }));
+    let inner = group(&h, "Inner");
+    h.send(Action::Main(MainAction::SelectGroup(inner)));
+    // deleting Mail recycles Inner with it: the list leaves the subtree
+    h.send(Action::Main(MainAction::DeleteGroup(group(&h, "Mail"))));
+    assert_eq!(h.snapshot().main.unwrap().selected_group, Some(root));
+
+    // for good: delete a group that is already in the bin
+    let bin = group(&h, "Recycle Bin");
+    h.send(Action::Main(MainAction::SetGroupExpanded {
+        group: bin,
+        expanded: true,
+    }));
+    let mail_in_bin = group(&h, "Mail");
+    h.send(Action::Main(MainAction::SelectGroup(mail_in_bin)));
+    h.send(Action::Main(MainAction::DeleteGroup(mail_in_bin)));
+    assert!(h.ui.answer_top_dialog_with_role(ChoiceRole::Destructive));
+    h.check_sync();
+    // the parent of Mail was the bin, which still exists
+    assert_eq!(h.snapshot().main.unwrap().selected_group, Some(bin));
 }
 
 #[test]

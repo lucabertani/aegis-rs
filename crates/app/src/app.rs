@@ -42,7 +42,7 @@ use crate::quick::Popup;
 use crate::save::SaveQueue;
 use crate::secrets::{Reveal, TotpWatch};
 use crate::services::Services;
-use crate::settings::Settings;
+use crate::settings::{NOTICE_TIMEOUT_SECONDS, Settings};
 use crate::text::{Leaving, Msg, Texts};
 use crate::unlock::{PickPurpose, UnlockState};
 use crate::watch::{DiskWatch, Origin};
@@ -56,6 +56,31 @@ pub enum State {
     Locked,
     /// A database is unlocked.
     Unlocked,
+}
+
+/// A deadline the app is waiting for, as [`App::pending_timers`] reports it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Timer {
+    /// A revealed value is masked again (D58/144).
+    RevealMask,
+    /// The clipboard is cleared (D17).
+    ClipboardClear,
+    /// A save that found the file locked is retried.
+    SaveRetry,
+    /// The database file is checked for a change on disk (step 2.7).
+    FilePoll,
+    /// A TOTP code the GUI shows is refreshed.
+    TotpRefresh,
+    /// The status notice is removed (D60/158).
+    NoticeExpiry,
+}
+
+/// How long a notice of this kind stays before the app removes it (D60/158). `None`: it stays
+/// until replaced or until a lock. Every kind expires after the same time; to make errors and
+/// warnings stay (question 166), return `None` for them here.
+fn notice_lifetime_ms(kind: NoticeKind) -> Option<u64> {
+    let _ = kind;
+    Some(NOTICE_TIMEOUT_SECONDS * 1000)
 }
 
 /// How the app starts.
@@ -110,6 +135,8 @@ pub struct App {
     pub(crate) about: bool,
     pub(crate) dialogs: Vec<DialogSpec>,
     pub(crate) notice: Option<(NoticeKind, Msg)>,
+    /// When the notice is removed (monotonic milliseconds); `None` while there is no notice.
+    pub(crate) notice_expires_at: Option<u64>,
     pub(crate) next_token: u64,
     pub(crate) reveals: Vec<Reveal>,
     pub(crate) totp_watch: Vec<TotpWatch>,
@@ -154,6 +181,7 @@ impl App {
             about: false,
             dialogs: Vec::new(),
             notice: None,
+            notice_expires_at: None,
             next_token: 1,
             reveals: Vec::new(),
             totp_watch: Vec::new(),
@@ -343,37 +371,48 @@ impl App {
         self.clear_clipboard_if_due(now);
         self.retry_save_if_due(now);
         self.poll_disk_if_due(now);
+        self.expire_notice(now);
     }
 
     /// How long until something needs a [`tick`](Self::tick); `None` when nothing is pending.
     pub fn next_wakeup(&self) -> Option<Duration> {
+        self.pending_timers().into_iter().map(|(_, wait)| wait).min()
+    }
+
+    /// Every deadline the app is waiting for and how long until it, ordered by [`Timer`].
+    /// Tests use it to check exactly which timers are pending; the runner only needs
+    /// [`next_wakeup`](Self::next_wakeup).
+    pub fn pending_timers(&self) -> Vec<(Timer, Duration)> {
         let now = self.services.clock.monotonic_ms();
-        let mut due: Option<u64> = None;
-        let mut consider = |at: u64| {
-            due = Some(due.map_or(at, |d| d.min(at)));
+        let mut due: std::collections::BTreeMap<Timer, u64> = std::collections::BTreeMap::new();
+        let mut consider = |timer: Timer, at: u64| {
+            due.entry(timer)
+                .and_modify(|d| *d = (*d).min(at))
+                .or_insert(at);
         };
         for reveal in &self.reveals {
-            consider(reveal.deadline_ms);
+            consider(Timer::RevealMask, reveal.deadline_ms);
         }
         if let Some(at) = self.clipboard_clear_at {
-            consider(at);
+            consider(Timer::ClipboardClear, at);
         }
         if let Some(at) = self.save.retry_at {
-            consider(at);
+            consider(Timer::SaveRetry, at);
         }
         if self.db.is_some()
             && let Some(at) = self.watch.next_poll_at
         {
-            consider(at);
+            consider(Timer::FilePoll, at);
         }
         if !self.totp_watch.is_empty() {
-            // the next whole second of the wall clock
-            let into_second = u64::try_from(self.services.clock.unix_seconds().rem_euclid(1))
-                .unwrap_or(0);
-            let _ = into_second;
-            consider(now + 1000);
+            consider(Timer::TotpRefresh, now + 1000);
         }
-        due.map(|at| Duration::from_millis(at.saturating_sub(now)))
+        if let Some(at) = self.notice_expires_at {
+            consider(Timer::NoticeExpiry, at);
+        }
+        due.into_iter()
+            .map(|(timer, at)| (timer, Duration::from_millis(at.saturating_sub(now))))
+            .collect()
     }
 
     /// Performs the queued work: at most one save, whatever the number of requests since the
@@ -540,11 +579,34 @@ impl App {
         token
     }
 
-    /// Shows a status message.
+    /// Shows a status message; it goes away by itself (see [`notice_lifetime_ms`]) and a new
+    /// one restarts the time.
     pub(crate) fn notify(&mut self, kind: NoticeKind, msg: Msg) {
-        self.notice = Some((kind, msg));
+        self.set_notice(kind, msg);
         let notice = self.notice_view();
         self.push_global(StateUpdate::Notice(notice));
+    }
+
+    /// Stores a notice and its expiry without sending anything.
+    pub(crate) fn set_notice(&mut self, kind: NoticeKind, msg: Msg) {
+        let now = self.services.clock.monotonic_ms();
+        self.notice_expires_at = notice_lifetime_ms(kind).map(|ms| now + ms);
+        self.notice = Some((kind, msg));
+    }
+
+    /// Removes the notice without sending anything.
+    pub(crate) fn clear_notice(&mut self) {
+        self.notice = None;
+        self.notice_expires_at = None;
+    }
+
+    /// Removes the notice when its time is up. A released GUI is sent nothing (D59): the
+    /// next snapshot simply has no notice.
+    pub(crate) fn expire_notice(&mut self, now_ms: u64) {
+        if self.notice_expires_at.is_some_and(|at| at <= now_ms) {
+            self.clear_notice();
+            self.push_global(StateUpdate::Notice(None));
+        }
     }
 
     fn show_main(&mut self) {
@@ -672,7 +734,7 @@ impl App {
         self.stop_watching();
         self.picks.clear();
         self.reveals.clear();
-        self.notice = None;
+        self.clear_notice();
         if let Some(db) = self.db.take() {
             db.file.lock();
         }

@@ -7,7 +7,8 @@ use aegis_ui_api::{
     Action, Credential, Delivery, Language, MainAction, NoticeKind, RevealTarget, SettingChange,
     SettingsAction, TotpOwner,
 };
-use common::{Harness, make_db, standard_db};
+use aegis_app::Timer;
+use common::{Harness, assert_timers, make_db, standard_db};
 
 fn open_standard() -> Harness {
     let h = Harness::new();
@@ -60,11 +61,12 @@ fn a_revealed_password_masks_itself_again_after_thirty_seconds() {
     // the app asks to be woken when the value must be masked
     h.send(Action::Reveal(target));
     // (the poll of the file, due within 5 s, comes before the 30 s of the reveal)
-    let wake = h.app(|a| a.next_wakeup()).expect("a timer is pending");
-    assert!(wake.as_secs() <= 5);
+    assert_timers(&h, &[Timer::RevealMask, Timer::FilePoll]);
+    let pending = h.app(|a| a.pending_timers());
+    assert_eq!(pending[0].1.as_secs(), 30, "{pending:?}");
     h.send(Action::Conceal(target));
     assert_eq!(h.ui.revealed_text(target), None);
-    assert!(common::only_the_file_poll_is_pending(&h));
+    assert_timers(&h, &[Timer::FilePoll]);
 }
 
 #[test]
@@ -130,8 +132,10 @@ fn copying_clears_the_clipboard_after_the_configured_time_but_not_what_the_user_
     h.advance(1);
     assert_eq!(h.clipboard.content(), None);
     assert_eq!(h.clipboard.clears(), 1);
-    // nothing more is pending
-    assert!(common::only_the_file_poll_is_pending(&h));
+    // nothing more is pending but the file poll and the "cleared" notice
+    assert_timers(&h, &[Timer::FilePoll, Timer::NoticeExpiry]);
+    h.advance(6);
+    assert_timers(&h, &[Timer::FilePoll]);
 
     // the user copies something else in between: the clear leaves it alone
     deliver(&h, "Bank", Credential::Password, Delivery::Copy);
@@ -163,7 +167,8 @@ fn locking_clears_the_clipboard_at_once() {
     deliver(&h, "Bank", Credential::Password, Delivery::Copy);
     h.send(Action::App(aegis_ui_api::AppAction::Lock));
     assert_eq!(h.clipboard.content(), None);
-    assert!(common::only_the_file_poll_is_pending(&h));
+    // locked: no file to poll, no notice, no clipboard timer
+    assert_timers(&h, &[]);
 }
 
 #[test]
@@ -219,8 +224,10 @@ fn nothing_is_copied_when_the_value_is_empty_or_missing_and_a_failing_clipboard_
     h.clipboard.set_failing(true);
     deliver(&h, "Bank", Credential::Password, Delivery::Copy);
     assert_eq!(h.ui.notice().unwrap().kind, NoticeKind::Error);
-    // no clearing was scheduled for a copy that did not happen
-    assert!(common::only_the_file_poll_is_pending(&h));
+    // no clearing was scheduled for a copy that did not happen: only the error notice waits
+    assert_timers(&h, &[Timer::FilePoll, Timer::NoticeExpiry]);
+    h.advance(6);
+    assert_timers(&h, &[Timer::FilePoll]);
 }
 
 #[test]
@@ -262,7 +269,7 @@ fn a_totp_code_arrives_only_after_a_click_and_is_refreshed_every_second_until_hi
 
     h.send(Action::WatchTotp(None));
     assert_eq!(h.ui.totp_text(owner), None);
-    assert!(common::only_the_file_poll_is_pending(&h));
+    assert_timers(&h, &[Timer::FilePoll]);
 }
 
 #[test]

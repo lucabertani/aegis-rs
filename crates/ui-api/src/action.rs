@@ -405,7 +405,10 @@ pub enum DatabaseSettingsAction {
     BrowseKeyFile,
     /// Remove the key file from the master key (a password must remain).
     RemoveKeyFile,
-    /// Apply the changes (the app saves right away, D46).
+    /// Apply the changes to the open database. The app saves the file right away only when the
+    /// master key or the encryption settings changed (D46); the other changes (name,
+    /// description, default user name, recycle bin, history limits) only mark the database as
+    /// having unsaved changes, to be saved by the usual save (D60/154).
     Apply,
     /// Discard the changes.
     Cancel,

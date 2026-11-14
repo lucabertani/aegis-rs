@@ -658,11 +658,17 @@ pub fn read_db(path: &Path) -> VaultFile {
     VaultFile::open(path, Credentials::new().with_password(PASSWORD)).expect("open the result")
 }
 
-/// The app has no timer pending except the poll of the database file (due within 5 s while a
-/// database is unlocked).
-pub fn only_the_file_poll_is_pending(h: &Harness) -> bool {
-    h.app(|a| a.next_wakeup())
-        .is_none_or(|wake| wake.as_millis() <= 5000)
+/// Asserts exactly which deadlines the app is waiting for (see `App::pending_timers`), and
+/// that the poll of the database file, when it is one of them, is due within 5 s.
+pub fn assert_timers(h: &Harness, expected: &[aegis_app::Timer]) {
+    let pending = h.app(|a| a.pending_timers());
+    let kinds: Vec<aegis_app::Timer> = pending.iter().map(|(timer, _)| *timer).collect();
+    assert_eq!(kinds, expected, "pending timers: {pending:?}");
+    for (timer, wait) in &pending {
+        if *timer == aegis_app::Timer::FilePoll {
+            assert!(wait.as_millis() <= 5000, "{wait:?}");
+        }
+    }
 }
 
 pub fn job_done_debug(done: &JobDone) -> String {

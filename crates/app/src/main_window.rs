@@ -309,6 +309,10 @@ impl App {
         }
         // into the bin without asking (D58/146)
         let result = self.vault_edit(|v| v.delete_entry(id));
+        if result.is_ok() {
+            // D60/157: what was deleted is no longer selected
+            self.deselect_entry(id);
+        }
         if matches!(result, Ok(Deletion::Recycled)) {
             self.notify(NoticeKind::Info, Msg::MovedToBin);
         }
@@ -318,6 +322,7 @@ impl App {
     pub(crate) fn delete_entry_forever(&mut self, id: core::EntryId) {
         let result = self.vault_edit(|v| v.delete_entry(id));
         if result.is_ok() {
+            self.deselect_entry(id);
             self.notify(NoticeKind::Info, Msg::DeletedForGood);
         }
         self.finish_edit(result);
@@ -383,7 +388,11 @@ impl App {
             );
             return;
         }
+        let effects = self.group_delete_effects(group);
         let result = self.vault_edit(|v| v.delete_group(group));
+        if result.is_ok() {
+            self.apply_group_delete_effects(effects);
+        }
         if matches!(result, Ok(Deletion::Recycled)) {
             self.notify(NoticeKind::Info, Msg::MovedToBin);
         }
@@ -391,11 +400,76 @@ impl App {
     }
 
     pub(crate) fn delete_group_forever(&mut self, group: core::GroupId) {
+        let effects = self.group_delete_effects(group);
         let result = self.vault_edit(|v| v.delete_group(group));
         if result.is_ok() {
+            self.apply_group_delete_effects(effects);
             self.notify(NoticeKind::Info, Msg::DeletedForGood);
         }
         self.finish_edit(result);
+    }
+
+    /// D60/157: after the entry `id` was deleted (to the bin or for good) it is no longer
+    /// selected, so the detail pane is empty. Another selected entry is left alone. Revealed
+    /// values and the TOTP code of the pane are concealed as on any selection change.
+    fn deselect_entry(&mut self, id: core::EntryId) {
+        let Some(db) = self.db.as_mut() else {
+            return;
+        };
+        if db.selected == Some(id) {
+            db.selected = None;
+            db.viewing = None;
+            self.conceal_detail_reveals();
+            self.stop_entry_totp();
+        }
+    }
+
+    /// What deleting `group` does to the view: read before the deletion, applied after it.
+    fn group_delete_effects(&self, group: core::GroupId) -> GroupDeleteEffects {
+        let none = GroupDeleteEffects::default();
+        let Some(db) = self.db.as_ref() else {
+            return none;
+        };
+        let vault = db.vault();
+        let inside = |candidate: core::GroupId| {
+            let mut current = Some(candidate);
+            while let Some(id) = current {
+                if id == group {
+                    return true;
+                }
+                current = vault.group(id).and_then(|g| g.parent());
+            }
+            false
+        };
+        GroupDeleteEffects {
+            listed_inside: inside(db.group),
+            selected_inside: db
+                .selected
+                .and_then(|id| vault.entry(id))
+                .is_some_and(|entry| inside(entry.group())),
+            parent: vault.group(group).and_then(|g| g.parent()),
+        }
+    }
+
+    /// D60/157 for a deleted group: no entry of it stays selected, and the group listed moves
+    /// to the parent of the deleted group when it was the deleted group or inside it. The plan
+    /// does not say where the selection goes; the parent is the nearest group that is not in
+    /// the bin because of the deletion (question 167).
+    fn apply_group_delete_effects(&mut self, effects: GroupDeleteEffects) {
+        let Some(db) = self.db.as_mut() else {
+            return;
+        };
+        if effects.listed_inside
+            && let Some(parent) = effects.parent
+        {
+            db.group = parent;
+        }
+        if effects.selected_inside {
+            db.selected = None;
+            db.viewing = None;
+            self.conceal_detail_reveals();
+            self.stop_entry_totp();
+        }
     }
 
     fn empty_bin(&mut self) {
@@ -532,6 +606,17 @@ impl App {
             self.notify(NoticeKind::Error, Msg::FileWriteFailed(error.to_string()));
         }
     }
+}
+
+/// What deleting a group does to the selection (see `group_delete_effects`).
+#[derive(Debug, Default, Clone, Copy)]
+struct GroupDeleteEffects {
+    /// The group listed is the deleted group or one inside it.
+    listed_inside: bool,
+    /// The selected entry is in the deleted group or one inside it.
+    selected_inside: bool,
+    /// The parent of the deleted group.
+    parent: Option<core::GroupId>,
 }
 
 /// Why an edit did not happen.

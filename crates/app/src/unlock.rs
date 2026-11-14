@@ -449,7 +449,7 @@ impl App {
         self.db = Some(Db::new(file, memo, &ctx));
         self.draft = None;
         self.reveals.clear();
-        self.notice = None;
+        self.clear_notice();
         self.start_watching();
         self.refresh_popup();
         self.resync();

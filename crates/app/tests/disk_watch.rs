@@ -135,6 +135,9 @@ fn the_apps_own_save_is_never_taken_for_a_change() {
     h.send(Action::App(AppAction::Save));
     assert!(!unsaved(&h));
     assert_eq!(h.ui.notice().unwrap().kind, NoticeKind::Success);
+    // let the "saved" notice go away (D60/158) before counting what is sent
+    h.advance(7);
+    assert!(h.ui.notice().is_none());
     let log = h.sent_log().len();
     for _ in 0..10 {
         h.advance(POLL);
@@ -310,7 +313,8 @@ fn a_deleted_file_is_reported_once_and_with_local_changes_it_is_asked() {
     for _ in 0..3 {
         h.advance(POLL);
     }
-    assert_eq!(h.ui.notice().unwrap().kind, NoticeKind::Info);
+    // the Info notice went away by itself; the warning did not come back
+    assert!(h.ui.notice().is_none());
 
     // local changes: asked (the file can be forced back with "overwrite", D43)
     delete(&h, "Bank");
