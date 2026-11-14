@@ -1,8 +1,9 @@
 //! The application settings window: what the GUI asks, how a change is applied (at once,
 //! D58/142) and what the app tells the rest of the program about it.
 //!
-//! Persistence (step 2.4) and the effects on the operating system (autostart, the global
-//! shortcut: Phase 3) plug in through [`App::take_changed_settings`].
+//! Every change is also written to the settings file (`persist`); the effects on the operating
+//! system (autostart, the global shortcut: Phase 3) plug in through
+//! [`App::take_changed_settings`].
 
 use aegis_ui_api::{
     Appearance, SettingChange, SettingsAction, SettingsWindow, StateUpdate, Surface,
@@ -69,6 +70,7 @@ impl App {
                             ui.capturing_shortcut = false;
                         }
                         self.changed_settings.push(change);
+                        self.setting_changed_for_file(change);
                         self.settings_applied(change);
                     }
                     Err(refusal) => {
@@ -105,6 +107,9 @@ impl App {
             | SettingChange::GlobalShortcut(_)
             | SettingChange::AutoLockMinutes(_)
             | SettingChange::ClipboardClearSeconds(_) => {}
+            // read at every change of the database (`after_mutation`); turning it on does not
+            // save what is already unsaved (question 185)
+            SettingChange::SaveAutomatically(_) => {}
         }
     }
 }

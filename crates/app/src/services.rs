@@ -5,11 +5,11 @@
 //! Real implementations of the platform traits arrive in Phase 3; [`SystemClock`], [`StdFiles`]
 //! and the thread spawner of the runner are the real ones that need no OS-specific code.
 
-use std::io::{self, Read};
-use std::path::Path;
+use std::io::{self, Read, Write};
+use std::path::{Path, PathBuf};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
-use aegis_platform::{AutoType, Clipboard, FilePicker, UrlOpener};
+use aegis_platform::{AutoType, Clipboard, FilePicker, SystemLocale, UrlOpener};
 use zeroize::Zeroizing;
 
 use crate::event::Event;
@@ -115,6 +115,97 @@ impl Files for StdFiles {
     }
 }
 
+/// Name of the settings file inside the settings folder (D61/168).
+pub const SETTINGS_FILE_NAME: &str = "settings.conf";
+
+/// The largest settings file that is read (the real one is a few hundred bytes).
+pub const MAX_SETTINGS_FILE_BYTES: u64 = 256 * 1024;
+
+/// Where the app keeps its settings file: reading it, and replacing it as a whole.
+///
+/// The app builds the text and hands the bytes over; the store knows the place. A fake in memory
+/// serves the tests.
+pub trait SettingsStore: Send {
+    /// The content of the settings file, or `None` when there is no file yet.
+    ///
+    /// # Errors
+    ///
+    /// The I/O error, or `InvalidData` for a file larger than [`MAX_SETTINGS_FILE_BYTES`].
+    fn load(&self) -> io::Result<Option<Vec<u8>>>;
+
+    /// Replaces the settings file with `data`, atomically: afterwards the file holds either all
+    /// the old content or all the new one, never a mixture. Creates the folder when it does not
+    /// exist.
+    ///
+    /// # Errors
+    ///
+    /// The I/O error; the previous file is then untouched.
+    fn save(&self, data: &[u8]) -> io::Result<()>;
+}
+
+/// [`SettingsStore`] on the standard library's file system, in a folder handed in by the
+/// executable (`%APPDATA%\Aegis` on Windows, found by the platform layer: this crate reads no
+/// environment variable).
+#[derive(Debug, Clone)]
+pub struct StdSettingsStore {
+    dir: PathBuf,
+}
+
+impl StdSettingsStore {
+    /// A store whose file is `dir/settings.conf`.
+    pub fn new(dir: impl Into<PathBuf>) -> Self {
+        Self { dir: dir.into() }
+    }
+
+    /// The path of the settings file.
+    pub fn file_path(&self) -> PathBuf {
+        self.dir.join(SETTINGS_FILE_NAME)
+    }
+}
+
+impl SettingsStore for StdSettingsStore {
+    fn load(&self) -> io::Result<Option<Vec<u8>>> {
+        let file = match std::fs::File::open(self.file_path()) {
+            Ok(file) => file,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(error),
+        };
+        let mut data = Vec::new();
+        file.take(MAX_SETTINGS_FILE_BYTES + 1).read_to_end(&mut data)?;
+        if u64::try_from(data.len()).unwrap_or(u64::MAX) > MAX_SETTINGS_FILE_BYTES {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "the settings file is too large",
+            ));
+        }
+        Ok(Some(data))
+    }
+
+    fn save(&self, data: &[u8]) -> io::Result<()> {
+        write_atomic(&self.dir, SETTINGS_FILE_NAME, data)
+    }
+}
+
+/// Writes `dir/name` through a temporary file in the same folder and a rename, creating the
+/// folder first. A failure removes the temporary file and leaves the old `dir/name` as it was.
+fn write_atomic(dir: &Path, name: &str, data: &[u8]) -> io::Result<()> {
+    std::fs::create_dir_all(dir)?;
+    let temporary = dir.join(format!("{name}.tmp"));
+    let target = dir.join(name);
+    let written = (|| {
+        let mut file = std::fs::File::create(&temporary)?;
+        file.write_all(data)?;
+        file.sync_all()?;
+        drop(file);
+        std::fs::rename(&temporary, &target)
+    })();
+    if written.is_err() {
+        // nothing to tell if even this fails: the error that matters is the one returned
+        let _ = std::fs::remove_file(&temporary);
+    }
+    written
+}
+
 /// A piece of slow work (the key derivation of an open or a create) that finishes with an
 /// [`Event`] for the app.
 pub type Job = Box<dyn FnOnce() -> Event + Send>;
@@ -141,6 +232,82 @@ pub struct Services {
     pub urls: Box<dyn UrlOpener>,
     /// Attachment, icon and key-file I/O.
     pub files: Box<dyn Files>,
+    /// The settings file.
+    pub settings: Box<dyn SettingsStore>,
+    /// The language of the system, for the first start (D60/153).
+    pub locale: Box<dyn SystemLocale>,
     /// Background work.
     pub spawner: Box<dyn Spawner>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct Dir(PathBuf);
+
+    impl Dir {
+        fn new(tag: &str) -> Self {
+            let path = std::env::temp_dir()
+                .join(format!("aegis-app-store-{}-{tag}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&path);
+            Self(path)
+        }
+    }
+
+    impl Drop for Dir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn a_missing_file_is_none_and_the_folder_is_created_by_the_first_save() {
+        let dir = Dir::new("create");
+        let store = StdSettingsStore::new(dir.0.join("nested").join("Aegis"));
+        assert!(store.load().unwrap().is_none());
+        store.save(b"one").unwrap();
+        assert_eq!(store.load().unwrap().as_deref(), Some(&b"one"[..]));
+        store.save(b"two").unwrap();
+        assert_eq!(store.load().unwrap().as_deref(), Some(&b"two"[..]));
+        let leftovers: Vec<_> = std::fs::read_dir(dir.0.join("nested").join("Aegis"))
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name())
+            .collect();
+        assert_eq!(leftovers, vec![std::ffi::OsString::from(SETTINGS_FILE_NAME)]);
+    }
+
+    #[test]
+    fn a_failed_write_leaves_the_old_file_intact() {
+        let dir = Dir::new("atomic");
+        let store = StdSettingsStore::new(&dir.0);
+        store.save(b"old content").unwrap();
+        // the temporary name is taken by a folder: the write cannot even start
+        std::fs::create_dir(dir.0.join(format!("{SETTINGS_FILE_NAME}.tmp"))).unwrap();
+        assert!(store.save(b"new content").is_err());
+        assert_eq!(store.load().unwrap().as_deref(), Some(&b"old content"[..]));
+    }
+
+    #[test]
+    fn a_failed_rename_leaves_the_old_target_and_no_temporary_file() {
+        let dir = Dir::new("rename");
+        std::fs::create_dir_all(&dir.0).unwrap();
+        // the target is a folder: the data is written to the temporary file, the rename fails
+        std::fs::create_dir(dir.0.join(SETTINGS_FILE_NAME)).unwrap();
+        let store = StdSettingsStore::new(&dir.0);
+        assert!(store.save(b"data").is_err());
+        assert!(!dir.0.join(format!("{SETTINGS_FILE_NAME}.tmp")).exists());
+        assert!(dir.0.join(SETTINGS_FILE_NAME).is_dir());
+    }
+
+    #[test]
+    fn a_file_over_the_limit_is_an_error_not_a_read() {
+        let dir = Dir::new("big");
+        std::fs::create_dir_all(&dir.0).unwrap();
+        let big = vec![b'a'; usize::try_from(MAX_SETTINGS_FILE_BYTES).unwrap() + 1];
+        std::fs::write(dir.0.join(SETTINGS_FILE_NAME), big).unwrap();
+        let error = StdSettingsStore::new(&dir.0).load().unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+    }
 }

@@ -120,7 +120,7 @@ impl App {
         self.validate_totp_watch();
         self.push_main_refresh();
         self.refresh_popup();
-        if self.config.autosave {
+        if self.settings.values.save_automatically {
             self.request_save(false);
         }
     }

@@ -42,6 +42,9 @@ pub struct SettingsValues {
     pub language: Language,
     /// Colour theme.
     pub theme: Theme,
+    /// Save the database after every change instead of only on request (D60/152). Off by
+    /// default.
+    pub save_automatically: bool,
 }
 
 /// The About screen. The GUI adds what its framework requires (Slint's "About Slint", D34).

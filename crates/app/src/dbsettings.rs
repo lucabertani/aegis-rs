@@ -288,7 +288,7 @@ impl App {
                 self.transient(aegis_ui_api::Transient::ClearSecretInputs);
                 self.push_global(StateUpdate::DatabaseSettings(None));
                 self.after_mutation();
-                if save_now && !self.config.autosave {
+                if save_now && !self.settings.values.save_automatically {
                     self.request_save(false);
                 }
                 self.notify(NoticeKind::Success, Msg::SettingsApplied);

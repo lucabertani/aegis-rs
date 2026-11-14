@@ -178,6 +178,7 @@ pub(super) fn label(key: TextKey) -> &'static str {
         SettingsClipboardClearSeconds => "Svuota gli appunti dopo (secondi)",
         SettingsLanguage => "Lingua",
         SettingsTheme => "Tema",
+        SettingsSaveAutomatically => "Salva dopo ogni modifica",
         ThemeDark => "Scuro",
         ThemeLight => "Chiaro",
         LanguageItalian => "Italiano",
@@ -295,6 +296,9 @@ pub(super) fn msg(msg: &Msg) -> String {
         ShortcutNeedsModifier => {
             "La scorciatoia deve includere Ctrl, Alt o il tasto Windows.".into()
         }
+        SettingsNotSaved(why) => format!(
+            "Non è stato possibile salvare le impostazioni: {why}. Restano in vigore fino alla chiusura di Aegis."
+        ),
 
         Saved => "Database salvato.".into(),
         NothingToSave => "Non ci sono modifiche da salvare.".into(),

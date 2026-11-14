@@ -38,6 +38,7 @@ use crate::dbsettings::DbSettingsDraft;
 use crate::dialogs::{ChoiceSpec, DialogSpec, Label, Pending};
 use crate::editor::Draft;
 use crate::event::Event;
+use crate::persist::{self, Loaded, Persist};
 use crate::quick::Popup;
 use crate::save::SaveQueue;
 use crate::secrets::{Reveal, TotpWatch};
@@ -88,15 +89,18 @@ fn notice_lifetime_ms(kind: NoticeKind) -> Option<u64> {
 /// How the app starts.
 #[derive(Debug, Clone)]
 pub struct AppConfig {
-    /// Settings at start (step 2.4 will load them from disk).
+    /// The values of the settings the settings file does not give (a missing file, a missing or
+    /// invalid line). [`Settings::default`] in the real program. The language is the exception:
+    /// without a chosen language in the file the language of the system is used, and this one
+    /// only when the system does not say (D60/153).
     pub settings: Settings,
-    /// The database the unlock screen proposes, if any.
+    /// The database the unlock screen proposes, when the caller says which (for instance a path
+    /// given on the command line). `None`: the database opened last, which the settings file
+    /// remembers (D61/170).
     pub initial_database: Option<PathBuf>,
-    /// The key file the unlock screen proposes, if any.
+    /// The key file the unlock screen proposes. When this or `initial_database` is set, the pair
+    /// is taken from here and the remembered one is ignored.
     pub initial_key_file: Option<PathBuf>,
-    /// Save after every change instead of only on request (question 152). Off: the header shows
-    /// the unsaved marker and the user saves; the save queue serves both.
-    pub autosave: bool,
     /// Application version for the About screen.
     pub version: String,
 }
@@ -107,7 +111,6 @@ impl Default for AppConfig {
             settings: Settings::default(),
             initial_database: None,
             initial_key_file: None,
-            autosave: false,
             version: env!("CARGO_PKG_VERSION").to_owned(),
         }
     }
@@ -119,6 +122,8 @@ pub struct App {
     pub(crate) services: Services,
     pub(crate) ui: Arc<dyn UpdateSink>,
     pub(crate) settings: Settings,
+    /// What the settings file keeps besides the settings (step 2.4).
+    pub(crate) persist: Persist,
     pub(crate) texts: Texts,
     pub(crate) catalog: Arc<Catalog>,
     pub(crate) changed_settings: Vec<aegis_ui_api::SettingChange>,
@@ -165,15 +170,40 @@ pub struct App {
 impl App {
     /// A new app that sends its updates to `ui`. Nothing is sent until the GUI says it is
     /// ready ([`AppAction::Ready`]).
+    ///
+    /// The settings come from the settings file ([`Services::settings`]); reading it never
+    /// fails the start: a missing, unreadable or damaged file gives the defaults for whatever it
+    /// does not say validly (see the `persist` module). Nothing is written until something
+    /// changes.
     pub fn new(config: AppConfig, services: Services, ui: Arc<dyn UpdateSink>) -> Self {
-        let settings = config.settings;
+        let system_language = services
+            .locale
+            .language_tag()
+            .map(|tag| persist::language_from_tag(&tag))
+            .unwrap_or(config.settings.values.language);
+        let loaded = match services.settings.load() {
+            Ok(Some(data)) => persist::parse(&data, config.settings, system_language),
+            // no file, or one that cannot be read: the defaults
+            Ok(None) | Err(_) => Loaded::fresh(config.settings, system_language),
+        };
+        let settings = loaded.settings;
+        let (initial_database, initial_key_file) =
+            if config.initial_database.is_some() || config.initial_key_file.is_some() {
+                (config.initial_database.clone(), config.initial_key_file.clone())
+            } else {
+                (
+                    loaded.last_database.as_ref().map(PathBuf::from),
+                    loaded.last_key_file.as_ref().map(PathBuf::from),
+                )
+            };
+        let persist = Persist::new(&loaded);
         let texts = Texts::new(settings.values.language);
         let catalog = Arc::new(texts.catalog());
         let now = services.clock.monotonic_ms();
         let now_unix = services.clock.unix_seconds();
         let unlock = UnlockState::new(
-            config.initial_database.as_deref(),
-            config.initial_key_file.as_deref(),
+            initial_database.as_deref(),
+            initial_key_file.as_deref(),
         );
         Self {
             shown: !settings.values.start_minimized,
@@ -181,6 +211,7 @@ impl App {
             services,
             ui,
             settings,
+            persist,
             texts,
             catalog,
             changed_settings: Vec::new(),
@@ -247,7 +278,7 @@ impl App {
     }
 
     /// The setting changes applied since the last call, oldest first, for the platform layer
-    /// (autostart, global shortcut) and for step 2.4's persistence.
+    /// (autostart, global shortcut). Saving them is the app's own business (`persist`).
     pub fn take_changed_settings(&mut self) -> Vec<aegis_ui_api::SettingChange> {
         std::mem::take(&mut self.changed_settings)
     }
@@ -452,10 +483,12 @@ impl App {
             .collect()
     }
 
-    /// Performs the queued work: at most one save, whatever the number of requests since the
-    /// last call (D7, D43, D46: the latest state wins).
+    /// Performs the queued work: at most one save of the database, whatever the number of
+    /// requests since the last call (D7, D43, D46: the latest state wins), and at most one write
+    /// of the settings file.
     pub fn pump(&mut self) {
         self.run_save_queue();
+        self.save_settings_if_dirty();
     }
 
     // ---- application actions -------------------------------------------------------------

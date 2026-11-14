@@ -1,6 +1,7 @@
-//! The application settings the state machine reads (step 2.4 will persist them).
+//! The application settings the state machine reads.
 //!
-//! Here they are only an in-memory value with the defaults and the bounds of D11 and D17.
+//! Here they are only an in-memory value with the defaults and the bounds of D11 and D17; the
+//! file that keeps them between runs is the `persist` module.
 //! A [`SettingChange`](aegis_ui_api::SettingChange) from the GUI is applied to it at once
 //! (D58/142: no OK / Cancel); a value outside its bounds is refused, not clamped.
 
@@ -38,7 +39,8 @@ pub enum SettingRefusal {
 
 impl Default for Settings {
     /// Defaults: auto-lock 15 min (D11), clipboard 15 s (D17), dark theme (D2), shortcut
-    /// `Ctrl+Shift+Space` (D14), English, and every behaviour switch off (question 153).
+    /// `Ctrl+Shift+Space` (D14), English, and every behaviour switch off, automatic saving
+    /// included (D60/152).
     fn default() -> Self {
         Self {
             values: SettingsValues {
@@ -51,6 +53,7 @@ impl Default for Settings {
                 clipboard_clear_seconds: 15,
                 language: Language::English,
                 theme: Theme::Dark,
+                save_automatically: false,
             },
         }
     }
@@ -102,6 +105,7 @@ impl Settings {
             }
             SettingChange::Language(language) => values.language = language,
             SettingChange::Theme(theme) => values.theme = theme,
+            SettingChange::SaveAutomatically(on) => values.save_automatically = on,
         }
         Ok(())
     }
@@ -118,6 +122,14 @@ mod tests {
         assert_eq!(settings.values.clipboard_clear_seconds, 15);
         assert_eq!(settings.values.theme, Theme::Dark);
         assert_eq!(settings.values.global_shortcut, default_shortcut());
+        assert!(!settings.values.save_automatically, "D60/152");
+    }
+
+    #[test]
+    fn save_automatically_applies_at_once() {
+        let mut settings = Settings::default();
+        assert!(settings.apply(SettingChange::SaveAutomatically(true)).is_ok());
+        assert!(settings.values.save_automatically);
     }
 
     #[test]

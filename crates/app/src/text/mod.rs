@@ -113,6 +113,9 @@ pub enum Msg {
     ClipboardRange,
     /// A global shortcut needs a modifier.
     ShortcutNeedsModifier,
+    /// The settings file could not be written (system reason); the settings stay in force until
+    /// the program is closed.
+    SettingsNotSaved(String),
 
     // ---- notices ----------------------------------------------------------------------
     /// Saved.

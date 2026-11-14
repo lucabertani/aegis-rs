@@ -6,9 +6,9 @@
 //! [`UiUpdate`](aegis_ui_api::UiUpdate)s through an [`UpdateSink`](aegis_ui_api::UpdateSink).
 //! Everything is tested through `ui-null` with fake services.
 //!
-//! Later steps plug in here: persistent settings (2.4), the translations review (2.5). The
-//! inactivity lock (2.6) lives in `inactivity`, the automatic reload of a changed file (2.7) in
-//! `watch`.
+//! Later steps plug in here: the translations review (2.5). The settings file (2.4) is the
+//! `persist` module, the inactivity lock (2.6) lives in `inactivity`, the automatic reload of a
+//! changed file (2.7) in `watch`.
 
 mod app;
 mod convert;
@@ -21,6 +21,7 @@ mod errors;
 mod event;
 mod inactivity;
 mod main_window;
+mod persist;
 mod quick;
 pub mod runner;
 mod save;
@@ -34,7 +35,10 @@ mod watch;
 
 pub use app::{App, AppConfig, State, Timer};
 pub use event::{Event, JobDone};
-pub use services::{Clock, Files, Job, Services, Spawner, StdFiles, SystemClock};
+pub use services::{
+    Clock, Files, Job, Services, SettingsStore, Spawner, StdFiles, StdSettingsStore, SystemClock,
+    MAX_SETTINGS_FILE_BYTES, SETTINGS_FILE_NAME,
+};
 pub use settings::{
     default_shortcut, SettingRefusal, Settings, AUTO_LOCK_MINUTES, CLIPBOARD_CLEAR_SECONDS,
     NOTICE_TIMEOUT_SECONDS, REVEAL_TIMEOUT_SECONDS,

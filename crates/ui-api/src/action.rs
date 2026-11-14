@@ -371,6 +371,8 @@ pub enum SettingChange {
     Language(Language),
     /// Theme.
     Theme(Theme),
+    /// Save the database after every change (D60/152).
+    SaveAutomatically(bool),
 }
 
 /// Database settings window.

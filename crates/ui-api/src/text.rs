@@ -221,6 +221,7 @@ text_keys! {
     SettingsClipboardClearSeconds = "settings.clipboard_clear_seconds",
     SettingsLanguage = "settings.language",
     SettingsTheme = "settings.theme",
+    SettingsSaveAutomatically = "settings.save_automatically",
     ThemeDark = "theme.dark",
     ThemeLight = "theme.light",
     LanguageItalian = "language.italian",

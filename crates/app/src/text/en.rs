@@ -178,6 +178,7 @@ pub(super) fn label(key: TextKey) -> &'static str {
         SettingsClipboardClearSeconds => "Clear clipboard after (seconds)",
         SettingsLanguage => "Language",
         SettingsTheme => "Theme",
+        SettingsSaveAutomatically => "Save after every change",
         ThemeDark => "Dark",
         ThemeLight => "Light",
         LanguageItalian => "Italiano",
@@ -279,6 +280,9 @@ pub(super) fn msg(msg: &Msg) -> String {
         AutoLockRange => "Enter a number of minutes from 1 to 999.".into(),
         ClipboardRange => "Enter a number of seconds from 5 to 999.".into(),
         ShortcutNeedsModifier => "The shortcut must include Ctrl, Alt or the Windows key.".into(),
+        SettingsNotSaved(why) => format!(
+            "The settings could not be saved: {why}. They stay in force until Aegis is closed."
+        ),
 
         Saved => "Database saved.".into(),
         NothingToSave => "There are no changes to save.".into(),

@@ -444,6 +444,9 @@ impl App {
         self.unlock.busy = false;
         self.unlock.error = None;
         self.unlock.create = None;
+        // the database that opened (or was created) is the one proposed at the next start
+        let key_file = self.unlock.key_file.clone();
+        self.remember_database(&self.unlock.path.clone(), key_file.as_deref());
         self.read_only = file_is_read_only(file.path());
         let ctx = self.ctx();
         self.db = Some(Db::new(file, memo, &ctx));

@@ -20,6 +20,15 @@ fn open_standard_with(config: AppConfig) -> (Harness, PathBuf) {
     (h, path)
 }
 
+fn autosave_config() -> AppConfig {
+    let mut settings = aegis_app::Settings::default();
+    settings.values.save_automatically = true;
+    AppConfig {
+        settings,
+        ..AppConfig::default()
+    }
+}
+
 fn open_standard() -> (Harness, PathBuf) {
     open_standard_with(AppConfig::default())
 }
@@ -77,10 +86,7 @@ fn changes_wait_for_a_save_command_and_a_save_with_nothing_to_do_only_says_so() 
 
 #[test]
 fn many_requests_before_the_queue_runs_make_one_save_with_the_latest_state() {
-    let (h, path) = open_standard_with(AppConfig {
-        autosave: true,
-        ..AppConfig::default()
-    });
+    let (h, path) = open_standard_with(autosave_config());
     // three edits and two explicit saves handled before the queue is pumped
     let bank = h.entry("Bank");
     let shop = h.entry("Shop");
@@ -109,10 +115,7 @@ fn many_requests_before_the_queue_runs_make_one_save_with_the_latest_state() {
 
 #[test]
 fn with_autosave_every_change_is_saved_without_a_command() {
-    let (h, path) = open_standard_with(AppConfig {
-        autosave: true,
-        ..AppConfig::default()
-    });
+    let (h, path) = open_standard_with(autosave_config());
     delete(&h, "Bank");
     assert_eq!(counts(&h), (1, 1));
     assert!(!unsaved(&h));

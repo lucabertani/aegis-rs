@@ -141,3 +141,25 @@ pub struct Picked {
     /// The chosen path; `None` when the dialog was cancelled.
     pub path: Option<PathBuf>,
 }
+
+/// The language of the operating system's user interface (D60/153).
+///
+/// Only read when no settings file says which language the user chose. The app maps the tag to
+/// one of the two languages it has (Italian if it names Italian, otherwise English).
+pub trait SystemLocale: Send {
+    /// The user's interface language as a locale tag (`"it-IT"`, `"en-US"`, `"it_IT"`), or
+    /// `None` when the system does not say.
+    fn language_tag(&self) -> Option<String>;
+}
+
+/// Where the settings file lives (D61/168): the per-user application data folder of the system,
+/// with the `Aegis` folder inside it (`%APPDATA%\Aegis` on Windows).
+///
+/// The application logic never reads environment variables: the executable asks this trait for
+/// the folder and hands it to the settings store. The folder may not exist yet; the app creates
+/// it when it first saves.
+pub trait SettingsDirectory: Send {
+    /// The folder for the settings file, or `None` when the system has no such folder (then the
+    /// settings are not kept between runs).
+    fn settings_dir(&self) -> Option<PathBuf>;
+}

@@ -14,13 +14,16 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use aegis_app::runner::SyncPort;
-use aegis_app::{App, AppConfig, Clock, Event, Files, Job, JobDone, Services, Settings, Spawner};
+use aegis_app::{
+    App, AppConfig, Clock, Event, Files, Job, JobDone, Services, Settings, SettingsStore, Spawner,
+};
 use aegis_core::vault::{
     CreateOptions, Credentials, CryptoSettings, EntryFields, EntryId as CoreEntryId, Kdf,
     SaveOptions, Vault, VaultFile,
 };
 use aegis_platform::{
-    AutoType, Clipboard, FilePicker, PickRequest, PickToken, Picked, PlatformError, UrlOpener,
+    AutoType, Clipboard, FilePicker, PickRequest, PickToken, Picked, PlatformError, SystemLocale,
+    UrlOpener,
 };
 use aegis_ui_api::{
     Action, EntryId, EntryRow, Snapshot, Surface, UiUpdate, UpdateSink,
@@ -296,6 +299,109 @@ impl Files for FakeFiles {
     }
 }
 
+#[derive(Debug, Default)]
+struct StoreState {
+    content: Option<Vec<u8>>,
+    fail_save: bool,
+    fail_load: bool,
+    saves: usize,
+    attempts: usize,
+}
+
+/// The settings file in memory. Clones share the file, so a second app can be started on what
+/// the first one wrote.
+#[derive(Debug, Clone, Default)]
+pub struct FakeSettingsStore(Arc<Mutex<StoreState>>);
+
+impl FakeSettingsStore {
+    /// A store that already holds `text`.
+    pub fn with_text(text: &str) -> Self {
+        let store = Self::default();
+        store.set_bytes(text.as_bytes());
+        store
+    }
+
+    pub fn set_bytes(&self, data: &[u8]) {
+        lock(&self.0).content = Some(data.to_vec());
+    }
+
+    pub fn bytes(&self) -> Option<Vec<u8>> {
+        lock(&self.0).content.clone()
+    }
+
+    pub fn text(&self) -> Option<String> {
+        self.bytes().map(|b| String::from_utf8(b).expect("the settings file is UTF-8"))
+    }
+
+    pub fn exists(&self) -> bool {
+        lock(&self.0).content.is_some()
+    }
+
+    /// Writes that succeeded.
+    pub fn saves(&self) -> usize {
+        lock(&self.0).saves
+    }
+
+    /// Writes tried, failed ones included.
+    pub fn attempts(&self) -> usize {
+        lock(&self.0).attempts
+    }
+
+    pub fn set_failing(&self, fail: bool) {
+        lock(&self.0).fail_save = fail;
+    }
+
+    pub fn set_unreadable(&self, fail: bool) {
+        lock(&self.0).fail_load = fail;
+    }
+
+    /// The value of `key` in the file, as written (after ` = `).
+    pub fn value(&self, key: &str) -> Option<String> {
+        let prefix = format!("{key} = ");
+        self.text()?
+            .lines()
+            .find_map(|line| line.strip_prefix(&prefix).map(str::to_owned))
+    }
+}
+
+impl SettingsStore for FakeSettingsStore {
+    fn load(&self) -> io::Result<Option<Vec<u8>>> {
+        let state = lock(&self.0);
+        if state.fail_load {
+            return Err(io::Error::other("cannot read"));
+        }
+        Ok(state.content.clone())
+    }
+
+    fn save(&self, data: &[u8]) -> io::Result<()> {
+        let mut state = lock(&self.0);
+        state.attempts += 1;
+        if state.fail_save {
+            // like the real store: the old content stays
+            return Err(io::Error::other("disk full"));
+        }
+        state.saves += 1;
+        state.content = Some(data.to_vec());
+        Ok(())
+    }
+}
+
+/// The language of the system, as the test says.
+#[derive(Debug, Clone, Default)]
+pub struct FakeLocale(Option<String>);
+
+impl FakeLocale {
+    pub fn tag(tag: &str) -> Self {
+        Self(Some(tag.to_owned()))
+    }
+}
+
+impl SystemLocale for FakeLocale {
+    fn language_tag(&self) -> Option<String> {
+        self.0.clone()
+    }
+}
+
 /// Keeps the jobs the app starts until the test runs them.
 #[derive(Clone, Default)]
 pub struct ManualSpawner(Arc<Mutex<Vec<Job>>>);
@@ -346,6 +452,7 @@ pub struct Harness {
     pub urls: FakeUrls,
     pub picker: FakePicker,
     pub files: FakeFiles,
+    pub settings: FakeSettingsStore,
     pub spawner: ManualSpawner,
     pub dir: TestDir,
     log: Arc<Mutex<String>>,
@@ -365,6 +472,26 @@ impl Harness {
     }
 
     pub fn with_config(config: AppConfig) -> Self {
+        Self::with_parts(config, FakeSettingsStore::default(), FakeLocale::default())
+    }
+
+    /// An app that starts from the settings file in `settings` and the system language `locale`.
+    pub fn with_parts(config: AppConfig, settings: FakeSettingsStore, locale: FakeLocale) -> Self {
+        Self::build(config, Box::new(settings.clone()), settings, locale)
+    }
+
+    /// An app whose settings file is `store` (a real one on a temporary folder, for instance);
+    /// `self.settings` is then an unused empty fake.
+    pub fn with_store(config: AppConfig, store: Box<dyn SettingsStore>) -> Self {
+        Self::build(config, store, FakeSettingsStore::default(), FakeLocale::default())
+    }
+
+    fn build(
+        config: AppConfig,
+        store: Box<dyn SettingsStore>,
+        settings: FakeSettingsStore,
+        locale: FakeLocale,
+    ) -> Self {
         let port = SyncPort::new();
         let ui = NullUi::connected(port.clone());
         let log = Arc::new(Mutex::new(String::new()));
@@ -383,6 +510,8 @@ impl Harness {
             picker: Box::new(picker.clone()),
             urls: Box::new(urls.clone()),
             files: Box::new(files.clone()),
+            settings: store,
+            locale: Box::new(locale),
             spawner: Box::new(spawner.clone()),
         };
         let sink = LoggingSink {
@@ -400,6 +529,7 @@ impl Harness {
             urls,
             picker,
             files,
+            settings,
             spawner,
             dir: TestDir::new(),
             log,
