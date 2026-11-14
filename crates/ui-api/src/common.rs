@@ -214,7 +214,9 @@ pub enum NoticeKind {
 /// A short message in the status area of the main window or the popup, e.g. "Password copied,
 /// cleared in 15 s". The app replaces it, or removes it by itself a few seconds after showing
 /// it (D60/158, by sending the notice as `None`); the GUI does not time it out, it only shows
-/// what the state holds.
+/// what the state holds. One warning does not expire: the one an automatic lock raises when it
+/// lost something (D61/176). It stays until the user's first action after a window showed it
+/// (the app then sends `None`), or until another notice replaces it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Notice {
     /// Kind of message.

@@ -139,6 +139,12 @@ pub struct App {
     pub(crate) notice: Option<(NoticeKind, Msg)>,
     /// When the notice is removed (monotonic milliseconds); `None` while there is no notice.
     pub(crate) notice_expires_at: Option<u64>,
+    /// The notice is the "locked, changes lost" warning of an automatic lock (D61/176): it does
+    /// not expire by time. See [`App::notify_sticky`].
+    pub(crate) notice_sticky: bool,
+    /// The sticky notice was delivered to a window that is on screen; only then does the user's
+    /// next action remove it.
+    pub(crate) notice_seen: bool,
     pub(crate) next_token: u64,
     pub(crate) reveals: Vec<Reveal>,
     pub(crate) totp_watch: Vec<TotpWatch>,
@@ -191,6 +197,8 @@ impl App {
             dialogs: Vec::new(),
             notice: None,
             notice_expires_at: None,
+            notice_sticky: false,
+            notice_seen: false,
             next_token: 1,
             reveals: Vec::new(),
             totp_watch: Vec::new(),
@@ -334,6 +342,9 @@ impl App {
     /// Handles one action from the GUI. Saves it asks for are queued: call
     /// [`pump`](Self::pump) when the queue of inputs is empty.
     pub fn handle(&mut self, action: Action) {
+        // decided before anything else: an action that makes the app lock first (time already up)
+        // must not remove the warning that lock raises, which the user has not seen
+        self.dismiss_seen_sticky_notice();
         self.on_action_activity(&action);
         match action {
             Action::App(action) => self.on_app_action(action),
@@ -357,6 +368,7 @@ impl App {
 
     /// Handles something that happened outside the GUI.
     pub fn handle_event(&mut self, event: Event) {
+        self.on_event_activity(&event);
         match event {
             Event::ShowMainWindow => self.show_main(),
             Event::HideToTray => self.go_tray(),
@@ -571,6 +583,7 @@ impl App {
         if self.gui_built {
             let snapshot = Box::new(self.snapshot());
             self.ui.send(UiUpdate::Snapshot(snapshot));
+            self.note_sticky_delivered();
         }
     }
 
@@ -579,6 +592,7 @@ impl App {
         self.gui_built = true;
         let snapshot = Box::new(self.snapshot());
         self.ui.send(UiUpdate::Snapshot(snapshot));
+        self.note_sticky_delivered();
     }
 
     /// Destroys the GUI's windows (V2).
@@ -611,17 +625,51 @@ impl App {
         self.push_global(StateUpdate::Notice(notice));
     }
 
-    /// Stores a notice and its expiry without sending anything.
+    /// Stores a notice and its expiry without sending anything. A new notice is never sticky.
     pub(crate) fn set_notice(&mut self, kind: NoticeKind, msg: Msg) {
         let now = self.services.clock.monotonic_ms();
         self.notice_expires_at = notice_lifetime_ms(kind).map(|ms| now + ms);
         self.notice = Some((kind, msg));
+        self.notice_sticky = false;
+        self.notice_seen = false;
+    }
+
+    /// Shows the warning of an automatic lock that lost something (D61/176). It has no
+    /// expiry: it stays until replaced by another notice, until the user's first action after a
+    /// window showed it ([`App::dismiss_seen_sticky_notice`]), or until a lock or an unlock
+    /// clears every notice. Raised while the GUI is released (the tray) nothing is sent; the
+    /// window shows it when it comes back.
+    pub(crate) fn notify_sticky(&mut self, kind: NoticeKind, msg: Msg) {
+        self.set_notice(kind, msg);
+        self.notice_expires_at = None;
+        self.notice_sticky = true;
+        let notice = self.notice_view();
+        self.push_global(StateUpdate::Notice(notice));
+        self.note_sticky_delivered();
+    }
+
+    /// Records that the sticky notice is now on a window the user can see: the GUI is built and
+    /// the main surfaces are shown (the quick-search popup alone does not count).
+    pub(crate) fn note_sticky_delivered(&mut self) {
+        if self.notice_sticky && self.gui_built && self.shown {
+            self.notice_seen = true;
+        }
+    }
+
+    /// The user acts: a sticky notice that a window has shown goes away.
+    pub(crate) fn dismiss_seen_sticky_notice(&mut self) {
+        if self.notice_sticky && self.notice_seen {
+            self.clear_notice();
+            self.push_global(StateUpdate::Notice(None));
+        }
     }
 
     /// Removes the notice without sending anything.
     pub(crate) fn clear_notice(&mut self) {
         self.notice = None;
         self.notice_expires_at = None;
+        self.notice_sticky = false;
+        self.notice_seen = false;
     }
 
     /// Removes the notice when its time is up. A released GUI is sent nothing (D59): the
@@ -663,6 +711,8 @@ impl App {
             return;
         }
         self.shown = false;
+        // a window that is gone showed nothing: a sticky notice must be shown again
+        self.notice_seen = false;
         self.hide_secrets();
         self.release_gui();
         if self.popup.is_some() {
@@ -722,35 +772,57 @@ impl App {
     }
 
     /// Locks without asking: the one path of the inactivity timeout, the screen lock and the
-    /// suspend. The changes that are not saved are saved first, best effort (question 151); if
-    /// that fails, or an editor holds a draft that was never applied, they are lost and a
-    /// warning says so. No dialog is opened and no window comes up, also in the tray (D59).
+    /// suspend. What the user was editing is applied first and the changes that are not saved
+    /// are saved, one attempt that never overwrites a file changed by others (D60/151, D61/174,
+    /// D61/177); then the lock happens anyway. A draft that does not validate (or that cannot be
+    /// applied) is discarded, and so is anything the save could not write: a sticky warning
+    /// says so (D61/176). No dialog is opened and no window comes up, also in the tray (D59).
     pub(crate) fn lock_automatically(&mut self) {
         if self.db.is_none() {
             return;
         }
-        let draft_lost = self.draft.as_ref().is_some_and(|d| d.is_dirty())
-            || self.db_settings.as_ref().is_some_and(|d| d.is_dirty());
-        let mut lost = draft_lost;
+        let mut lost = false;
+        self.auto_locking = true;
+        if self.read_only {
+            // nothing can be written: what the drafts hold is lost with the rest
+            lost = self.draft.as_ref().is_some_and(|d| d.is_dirty())
+                || self.db_settings.as_ref().is_some_and(|d| d.is_dirty());
+        } else {
+            lost |= self.apply_dirty_drafts_for_lock();
+        }
         if self.has_unsaved_changes() {
             if self.read_only {
                 lost = true;
             } else {
                 self.save.overwrite = false;
-                self.auto_locking = true;
                 self.save_now();
-                self.auto_locking = false;
                 if self.db.is_none() {
                     // a pending "save and lock/quit" was carried out by that save
+                    self.auto_locking = false;
                     return;
                 }
                 lost |= self.has_unsaved_changes();
             }
         }
+        self.auto_locking = false;
         self.do_lock();
         if lost {
-            self.notify(NoticeKind::Warning, Msg::LockedUnsaved);
+            self.notify_sticky(NoticeKind::Warning, Msg::LockedUnsaved);
         }
+    }
+
+    /// Applies the entry editor's draft and the database-settings draft exactly as the user's
+    /// own "save" and "Apply" would. True when a draft that was edited could not be applied
+    /// and is discarded.
+    fn apply_dirty_drafts_for_lock(&mut self) -> bool {
+        let mut lost = false;
+        if self.draft.as_ref().is_some_and(|d| d.is_dirty()) && !self.apply_draft_for_leave() {
+            lost = true;
+        }
+        if self.db_settings.as_ref().is_some_and(|d| d.is_dirty()) && !self.apply_db_settings() {
+            lost = true;
+        }
+        lost
     }
 
     /// Wipes everything secret and shows the unlock screen.

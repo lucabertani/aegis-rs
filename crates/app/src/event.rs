@@ -32,7 +32,8 @@ pub enum Event {
     /// shortens what the app already knows. Nothing sends it yet.
     SystemIdle(Duration),
     /// The global shortcut was pressed: open (or close) the quick-search popup. The title of the
-    /// window that was active is given as plain text (D16); the real lookup is Phase 3.
+    /// window that was active is given as plain text (D16); the real lookup is Phase 3. Counts as
+    /// activity for the inactivity lock (D61/172), after a lock that was already due.
     GlobalShortcut {
         /// Title of the active window, if known.
         active_window_title: Option<String>,

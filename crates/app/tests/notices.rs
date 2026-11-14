@@ -140,3 +140,111 @@ fn locking_removes_the_notice_and_its_deadline() {
     h.send(Action::App(AppAction::Lock));
     assert_timers(&h, &[]);
 }
+
+// ---- the warning of an automatic lock stays until the user's first action (D61/176) ----------
+
+const MINUTE: u64 = 60;
+
+fn readonly(path: &std::path::Path, on: bool) {
+    let mut permissions = std::fs::metadata(path).expect("metadata").permissions();
+    permissions.set_readonly(on);
+    std::fs::set_permissions(path, permissions).expect("permissions");
+}
+
+/// An open database with a deletion that cannot be saved: the automatic lock will lose it.
+fn with_unsavable_change() -> (Harness, std::path::PathBuf) {
+    let h = Harness::new();
+    let (path, _) = standard_db(&h.dir, "std.kdbx");
+    h.open(&path);
+    h.send(Action::Main(MainAction::DeleteEntry(h.entry("Bank"))));
+    readonly(&path, true);
+    (h, path)
+}
+
+#[test]
+fn the_locked_changes_lost_warning_does_not_expire_and_goes_at_the_first_action() {
+    let (h, path) = with_unsavable_change();
+    h.advance(15 * MINUTE);
+    readonly(&path, false);
+    assert_eq!(h.ui.lifecycle(), Some(aegis_ui_api::Lifecycle::Locked));
+    assert_eq!(h.ui.notice().unwrap().kind, NoticeKind::Warning);
+    assert_timers(&h, &[]);
+    // far beyond the 6 s of every other notice
+    h.advance(3600);
+    assert_eq!(h.ui.notice().unwrap().kind, NoticeKind::Warning);
+    assert!(h.snapshot().notice.is_some());
+    assert_timers(&h, &[]);
+    // the first action of the user removes it, and the GUI is told
+    h.ui.activity();
+    assert!(h.ui.notice().is_none());
+    assert!(h.snapshot().notice.is_none());
+}
+
+#[test]
+fn in_the_tray_the_warning_waits_for_the_window_and_showing_it_does_not_remove_it() {
+    let (h, path) = with_unsavable_change();
+    h.event(aegis_app::Event::HideToTray);
+    let sent = h.sent_log().len();
+    h.advance(15 * MINUTE);
+    readonly(&path, false);
+    assert_eq!(h.sent_log().len(), sent, "a released GUI was sent something");
+    assert_timers(&h, &[]);
+    h.advance(3600);
+    // the popup is a window of the user's, but not the one that shows the warning: its action
+    // does not remove what nobody has seen
+    h.event(aegis_app::Event::GlobalShortcut {
+        active_window_title: None,
+    });
+    h.send(Action::QuickSearch(aegis_ui_api::QuickSearchAction::Query("x".into())));
+    assert!(h.app(|a| a.snapshot().notice).is_some());
+
+    h.event(aegis_app::Event::ShowMainWindow);
+    assert_eq!(h.ui.notice().unwrap().kind, NoticeKind::Warning);
+    // showing the window again (a raise) is not an action either
+    h.event(aegis_app::Event::ShowMainWindow);
+    h.advance(60);
+    assert_eq!(h.ui.notice().unwrap().kind, NoticeKind::Warning);
+    assert_timers(&h, &[]);
+    h.ui.activity();
+    assert!(h.ui.notice().is_none());
+}
+
+#[test]
+fn the_action_that_meets_the_lock_does_not_remove_the_warning_it_raised() {
+    let (h, path) = with_unsavable_change();
+    // no tick: the time is up when the action arrives, the app locks first
+    h.clock.advance_secs(15 * MINUTE);
+    h.ui.select_entry(h.entry("Shop"));
+    readonly(&path, false);
+    assert_eq!(h.ui.lifecycle(), Some(aegis_ui_api::Lifecycle::Locked));
+    assert_eq!(h.ui.notice().unwrap().kind, NoticeKind::Warning);
+    h.ui.activity();
+    assert!(h.ui.notice().is_none());
+}
+
+#[test]
+fn another_notice_replaces_the_sticky_warning_and_expires_normally() {
+    let (h, path) = with_unsavable_change();
+    h.advance(15 * MINUTE);
+    readonly(&path, false);
+    // the warning is replaced by the notice of the action; that one is an ordinary notice
+    h.send(Action::App(AppAction::Save));
+    h.unlock(&path, common::PASSWORD);
+    copy(&h, "Bank");
+    assert_eq!(h.ui.notice().unwrap().kind, NoticeKind::Success);
+    assert_timers(&h, &[Timer::ClipboardClear, Timer::FilePoll, Timer::NoticeExpiry, Timer::InactivityLock]);
+    h.advance(6);
+    assert!(h.ui.notice().is_none());
+}
+
+#[test]
+fn a_released_window_shows_the_warning_again_after_a_tray_round_trip() {
+    let (h, path) = with_unsavable_change();
+    h.advance(15 * MINUTE);
+    readonly(&path, false);
+    h.event(aegis_app::Event::HideToTray);
+    h.event(aegis_app::Event::ShowMainWindow);
+    assert_eq!(h.ui.notice().unwrap().kind, NoticeKind::Warning);
+    h.ui.activity();
+    assert!(h.ui.notice().is_none());
+}

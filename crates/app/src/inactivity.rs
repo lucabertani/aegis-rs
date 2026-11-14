@@ -11,9 +11,11 @@
 //! # What counts as activity
 //!
 //! The plan only says "inattività". The most conservative reading is implemented, in one
-//! place ([`counts_as_activity`]): every [`Action`] from the GUI is activity (the user did
-//! something in Aegis); app-internal events (timers, file polls, job results, the automatic
-//! reload) and the platform's tray, shortcut and file-dialog events are not. A platform layer
+//! place ([`counts_as_activity`] for actions, [`event_counts_as_activity`] for events): every
+//! [`Action`] from the GUI is activity (the user did something in Aegis, the quick-search
+//! popup included, D61/172); of the events only the global shortcut is (the user pressed it,
+//! D61/172); app-internal events (timers, file polls, job results, the automatic reload) and
+//! the platform's tray and file-dialog events are not. A platform layer
 //! that wants more (the user is typing elsewhere on the computer) reports it with
 //! [`Event::UserActivity`](crate::Event) or [`Event::SystemIdle`](crate::Event); nothing sends
 //! them yet (Phase 3).
@@ -30,13 +32,20 @@ use std::time::Duration;
 
 use aegis_ui_api::Action;
 
-use crate::App;
+use crate::{App, Event};
 
 /// Whether `action` counts as user activity. The single place that decides (question 168):
 /// every action of the GUI does.
 fn counts_as_activity(action: &Action) -> bool {
     let _ = action;
     true
+}
+
+/// Whether `event` counts as user activity, the twin of [`counts_as_activity`]: the global
+/// shortcut does (D61/172). [`Event::UserActivity`] and [`Event::SystemIdle`] report their own
+/// activity. Showing the main window from the tray does not (not decided: left as it was).
+fn event_counts_as_activity(event: &Event) -> bool {
+    matches!(event, Event::GlobalShortcut { .. })
 }
 
 impl App {
@@ -64,6 +73,16 @@ impl App {
     pub(crate) fn on_action_activity(&mut self, action: &Action) {
         self.lock_if_inactive();
         if counts_as_activity(action) {
+            self.note_activity();
+        }
+    }
+
+    /// An event arrived: as for an action, if the time was already up, lock first (the event
+    /// then meets a locked app and cannot revive the session); otherwise it counts as activity
+    /// when [`event_counts_as_activity`] says so.
+    pub(crate) fn on_event_activity(&mut self, event: &Event) {
+        if event_counts_as_activity(event) {
+            self.lock_if_inactive();
             self.note_activity();
         }
     }

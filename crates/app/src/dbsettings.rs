@@ -277,9 +277,11 @@ impl App {
     /// before anything is changed; a text the file cannot hold is refused when its turn comes, and
     /// what was applied before it stays applied (the window stays open with the reason). A
     /// change of the master key or of the encryption settings saves the file (D46).
-    fn apply_db_settings(&mut self) {
+    ///
+    /// True when the draft was applied; false when it was refused (it is kept, with the reason).
+    pub(crate) fn apply_db_settings(&mut self) -> bool {
         let Some(mut draft) = self.db_settings.take() else {
-            return;
+            return false;
         };
         match self.apply_draft_to_vault(&mut draft) {
             Ok(save_now) => {
@@ -290,11 +292,13 @@ impl App {
                     self.request_save(false);
                 }
                 self.notify(NoticeKind::Success, Msg::SettingsApplied);
+                true
             }
             Err(msg) => {
                 draft.error = Some(msg);
                 self.db_settings = Some(draft);
                 self.push_db_settings();
+                false
             }
         }
     }

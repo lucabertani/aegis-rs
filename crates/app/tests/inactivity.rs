@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use aegis_app::{Event, Settings, State, Timer};
 use aegis_ui_api::{
-    Action, AppAction, Credential, Delivery, EditorAction, Lifecycle, MainAction,
+    Action, AppAction, Credential, DatabaseSettingsAction, Delivery, EditorAction, Lifecycle, MainAction,
     NoticeKind, QuickSearchAction, RevealTarget, SettingChange, SettingsAction, Surface, TotpOwner,
     UnlockAction,
 };
@@ -122,10 +122,8 @@ fn things_that_happen_by_themselves_are_not_activity() {
     let (h, path) = open_default();
     h.advance(10 * MINUTE);
     // the platform and the app's own work: none of it postpones the lock
+    // (showing the main window from the tray was not decided to be activity: it is not)
     h.event(Event::FileMaybeChanged);
-    h.event(Event::GlobalShortcut {
-        active_window_title: None,
-    });
     h.event(Event::ShowMainWindow);
     // a change on disk is reloaded by the app itself (timer, background job, result)
     change_on_disk(&path, |vault| {
@@ -160,6 +158,21 @@ fn a_late_action_or_event_finds_the_database_locked_and_does_not_revive_it() {
     h.clock.advance_secs(20 * MINUTE);
     h.event(Event::SystemIdle(Duration::ZERO));
     assert_eq!(state(&h), State::Locked);
+
+    // the global shortcut counts as activity, but it does not revive an expired session: the app
+    // locks first and the shortcut meets a locked app (D61/172)
+    let (h, _) = open_default();
+    h.clock.advance_secs(20 * MINUTE);
+    h.event(shortcut());
+    assert_eq!(state(&h), State::Locked);
+    assert!(h.snapshot().quick_search.unwrap().locked);
+    assert!(h.ui.popup_rows().is_empty());
+}
+
+fn shortcut() -> Event {
+    Event::GlobalShortcut {
+        active_window_title: None,
+    }
 }
 
 // ---- the entry points for a platform layer --------------------------------------------------
@@ -319,8 +332,8 @@ fn in_the_tray_a_failed_save_neither_asks_nor_shows_the_window() {
     assert!(h.ui.is_released(), "the read-only question did not bring the window up");
     assert!(!h.app(|a| a.is_shown()));
     assert_eq!(h.sent_log().len(), sent);
-    // the warning waits for the window, and goes away on its own like any notice
-    assert_timers(&h, &[Timer::NoticeExpiry]);
+    // the warning waits for the window and does not expire by itself (D61/176)
+    assert_timers(&h, &[]);
     h.event(Event::ShowMainWindow);
     assert!(h.is_open(Surface::Unlock));
     assert_eq!(h.ui.notice().unwrap().kind, NoticeKind::Warning);
@@ -347,43 +360,282 @@ fn in_the_tray_with_the_popup_open_the_popup_is_locked_and_empty() {
 }
 
 #[test]
-fn using_the_popup_is_activity_but_opening_it_with_the_shortcut_is_not() {
+fn the_shortcut_and_the_use_of_the_popup_count_as_activity() {
     let (h, _) = open_default();
     h.advance(10 * MINUTE);
-    h.event(Event::GlobalShortcut {
-        active_window_title: None,
-    });
-    h.advance(5 * MINUTE - 1);
+    // opening the popup with the shortcut: 15 minutes from now
+    h.event(shortcut());
+    assert_eq!(lock_wait(&h), Duration::from_secs(15 * MINUTE));
+    h.advance(14 * MINUTE + 59);
     assert_eq!(state(&h), State::Unlocked);
+    // pressing it again (closing the popup) counts too
+    h.event(shortcut());
+    assert_eq!(lock_wait(&h), Duration::from_secs(15 * MINUTE));
+    h.event(shortcut());
+    h.advance(10 * MINUTE);
     // a key typed in the popup is an action: it counts
     h.send(Action::QuickSearch(QuickSearchAction::Query("ban".into())));
-    h.advance(10 * MINUTE);
+    assert_eq!(lock_wait(&h), Duration::from_secs(15 * MINUTE));
+    h.advance(14 * MINUTE + 59);
     assert_eq!(state(&h), State::Unlocked);
-    h.advance(5 * MINUTE);
+    h.advance(1);
     assert_eq!(state(&h), State::Locked);
     assert!(h.snapshot().quick_search.unwrap().locked);
+}
+
+#[test]
+fn the_shortcut_in_the_tray_counts_too_and_the_popup_does_not_bring_the_window_up() {
+    let (h, _) = open_default();
+    h.event(Event::HideToTray);
+    h.advance(10 * MINUTE);
+    h.event(shortcut());
+    assert!(h.is_open(Surface::QuickSearch));
+    assert_eq!(lock_wait(&h), Duration::from_secs(15 * MINUTE));
+    assert!(!h.app(|a| a.is_shown()));
 }
 
 // ---- what is open ---------------------------------------------------------------------------
 
 #[test]
-fn an_editor_with_an_unapplied_draft_is_closed_and_the_draft_is_lost_with_a_warning() {
+fn an_editor_with_an_edited_draft_is_applied_and_saved_before_the_lock() {
+    for (name, cause) in causes() {
+        let (h, path) = open_default();
+        let history_before = read_db(&path)
+            .vault()
+            .entries()
+            .find(|e| e.title() == "Bank")
+            .unwrap()
+            .history_count();
+        h.send(Action::Main(MainAction::EditEntry(h.entry("Bank"))));
+        h.send(Action::Editor(EditorAction::SetTitle("Bank renamed".into())));
+        assert!(h.snapshot().editor.unwrap().dirty);
+        cause(&h);
+        assert!(is_locked(&h), "{name}");
+        assert!(!h.is_open(Surface::Editor), "{name}");
+        assert!(h.ui.notice().is_none(), "{name}: nothing was lost, no warning");
+        assert!(h.ui.dialogs().is_empty(), "{name}");
+        assert!(!h.app(|a| a.has_unsaved_changes()), "{name}");
+        assert_eq!(h.app(|a| a.save_counts()), (1, 1), "{name}: one attempt");
+        let file = read_db(&path);
+        let titles: Vec<&str> = file.vault().entries().map(|e| e.title()).collect();
+        assert!(titles.contains(&"Bank renamed"), "{name}: the draft was applied and saved");
+        assert!(!titles.contains(&"Bank"), "{name}");
+        // the same single history version as the user's own save (D60/149)
+        let renamed = file.vault().entries().find(|e| e.title() == "Bank renamed").unwrap();
+        assert_eq!(renamed.history_count(), history_before + 1, "{name}");
+        drop(file);
+        assert_timers(&h, &[]);
+        // unlocking again: no editor, no draft
+        h.unlock(&path, PASSWORD);
+        assert!(!h.is_open(Surface::Editor), "{name}");
+        assert!(h.ui.main_titles().contains(&"Bank renamed".to_owned()), "{name}");
+    }
+}
+
+#[test]
+fn a_new_entry_in_the_editor_is_created_and_saved_by_the_lock() {
     let (h, path) = open_default();
+    let root = h.snapshot().main.unwrap().groups.nodes[0].id;
+    h.send(Action::Main(MainAction::NewEntry { group: root }));
+    h.send(Action::Editor(EditorAction::SetTitle("Gym".into())));
+    h.advance(15 * MINUTE);
+    assert!(is_locked(&h));
+    assert!(h.ui.notice().is_none());
+    assert!(read_db(&path).vault().entries().any(|e| e.title() == "Gym"));
+}
+
+#[test]
+fn an_edited_draft_that_does_not_validate_is_discarded_with_a_warning_and_the_rest_is_saved() {
+    let (h, path) = open_default();
+    let tags_before: Vec<String> = read_db(&path)
+        .vault()
+        .entries()
+        .find(|e| e.title() == "Bank")
+        .unwrap()
+        .tags()
+        .iter()
+        .map(|t| t.to_string())
+        .collect();
+    delete(&h, "Shop");
     h.send(Action::Main(MainAction::EditEntry(h.entry("Bank"))));
-    h.send(Action::Editor(EditorAction::SetTitle("Bank renamed".into())));
-    assert!(h.snapshot().editor.unwrap().dirty);
+    // a tag with a separator is refused when the draft is applied (as by the user's own save)
+    h.send(Action::Editor(EditorAction::SetTags(vec!["bad,tag".into()])));
     h.advance(15 * MINUTE);
     assert!(is_locked(&h));
     assert!(!h.is_open(Surface::Editor));
     assert_eq!(h.ui.notice().unwrap().kind, NoticeKind::Warning);
-    assert!(!h.app(|a| a.has_unsaved_changes()));
+    assert!(h.ui.dialogs().is_empty());
+    assert!(in_bin(&path, "Shop"), "the other changes were saved all the same");
     let file = read_db(&path);
-    assert!(file.vault().entries().any(|e| e.title() == "Bank"), "the draft was not applied");
+    let bank = file.vault().entries().find(|e| e.title() == "Bank").unwrap();
+    assert_eq!(bank.tags(), tags_before.as_slice(), "the draft was not applied");
     drop(file);
-    // unlocking again: no editor, no draft
+    assert_timers(&h, &[]);
     h.unlock(&path, PASSWORD);
     assert!(!h.is_open(Surface::Editor));
-    assert!(h.ui.main_titles().contains(&"Bank".to_owned()));
+}
+
+#[test]
+fn an_edited_draft_is_not_saved_over_a_file_changed_by_another_program() {
+    let (h, path) = open_default();
+    h.send(Action::Main(MainAction::EditEntry(h.entry("Bank"))));
+    h.send(Action::Editor(EditorAction::SetTitle("Bank renamed".into())));
+    change_on_disk(&path, |vault| {
+        let root = vault.root().id();
+        vault
+            .create_entry(root, &aegis_core::vault::EntryFields::new().title("Theirs"))
+            .unwrap();
+    });
+    h.event(Event::ScreenLocked);
+    assert!(is_locked(&h));
+    assert_eq!(h.ui.notice().unwrap().kind, NoticeKind::Warning);
+    assert!(h.ui.dialogs().is_empty());
+    let file = read_db(&path);
+    assert!(file.vault().entries().any(|e| e.title() == "Theirs"));
+    assert!(file.vault().entries().any(|e| e.title() == "Bank"));
+    assert!(!file.vault().entries().any(|e| e.title() == "Bank renamed"));
+    assert_eq!(h.app(|a| a.save_counts()), (1, 0), "one attempt, which failed");
+}
+
+#[test]
+fn in_the_tray_an_edited_draft_is_applied_and_saved_without_sending_anything() {
+    let (h, path) = open_default();
+    h.send(Action::Main(MainAction::EditEntry(h.entry("Bank"))));
+    h.send(Action::Editor(EditorAction::SetTitle("Bank renamed".into())));
+    h.event(Event::HideToTray);
+    assert!(h.ui.is_released());
+    let sent = h.sent_log().len();
+    h.advance(15 * MINUTE);
+    assert_eq!(state(&h), State::Locked);
+    assert!(h.ui.is_released());
+    assert_eq!(h.sent_log().len(), sent, "a released GUI was sent something");
+    assert!(read_db(&path).vault().entries().any(|e| e.title() == "Bank renamed"));
+    assert_timers(&h, &[]);
+    assert!(h.app(|a| a.snapshot().notice).is_none());
+}
+
+#[test]
+fn in_the_tray_a_draft_that_does_not_validate_is_lost_silently_until_the_window_returns() {
+    let (h, path) = open_default();
+    h.send(Action::Main(MainAction::EditEntry(h.entry("Bank"))));
+    h.send(Action::Editor(EditorAction::SetTags(vec!["bad,tag".into()])));
+    h.event(Event::HideToTray);
+    let sent = h.sent_log().len();
+    h.advance(15 * MINUTE);
+    assert_eq!(state(&h), State::Locked);
+    assert_eq!(h.sent_log().len(), sent, "a released GUI was sent something");
+    assert_timers(&h, &[]);
+    h.event(Event::ShowMainWindow);
+    assert_eq!(h.ui.notice().unwrap().kind, NoticeKind::Warning);
+    assert!(read_db(&path).vault().entries().any(|e| e.title() == "Bank"));
+}
+
+fn open_db_settings(h: &Harness) {
+    h.send(Action::App(AppAction::OpenDatabaseSettings));
+    assert!(h.is_open(Surface::DatabaseSettings));
+}
+
+fn dbs(action: DatabaseSettingsAction) -> Action {
+    Action::DatabaseSettings(action)
+}
+
+#[test]
+fn a_database_settings_draft_is_applied_and_saved_before_the_lock() {
+    for (name, cause) in causes() {
+        let (h, path) = open_default();
+        open_db_settings(&h);
+        h.send(dbs(DatabaseSettingsAction::SetName("Renamed".into())));
+        assert!(h.snapshot().database_settings.unwrap().dirty);
+        cause(&h);
+        assert!(is_locked(&h), "{name}");
+        assert!(!h.is_open(Surface::DatabaseSettings), "{name}");
+        assert!(h.ui.notice().is_none(), "{name}");
+        assert!(h.ui.dialogs().is_empty(), "{name}");
+        assert_eq!(h.app(|a| a.save_counts()), (1, 1), "{name}: one attempt");
+        assert_eq!(read_db(&path).vault().metadata().name(), Some("Renamed"), "{name}");
+        assert_timers(&h, &[]);
+    }
+}
+
+#[test]
+fn a_new_master_password_in_the_draft_is_applied_and_saved_by_the_one_attempt() {
+    let (h, path) = open_default();
+    open_db_settings(&h);
+    h.send(dbs(DatabaseSettingsAction::ChangePassword {
+        password: aegis_ui_api::SecretText::copy_of("new-password"),
+        confirmation: aegis_ui_api::SecretText::copy_of("new-password"),
+    }));
+    h.advance(15 * MINUTE);
+    assert!(is_locked(&h));
+    assert!(h.ui.notice().is_none());
+    assert_eq!(h.app(|a| a.save_counts()), (1, 1), "one attempt, no second save");
+    assert!(
+        aegis_core::vault::VaultFile::open(
+            &path,
+            aegis_core::vault::Credentials::new().with_password("new-password")
+        )
+        .is_ok()
+    );
+    assert!(!h.sent_log().contains("new-password"));
+    // and the app unlocks with it
+    h.unlock(&path, "new-password");
+    assert_eq!(state(&h), State::Unlocked);
+}
+
+#[test]
+fn a_database_settings_draft_that_does_not_validate_is_discarded_with_a_warning() {
+    let (h, path) = open_default();
+    delete(&h, "Shop");
+    open_db_settings(&h);
+    let window = h.snapshot().database_settings.unwrap();
+    h.send(dbs(DatabaseSettingsAction::SetName("Never".into())));
+    h.send(dbs(DatabaseSettingsAction::SetCrypto(aegis_ui_api::CryptoForm {
+        aes_rounds: 0,
+        ..window.crypto
+    })));
+    h.advance(15 * MINUTE);
+    assert!(is_locked(&h));
+    assert!(!h.is_open(Surface::DatabaseSettings));
+    assert_eq!(h.ui.notice().unwrap().kind, NoticeKind::Warning);
+    assert!(h.ui.dialogs().is_empty());
+    assert!(in_bin(&path, "Shop"), "the other changes were saved all the same");
+    assert_ne!(read_db(&path).vault().metadata().name(), Some("Never"));
+}
+
+#[test]
+fn an_untouched_database_settings_window_closes_without_a_warning() {
+    let (h, _) = open_default();
+    open_db_settings(&h);
+    h.advance(15 * MINUTE);
+    assert!(is_locked(&h));
+    assert!(!h.is_open(Surface::DatabaseSettings));
+    assert!(h.ui.notice().is_none());
+    assert_eq!(h.app(|a| a.save_counts()), (0, 0));
+}
+
+#[test]
+fn in_the_tray_a_database_settings_draft_is_applied_and_saved_without_sending_anything() {
+    let (h, path) = open_default();
+    open_db_settings(&h);
+    h.send(dbs(DatabaseSettingsAction::SetName("Renamed".into())));
+    h.event(Event::HideToTray);
+    let sent = h.sent_log().len();
+    h.advance(15 * MINUTE);
+    assert_eq!(state(&h), State::Locked);
+    assert_eq!(h.sent_log().len(), sent, "a released GUI was sent something");
+    assert_eq!(read_db(&path).vault().metadata().name(), Some("Renamed"));
+    assert_timers(&h, &[]);
+}
+
+#[test]
+fn a_manual_lock_still_asks_about_an_edited_entry_draft() {
+    // out of scope of D61/174: the user's own "Lock" keeps asking
+    let (h, _) = open_default();
+    h.send(Action::Main(MainAction::EditEntry(h.entry("Bank"))));
+    h.send(Action::Editor(EditorAction::SetTitle("Bank renamed".into())));
+    h.send(Action::App(AppAction::Lock));
+    assert_eq!(h.ui.top_dialog().unwrap().kind, aegis_ui_api::DialogKind::UnsavedChanges);
+    assert_eq!(state(&h), State::Unlocked);
 }
 
 #[test]
@@ -512,8 +764,8 @@ mod held_file {
         assert!(is_locked(&h));
         assert_eq!(h.ui.notice().unwrap().kind, NoticeKind::Warning);
         assert!(h.ui.dialogs().is_empty());
-        // no retry survives the lock
-        assert_timers(&h, &[Timer::NoticeExpiry]);
+        // no retry survives the lock, and the warning does not expire by itself (D61/176)
+        assert_timers(&h, &[]);
         drop(held);
         h.advance(30);
         assert!(!in_bin(&path, "Bank"));
