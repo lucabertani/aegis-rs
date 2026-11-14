@@ -3,11 +3,14 @@
 
 mod autostart;
 mod autotype;
+mod clipboard;
 mod hotkey;
 mod tray;
+mod wipe;
 
 pub use autostart::{RUN_KEY_PATH, RUN_VALUE_NAME, WindowsAutostart};
 pub use autotype::WindowsAutoType;
+pub use clipboard::WindowsClipboard;
 pub use hotkey::{ForegroundMemory, WindowsHotkey};
 pub use tray::WindowsTray;
 

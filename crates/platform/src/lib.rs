@@ -373,5 +373,5 @@ mod win;
 #[cfg(windows)]
 pub use win::{
     ForegroundMemory, RUN_KEY_PATH, RUN_VALUE_NAME, WindowsAutoType, WindowsAutostart,
-    WindowsHotkey, WindowsTray,
+    WindowsClipboard, WindowsHotkey, WindowsTray,
 };
