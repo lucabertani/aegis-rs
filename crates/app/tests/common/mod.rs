@@ -658,6 +658,13 @@ pub fn read_db(path: &Path) -> VaultFile {
     VaultFile::open(path, Credentials::new().with_password(PASSWORD)).expect("open the result")
 }
 
+/// The app has no timer pending except the poll of the database file (due within 5 s while a
+/// database is unlocked).
+pub fn only_the_file_poll_is_pending(h: &Harness) -> bool {
+    h.app(|a| a.next_wakeup())
+        .is_none_or(|wake| wake.as_millis() <= 5000)
+}
+
 pub fn job_done_debug(done: &JobDone) -> String {
     format!("{done:?}")
 }

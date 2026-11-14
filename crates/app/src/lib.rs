@@ -7,7 +7,7 @@
 //! Everything is tested through `ui-null` with fake services.
 //!
 //! Later steps plug in here: persistent settings (2.4), the translations review (2.5), the
-//! inactivity lock (2.6) and the automatic reload of a changed file (2.7).
+//! inactivity lock (2.6). The automatic reload of a changed file (2.7) lives in `watch`.
 
 mod app;
 mod convert;
@@ -28,6 +28,7 @@ mod settings;
 mod settings_ui;
 mod text;
 mod unlock;
+mod watch;
 
 pub use app::{App, AppConfig, State};
 pub use event::{Event, JobDone};

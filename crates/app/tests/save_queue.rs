@@ -189,7 +189,10 @@ mod locked {
         }
         let dialog = h.ui.top_dialog().expect("after a few tries the user is told");
         assert_eq!(dialog.kind, DialogKind::Error);
-        assert!(h.app(|a| a.next_wakeup()).is_none(), "the retries stopped");
+        // the retries stopped: more time passing brings no more attempts
+    h.advance(10);
+    assert_eq!(counts(&h).0, 4, "the retries stopped");
+    assert_eq!(h.ui.dialogs().len(), 1);
         assert!(unsaved(&h));
 
         // the other program lets go; the user says try again
@@ -259,7 +262,9 @@ fn reload_after_the_question_drops_my_changes_and_shows_the_file() {
     delete(&h, "Bank");
     save(&h);
     assert!(h.ui.answer_top_dialog_with_role(ChoiceRole::Neutral));
-    h.check_sync();
+    // the key derivation of the reload runs in the background
+    assert_eq!(h.spawner.pending(), 1);
+    h.run_jobs();
     assert_eq!(h.ui.main_titles(), ["Bank", "External", "Shop"]);
     assert!(!unsaved(&h));
     assert!(h.ui.dialogs().is_empty());
@@ -282,6 +287,8 @@ fn checking_the_file_reloads_it_when_there_are_no_local_changes_and_asks_when_th
             .unwrap();
     });
     h.event(Event::CheckFileNow);
+    assert_eq!(h.spawner.pending(), 1);
+    h.run_jobs();
     assert!(h.ui.dialogs().is_empty());
     assert_eq!(h.ui.main_titles(), ["Bank", "External", "Shop"]);
     assert_eq!(h.ui.notice().unwrap().kind, NoticeKind::Success);
@@ -314,6 +321,7 @@ fn a_file_that_disappeared_or_no_longer_opens_is_reported_and_a_changed_password
     // says why
     change_on_disk(&path, |vault| vault.set_password("a different password"));
     h.event(Event::CheckFileNow);
+    h.run_jobs();
     assert_eq!(h.ui.lifecycle(), Some(Lifecycle::Locked));
     assert!(h.snapshot().unlock.unwrap().error.is_some());
 }
@@ -458,6 +466,7 @@ fn changing_the_master_password_saves_at_once_and_the_new_password_opens_the_fil
     // reading the file again (D7) uses the new password without asking
     change_on_disk_with(&path, "new-password");
     h.event(Event::CheckFileNow);
+    h.run_jobs();
     assert_eq!(h.ui.lifecycle(), Some(Lifecycle::Unlocked));
     assert_eq!(h.ui.main_titles(), ["Bank", "External", "Shop"]);
 }

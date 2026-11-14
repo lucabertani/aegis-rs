@@ -406,6 +406,7 @@ impl App {
                     }
                 }
             }
+            JobOutcome::Reloaded { ticket, result } => self.finish_reload(ticket, result),
             JobOutcome::Created {
                 ticket,
                 memo,
@@ -449,6 +450,7 @@ impl App {
         self.draft = None;
         self.reveals.clear();
         self.notice = None;
+        self.start_watching();
         self.refresh_popup();
         self.resync();
     }

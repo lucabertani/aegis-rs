@@ -121,6 +121,10 @@ pub enum Msg {
     NothingToSave,
     /// Saved after an earlier failure is not distinguished; the file was reloaded.
     Reloaded,
+    /// The file was changed by another program and was read again by itself (D7).
+    ReloadedExternal,
+    /// The file changed on disk but could not be read again; the open database is untouched.
+    ReloadFailed(Box<Msg>),
     /// The file on disk is the one that was read.
     FileUnchanged,
     /// A value was copied; it will be cleared after this many seconds.

@@ -10,7 +10,8 @@
 //! Outcomes:
 //!
 //! - saved: the header loses its unsaved marker;
-//! - the file changed on disk: a dialog (overwrite / reload and lose my changes / cancel);
+//! - the file changed on disk: a dialog (overwrite / reload and lose my changes / cancel); the
+//!   same dialog the automatic check of step 2.7 (`watch`) uses when there are local changes;
 //! - the file is read-only: refused with an explanation (D43);
 //! - the file is held by another program: retried a few times, one second apart, driven by
 //!   [`App::tick`], then a dialog (D43);
@@ -19,11 +20,10 @@
 
 use std::path::Path;
 
-use aegis_core::vault::{Check, DiskState, Error, SaveOptions, VaultFile};
+use aegis_core::vault::{DiskState, Error, SaveOptions};
 use aegis_ui_api::{ChoiceRole, DialogKind, NoticeKind, TextKey};
 
 use crate::dialogs::{Label, Pending};
-use crate::errors::error_msg;
 use crate::text::{DiskChange, Leaving, Msg};
 use crate::App;
 
@@ -62,7 +62,7 @@ impl SaveQueue {
     }
 }
 
-fn is_read_only(path: &Path) -> bool {
+pub(crate) fn is_read_only(path: &Path) -> bool {
     std::fs::metadata(path).is_ok_and(|meta| meta.permissions().readonly())
 }
 
@@ -164,7 +164,11 @@ impl App {
 
     fn save_failed(&mut self, error: Error, overwrite: bool) {
         match &error {
-            Error::ChangedOnDisk(state) => self.show_changed_on_disk(*state, true),
+            Error::ChangedOnDisk(state) => {
+                // asked here: the poll must not ask about the same change again
+                self.remember_asked(*state);
+                self.show_changed_on_disk(*state);
+            }
             Error::Replace(_) => {
                 let path_read_only = self
                     .db
@@ -233,7 +237,7 @@ impl App {
     }
 
     /// The file on disk is not the one that was read, and there are local changes: ask.
-    fn show_changed_on_disk(&mut self, state: DiskState, _from_save: bool) {
+    pub(crate) fn show_changed_on_disk(&mut self, state: DiskState) {
         let change = match state {
             DiskState::Missing => DiskChange::Missing,
             DiskState::Unreadable(_) => DiskChange::Unreadable,
@@ -261,75 +265,5 @@ impl App {
             Some(2),
             Some(2),
         );
-    }
-
-    // ---- the file changed on disk (D7) ---------------------------------------------------
-
-    /// "Check now": compares the file on disk with the one that was read. No local changes:
-    /// the file is read again (D7). Local changes: asks what to do. The timer or watcher that
-    /// calls this on its own is step 2.7.
-    pub(crate) fn check_file_now(&mut self) {
-        let draft_dirty = self.draft.as_ref().is_some_and(|d| d.is_dirty());
-        let Some(db) = self.db.as_mut() else {
-            return;
-        };
-        let state = db.file.disk_state(Check::Full);
-        let local = db.file.has_unsaved_changes() || draft_dirty;
-        match state {
-            DiskState::Unchanged => self.notify(NoticeKind::Info, Msg::FileUnchanged),
-            _ if local => self.show_changed_on_disk(state, false),
-            DiskState::Changed => self.reload_from_disk(),
-            DiskState::Missing => self.notify(NoticeKind::Warning, Msg::DatabaseMissing),
-            DiskState::Unreadable(kind) => self.notify(
-                NoticeKind::Warning,
-                Msg::DatabaseUnreadable(kind.to_string()),
-            ),
-        }
-    }
-
-    pub(crate) fn reload_discarding(&mut self) {
-        self.reload_from_disk();
-    }
-
-    /// Reads the file again with the credentials the user gave, dropping local changes. If the
-    /// file cannot be opened any more (the password was changed elsewhere), the database is
-    /// locked and the unlock screen says why.
-    fn reload_from_disk(&mut self) {
-        let Some(db) = self.db.as_ref() else {
-            return;
-        };
-        let path = db.file.path().to_path_buf();
-        let opened = db
-            .memo
-            .credentials()
-            .map_err(|error| Msg::KeyFileUnreadable(error.to_string()))
-            .and_then(|credentials| {
-                VaultFile::open(&path, credentials).map_err(|error| error_msg(&error))
-            });
-        match opened {
-            Ok(mut file) => {
-                let _ = file
-                    .vault_mut()
-                    .set_recycle_bin_name(self.texts.recycle_bin_name());
-                self.read_only = is_read_only(file.path());
-                let ctx = self.ctx();
-                self.hide_secrets();
-                self.draft = None;
-                self.db_settings = None;
-                self.save = crate::save::SaveQueue::keep_counts(&self.save);
-                if let Some(db) = self.db.as_mut() {
-                    db.file = file;
-                    db.viewing = None;
-                    db.rebuild(&ctx);
-                }
-                self.refresh_popup();
-                self.notice = Some((NoticeKind::Success, Msg::Reloaded));
-                self.resync();
-            }
-            Err(msg) => {
-                self.do_lock();
-                self.show_unlock_error(msg);
-            }
-        }
     }
 }

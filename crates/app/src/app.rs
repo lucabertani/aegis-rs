@@ -45,6 +45,7 @@ use crate::services::Services;
 use crate::settings::Settings;
 use crate::text::{Leaving, Msg, Texts};
 use crate::unlock::{PickPurpose, UnlockState};
+use crate::watch::{DiskWatch, Origin};
 
 /// What the app is doing, for callers that care (platform, tests).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -116,6 +117,7 @@ pub struct App {
     pub(crate) save: SaveQueue,
     pub(crate) picks: HashMap<u64, PickPurpose>,
     pub(crate) job_ticket: Option<u64>,
+    pub(crate) watch: DiskWatch,
     pub(crate) last_activity_ms: u64,
 }
 
@@ -159,6 +161,7 @@ impl App {
             save: SaveQueue::default(),
             picks: HashMap::new(),
             job_ticket: None,
+            watch: DiskWatch::default(),
             last_activity_ms: now,
         }
     }
@@ -324,7 +327,8 @@ impl App {
                 active_window_title,
             } => self.toggle_popup(active_window_title),
             Event::Picked(picked) => self.on_picked(picked),
-            Event::CheckFileNow => self.check_file_now(),
+            Event::CheckFileNow => self.check_disk(Origin::User),
+            Event::FileMaybeChanged => self.check_disk(Origin::Hint),
             Event::JobDone(done) => self.on_job_done(done),
         }
     }
@@ -338,6 +342,7 @@ impl App {
         self.refresh_totp();
         self.clear_clipboard_if_due(now);
         self.retry_save_if_due(now);
+        self.poll_disk_if_due(now);
     }
 
     /// How long until something needs a [`tick`](Self::tick); `None` when nothing is pending.
@@ -354,6 +359,11 @@ impl App {
             consider(at);
         }
         if let Some(at) = self.save.retry_at {
+            consider(at);
+        }
+        if self.db.is_some()
+            && let Some(at) = self.watch.next_poll_at
+        {
             consider(at);
         }
         if !self.totp_watch.is_empty() {
@@ -557,6 +567,7 @@ impl App {
         }
         self.present();
         self.transient(Transient::Raise(surface));
+        self.ask_deferred_disk_question();
     }
 
     /// Goes to the tray: secrets are hidden, the GUI is released (V2). The editor's draft and
@@ -658,6 +669,7 @@ impl App {
         self.db_settings = None;
         self.dialogs.clear();
         self.save = SaveQueue::keep_counts(&self.save);
+        self.stop_watching();
         self.picks.clear();
         self.reveals.clear();
         self.notice = None;
@@ -683,6 +695,7 @@ impl App {
         self.db_settings = None;
         self.dialogs.clear();
         self.popup = None;
+        self.stop_watching();
         if let Some(db) = self.db.take() {
             db.file.lock();
         }
@@ -763,7 +776,7 @@ impl App {
             Pending::DiscardDraft => self.discard_draft(),
             Pending::Leave { leaving, save } => self.leave_after(leaving, save),
             Pending::OverwriteSave => self.overwrite_save(),
-            Pending::ReloadDiscard => self.reload_discarding(),
+            Pending::ReloadDiscard => self.start_reload(true),
             Pending::RetrySave => self.retry_save_now(),
         }
     }

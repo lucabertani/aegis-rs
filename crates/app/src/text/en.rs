@@ -283,6 +283,13 @@ pub(super) fn msg(msg: &Msg) -> String {
         Saved => "Database saved.".into(),
         NothingToSave => "There are no changes to save.".into(),
         Reloaded => "The database was read again from the file.".into(),
+        ReloadedExternal => {
+            "The file was changed by another program: the database was reloaded.".into()
+        }
+        ReloadFailed(why) => format!(
+            "The file was changed by another program but could not be reloaded; the open database is unchanged. {}",
+            self::msg(why)
+        ),
         FileUnchanged => "The file on disk has not changed.".into(),
         Copied(w, seconds) => format!("{} copied, cleared in {seconds} s.", what(*w)),
         Typed(w) => format!("{} typed.", what(*w)),

@@ -299,6 +299,13 @@ pub(super) fn msg(msg: &Msg) -> String {
         Saved => "Database salvato.".into(),
         NothingToSave => "Non ci sono modifiche da salvare.".into(),
         Reloaded => "Il database è stato riletto dal file.".into(),
+        ReloadedExternal => {
+            "Il file è stato modificato da un altro programma: il database è stato ricaricato.".into()
+        }
+        ReloadFailed(why) => format!(
+            "Il file è stato modificato da un altro programma ma non è stato possibile ricaricarlo; il database aperto è rimasto com'era. {}",
+            self::msg(why)
+        ),
         FileUnchanged => "Il file su disco non è cambiato.".into(),
         Copied(w, seconds) => format!("{} copiato, verrà cancellato tra {seconds} s.", what(*w)),
         Typed(w) => format!("{} digitato.", what(*w)),

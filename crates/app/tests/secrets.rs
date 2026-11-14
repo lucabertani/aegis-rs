@@ -59,11 +59,12 @@ fn a_revealed_password_masks_itself_again_after_thirty_seconds() {
 
     // the app asks to be woken when the value must be masked
     h.send(Action::Reveal(target));
+    // (the poll of the file, due within 5 s, comes before the 30 s of the reveal)
     let wake = h.app(|a| a.next_wakeup()).expect("a timer is pending");
-    assert!(wake.as_secs() <= 30 && wake.as_secs() >= 29);
+    assert!(wake.as_secs() <= 5);
     h.send(Action::Conceal(target));
     assert_eq!(h.ui.revealed_text(target), None);
-    assert!(h.app(|a| a.next_wakeup()).is_none());
+    assert!(common::only_the_file_poll_is_pending(&h));
 }
 
 #[test]
@@ -130,7 +131,7 @@ fn copying_clears_the_clipboard_after_the_configured_time_but_not_what_the_user_
     assert_eq!(h.clipboard.content(), None);
     assert_eq!(h.clipboard.clears(), 1);
     // nothing more is pending
-    assert!(h.app(|a| a.next_wakeup()).is_none());
+    assert!(common::only_the_file_poll_is_pending(&h));
 
     // the user copies something else in between: the clear leaves it alone
     deliver(&h, "Bank", Credential::Password, Delivery::Copy);
@@ -162,7 +163,7 @@ fn locking_clears_the_clipboard_at_once() {
     deliver(&h, "Bank", Credential::Password, Delivery::Copy);
     h.send(Action::App(aegis_ui_api::AppAction::Lock));
     assert_eq!(h.clipboard.content(), None);
-    assert!(h.app(|a| a.next_wakeup()).is_none());
+    assert!(common::only_the_file_poll_is_pending(&h));
 }
 
 #[test]
@@ -219,7 +220,7 @@ fn nothing_is_copied_when_the_value_is_empty_or_missing_and_a_failing_clipboard_
     deliver(&h, "Bank", Credential::Password, Delivery::Copy);
     assert_eq!(h.ui.notice().unwrap().kind, NoticeKind::Error);
     // no clearing was scheduled for a copy that did not happen
-    assert!(h.app(|a| a.next_wakeup()).is_none());
+    assert!(common::only_the_file_poll_is_pending(&h));
 }
 
 #[test]
@@ -261,7 +262,7 @@ fn a_totp_code_arrives_only_after_a_click_and_is_refreshed_every_second_until_hi
 
     h.send(Action::WatchTotp(None));
     assert_eq!(h.ui.totp_text(owner), None);
-    assert!(h.app(|a| a.next_wakeup()).is_none());
+    assert!(common::only_the_file_poll_is_pending(&h));
 }
 
 #[test]

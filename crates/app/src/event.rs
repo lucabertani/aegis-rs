@@ -30,9 +30,14 @@ pub enum Event {
     },
     /// A file dialog was answered.
     Picked(Picked),
-    /// "Check the file now": compare the file on disk with the one that was read (the timer or
-    /// file watcher that sends it on its own is step 2.7).
+    /// "Check the file now": compare the file on disk with the one that was read (the timer of step 2.7
+    /// does it on its own, silently).
     CheckFileNow,
+    /// A file watcher of the platform layer (Phase 3) saw the database file change, or the
+    /// platform has a reason to look again (the window got the focus). Silent when there is
+    /// nothing to say; the app checks the file and decides (reload, ask, or nothing). The app
+    /// also polls by itself, so a platform without a watcher needs no event at all.
+    FileMaybeChanged,
     /// A background job finished.
     JobDone(JobDone),
 }
@@ -47,6 +52,7 @@ impl fmt::Debug for JobDone {
         let what = match &self.0 {
             JobOutcome::Opened { .. } => "Opened",
             JobOutcome::Created { .. } => "Created",
+            JobOutcome::Reloaded { .. } => "Reloaded",
         };
         f.debug_tuple("JobDone").field(&what).finish()
     }
@@ -92,6 +98,11 @@ pub(crate) enum JobOutcome {
     Created {
         ticket: u64,
         memo: CredentialMemo,
+        result: Result<Box<VaultFile>, Failure>,
+    },
+    /// The open database was read again with the credentials kept for it (step 2.7).
+    Reloaded {
+        ticket: u64,
         result: Result<Box<VaultFile>, Failure>,
     },
 }
