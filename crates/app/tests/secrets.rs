@@ -3,12 +3,14 @@
 
 mod common;
 
+use aegis_app::AppConfig;
 use aegis_app::Timer;
+use aegis_platform::PlatformErrorKind;
 use aegis_ui_api::{
     Action, Credential, Delivery, Language, MainAction, NoticeKind, RevealTarget, SettingChange,
     SettingsAction, TotpOwner,
 };
-use common::{Harness, assert_timers, make_db, standard_db};
+use common::{FakeLocale, FakeSettingsStore, Harness, assert_timers, make_db, standard_db};
 
 fn open_standard() -> Harness {
     let h = Harness::new();
@@ -252,6 +254,68 @@ fn typing_goes_to_the_auto_type_service_never_to_the_gui() {
     assert_eq!(h.autotype.typed(), ["alice", "bank-secret"]);
     assert!(!h.sent_log().contains("bank-secret"));
     assert!(h.clipboard.copies().is_empty());
+}
+
+/// What the user is told when auto-type fails with each of the dedicated kinds, in both languages.
+const TYPE_FAILURES: [(PlatformErrorKind, &str, &str); 3] = [
+    (
+        PlatformErrorKind::NoTarget,
+        "There is no window to type into: the target window is no longer in the foreground.",
+        "Non c'\u{e8} una finestra in cui digitare: la finestra di destinazione non \u{e8} pi\u{f9} in primo piano.",
+    ),
+    (
+        PlatformErrorKind::KeysHeld,
+        "Typing cancelled: release the Ctrl, Shift, Alt and Win keys and try again.",
+        "Digitazione annullata: rilascia i tasti Ctrl, Shift, Alt e Win e riprova.",
+    ),
+    (
+        PlatformErrorKind::TargetElevated,
+        "Cannot type into a window that was started as administrator.",
+        "Non \u{e8} possibile digitare in una finestra avviata come amministratore.",
+    ),
+];
+
+#[test]
+fn each_auto_type_failure_has_its_own_message_and_nothing_is_reported_as_typed() {
+    for (kind, english, _) in TYPE_FAILURES {
+        let h = open_standard();
+        h.autotype.set_failing(Some(kind));
+        deliver(&h, "Bank", Credential::Password, Delivery::Type);
+        let notice = h.snapshot().notice.expect("a notice");
+        assert_eq!(notice.kind, NoticeKind::Error, "{kind:?}");
+        assert_eq!(notice.text, english, "{kind:?}");
+        assert!(h.autotype.typed().is_empty(), "{kind:?}");
+        assert!(!h.sent_log().contains("bank-secret"));
+        assert!(!notice.text.contains("technical detail"));
+    }
+}
+
+#[test]
+fn the_auto_type_failure_messages_are_in_italian() {
+    for (kind, _, italian) in TYPE_FAILURES {
+        let h = Harness::with_parts(
+            AppConfig::default(),
+            FakeSettingsStore::default(),
+            FakeLocale::tag("it"),
+        );
+        let (path, _) = standard_db(&h.dir, "std.kdbx");
+        h.open(&path);
+        h.autotype.set_failing(Some(kind));
+        deliver(&h, "Bank", Credential::Password, Delivery::Type);
+        let notice = h.snapshot().notice.expect("a notice");
+        assert_eq!(notice.text, italian, "{kind:?}");
+        assert!(h.autotype.typed().is_empty(), "{kind:?}");
+    }
+}
+
+#[test]
+fn a_generic_auto_type_failure_keeps_the_technical_detail_in_english() {
+    let h = open_standard();
+    h.autotype.set_failing(Some(PlatformErrorKind::Failed));
+    deliver(&h, "Bank", Credential::Password, Delivery::Type);
+    let notice = h.snapshot().notice.expect("a notice");
+    assert_eq!(notice.text, "It could not be sent: technical detail");
+    assert!(h.autotype.typed().is_empty());
 }
 
 #[test]

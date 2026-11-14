@@ -197,6 +197,8 @@ struct AutoTypeState {
     /// Whether the popup was still on screen when each text was typed.
     popup_was_open: Vec<bool>,
     ui: Option<NullUi>,
+    /// The kind of error `type_text` gives (nothing is recorded as typed); `None` lets it work.
+    fail: Option<PlatformErrorKind>,
 }
 
 #[derive(Clone, Default)]
@@ -214,6 +216,11 @@ impl FakeAutoType {
     fn watch(&self, ui: NullUi) {
         lock(&self.0).ui = Some(ui);
     }
+
+    /// Makes `type_text` fail with `kind` (`None`: work again).
+    pub fn set_failing(&self, kind: Option<PlatformErrorKind>) {
+        lock(&self.0).fail = kind;
+    }
 }
 
 impl AutoType for FakeAutoType {
@@ -221,6 +228,12 @@ impl AutoType for FakeAutoType {
         let ui = lock(&self.0).ui.clone();
         let open = ui.is_some_and(|ui| ui.is_open(Surface::QuickSearch));
         let mut state = lock(&self.0);
+        if let Some(kind) = state.fail {
+            return Err(PlatformError {
+                kind,
+                detail: "technical detail".to_owned(),
+            });
+        }
         state.typed.push(text.to_owned());
         state.popup_was_open.push(open);
         Ok(())
@@ -341,6 +354,14 @@ impl GlobalHotkey for FakeHotkey {
             }
             Some(PlatformErrorKind::Unavailable) => Err(PlatformError::unavailable("not here")),
             Some(PlatformErrorKind::Failed) => Err(PlatformError::failed("os error 5")),
+            Some(
+                kind @ (PlatformErrorKind::NoTarget
+                | PlatformErrorKind::KeysHeld
+                | PlatformErrorKind::TargetElevated),
+            ) => Err(PlatformError {
+                kind,
+                detail: "not a shortcut error".to_owned(),
+            }),
             None => {
                 state.registered = Some(hotkey);
                 Ok(())

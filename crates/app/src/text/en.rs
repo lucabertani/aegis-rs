@@ -456,5 +456,13 @@ pub(super) fn msg(msg: &Msg) -> String {
         }
         ShortcutInUse => "The global shortcut is already in use by another program.".into(),
         ShortcutFailed(why) => format!("The global shortcut could not be registered: {why}"),
+        TypeNoTarget => {
+            "There is no window to type into: the target window is no longer in the foreground."
+                .into()
+        }
+        TypeKeysHeld => {
+            "Typing cancelled: release the Ctrl, Shift, Alt and Win keys and try again.".into()
+        }
+        TypeTargetElevated => "Cannot type into a window that was started as administrator.".into(),
     }
 }

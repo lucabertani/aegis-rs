@@ -36,6 +36,14 @@ pub enum PlatformErrorKind {
     /// A global key combination is already registered by another program (or by another part of
     /// this one).
     AlreadyInUse,
+    /// Auto-type: there is no window to type into (none remembered, it is gone, or it did not
+    /// have the foreground in time). Nothing was typed.
+    NoTarget,
+    /// Auto-type: Ctrl, Shift, Alt or Win stayed held for too long. Nothing was typed.
+    KeysHeld,
+    /// Auto-type: the target window belongs to a process of higher integrity (started as
+    /// administrator) or one that cannot be inspected; the system would drop the keys.
+    TargetElevated,
 }
 
 impl PlatformError {
@@ -51,6 +59,30 @@ impl PlatformError {
     pub fn already_in_use(detail: impl Into<String>) -> Self {
         Self {
             kind: PlatformErrorKind::AlreadyInUse,
+            detail: detail.into(),
+        }
+    }
+
+    /// An error of kind [`PlatformErrorKind::NoTarget`].
+    pub fn no_target(detail: impl Into<String>) -> Self {
+        Self {
+            kind: PlatformErrorKind::NoTarget,
+            detail: detail.into(),
+        }
+    }
+
+    /// An error of kind [`PlatformErrorKind::KeysHeld`].
+    pub fn keys_held(detail: impl Into<String>) -> Self {
+        Self {
+            kind: PlatformErrorKind::KeysHeld,
+            detail: detail.into(),
+        }
+    }
+
+    /// An error of kind [`PlatformErrorKind::TargetElevated`].
+    pub fn target_elevated(detail: impl Into<String>) -> Self {
+        Self {
+            kind: PlatformErrorKind::TargetElevated,
             detail: detail.into(),
         }
     }
@@ -340,5 +372,6 @@ mod win;
 
 #[cfg(windows)]
 pub use win::{
-    ForegroundMemory, RUN_KEY_PATH, RUN_VALUE_NAME, WindowsAutostart, WindowsHotkey, WindowsTray,
+    ForegroundMemory, RUN_KEY_PATH, RUN_VALUE_NAME, WindowsAutoType, WindowsAutostart,
+    WindowsHotkey, WindowsTray,
 };

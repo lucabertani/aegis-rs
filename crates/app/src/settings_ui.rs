@@ -73,9 +73,11 @@ pub(crate) fn hotkey_from_chord(chord: &KeyChord) -> Hotkey {
 pub(crate) fn shortcut_error_msg(error: PlatformError) -> Msg {
     match error.kind {
         PlatformErrorKind::AlreadyInUse => Msg::ShortcutInUse,
-        PlatformErrorKind::Unavailable | PlatformErrorKind::Failed => {
-            Msg::ShortcutFailed(error.detail)
-        }
+        PlatformErrorKind::Unavailable
+        | PlatformErrorKind::Failed
+        | PlatformErrorKind::NoTarget
+        | PlatformErrorKind::KeysHeld
+        | PlatformErrorKind::TargetElevated => Msg::ShortcutFailed(error.detail),
     }
 }
 

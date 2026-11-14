@@ -320,6 +320,12 @@ pub enum Msg {
     ShortcutInUse,
     /// The global shortcut could not be registered (system reason); the setting was not changed.
     ShortcutFailed(String),
+    /// Auto-type: there is no window to type into (none remembered, gone, or not in the foreground).
+    TypeNoTarget,
+    /// Auto-type cancelled: Ctrl, Shift, Alt or Win were still held.
+    TypeKeysHeld,
+    /// Auto-type: the target window runs as administrator and cannot receive keys.
+    TypeTargetElevated,
     /// Details of the About screen.
     AboutTagline,
     /// A version row shown as "<date>" when its time is unknown.
@@ -674,7 +680,7 @@ mod tests {
     }
 
     /// Number of variants of [`Msg`]; [`position`] numbers them from 0.
-    const VARIANTS: usize = 124;
+    const VARIANTS: usize = 127;
 
     /// The number of each variant. No wildcard: a new variant does not compile until it is
     /// numbered here, and [`every_message_has_a_sample`] then checks that it has a sample.
@@ -805,6 +811,9 @@ mod tests {
             AutostartFailed(_) => 121,
             ShortcutInUse => 122,
             ShortcutFailed(_) => 123,
+            TypeNoTarget => 124,
+            TypeKeysHeld => 125,
+            TypeTargetElevated => 126,
         }
     }
 
@@ -929,6 +938,9 @@ mod tests {
             Msg::AutostartFailed(text()),
             Msg::ShortcutInUse,
             Msg::ShortcutFailed(text()),
+            Msg::TypeNoTarget,
+            Msg::TypeKeysHeld,
+            Msg::TypeTargetElevated,
         ];
         for what in [
             What::Username,

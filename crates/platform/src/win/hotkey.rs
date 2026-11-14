@@ -16,15 +16,16 @@ use std::sync::{Arc, mpsc};
 use std::thread::{self, JoinHandle};
 
 use windows::Win32::Foundation::{ERROR_HOTKEY_ALREADY_REGISTERED, HWND, LPARAM, WPARAM};
-use windows::Win32::System::Threading::GetCurrentThreadId;
+use windows::Win32::System::Threading::{GetCurrentProcessId, GetCurrentThreadId};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     HOT_KEY_MODIFIERS, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT, MOD_WIN, RegisterHotKey,
     UnregisterHotKey, VK_BACK, VK_DELETE, VK_DOWN, VK_END, VK_ESCAPE, VK_F1, VK_HOME, VK_LEFT,
     VK_NEXT, VK_PRIOR, VK_RETURN, VK_RIGHT, VK_SPACE, VK_TAB, VK_UP,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetForegroundWindow, GetMessageW, GetWindowTextLengthW, GetWindowTextW, MSG, PM_NOREMOVE,
-    PeekMessageW, PostThreadMessageW, WM_APP, WM_HOTKEY,
+    GetForegroundWindow, GetMessageW, GetWindowTextLengthW, GetWindowTextW,
+    GetWindowThreadProcessId, IsWindow, MSG, PM_NOREMOVE, PeekMessageW, PostThreadMessageW, WM_APP,
+    WM_HOTKEY,
 };
 
 use crate::{GlobalHotkey, Hotkey, HotkeyHandler, HotkeyKey, HotkeyModifiers, PlatformError};
@@ -52,6 +53,14 @@ impl ForegroundMemory {
             0 => None,
             handle => Some(handle),
         }
+    }
+
+    /// Remembers the window that has the foreground now, as the shortcut does when pressed (a
+    /// window of this process is not remembered; the previous value stays). Returns the title of
+    /// the remembered window. Lets a program or a manual test set the target without the
+    /// shortcut.
+    pub fn capture_current(&self) -> Option<String> {
+        capture_foreground(self)
     }
 
     fn set(&self, handle: isize) {
@@ -339,16 +348,49 @@ fn unregister(id: i32) {
     let _ = unsafe { UnregisterHotKey(None, id) };
 }
 
-/// Reads the foreground window, remembers its handle and returns its title (`None` when there is
-/// no such window or it has no title).
+/// What the memory holds after a capture (D68/217): the foreground window, unless it is one of
+/// ours (the popup, the main window), in which case the previous value stays, so that the last
+/// window that is **not ours** is the one remembered.
+pub(crate) fn memory_after(
+    foreground: isize,
+    foreground_is_ours: bool,
+    remembered: isize,
+) -> isize {
+    if foreground_is_ours {
+        remembered
+    } else {
+        foreground
+    }
+}
+
+/// Reads the foreground window and remembers its handle, except when the window is ours (see
+/// [`memory_after`]). Returns the title of the remembered window (`None` when there is none, it is
+/// gone, or it has no title).
 fn capture_foreground(memory: &ForegroundMemory) -> Option<String> {
     // SAFETY: no arguments; the result may be null.
     let window = unsafe { GetForegroundWindow() };
-    memory.set(window.0 as isize);
-    if window.0.is_null() {
+    let ours = !window.0.is_null() && belongs_to_us(window);
+    let remembered = memory.0.load(Ordering::Acquire);
+    let kept = memory_after(window.0 as isize, ours, remembered);
+    memory.set(kept);
+    let shown = HWND(kept as *mut std::ffi::c_void);
+    if shown.0.is_null() {
         return None;
     }
-    window_title(window)
+    // SAFETY: a stale handle is allowed; the call then returns false.
+    if !unsafe { IsWindow(Some(shown)) }.as_bool() {
+        return None;
+    }
+    window_title(shown)
+}
+
+/// Whether `window` was created by a thread of this process.
+fn belongs_to_us(window: HWND) -> bool {
+    let mut pid = 0_u32;
+    // SAFETY: `pid` is a valid place for the result; a stale handle gives 0 and leaves it alone.
+    unsafe { GetWindowThreadProcessId(window, Some(&mut pid)) };
+    // SAFETY: no arguments.
+    pid != 0 && pid == unsafe { GetCurrentProcessId() }
 }
 
 fn window_title(window: HWND) -> Option<String> {
@@ -450,6 +492,34 @@ mod tests {
         assert_eq!(one(false, false, false, true), 0x0008);
         assert_eq!(one(true, true, true, true), 0x000F);
         assert_eq!(MOD_NOREPEAT.0, 0x4000, "the flag that is always added");
+    }
+
+    #[test]
+    fn a_window_of_ours_leaves_the_memory_unchanged() {
+        assert_eq!(
+            memory_after(0x20, true, 0x10),
+            0x10,
+            "ours: keep the old one"
+        );
+        assert_eq!(
+            memory_after(0x20, true, 0),
+            0,
+            "ours and nothing before: still nothing"
+        );
+        assert_eq!(memory_after(0x20, false, 0x10), 0x20, "not ours: replaced");
+        assert_eq!(
+            memory_after(0, false, 0x10),
+            0,
+            "no window: replaced by none"
+        );
+    }
+
+    #[test]
+    fn capturing_from_a_process_without_a_foreground_of_ours_never_panics() {
+        // whatever has the foreground while the tests run, capturing must not fail; nothing is
+        // asserted about the value
+        let memory = ForegroundMemory::default();
+        let _ = memory.capture_current();
     }
 
     #[test]

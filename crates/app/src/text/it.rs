@@ -519,5 +519,15 @@ pub(super) fn msg(msg: &Msg) -> String {
         }
         ShortcutInUse => "La scorciatoia globale è già in uso da un altro programma.".into(),
         ShortcutFailed(_) => "La scorciatoia globale non è stata registrata.".into(),
+        TypeNoTarget => {
+            "Non c'è una finestra in cui digitare: la finestra di destinazione non è più in primo piano."
+                .into()
+        }
+        TypeKeysHeld => {
+            "Digitazione annullata: rilascia i tasti Ctrl, Shift, Alt e Win e riprova.".into()
+        }
+        TypeTargetElevated => {
+            "Non è possibile digitare in una finestra avviata come amministratore.".into()
+        }
     }
 }

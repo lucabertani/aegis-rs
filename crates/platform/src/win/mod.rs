@@ -2,10 +2,12 @@
 //! small and with a `SAFETY` comment.
 
 mod autostart;
+mod autotype;
 mod hotkey;
 mod tray;
 
 pub use autostart::{RUN_KEY_PATH, RUN_VALUE_NAME, WindowsAutostart};
+pub use autotype::WindowsAutoType;
 pub use hotkey::{ForegroundMemory, WindowsHotkey};
 pub use tray::WindowsTray;
 

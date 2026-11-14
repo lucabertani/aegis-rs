@@ -4,7 +4,7 @@ use std::io;
 
 use aegis_core::totp;
 use aegis_core::vault::{EditError, Error, TotpError};
-use aegis_platform::PlatformError;
+use aegis_platform::{PlatformError, PlatformErrorKind};
 use aegis_ui_api::EditorPart;
 
 use crate::crypto::problem_of;
@@ -113,7 +113,14 @@ pub(crate) fn totp_msg(error: &totp::Error) -> Msg {
 
 /// The message for a platform service that failed.
 pub(crate) fn platform_msg(error: &PlatformError) -> Msg {
-    Msg::DeliverFailed(error.detail.clone())
+    match error.kind {
+        PlatformErrorKind::NoTarget => Msg::TypeNoTarget,
+        PlatformErrorKind::KeysHeld => Msg::TypeKeysHeld,
+        PlatformErrorKind::TargetElevated => Msg::TypeTargetElevated,
+        PlatformErrorKind::Unavailable
+        | PlatformErrorKind::Failed
+        | PlatformErrorKind::AlreadyInUse => Msg::DeliverFailed(error.detail.clone()),
+    }
 }
 
 fn io_msg(error: &io::Error, other: fn(String) -> Msg) -> Msg {
