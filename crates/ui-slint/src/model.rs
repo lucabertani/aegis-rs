@@ -22,6 +22,15 @@ pub(crate) struct View {
     pub surface: Surface,
 }
 
+/// Whether the GUI draws the dark palette for `theme`. Exhaustive on purpose: a new theme in the
+/// contract does not compile until the GUI says what it looks like.
+pub(crate) fn is_dark(theme: Theme) -> bool {
+    match theme {
+        Theme::Dark => true,
+        Theme::Light => false,
+    }
+}
+
 /// The window of a snapshot, or `None` when the snapshot has no surface this GUI draws.
 ///
 /// The window exists when the unlock screen or the main window is open. A snapshot that holds
@@ -44,7 +53,7 @@ pub(crate) fn view_of(snapshot: &Snapshot) -> Option<View> {
         (Surface::Unlock, catalog.get(key).to_owned())
     };
     Some(View {
-        dark: snapshot.appearance.theme == Theme::Dark,
+        dark: is_dark(snapshot.appearance.theme),
         title: catalog.get(TextKey::AppName).to_owned(),
         line,
         surface,

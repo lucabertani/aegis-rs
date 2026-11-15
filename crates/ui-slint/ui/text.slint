@@ -1,0 +1,35 @@
+// Text and separators. The text always arrives as a property; there is no string here.
+
+import { Skin } from "skin.slint";
+
+export component Label inherits Text {
+    color: Skin.text;
+    font-size: Skin.font-size;
+    overflow: elide;
+}
+
+export component SecondaryLabel inherits Text {
+    color: Skin.text-secondary;
+    font-size: Skin.font-size;
+    overflow: elide;
+}
+
+// The title of a group of fields.
+export component SectionHeader inherits Text {
+    color: Skin.text-secondary;
+    font-size: Skin.font-size-small;
+    font-weight: 700;
+    overflow: elide;
+}
+
+// A horizontal 1 px line.
+export component Separator inherits Rectangle {
+    background: Skin.border;
+    height: Skin.border-width;
+}
+
+// A vertical 1 px line.
+export component VSeparator inherits Rectangle {
+    background: Skin.border;
+    width: Skin.border-width;
+}

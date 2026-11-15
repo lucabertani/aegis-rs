@@ -17,13 +17,15 @@ use slint::winit_030::winit::raw_window_handle::{HasWindowHandle, RawWindowHandl
 use slint::winit_030::{EventResult, WinitWindowAccessor};
 use slint::{CloseRequestResponse, ComponentHandle};
 
+use crate::WindowIcon;
+use crate::icons;
 use crate::model::{Core, Outcome, View};
 
 #[allow(missing_docs)]
 mod generated {
     slint::include_modules!();
 }
-use generated::MainWindow as WindowUi;
+use generated::{MainWindow as WindowUi, Skin};
 
 /// How often at most the GUI tells the app that the user is active (the contract says about
 /// once a second).
@@ -135,9 +137,14 @@ impl UpdateSink for Sink {
 pub(crate) fn run(
     shared: &Arc<Shared>,
     actions: Arc<dyn ActionSink>,
+    icon: Option<WindowIcon>,
 ) -> Result<(), slint::PlatformError> {
     FRONTEND.with(|cell| {
-        *cell.borrow_mut() = Some(SlintFrontend::new(actions.clone(), Arc::clone(shared)));
+        *cell.borrow_mut() = Some(SlintFrontend::new(
+            actions.clone(),
+            Arc::clone(shared),
+            icon,
+        ));
     });
     // updates that arrived before the loop could take them, and a quit asked before it started
     let first = Arc::clone(shared);
@@ -171,15 +178,18 @@ pub(crate) struct SlintFrontend {
     window: Option<WindowState>,
     actions: Arc<dyn ActionSink>,
     shared: Arc<Shared>,
+    /// The window icon (the shield); the image is made when a window is built.
+    icon: Option<WindowIcon>,
 }
 
 impl SlintFrontend {
-    fn new(actions: Arc<dyn ActionSink>, shared: Arc<Shared>) -> Self {
+    fn new(actions: Arc<dyn ActionSink>, shared: Arc<Shared>, icon: Option<WindowIcon>) -> Self {
         Self {
             core: Core::new(),
             window: None,
             actions,
             shared,
+            icon,
         }
     }
 
@@ -210,6 +220,7 @@ impl SlintFrontend {
             // nothing to draw into; the next snapshot tries again
             return;
         };
+        ui.global::<Skin>().set_icon_font(icons::icon_font().into());
         show_in(&ui, &view);
         let surface = Rc::new(Cell::new(view.surface));
         {
@@ -258,9 +269,7 @@ impl SlintFrontend {
         if ui.show().is_err() {
             return;
         }
-        self.shared
-            .window
-            .store(native_handle(&ui).unwrap_or(0), Ordering::Release);
+        finish_native_window(&ui, self.icon.clone(), Arc::clone(&self.shared));
         self.window = Some(WindowState {
             ui,
             shown: view,
@@ -286,7 +295,7 @@ impl Frontend for SlintFrontend {
 }
 
 fn show_in(ui: &WindowUi, view: &View) {
-    ui.set_dark(view.dark);
+    ui.global::<Skin>().set_dark(view.dark);
     ui.set_window_title(view.title.as_str().into());
     ui.set_status_line(view.line.as_str().into());
 }
@@ -299,12 +308,58 @@ fn raise(ui: &WindowUi) {
     });
 }
 
-/// The native handle of the window as an integer (an `HWND` on Windows), when it exists.
-fn native_handle(ui: &WindowUi) -> Option<isize> {
-    ui.window()
-        .with_winit_window(|window| match window.window_handle().ok()?.as_raw() {
-            RawWindowHandle::Win32(handle) => Some(handle.hwnd.get()),
-            _ => None,
+/// Finishes what needs the native window, which winit creates a moment after `show()`, not
+/// during it: the window icon (title bar, taskbar, Alt+Tab) and the handle other threads read
+/// (`Shared::window`, the owner of the system dialogs).
+///
+/// Slint's own `icon` property is not used for the icon: its winit backend ignores an image made
+/// from pixels (the image has no cache key), so the pixels go to winit directly. A failure leaves
+/// the default icon.
+fn finish_native_window(ui: &WindowUi, icon: Option<WindowIcon>, shared: Arc<Shared>) {
+    try_finish(ui.as_weak(), icon, shared, 0);
+}
+
+/// One attempt of [`finish_native_window`]; when the native window is not there yet it tries again
+/// in 10 ms, up to a second, and stops at once if the window has been released.
+fn try_finish(
+    weak: slint::Weak<WindowUi>,
+    icon: Option<WindowIcon>,
+    shared: Arc<Shared>,
+    attempt: u32,
+) {
+    let Some(ui) = weak.upgrade() else {
+        return;
+    };
+    let done = ui
+        .window()
+        .with_winit_window(|window| {
+            if let Some(icon) = &icon {
+                set_native_icon(window, icon);
+            }
+            if let Ok(handle) = window.window_handle()
+                && let RawWindowHandle::Win32(win32) = handle.as_raw()
+            {
+                shared.window.store(win32.hwnd.get(), Ordering::Release);
+            }
         })
-        .flatten()
+        .is_some();
+    drop(ui);
+    if !done && attempt < 100 {
+        slint::Timer::single_shot(Duration::from_millis(10), move || {
+            try_finish(weak, icon, shared, attempt + 1);
+        });
+    }
+}
+
+fn set_native_icon(window: &slint::winit_030::winit::window::Window, icon: &WindowIcon) {
+    use slint::winit_030::winit::window::Icon;
+    let Ok(native) = Icon::from_rgba(icon.rgba().to_vec(), icon.width(), icon.height()) else {
+        return;
+    };
+    #[cfg(windows)]
+    {
+        use slint::winit_030::winit::platform::windows::WindowExtWindows;
+        window.set_taskbar_icon(Some(native.clone()));
+    }
+    window.set_window_icon(Some(native));
 }

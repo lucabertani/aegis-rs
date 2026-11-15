@@ -1,0 +1,20 @@
+// The base of every window: the palette's background, the system font (D78/256, Segoe UI at 13 px)
+// and the scroll bars of `std-widgets` following the theme.
+
+import { Skin } from "skin.slint";
+import { Palette } from "std-widgets.slint";
+
+export component ThemedWindow inherits Window {
+    property <bool> dark: Skin.dark;
+
+    background: Skin.bg;
+    default-font-family: Skin.font;
+    default-font-size: Skin.font-size;
+
+    init => {
+        Palette.color-scheme = Skin.dark ? ColorScheme.dark : ColorScheme.light;
+    }
+    changed dark => {
+        Palette.color-scheme = Skin.dark ? ColorScheme.dark : ColorScheme.light;
+    }
+}

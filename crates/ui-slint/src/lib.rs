@@ -17,9 +17,11 @@
 //! gui.run(actions)?;                      // returns when `quit.quit()` is called
 //! ```
 //!
-//! # What is drawn in step 4.0
+//! # What is drawn in steps 4.0 and 4.1
 //!
 //! One window with the background of the theme, the title and one centred line naming the state.
+//! The look (palette, metrics, fonts), the icons and the base components are in `ui/` (see the
+//! gallery: `cargo run --release -p aegis-ui-slint --example gallery`); no screen uses them yet.
 //! Every other part of the state is accepted and not drawn yet; see `model.rs`.
 //!
 //! # The contract (D59)
@@ -33,6 +35,7 @@
 //! - closing the window sends `AppAction::CloseRequested` and minimising it sends
 //!   `AppAction::MinimizeRequested`; the window itself is destroyed only by a release.
 
+pub mod icons;
 mod model;
 mod shell;
 
@@ -55,9 +58,68 @@ impl fmt::Display for GuiError {
 
 impl std::error::Error for GuiError {}
 
+/// The image of the window icon (title bar, taskbar, Alt+Tab) as plain data: straight (not
+/// premultiplied) RGBA, four bytes per pixel, rows from the top. The executable draws it (the
+/// GUI cannot depend on the platform crate) and hands it over with [`Gui::set_window_icon`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WindowIcon {
+    width: u32,
+    height: u32,
+    rgba: Vec<u8>,
+}
+
+impl WindowIcon {
+    /// The largest side accepted, in pixels.
+    pub const MAX_SIDE: u32 = 256;
+
+    /// Checks the pixels: both sides between 1 and [`MAX_SIDE`](Self::MAX_SIDE), and exactly
+    /// `width * height * 4` bytes.
+    ///
+    /// # Errors
+    ///
+    /// [`GuiError`] saying what is wrong.
+    pub fn from_rgba(width: u32, height: u32, rgba: Vec<u8>) -> Result<Self, GuiError> {
+        if !(1..=Self::MAX_SIDE).contains(&width) || !(1..=Self::MAX_SIDE).contains(&height) {
+            return Err(GuiError(format!(
+                "a window icon is between 1 and {} pixels on each side, not {width} x {height}",
+                Self::MAX_SIDE
+            )));
+        }
+        // both sides are at most 256, so the product fits
+        let expected = usize::try_from(width * height * 4).unwrap_or(usize::MAX);
+        if rgba.len() != expected {
+            return Err(GuiError(format!(
+                "a {width} x {height} window icon has {expected} bytes, not {}",
+                rgba.len()
+            )));
+        }
+        Ok(Self {
+            width,
+            height,
+            rgba,
+        })
+    }
+
+    /// Width in pixels.
+    pub fn width(&self) -> u32 {
+        self.width
+    }
+
+    /// Height in pixels.
+    pub fn height(&self) -> u32 {
+        self.height
+    }
+
+    /// The pixels: straight RGBA, `width * height * 4` bytes.
+    pub(crate) fn rgba(&self) -> &[u8] {
+        &self.rgba
+    }
+}
+
 /// The GUI before its event loop runs. Not `Send`: build it, and run it, on the same thread.
 pub struct Gui {
     shared: Arc<Shared>,
+    icon: Option<WindowIcon>,
 }
 
 impl Gui {
@@ -75,7 +137,14 @@ impl Gui {
             .map_err(|e| GuiError(format!("the Slint backend could not be selected: {e}")))?;
         Ok(Self {
             shared: Shared::new(),
+            icon: None,
         })
+    }
+
+    /// The icon of the windows (title bar, taskbar, Alt+Tab). Optional; call before
+    /// [`run`](Self::run).
+    pub fn set_window_icon(&mut self, icon: WindowIcon) {
+        self.icon = Some(icon);
     }
 
     /// Where the app sends its updates. Callable from any thread; the updates are applied on the
@@ -106,7 +175,7 @@ impl Gui {
     ///
     /// [`GuiError`] when the event loop fails.
     pub fn run(self, actions: Arc<dyn ActionSink>) -> Result<(), GuiError> {
-        shell::run(&self.shared, actions)
+        shell::run(&self.shared, actions, self.icon)
             .map_err(|e| GuiError(format!("the event loop failed: {e}")))
     }
 }
@@ -140,5 +209,26 @@ impl QuitHandle {
     /// Asks the event loop to end. Safe to call before it starts and more than once.
     pub fn quit(&self) {
         self.shared.quit();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_window_icon_needs_the_right_number_of_bytes() {
+        assert!(WindowIcon::from_rgba(2, 2, vec![0; 16]).is_ok());
+        assert!(WindowIcon::from_rgba(2, 2, vec![0; 15]).is_err());
+        assert!(WindowIcon::from_rgba(2, 2, vec![0; 17]).is_err());
+    }
+
+    #[test]
+    fn a_window_icon_has_a_sane_size() {
+        assert!(WindowIcon::from_rgba(0, 4, Vec::new()).is_err());
+        assert!(WindowIcon::from_rgba(4, 0, Vec::new()).is_err());
+        assert!(WindowIcon::from_rgba(257, 1, vec![0; 257 * 4]).is_err());
+        let icon = WindowIcon::from_rgba(256, 256, vec![0; 256 * 256 * 4]).expect("largest");
+        assert_eq!((icon.width(), icon.height()), (256, 256));
     }
 }

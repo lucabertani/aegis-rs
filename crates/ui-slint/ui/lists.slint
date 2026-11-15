@@ -1,0 +1,147 @@
+// Rows for lists and trees.
+//
+// How a screen builds a long list (virtualised: only the rows in view exist). It uses the
+// `ListView` of `std-widgets.slint` directly, with the `for` as its direct child, a Rust model
+// behind it, and fixed-height rows (`Skin.row-height`):
+//
+//     import { ListView } from "std-widgets.slint";
+//
+//     in property <[RowData]> rows;          // a Rust `VecModel` / `ModelRc` (see the gallery)
+//     in-out property <int> selected: -1;
+//
+//     ListView {
+//         for row[index] in root.rows: ListRow {
+//             selected: index == root.selected;
+//             clicked => { root.select-row(index); }
+//             Label { text: row.title; horizontal-stretch: 2; color: parent.text-color; }
+//         }
+//     }
+//
+// The scroll bar of `ListView` follows the theme through `ThemedWindow` (window.slint). The
+// list as a whole is the tab stop (a `FocusScope` around it handles Up, Down, Home, End, Page
+// keys and passes `list-focused: true` to the rows); the rows are not tab stops.
+// Groups use fixed-width panels, not a splitter: the screen sets the widths.
+
+import { Skin } from "skin.slint";
+import { Icon, IconName } from "icon.slint";
+
+// One 28 px row. The children are the columns, laid out left to right after the optional icon.
+// Their colour comes from `text-color` (primary) and `secondary-color`, which change when the
+// row is selected.
+export component ListRow inherits Rectangle {
+    in property <bool> selected: false;
+    in property <bool> enabled: true;
+    // the list that holds this row has the keyboard focus
+    in property <bool> list-focused: false;
+    in property <IconName> icon: IconName.none;
+    in property <string> glyph;
+    in property <image> image;
+    out property <brush> text-color: !root.enabled ? Skin.text-disabled
+        : root.selected ? Skin.selection-text : Skin.text;
+    out property <brush> secondary-color: !root.enabled ? Skin.text-disabled
+        : root.selected ? Skin.selection-text : Skin.text-secondary;
+    out property <bool> has-hover: ta.has-hover;
+    callback clicked;
+    callback double-clicked;
+
+    height: Skin.row-height;
+    background: root.selected ? Skin.selection-bg : (ta.has-hover && root.enabled) ? Skin.hover : transparent;
+    border-width: (root.selected && root.list-focused) ? Skin.border-width : 0px;
+    border-color: Skin.selection-text;
+
+    HorizontalLayout {
+        padding-left: Skin.space-m;
+        padding-right: Skin.space-m;
+        spacing: Skin.space-m;
+        if root.icon != IconName.none || root.glyph != "" || root.image.width > 0: VerticalLayout {
+            alignment: center;
+            Icon {
+                name: root.icon;
+                glyph: root.glyph;
+                image: root.image;
+                icon-color: root.secondary-color;
+            }
+        }
+        @children
+    }
+    ta := TouchArea {
+        enabled: root.enabled;
+        clicked => {
+            root.clicked();
+        }
+        double-clicked => {
+            root.double-clicked();
+        }
+    }
+}
+
+// One row of the group tree: indent by depth, an arrow when the node has children, an icon and
+// the name. Clicking the arrow area toggles; clicking elsewhere selects.
+export component TreeRow inherits Rectangle {
+    in property <string> text;
+    in property <int> depth: 0;
+    in property <bool> expanded: false;
+    in property <bool> has-children: false;
+    in property <bool> selected: false;
+    in property <bool> list-focused: false;
+    in property <IconName> icon: IconName.folder;
+    in property <string> glyph;
+    in property <image> image;
+    callback clicked;
+    callback double-clicked;
+    callback toggled;
+
+    height: Skin.row-height;
+    background: root.selected ? Skin.selection-bg : ta.has-hover ? Skin.hover : transparent;
+    border-width: (root.selected && root.list-focused) ? Skin.border-width : 0px;
+    border-color: Skin.selection-text;
+
+    ta := TouchArea {
+        clicked => {
+            root.clicked();
+        }
+        double-clicked => {
+            root.double-clicked();
+        }
+    }
+    HorizontalLayout {
+        padding-left: Skin.space-s + root.depth * Skin.tree-indent;
+        padding-right: Skin.space-m;
+        spacing: Skin.space-s;
+        VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 16px;
+                height: 20px;
+                if root.has-children: Icon {
+                    name: root.expanded ? IconName.chevron-down : IconName.chevron-right;
+                    size: 10px;
+                    x: 3px;
+                    y: 5px;
+                    icon-color: root.selected ? Skin.selection-text : Skin.text-secondary;
+                }
+                if root.has-children: TouchArea {
+                    clicked => {
+                        root.toggled();
+                    }
+                }
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            Icon {
+                name: root.icon;
+                glyph: root.glyph;
+                image: root.image;
+                icon-color: root.selected ? Skin.selection-text : Skin.text-secondary;
+            }
+        }
+        Text {
+            text: root.text;
+            color: root.selected ? Skin.selection-text : Skin.text;
+            font-size: Skin.font-size;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+    }
+}

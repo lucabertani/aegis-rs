@@ -1,0 +1,83 @@
+// The look of Aegis: every colour, size, radius, spacing and font size of the GUI comes from
+// this one global (D2, D33). Dark is the main theme (D2) and light is its counterpart; the
+// whole GUI switches by changing the single property `dark`, which Rust sets from the app's
+// `Theme`. There are no shadows (D33): depth is a lighter panel colour and a 1 px border.
+//
+// Contrast (WCAG 2.x, text on its usual background) is listed in the report of step 4.1; the
+// values here are the ones that were measured.
+
+export global Skin {
+    // ----- switches, set from Rust -----
+    in-out property <bool> dark: true;
+    // The icon font; Rust replaces it when "Segoe Fluent Icons" is not installed.
+    in-out property <string> icon-font: "Segoe Fluent Icons";
+
+    // ----- surfaces -----
+    out property <color> bg: dark ? #1e1f22 : #f4f5f7;
+    out property <color> panel: dark ? #2b2d30 : #ffffff;
+    out property <color> raised: dark ? #313338 : #eceef1;
+    out property <color> input-bg: dark ? #1e1f22 : #ffffff;
+    out property <color> border: dark ? #3c3f41 : #cfd3da;
+    out property <color> border-strong: dark ? #565a5e : #9aa1ab;
+    out property <color> scrim: dark ? #000000a0 : #1e1f2260;
+
+    // ----- text -----
+    out property <color> text: dark ? #dfe1e5 : #1e1f22;
+    out property <color> text-secondary: dark ? #9da0a8 : #565b63;
+    out property <color> text-disabled: dark ? #6b6e75 : #8a8f98;
+    out property <color> text-on-accent: #ffffff;
+    out property <color> placeholder: dark ? #8b8e96 : #656a72;
+
+    // ----- interaction -----
+    // `accent` is the colour of the focus ring, checked boxes and links; `accent-strong` is the
+    // fill behind white text (primary buttons, selected rows), dark enough for 4.5:1.
+    out property <color> accent: dark ? #3574f0 : #2563d9;
+    out property <color> accent-strong: dark ? #2d64d8 : #2563d9;
+    out property <color> accent-hover: dark ? #2a5bc4 : #1f55bd;
+    out property <color> accent-pressed: dark ? #2552ad : #1a49a3;
+    out property <color> selection-bg: dark ? #2d64d8 : #2563d9;
+    out property <color> selection-text: #ffffff;
+    out property <color> hover: dark ? #35373b : #e6e9ee;
+    out property <color> pressed: dark ? #3f4146 : #d9dde4;
+    out property <color> focus-ring: dark ? #5b94ff : #2563d9;
+    out property <color> disabled-bg: dark ? #26282b : #eceef1;
+
+    // ----- status -----
+    out property <color> danger: dark ? #f47a82 : #c0262f;
+    out property <color> danger-fill: dark ? #c4363f : #c0262f;
+    out property <color> danger-fill-hover: dark ? #a92d35 : #a31f27;
+    out property <color> danger-fill-pressed: dark ? #8f262d : #8a1a21;
+    out property <color> warning: dark ? #e5a936 : #8a5a00;
+    out property <color> success: dark ? #5fb865 : #1f7a34;
+    out property <color> info: dark ? #7aa8fa : #1f5fbf;
+    out property <color> notice-info-bg: dark ? #25324a : #e3ecfc;
+    out property <color> notice-success-bg: dark ? #223a2a : #e1f3e5;
+    out property <color> notice-warning-bg: dark ? #41361d : #fbefd2;
+    out property <color> notice-error-bg: dark ? #44272a : #fbe3e5;
+
+    // ----- fonts -----
+    out property <string> font: "Segoe UI";
+    out property <length> font-size: 13px;
+    out property <length> font-size-small: 11px;
+    out property <length> font-size-large: 16px;
+    out property <length> font-size-title: 20px;
+    out property <length> icon-size: 16px;
+    out property <length> icon-size-small: 12px;
+    out property <length> icon-size-large: 32px;
+
+    // ----- metrics -----
+    out property <length> control-height: 28px;
+    out property <length> row-height: 28px;
+    out property <length> radius: 4px;
+    out property <length> radius-large: 8px;
+    out property <length> border-width: 1px;
+    out property <length> focus-width: 2px;
+    out property <length> space-xs: 2px;
+    out property <length> space-s: 4px;
+    out property <length> space-m: 8px;
+    out property <length> space-l: 12px;
+    out property <length> space-xl: 16px;
+    out property <length> tree-indent: 18px;
+    out property <length> dialog-width: 420px;
+    out property <duration> tooltip-delay: 600ms;
+}

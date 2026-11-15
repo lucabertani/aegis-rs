@@ -1,0 +1,263 @@
+// Notices, dialogs, chips, the TOTP countdown and the empty state.
+
+import { Skin } from "skin.slint";
+import { Icon, IconName } from "icon.slint";
+import { Button, ButtonKind, IconButton } from "button.slint";
+import { Separator } from "text.slint";
+
+export enum Tone { neutral, info, success, warning, error }
+
+// A message bar (`ui-api` Notice): icon, text, optional close button. `close-tooltip` empty:
+// no close button.
+export component NoticeBar inherits Rectangle {
+    in property <Tone> tone: Tone.info;
+    in property <string> text;
+    in property <string> close-tooltip;
+    callback closed;
+
+    property <color> ink: root.tone == Tone.success ? Skin.success
+        : root.tone == Tone.warning ? Skin.warning
+        : root.tone == Tone.error ? Skin.danger : Skin.info;
+
+    min-height: Skin.control-height + Skin.space-m;
+    preferred-height: row.preferred-height + 2 * Skin.space-m;
+    background: root.tone == Tone.success ? Skin.notice-success-bg
+        : root.tone == Tone.warning ? Skin.notice-warning-bg
+        : root.tone == Tone.error ? Skin.notice-error-bg : Skin.notice-info-bg;
+    border-width: Skin.border-width;
+    border-color: root.ink;
+    border-radius: Skin.radius;
+
+    row := HorizontalLayout {
+        padding: Skin.space-m;
+        spacing: Skin.space-m;
+        VerticalLayout {
+            alignment: center;
+            Icon {
+                name: root.tone == Tone.success ? IconName.check
+                    : root.tone == Tone.warning ? IconName.warning
+                    : root.tone == Tone.error ? IconName.error : IconName.info;
+                icon-color: root.ink;
+            }
+        }
+        Text {
+            horizontal-stretch: 1;
+            text: root.text;
+            color: Skin.text;
+            font-size: Skin.font-size;
+            wrap: word-wrap;
+            vertical-alignment: center;
+        }
+        if root.close-tooltip != "": VerticalLayout {
+            alignment: center;
+            IconButton {
+                size: 22px;
+                icon-size: 12px;
+                icon: IconName.close;
+                tooltip: root.close-tooltip;
+                clicked => {
+                    root.closed();
+                }
+            }
+        }
+    }
+}
+
+// A modal dialog drawn inside the window (a separate native window per dialog would cost
+// memory, and it could not be centred on a window that moves). Place it as the LAST child of
+// the window: it covers everything, blocks the mouse behind it, and Escape asks to close.
+// Tab can still reach the widgets behind it (no focus trap yet; see the report).
+//
+// The body is the children. The buttons are the properties: `secondary-text` empty means a
+// single button.
+export component DialogFrame inherits Rectangle {
+    in property <string> title;
+    in property <string> primary-text;
+    in property <string> secondary-text;
+    in property <ButtonKind> primary-kind: ButtonKind.primary;
+    in property <bool> primary-enabled: true;
+    in property <length> dialog-width: Skin.dialog-width;
+    callback primary-clicked;
+    callback secondary-clicked;
+    callback close-requested;
+
+    background: Skin.scrim;
+    init => {
+        scope.focus();
+    }
+
+    TouchArea { }
+    scope := FocusScope {
+        key-pressed(event) => {
+            if event.text == Key.Escape {
+                root.close-requested();
+                return accept;
+            }
+            reject
+        }
+        Rectangle {
+            x: (root.width - self.width) / 2;
+            y: max(Skin.space-xl, (root.height - self.height) / 3);
+            width: min(root.dialog-width, root.width - 2 * Skin.space-xl);
+            height: card.preferred-height;
+            background: Skin.panel;
+            border-width: Skin.border-width;
+            border-color: Skin.border-strong;
+            border-radius: Skin.radius-large;
+            card := VerticalLayout {
+                padding: Skin.space-xl;
+                spacing: Skin.space-l;
+                Text {
+                    text: root.title;
+                    color: Skin.text;
+                    font-size: Skin.font-size-large;
+                    font-weight: 600;
+                    overflow: elide;
+                }
+                VerticalLayout {
+                    spacing: Skin.space-m;
+                    @children
+                }
+                Separator { }
+                HorizontalLayout {
+                    spacing: Skin.space-m;
+                    alignment: end;
+                    if root.secondary-text != "": Button {
+                        text: root.secondary-text;
+                        clicked => {
+                            root.secondary-clicked();
+                        }
+                    }
+                    Button {
+                        text: root.primary-text;
+                        kind: root.primary-kind;
+                        enabled: root.primary-enabled;
+                        clicked => {
+                            root.primary-clicked();
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// A small label (a count, a state).
+export component Badge inherits Rectangle {
+    in property <string> text;
+    in property <Tone> tone: Tone.neutral;
+
+    height: 18px;
+    preferred-width: label.preferred-width + 2 * Skin.space-m;
+    border-radius: 9px;
+    background: root.tone == Tone.success ? Skin.notice-success-bg
+        : root.tone == Tone.warning ? Skin.notice-warning-bg
+        : root.tone == Tone.error ? Skin.notice-error-bg
+        : root.tone == Tone.info ? Skin.notice-info-bg : Skin.raised;
+    border-width: Skin.border-width;
+    border-color: root.tone == Tone.success ? Skin.success
+        : root.tone == Tone.warning ? Skin.warning
+        : root.tone == Tone.error ? Skin.danger
+        : root.tone == Tone.info ? Skin.info : Skin.border;
+    label := Text {
+        x: Skin.space-m;
+        width: parent.width - 2 * Skin.space-m;
+        text: root.text;
+        color: Skin.text;
+        font-size: Skin.font-size-small;
+        vertical-alignment: center;
+        horizontal-alignment: center;
+    }
+}
+
+// A tag of an entry; with a remove button when `remove-tooltip` is not empty.
+export component TagChip inherits Rectangle {
+    in property <string> text;
+    in property <string> remove-tooltip;
+    callback removed;
+
+    height: 22px;
+    preferred-width: row.preferred-width;
+    border-radius: Skin.radius;
+    background: Skin.raised;
+    border-width: Skin.border-width;
+    border-color: Skin.border;
+    row := HorizontalLayout {
+        padding-left: Skin.space-m;
+        padding-right: root.remove-tooltip != "" ? 2px : Skin.space-m;
+        spacing: Skin.space-s;
+        Text {
+            text: root.text;
+            color: Skin.text;
+            font-size: Skin.font-size-small;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        if root.remove-tooltip != "": VerticalLayout {
+            alignment: center;
+            IconButton {
+                size: 18px;
+                icon-size: 10px;
+                icon: IconName.close;
+                tooltip: root.remove-tooltip;
+                clicked => {
+                    root.removed();
+                }
+            }
+        }
+    }
+}
+
+// The TOTP countdown (step 4.5): a bar that empties as the code's period runs out, turning amber
+// in the last seconds. A bar rather than a ring: a ring needs `Path`, which needs the
+// `software-renderer-path` feature of Slint (not enabled).
+export component CountdownBar inherits Rectangle {
+    // 1.0 full, 0.0 empty
+    in property <float> fraction: 1.0;
+    in property <bool> urgent: false;
+
+    height: 4px;
+    border-radius: 2px;
+    background: Skin.raised;
+    Rectangle {
+        x: 0px;
+        width: parent.width * max(0.0, min(1.0, root.fraction));
+        height: parent.height;
+        border-radius: 2px;
+        background: root.urgent ? Skin.warning : Skin.accent;
+    }
+}
+
+// Nothing to show: a large icon, a line, and an optional second line.
+export component EmptyState inherits Rectangle {
+    in property <IconName> icon: IconName.none;
+    in property <string> text;
+    in property <string> hint;
+
+    VerticalLayout {
+        alignment: center;
+        spacing: Skin.space-m;
+        HorizontalLayout {
+            alignment: center;
+            Icon {
+                name: root.icon;
+                size: Skin.icon-size-large;
+                icon-color: Skin.text-disabled;
+            }
+        }
+        Text {
+            text: root.text;
+            color: Skin.text-secondary;
+            font-size: Skin.font-size-large;
+            horizontal-alignment: center;
+            wrap: word-wrap;
+        }
+        if root.hint != "": Text {
+            text: root.hint;
+            color: Skin.text-secondary;
+            font-size: Skin.font-size;
+            horizontal-alignment: center;
+            wrap: word-wrap;
+        }
+    }
+}

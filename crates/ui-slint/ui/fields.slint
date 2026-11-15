@@ -1,0 +1,329 @@
+// Text entry: TextField, PasswordField, MultilineField, NumberField. Text that the user does
+// not type (placeholders, tooltips) arrives as a property. Every field is reached with Tab and
+// shows the focus ring as a 2 px border; an error shows a red border.
+//
+// The typed text lives in the framework's own string, which is not wiped (see `ui-api`): the
+// owner of a PasswordField must empty it when the app sends `ClearSecretInputs`, either by
+// writing "" to the property bound to `text`, or by calling `clear()`.
+
+import { Skin } from "skin.slint";
+import { Icon, IconName } from "icon.slint";
+import { IconButton } from "button.slint";
+
+component FieldFrame inherits Rectangle {
+    in property <bool> focused: false;
+    in property <bool> error: false;
+    in property <bool> enabled: true;
+    background: root.enabled ? Skin.input-bg : Skin.disabled-bg;
+    border-width: (root.focused || root.error) ? Skin.focus-width : Skin.border-width;
+    border-color: root.error ? Skin.danger : root.focused ? Skin.focus-ring : Skin.border-strong;
+    border-radius: Skin.radius;
+    @children
+}
+
+export component TextField inherits FieldFrame {
+    in-out property <string> text <=> ti.text;
+    in property <string> placeholder;
+    in property <IconName> icon: IconName.none;
+    in property <string> clear-tooltip;
+    in property <bool> clearable: true;
+    in property <bool> read-only: false;
+    callback edited(string);
+    callback accepted(string);
+
+    public function select-all() {
+        ti.select-all();
+    }
+
+    focused: ti.has-focus;
+    forward-focus: ti;
+    height: Skin.control-height;
+    min-width: 80px;
+
+    HorizontalLayout {
+        padding-left: Skin.space-m;
+        padding-right: Skin.space-s;
+        spacing: Skin.space-s;
+        if root.icon != IconName.none: VerticalLayout {
+            alignment: center;
+            Icon {
+                name: root.icon;
+                icon-color: Skin.text-secondary;
+            }
+        }
+        Rectangle {
+            horizontal-stretch: 1;
+            ti := TextInput {
+                x: 0px;
+                width: parent.width;
+                height: parent.height;
+                vertical-alignment: center;
+                single-line: true;
+                enabled: root.enabled;
+                read-only: root.read-only;
+                color: root.enabled ? Skin.text : Skin.text-disabled;
+                font-size: Skin.font-size;
+                selection-background-color: Skin.selection-bg;
+                selection-foreground-color: Skin.selection-text;
+                edited => {
+                    root.edited(self.text);
+                }
+                accepted => {
+                    root.accepted(self.text);
+                }
+            }
+            if ti.text == "": Text {
+                width: parent.width;
+                height: parent.height;
+                text: root.placeholder;
+                color: Skin.placeholder;
+                font-size: Skin.font-size;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+        }
+        if root.clearable && ti.text != "" && root.enabled && !root.read-only: VerticalLayout {
+            alignment: center;
+            IconButton {
+                size: 22px;
+                icon-size: 12px;
+                icon: IconName.clear;
+                tooltip: root.clear-tooltip;
+                clicked => {
+                    ti.text = "";
+                    root.edited("");
+                    ti.focus();
+                }
+            }
+        }
+    }
+}
+
+export component PasswordField inherits FieldFrame {
+    in-out property <string> text <=> ti.text;
+    // true: the characters are shown
+    in-out property <bool> revealed: false;
+    in property <string> placeholder;
+    in property <string> show-tooltip;
+    in property <string> hide-tooltip;
+    in property <bool> read-only: false;
+    callback edited(string);
+    callback accepted(string);
+
+    // Empties the box and masks it again.
+    public function clear() {
+        ti.text = "";
+        root.revealed = false;
+    }
+
+    focused: ti.has-focus;
+    forward-focus: ti;
+    height: Skin.control-height;
+    min-width: 80px;
+
+    HorizontalLayout {
+        padding-left: Skin.space-m;
+        padding-right: Skin.space-s;
+        spacing: Skin.space-s;
+        Rectangle {
+            horizontal-stretch: 1;
+            ti := TextInput {
+                x: 0px;
+                width: parent.width;
+                height: parent.height;
+                vertical-alignment: center;
+                single-line: true;
+                input-type: root.revealed ? InputType.text : InputType.password;
+                enabled: root.enabled;
+                read-only: root.read-only;
+                color: root.enabled ? Skin.text : Skin.text-disabled;
+                font-size: Skin.font-size;
+                selection-background-color: Skin.selection-bg;
+                selection-foreground-color: Skin.selection-text;
+                edited => {
+                    root.edited(self.text);
+                }
+                accepted => {
+                    root.accepted(self.text);
+                }
+            }
+            if ti.text == "": Text {
+                width: parent.width;
+                height: parent.height;
+                text: root.placeholder;
+                color: Skin.placeholder;
+                font-size: Skin.font-size;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            IconButton {
+                size: 22px;
+                icon-size: 14px;
+                icon: root.revealed ? IconName.hide : IconName.show;
+                tooltip: root.revealed ? root.hide-tooltip : root.show-tooltip;
+                enabled: root.enabled;
+                clicked => {
+                    root.revealed = !root.revealed;
+                }
+            }
+        }
+    }
+}
+
+export component MultilineField inherits FieldFrame {
+    in-out property <string> text <=> ti.text;
+    in property <string> placeholder;
+    in property <bool> read-only: false;
+    callback edited(string);
+
+
+    focused: ti.has-focus;
+    forward-focus: ti;
+    min-height: 64px;
+    preferred-height: 96px;
+    min-width: 120px;
+
+    fl := Flickable {
+        x: Skin.space-m;
+        y: Skin.space-s;
+        width: parent.width - 2 * Skin.space-m;
+        height: parent.height - 2 * Skin.space-s;
+        content-width: self.width;
+        content-height: ti.height;
+        ti := TextInput {
+            x: 0px;
+            y: 0px;
+            width: fl.width;
+            height: max(fl.height, self.preferred-height);
+            single-line: false;
+            wrap: word-wrap;
+            enabled: root.enabled;
+            read-only: root.read-only;
+            color: root.enabled ? Skin.text : Skin.text-disabled;
+            font-size: Skin.font-size;
+            selection-background-color: Skin.selection-bg;
+            selection-foreground-color: Skin.selection-text;
+            edited => {
+                root.edited(self.text);
+            }
+            // keep the caret in view
+            cursor-position-changed(position) => {
+                if position.y + fl.content-y < 0px {
+                    fl.content-y = -position.y;
+                } else if position.y + fl.content-y + Skin.font-size * 1.6 > fl.height {
+                    fl.content-y = fl.height - position.y - Skin.font-size * 1.6;
+                }
+            }
+        }
+        if ti.text == "": Text {
+            width: fl.width;
+            text: root.placeholder;
+            color: Skin.placeholder;
+            font-size: Skin.font-size;
+            vertical-alignment: top;
+        }
+    }
+}
+
+// A bounded whole number (minutes 1 to 999, for instance). Typing accepts digits; the value is
+// clamped to the bounds when the field loses the focus, and Up/Down or the two small buttons
+// change it by `step`.
+export component NumberField inherits FieldFrame {
+    in-out property <int> value: 0;
+    in property <int> minimum: 0;
+    in property <int> maximum: 100;
+    in property <int> step: 1;
+    in property <string> up-tooltip;
+    in property <string> down-tooltip;
+    callback edited(int);
+
+    property <bool> inside: ti.has-focus;
+
+    function set-value(v: int) {
+        root.value = max(root.minimum, min(root.maximum, v));
+        ti.text = "\{root.value}";
+        root.edited(root.value);
+    }
+
+    focused: ti.has-focus;
+    forward-focus: ti;
+    height: Skin.control-height;
+    min-width: 72px;
+    init => {
+        ti.text = "\{root.value}";
+    }
+    changed inside => {
+        if !root.inside {
+            // normalise what was typed (empty, out of range, decimals)
+            ti.text = "\{max(root.minimum, min(root.maximum, root.value))}";
+            root.value = max(root.minimum, min(root.maximum, root.value));
+        }
+    }
+    changed value => {
+        if !ti.has-focus {
+            ti.text = "\{root.value}";
+        }
+    }
+
+    HorizontalLayout {
+        padding-left: Skin.space-m;
+        padding-right: Skin.space-s;
+        spacing: Skin.space-s;
+        ti := TextInput {
+            horizontal-stretch: 1;
+            vertical-alignment: center;
+            single-line: true;
+            enabled: root.enabled;
+            input-type: InputType.number;
+            color: root.enabled ? Skin.text : Skin.text-disabled;
+            font-size: Skin.font-size;
+            selection-background-color: Skin.selection-bg;
+            selection-foreground-color: Skin.selection-text;
+            edited => {
+                if self.text.is-float() {
+                    root.value = max(root.minimum, min(root.maximum, self.text.to-float().floor()));
+                    root.edited(root.value);
+                }
+            }
+            key-pressed(event) => {
+                if event.text == Key.UpArrow {
+                    root.set-value(root.value + root.step);
+                    return accept;
+                }
+                if event.text == Key.DownArrow {
+                    root.set-value(root.value - root.step);
+                    return accept;
+                }
+                reject
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            width: 18px;
+            spacing: 0px;
+            IconButton {
+                size: 12px;
+                icon-size: 9px;
+                icon: IconName.chevron-up;
+                tooltip: root.up-tooltip;
+                enabled: root.enabled && root.value < root.maximum;
+                clicked => {
+                    root.set-value(root.value + root.step);
+                }
+            }
+            IconButton {
+                size: 12px;
+                icon-size: 9px;
+                icon: IconName.chevron-down;
+                tooltip: root.down-tooltip;
+                enabled: root.enabled && root.value > root.minimum;
+                clicked => {
+                    root.set-value(root.value - root.step);
+                }
+            }
+        }
+    }
+}

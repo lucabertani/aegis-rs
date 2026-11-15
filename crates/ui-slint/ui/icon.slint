@@ -1,0 +1,141 @@
+// The one place where a logical icon name becomes a drawn icon (D78/253). Today the glyphs are
+// those of the Windows 11 system font "Segoe Fluent Icons"; replacing the icon set (macOS,
+// phase 9) means editing `IconSet.glyph` below and nothing else. No icon file, image or font is
+// part of the program.
+//
+// Every code point below is in Microsoft's documented glyph list of Segoe Fluent Icons; the
+// name after each is the name Microsoft gives it.
+
+import { Skin } from "skin.slint";
+
+export enum IconName {
+    none,
+    add,
+    edit,
+    delete,
+    copy,
+    lock,
+    unlock,
+    search,
+    settings,
+    show,
+    hide,
+    generate,
+    key,
+    user,
+    link,
+    globe,
+    note,
+    attachment,
+    tag,
+    clock,
+    history,
+    folder,
+    folder-open,
+    chevron-right,
+    chevron-down,
+    chevron-up,
+    chevron-left,
+    close,
+    check,
+    warning,
+    error,
+    info,
+    more,
+    save,
+    open-file,
+    new-database,
+    trash,
+    restore,
+    totp,
+    passkey,
+    quick-search,
+    sort-up,
+    sort-down,
+    drag-handle,
+    external-link,
+    clear,
+}
+
+export global IconSet {
+    pure public function glyph(name: IconName) -> string {
+        if name == IconName.add { return "\u{E710}"; }            // Add
+        if name == IconName.edit { return "\u{E70F}"; }           // Edit
+        if name == IconName.delete { return "\u{E74D}"; }         // Delete
+        if name == IconName.copy { return "\u{E8C8}"; }           // Copy
+        if name == IconName.lock { return "\u{E72E}"; }           // Lock
+        if name == IconName.unlock { return "\u{E785}"; }         // Unlock
+        if name == IconName.search { return "\u{E721}"; }         // Search
+        if name == IconName.settings { return "\u{E713}"; }       // Settings
+        if name == IconName.show { return "\u{E890}"; }           // View
+        if name == IconName.hide { return "\u{ED1A}"; }           // Hide
+        if name == IconName.generate { return "\u{E8B1}"; }       // Shuffle
+        if name == IconName.key { return "\u{E8D7}"; }            // Permissions
+        if name == IconName.user { return "\u{E77B}"; }           // Contact
+        if name == IconName.link { return "\u{E71B}"; }           // Link
+        if name == IconName.globe { return "\u{E774}"; }          // Globe
+        if name == IconName.note { return "\u{E70B}"; }           // QuickNote
+        if name == IconName.attachment { return "\u{E723}"; }     // Attach
+        if name == IconName.tag { return "\u{E8EC}"; }            // Tag
+        if name == IconName.clock { return "\u{E917}"; }          // Clock
+        if name == IconName.history { return "\u{E81C}"; }        // History
+        if name == IconName.folder { return "\u{E8B7}"; }         // Folder
+        if name == IconName.folder-open { return "\u{E838}"; }    // FolderOpen
+        if name == IconName.chevron-right { return "\u{E76C}"; }  // ChevronRight
+        if name == IconName.chevron-down { return "\u{E70D}"; }   // ChevronDown
+        if name == IconName.chevron-up { return "\u{E70E}"; }     // ChevronUp
+        if name == IconName.chevron-left { return "\u{E76B}"; }   // ChevronLeft
+        if name == IconName.close { return "\u{E711}"; }          // Cancel
+        if name == IconName.check { return "\u{E73E}"; }          // CheckMark
+        if name == IconName.warning { return "\u{E7BA}"; }        // Warning
+        if name == IconName.error { return "\u{E783}"; }          // Error
+        if name == IconName.info { return "\u{E946}"; }           // Info
+        if name == IconName.more { return "\u{E712}"; }           // More
+        if name == IconName.save { return "\u{E74E}"; }           // Save
+        if name == IconName.open-file { return "\u{E8E5}"; }      // OpenFile
+        if name == IconName.new-database { return "\u{EA1A}"; }   // PageAdd
+        if name == IconName.trash { return "\u{E74D}"; }          // Delete (no separate recycle bin glyph)
+        if name == IconName.restore { return "\u{E777}"; }        // UpdateRestore
+        if name == IconName.totp { return "\u{E916}"; }           // Stopwatch
+        if name == IconName.passkey { return "\u{EE7E}"; }        // FIDOPasskey
+        if name == IconName.quick-search { return "\u{E773}"; }   // SearchAndApps
+        if name == IconName.sort-up { return "\u{E96D}"; }        // ChevronUpSmall
+        if name == IconName.sort-down { return "\u{E96E}"; }      // ChevronDownSmall
+        if name == IconName.drag-handle { return "\u{E784}"; }    // GripperBarVertical
+        if name == IconName.external-link { return "\u{E8A7}"; }  // OpenInNewWindow
+        if name == IconName.clear { return "\u{E894}"; }          // Clear
+        return "";
+    }
+}
+
+// Draws an icon. Three sources, in this order:
+//   - `image`: a custom icon of a database (PNG decoded by Rust, step later; not tinted);
+//   - `glyph`: a glyph string chosen by Rust (the table of the 69 standard KeePass icons);
+//   - `name`: a logical name of the GUI's own icons.
+export component Icon inherits Rectangle {
+    in property <IconName> name: IconName.none;
+    in property <string> glyph;
+    in property <image> image;
+    in property <length> size: Skin.icon-size;
+    in property <brush> icon-color: Skin.text;
+
+    width: root.size;
+    height: root.size;
+
+    if root.image.width > 0: Image {
+        source: root.image;
+        width: root.size;
+        height: root.size;
+        image-fit: contain;
+    }
+    if root.image.width == 0: Text {
+        width: root.size;
+        height: root.size;
+        text: root.glyph != "" ? root.glyph : IconSet.glyph(root.name);
+        font-family: Skin.icon-font;
+        font-size: root.size * 0.9;
+        color: root.icon-color;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+}

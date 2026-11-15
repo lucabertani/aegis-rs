@@ -1,0 +1,424 @@
+// The gallery: every component in the states that can be shown without interaction, the whole
+// palette, every icon. This file is an example, not the library: the English texts are demo
+// texts. It is compiled only for `examples/gallery.rs`. Hover and pressed states are shown by
+// moving the mouse over, and pressing, the real controls.
+
+import { Skin } from "skin.slint";
+import { Icon, IconName } from "icon.slint";
+import { Label, SecondaryLabel, SectionHeader, Separator } from "text.slint";
+import { Button, ButtonKind, IconButton, Tooltip } from "button.slint";
+import { TextField, PasswordField, MultilineField, NumberField } from "fields.slint";
+import { CheckBox, Switch, ComboBox } from "choices.slint";
+import { ListRow, TreeRow } from "lists.slint";
+import { NoticeBar, DialogFrame, Badge, TagChip, CountdownBar, EmptyState, Tone } from "feedback.slint";
+import { ThemedWindow } from "window.slint";
+import { ListView, ScrollView } from "std-widgets.slint";
+
+export { Skin }
+
+export struct StdIcon { number: int, name: string, glyph: string }
+export struct UiIcon { icon: IconName, label: string }
+export struct DemoRow { title: string, user: string, url: string }
+
+component Section inherits VerticalLayout {
+    in property <string> title;
+    spacing: Skin.space-m;
+    SectionHeader { text: root.title; }
+    Separator { }
+    @children
+}
+
+component Swatch inherits Rectangle {
+    in property <string> name;
+    in property <color> swatch;
+    width: 110px;
+    height: 58px;
+    VerticalLayout {
+        spacing: 2px;
+        Rectangle {
+            height: 38px;
+            border-radius: Skin.radius;
+            border-width: Skin.border-width;
+            border-color: Skin.border-strong;
+            background: root.swatch;
+        }
+        Text {
+            text: root.name;
+            font-size: 10px;
+            color: Skin.text-secondary;
+            overflow: elide;
+        }
+    }
+}
+
+component IconCell inherits Rectangle {
+    in property <string> label;
+    in property <IconName> icon: IconName.none;
+    in property <string> glyph;
+    width: 96px;
+    height: 56px;
+    VerticalLayout {
+        alignment: center;
+        spacing: 4px;
+        HorizontalLayout {
+            alignment: center;
+            Icon { name: root.icon; glyph: root.glyph; size: 24px; }
+        }
+        Text {
+            text: root.label;
+            font-size: 10px;
+            color: Skin.text-secondary;
+            horizontal-alignment: center;
+            overflow: elide;
+        }
+    }
+}
+
+export component GalleryWindow inherits ThemedWindow {
+    in property <[StdIcon]> standard-icons;
+    in property <[DemoRow]> rows;
+    in property <string> icon-font-name;
+    in-out property <bool> dialog-open: false;
+    in-out property <int> picked-row: 1;
+    // how far the content is scrolled (negative); set from the command line for screenshots
+    in-out property <length> scroll-y: 0px;
+    property <[UiIcon]> ui-icons: [
+        { icon: IconName.add, label: "add" },
+        { icon: IconName.edit, label: "edit" },
+        { icon: IconName.delete, label: "delete" },
+        { icon: IconName.copy, label: "copy" },
+        { icon: IconName.lock, label: "lock" },
+        { icon: IconName.unlock, label: "unlock" },
+        { icon: IconName.search, label: "search" },
+        { icon: IconName.settings, label: "settings" },
+        { icon: IconName.show, label: "show" },
+        { icon: IconName.hide, label: "hide" },
+        { icon: IconName.generate, label: "generate" },
+        { icon: IconName.key, label: "key" },
+        { icon: IconName.user, label: "user" },
+        { icon: IconName.link, label: "link" },
+        { icon: IconName.globe, label: "globe" },
+        { icon: IconName.note, label: "note" },
+        { icon: IconName.attachment, label: "attachment" },
+        { icon: IconName.tag, label: "tag" },
+        { icon: IconName.clock, label: "clock" },
+        { icon: IconName.history, label: "history" },
+        { icon: IconName.folder, label: "folder" },
+        { icon: IconName.folder-open, label: "folder-open" },
+        { icon: IconName.chevron-right, label: "chevron-right" },
+        { icon: IconName.chevron-down, label: "chevron-down" },
+        { icon: IconName.chevron-up, label: "chevron-up" },
+        { icon: IconName.chevron-left, label: "chevron-left" },
+        { icon: IconName.close, label: "close" },
+        { icon: IconName.check, label: "check" },
+        { icon: IconName.warning, label: "warning" },
+        { icon: IconName.error, label: "error" },
+        { icon: IconName.info, label: "info" },
+        { icon: IconName.more, label: "more" },
+        { icon: IconName.save, label: "save" },
+        { icon: IconName.open-file, label: "open-file" },
+        { icon: IconName.new-database, label: "new-database" },
+        { icon: IconName.trash, label: "trash" },
+        { icon: IconName.restore, label: "restore" },
+        { icon: IconName.totp, label: "totp" },
+        { icon: IconName.passkey, label: "passkey" },
+        { icon: IconName.quick-search, label: "quick-search" },
+        { icon: IconName.sort-up, label: "sort-up" },
+        { icon: IconName.sort-down, label: "sort-down" },
+        { icon: IconName.drag-handle, label: "drag-handle" },
+        { icon: IconName.external-link, label: "external-link" },
+        { icon: IconName.clear, label: "clear" }
+    ];
+
+    title: "Aegis gallery";
+    preferred-width: 1100px;
+    preferred-height: 800px;
+    min-width: 640px;
+    min-height: 400px;
+
+    VerticalLayout {
+        Rectangle {
+            height: 44px;
+            background: Skin.panel;
+            HorizontalLayout {
+                padding-left: Skin.space-xl;
+                padding-right: Skin.space-xl;
+                spacing: Skin.space-xl;
+                Text {
+                    text: "Aegis gallery  (icon font: " + root.icon-font-name + ")";
+                    color: Skin.text;
+                    font-size: Skin.font-size-large;
+                    vertical-alignment: center;
+                }
+                Rectangle { horizontal-stretch: 1; }
+                VerticalLayout {
+                    alignment: center;
+                    Switch {
+                        text: "Dark theme";
+                        checked: Skin.dark;
+                        toggled(on) => { Skin.dark = on; }
+                    }
+                }
+            }
+            Separator { y: parent.height - 1px; }
+        }
+        ScrollView {
+            content-y <=> root.scroll-y;
+            VerticalLayout {
+                padding: Skin.space-xl;
+                spacing: Skin.space-xl;
+                width: root.width - 2 * Skin.space-xl - 16px;
+
+                Section {
+                    title: "Palette (the current theme)";
+                    HorizontalLayout {
+                        spacing: 8px;
+                        alignment: start;
+                        Swatch { name: "bg"; swatch: Skin.bg; }
+                        Swatch { name: "panel"; swatch: Skin.panel; }
+                        Swatch { name: "raised"; swatch: Skin.raised; }
+                        Swatch { name: "input-bg"; swatch: Skin.input-bg; }
+                        Swatch { name: "border"; swatch: Skin.border; }
+                        Swatch { name: "border-strong"; swatch: Skin.border-strong; }
+                        Swatch { name: "hover"; swatch: Skin.hover; }
+                        Swatch { name: "pressed"; swatch: Skin.pressed; }
+                    }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        alignment: start;
+                        Swatch { name: "text"; swatch: Skin.text; }
+                        Swatch { name: "text-secondary"; swatch: Skin.text-secondary; }
+                        Swatch { name: "text-disabled"; swatch: Skin.text-disabled; }
+                        Swatch { name: "placeholder"; swatch: Skin.placeholder; }
+                        Swatch { name: "accent"; swatch: Skin.accent; }
+                        Swatch { name: "accent-strong"; swatch: Skin.accent-strong; }
+                        Swatch { name: "accent-hover"; swatch: Skin.accent-hover; }
+                        Swatch { name: "accent-pressed"; swatch: Skin.accent-pressed; }
+                    }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        alignment: start;
+                        Swatch { name: "selection-bg"; swatch: Skin.selection-bg; }
+                        Swatch { name: "focus-ring"; swatch: Skin.focus-ring; }
+                        Swatch { name: "disabled-bg"; swatch: Skin.disabled-bg; }
+                        Swatch { name: "scrim"; swatch: Skin.scrim; }
+                        Swatch { name: "danger"; swatch: Skin.danger; }
+                        Swatch { name: "danger-fill"; swatch: Skin.danger-fill; }
+                        Swatch { name: "danger-fill-hover"; swatch: Skin.danger-fill-hover; }
+                        Swatch { name: "danger-fill-pressed"; swatch: Skin.danger-fill-pressed; }
+                    }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        alignment: start;
+                        Swatch { name: "warning"; swatch: Skin.warning; }
+                        Swatch { name: "success"; swatch: Skin.success; }
+                        Swatch { name: "info"; swatch: Skin.info; }
+                        Swatch { name: "notice-info-bg"; swatch: Skin.notice-info-bg; }
+                        Swatch { name: "notice-success-bg"; swatch: Skin.notice-success-bg; }
+                        Swatch { name: "notice-warning-bg"; swatch: Skin.notice-warning-bg; }
+                        Swatch { name: "notice-error-bg"; swatch: Skin.notice-error-bg; }
+                    }
+                }
+
+                Section {
+                    title: "Text";
+                    Label { text: "Label: the quick brown fox jumps over the lazy dog 0123456789"; }
+                    SecondaryLabel { text: "SecondaryLabel: the quick brown fox jumps over the lazy dog"; }
+                    SectionHeader { text: "SECTION HEADER"; }
+                    Text { text: "Large (16 px)"; font-size: Skin.font-size-large; color: Skin.text; }
+                    Text { text: "Small (11 px)"; font-size: Skin.font-size-small; color: Skin.text; }
+                }
+
+                Section {
+                    title: "Button, IconButton (hover and press with the mouse; Tab and Enter / Space with the keyboard)";
+                    HorizontalLayout {
+                        spacing: 12px;
+                        alignment: start;
+                        Button { text: "Normal"; }
+                        Button { text: "Primary"; kind: ButtonKind.primary; }
+                        Button { text: "Danger"; kind: ButtonKind.danger; }
+                        Button { text: "With icon"; icon: IconName.save; }
+                        Button { text: "Disabled"; enabled: false; }
+                        Button { text: "Disabled"; kind: ButtonKind.primary; enabled: false; }
+                        Button { text: "Disabled"; kind: ButtonKind.danger; enabled: false; }
+                    }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        alignment: start;
+                        IconButton { icon: IconName.add; tooltip: "Add"; }
+                        IconButton { icon: IconName.edit; tooltip: "Edit"; }
+                        IconButton { icon: IconName.copy; tooltip: "Copy"; }
+                        IconButton { icon: IconName.delete; tooltip: "Delete"; kind: ButtonKind.danger; }
+                        IconButton { icon: IconName.lock; tooltip: "Lock"; active: true; }
+                        IconButton { icon: IconName.settings; tooltip: "Disabled"; enabled: false; }
+                    }
+                    Tooltip { text: "Tooltip (appears under an IconButton after 600 ms)"; }
+                }
+
+                Section {
+                    title: "TextField, PasswordField, MultilineField, NumberField";
+                    HorizontalLayout {
+                        spacing: 12px;
+                        TextField { placeholder: "Placeholder"; icon: IconName.search; clear-tooltip: "Clear"; }
+                        TextField { text: "Some text (clear button)"; clear-tooltip: "Clear"; icon: IconName.user; }
+                        TextField { text: "Error state"; error: true; }
+                        TextField { text: "Disabled"; enabled: false; }
+                        TextField { text: "Read only"; read-only: true; }
+                    }
+                    HorizontalLayout {
+                        spacing: 12px;
+                        PasswordField { text: "hunter2-secret"; show-tooltip: "Show"; hide-tooltip: "Hide"; }
+                        PasswordField { text: "hunter2-secret"; revealed: true; show-tooltip: "Show"; hide-tooltip: "Hide"; }
+                        PasswordField { placeholder: "Password"; show-tooltip: "Show"; hide-tooltip: "Hide"; }
+                        PasswordField { text: "disabled"; enabled: false; }
+                        NumberField { value: 15; minimum: 1; maximum: 999; up-tooltip: "More"; down-tooltip: "Less"; }
+                        NumberField { value: 1; minimum: 1; maximum: 999; enabled: false; }
+                    }
+                    HorizontalLayout {
+                        spacing: 12px;
+                        MultilineField { text: "Notes: a longer text that wraps over several lines so that the multi-line field shows how it behaves with real content, wrapping at words and scrolling when it is longer than the box."; }
+                        MultilineField { placeholder: "Empty notes"; }
+                        MultilineField { text: "Disabled"; enabled: false; }
+                    }
+                }
+
+                Section {
+                    title: "CheckBox, Switch, ComboBox";
+                    HorizontalLayout {
+                        spacing: 16px;
+                        alignment: start;
+                        CheckBox { text: "Unchecked"; }
+                        CheckBox { text: "Checked"; checked: true; }
+                        CheckBox { text: "Disabled"; enabled: false; }
+                        CheckBox { text: "Disabled checked"; checked: true; enabled: false; }
+                        Switch { text: "Off"; }
+                        Switch { text: "On"; checked: true; }
+                        Switch { text: "Disabled"; enabled: false; }
+                        Switch { text: "Disabled on"; checked: true; enabled: false; }
+                    }
+                    HorizontalLayout {
+                        spacing: 16px;
+                        alignment: start;
+                        ComboBox { model: ["Dark", "Light", "System"]; width: 160px; }
+                        ComboBox { model: ["English", "Italiano"]; current-index: 1; width: 160px; }
+                        ComboBox { model: ["Disabled"]; enabled: false; width: 160px; }
+                    }
+                }
+
+                Section {
+                    title: "ListRow (virtualised ListView below), TreeRow";
+                    HorizontalLayout {
+                        spacing: 16px;
+                        VerticalLayout {
+                            horizontal-stretch: 1;
+                            ListRow { icon: IconName.key; Label { text: "Normal row"; horizontal-stretch: 1; } SecondaryLabel { text: "user@example.com"; horizontal-stretch: 1; } }
+                            ListRow { icon: IconName.key; selected: true; Label { text: "Selected row"; horizontal-stretch: 1; color: parent.text-color; } }
+                            ListRow { icon: IconName.key; selected: true; list-focused: true; Label { text: "Selected, list focused"; horizontal-stretch: 1; color: parent.text-color; } }
+                            ListRow { icon: IconName.key; enabled: false; Label { text: "Disabled row"; horizontal-stretch: 1; color: parent.text-color; } }
+                            ListRow { glyph: "\u{E8D7}"; Label { text: "Row with a raw glyph"; horizontal-stretch: 1; } }
+                        }
+                        VerticalLayout {
+                            horizontal-stretch: 1;
+                            TreeRow { text: "Root group"; expanded: true; has-children: true; icon: IconName.folder-open; }
+                            TreeRow { text: "Child group"; depth: 1; has-children: true; }
+                            TreeRow { text: "Selected leaf"; depth: 2; selected: true; }
+                            TreeRow { text: "Leaf"; depth: 1; }
+                            TreeRow { text: "Recycle bin"; icon: IconName.trash; }
+                        }
+                        Rectangle {
+                            horizontal-stretch: 1;
+                            height: 140px;
+                            background: Skin.panel;
+                            border-width: Skin.border-width;
+                            border-color: Skin.border;
+                            ListView {
+                                for row[index] in root.rows: ListRow {
+                                    selected: index == root.picked-row;
+                                    icon: IconName.key;
+                                    clicked => { root.picked-row = index; }
+                                    Label { text: row.title; horizontal-stretch: 2; color: parent.text-color; }
+                                    Label { text: row.user; horizontal-stretch: 2; color: parent.secondary-color; }
+                                    Label { text: row.url; horizontal-stretch: 3; color: parent.secondary-color; }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Section {
+                    title: "NoticeBar, Badge, TagChip, CountdownBar, EmptyState";
+                    NoticeBar { tone: Tone.info; text: "Info: the database was saved."; close-tooltip: "Close"; }
+                    NoticeBar { tone: Tone.success; text: "Success: password copied, cleared in 15 s."; close-tooltip: "Close"; }
+                    NoticeBar { tone: Tone.warning; text: "Warning: the file changed on disk since it was opened. This text is long on purpose so that it wraps onto a second line when the window is narrow."; close-tooltip: "Close"; }
+                    NoticeBar { tone: Tone.error; text: "Error: the file could not be saved (no close button)."; }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        alignment: start;
+                        Badge { text: "Neutral"; }
+                        Badge { text: "Info"; tone: Tone.info; }
+                        Badge { text: "Success"; tone: Tone.success; }
+                        Badge { text: "Warning"; tone: Tone.warning; }
+                        Badge { text: "Error"; tone: Tone.error; }
+                        TagChip { text: "work"; }
+                        TagChip { text: "removable"; remove-tooltip: "Remove tag"; }
+                    }
+                    HorizontalLayout {
+                        spacing: 16px;
+                        alignment: start;
+                        CountdownBar { width: 160px; fraction: 1.0; }
+                        CountdownBar { width: 160px; fraction: 0.6; }
+                        CountdownBar { width: 160px; fraction: 0.15; urgent: true; }
+                    }
+                    Rectangle {
+                        height: 130px;
+                        background: Skin.panel;
+                        border-width: Skin.border-width;
+                        border-color: Skin.border;
+                        EmptyState { icon: IconName.search; text: "Nothing found"; hint: "Try another search"; }
+                    }
+                    Button { text: "Open a DialogFrame"; clicked => { root.dialog-open = true; } }
+                }
+
+                Section {
+                    title: "All UI icons (logical name)";
+                    Rectangle {
+                        height: ceil(root.ui-icons.length / max(1, floor((root.width - 2 * Skin.space-xl - 16px) / 100px))) * 60px;
+                        for item[i] in root.ui-icons: IconCell {
+                            property <int> columns: max(1, floor((root.width - 2 * Skin.space-xl - 16px) / 100px));
+                            x: mod(i, columns) * 100px;
+                            y: floor(i / columns) * 60px;
+                            icon: item.icon;
+                            label: item.label;
+                        }
+                    }
+                }
+
+                Section {
+                    title: "The 69 standard KeePass icons (number and name)";
+                    Rectangle {
+                        height: ceil(root.standard-icons.length / max(1, floor((root.width - 2 * Skin.space-xl - 16px) / 120px))) * 60px;
+                        for item[i] in root.standard-icons: IconCell {
+                            property <int> columns: max(1, floor((root.width - 2 * Skin.space-xl - 16px) / 120px));
+                            width: 116px;
+                            x: mod(i, columns) * 120px;
+                            y: floor(i / columns) * 60px;
+                            glyph: item.glyph;
+                            label: item.number + " " + item.name;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if root.dialog-open: DialogFrame {
+        title: "Dialog title";
+        primary-text: "OK";
+        secondary-text: "Cancel";
+        primary-clicked => { root.dialog-open = false; }
+        secondary-clicked => { root.dialog-open = false; }
+        close-requested => { root.dialog-open = false; }
+        Label { text: "A modal dialog drawn inside the window. Escape closes it."; wrap: word-wrap; }
+        TextField { placeholder: "A field in the dialog"; }
+    }
+}

@@ -1,0 +1,183 @@
+// Buttons and the tooltip. Tab reaches them, Enter and Space activate them, the focus ring is
+// drawn from the palette, and a disabled button does nothing.
+
+import { Skin } from "skin.slint";
+import { Icon, IconName } from "icon.slint";
+
+export enum ButtonKind { normal, primary, danger }
+
+// A small text bubble. The parent places it (usually just below itself).
+export component Tooltip inherits Rectangle {
+    in property <string> text;
+    width: label.preferred-width + 2 * Skin.space-m;
+    height: label.preferred-height + 2 * Skin.space-s;
+    background: Skin.raised;
+    border-width: Skin.border-width;
+    border-color: Skin.border-strong;
+    border-radius: Skin.radius;
+    z: 100;
+    label := Text {
+        x: Skin.space-m;
+        y: Skin.space-s;
+        text: root.text;
+        color: Skin.text;
+        font-size: Skin.font-size-small;
+    }
+}
+
+export component Button inherits Rectangle {
+    in property <string> text;
+    in property <ButtonKind> kind: ButtonKind.normal;
+    in property <IconName> icon: IconName.none;
+    in property <bool> enabled: true;
+    out property <bool> has-focus: fs.has-focus;
+    callback clicked;
+
+    property <color> fill: !root.enabled ? Skin.disabled-bg
+        : root.kind == ButtonKind.primary ? (ta.pressed ? Skin.accent-pressed : ta.has-hover ? Skin.accent-hover : Skin.accent-strong)
+        : root.kind == ButtonKind.danger ? (ta.pressed ? Skin.danger-fill-pressed : ta.has-hover ? Skin.danger-fill-hover : Skin.danger-fill)
+        : (ta.pressed ? Skin.pressed : ta.has-hover ? Skin.hover : Skin.raised);
+    property <color> ink: !root.enabled ? Skin.text-disabled
+        : root.kind == ButtonKind.normal ? Skin.text : Skin.text-on-accent;
+
+    forward-focus: fs;
+    min-width: max(72px, row.min-width);
+    preferred-width: row.preferred-width;
+    height: Skin.control-height;
+    background: root.fill;
+    border-radius: Skin.radius;
+    border-width: Skin.border-width;
+    border-color: root.kind == ButtonKind.normal ? Skin.border : transparent;
+
+    row := HorizontalLayout {
+        padding-left: Skin.space-l;
+        padding-right: Skin.space-l;
+        spacing: Skin.space-m;
+        alignment: center;
+        if root.icon != IconName.none: VerticalLayout {
+            alignment: center;
+            Icon {
+                name: root.icon;
+                icon-color: root.ink;
+            }
+        }
+        Text {
+            text: root.text;
+            color: root.ink;
+            font-size: Skin.font-size;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+    }
+    ta := TouchArea {
+        enabled: root.enabled;
+        clicked => {
+            fs.focus();
+            root.clicked();
+        }
+    }
+    fs := FocusScope {
+        enabled: root.enabled;
+        key-pressed(event) => {
+            if event.text == " " || event.text == Key.Return {
+                root.clicked();
+                return accept;
+            }
+            reject
+        }
+    }
+    // the focus ring
+    Rectangle {
+        visible: fs.has-focus;
+        x: -Skin.focus-width;
+        y: -Skin.focus-width;
+        width: root.width + 2 * Skin.focus-width;
+        height: root.height + 2 * Skin.focus-width;
+        border-width: Skin.focus-width;
+        border-color: Skin.focus-ring;
+        border-radius: Skin.radius + Skin.focus-width;
+    }
+}
+
+// A square button with an icon only. `tooltip` is the translated name of the action: it is the
+// only text the button has, so it is required for every use.
+export component IconButton inherits Rectangle {
+    in property <IconName> icon: IconName.none;
+    in property <string> glyph;
+    in property <string> tooltip;
+    in property <bool> enabled: true;
+    in property <length> size: Skin.control-height;
+    in property <length> icon-size: Skin.icon-size;
+    // keeps the button drawn as pressed, for toggles
+    in property <bool> active: false;
+    in property <ButtonKind> kind: ButtonKind.normal;
+    out property <bool> has-focus: fs.has-focus;
+    callback clicked;
+
+    property <bool> hovering: ta.has-hover;
+    property <bool> tip-ready: false;
+
+    forward-focus: fs;
+    width: root.size;
+    height: root.size;
+    border-radius: Skin.radius;
+    background: !root.enabled ? transparent
+        : ta.pressed ? Skin.pressed
+        : (ta.has-hover || root.active) ? Skin.hover : transparent;
+
+    changed hovering => {
+        if !root.hovering {
+            root.tip-ready = false;
+        }
+    }
+
+    Icon {
+        x: (root.width - self.width) / 2;
+        y: (root.height - self.height) / 2;
+        name: root.icon;
+        glyph: root.glyph;
+        size: root.icon-size;
+        icon-color: !root.enabled ? Skin.text-disabled
+            : root.kind == ButtonKind.danger ? Skin.danger : Skin.text;
+    }
+    ta := TouchArea {
+        enabled: root.enabled;
+        clicked => {
+            fs.focus();
+            root.tip-ready = false;
+            root.clicked();
+        }
+    }
+    Timer {
+        interval: Skin.tooltip-delay;
+        running: root.hovering && !root.tip-ready && root.tooltip != "";
+        triggered => {
+            root.tip-ready = true;
+        }
+    }
+    fs := FocusScope {
+        enabled: root.enabled;
+        key-pressed(event) => {
+            if event.text == " " || event.text == Key.Return {
+                root.clicked();
+                return accept;
+            }
+            reject
+        }
+    }
+    Rectangle {
+        visible: fs.has-focus;
+        x: -Skin.focus-width;
+        y: -Skin.focus-width;
+        width: root.width + 2 * Skin.focus-width;
+        height: root.height + 2 * Skin.focus-width;
+        border-width: Skin.focus-width;
+        border-color: Skin.focus-ring;
+        border-radius: Skin.radius + Skin.focus-width;
+    }
+    if root.tip-ready && root.tooltip != "" && root.enabled: Tooltip {
+        text: root.tooltip;
+        x: (root.width - self.width) / 2;
+        y: root.height + Skin.space-s;
+    }
+}
