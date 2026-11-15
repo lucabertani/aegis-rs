@@ -1,0 +1,202 @@
+//! The way back from the platform threads to the app.
+//!
+//! The services are built before the runner that will receive their events exists, and the
+//! runner needs the services to start. The relay breaks the circle: every service handler
+//! holds a clone of it, and [`EventRelay::connect`] hands it the runner's sender once the
+//! runner is running. An event sent before that waits and is delivered first.
+//!
+//! The handlers only hand the event over (they run on the platform's own threads and must not
+//! do work); the app does the work on its own thread.
+
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+
+use aegis_app::Event;
+use aegis_platform::{Picked, SessionNotification, TrayAction, Verification};
+
+/// Where connected events go.
+type Target = Box<dyn Fn(Event) + Send>;
+
+enum Slot {
+    /// Not connected: the events that came meanwhile.
+    Waiting(Vec<Event>),
+    Connected(Target),
+}
+
+/// A cloneable, thread-safe way to send [`Event`]s to the app, usable before it runs.
+#[derive(Clone)]
+pub struct EventRelay {
+    slot: Arc<Mutex<Slot>>,
+}
+
+impl EventRelay {
+    /// A relay that holds what it gets until [`connect`](Self::connect).
+    pub fn new() -> Self {
+        Self {
+            slot: Arc::new(Mutex::new(Slot::Waiting(Vec::new()))),
+        }
+    }
+
+    fn lock(&self) -> MutexGuard<'_, Slot> {
+        self.slot.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Sends `event` to the app, or keeps it until the app is connected.
+    pub fn send(&self, event: Event) {
+        match &mut *self.lock() {
+            Slot::Waiting(held) => held.push(event),
+            Slot::Connected(target) => target(event),
+        }
+    }
+
+    /// Connects the app: what waited is sent first, in order, then everything that follows.
+    pub fn connect(&self, target: impl Fn(Event) + Send + 'static) {
+        let mut slot = self.lock();
+        if let Slot::Waiting(held) = &mut *slot {
+            for event in held.drain(..) {
+                target(event);
+            }
+        }
+        *slot = Slot::Connected(Box::new(target));
+    }
+}
+
+impl Default for EventRelay {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// The global shortcut was pressed.
+pub fn shortcut_event(active_window_title: Option<String>) -> Event {
+    Event::GlobalShortcut {
+        active_window_title,
+    }
+}
+
+/// What the app makes of a session notification: lock (screen lock, D11) or lock (suspend).
+pub fn session_event(notification: SessionNotification) -> Event {
+    match notification {
+        SessionNotification::Locked => Event::ScreenLocked,
+        SessionNotification::Suspending => Event::Suspending,
+    }
+}
+
+/// The user did something with the tray icon.
+pub fn tray_event(action: TrayAction) -> Event {
+    Event::Tray(action)
+}
+
+/// A file dialog was answered.
+pub fn picked_event(picked: Picked) -> Event {
+    Event::Picked(picked)
+}
+
+/// Windows Hello answered.
+pub fn verification_event(verification: Verification) -> Event {
+    Event::SystemVerification(verification)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::mpsc;
+
+    use aegis_platform::VerificationOutcome;
+
+    use super::*;
+
+    fn collector() -> (impl Fn(Event) + Send + 'static, mpsc::Receiver<Event>) {
+        let (tx, rx) = mpsc::channel();
+        (
+            move |event| {
+                let _ = tx.send(event);
+            },
+            rx,
+        )
+    }
+
+    #[test]
+    fn events_before_the_connection_wait_and_come_first_in_order() {
+        let relay = EventRelay::new();
+        relay.send(Event::ScreenLocked);
+        relay.send(Event::Suspending);
+        let (target, rx) = collector();
+        relay.connect(target);
+        relay.send(Event::ShowMainWindow);
+        assert!(matches!(rx.try_recv(), Ok(Event::ScreenLocked)));
+        assert!(matches!(rx.try_recv(), Ok(Event::Suspending)));
+        assert!(matches!(rx.try_recv(), Ok(Event::ShowMainWindow)));
+        assert!(rx.try_recv().is_err());
+    }
+
+    #[test]
+    fn clones_share_the_connection() {
+        let relay = EventRelay::new();
+        let other = relay.clone();
+        let (target, rx) = collector();
+        relay.connect(target);
+        other.send(Event::HideToTray);
+        assert!(matches!(rx.try_recv(), Ok(Event::HideToTray)));
+    }
+
+    #[test]
+    fn the_relay_crosses_threads() {
+        let relay = EventRelay::new();
+        let (target, rx) = collector();
+        relay.connect(target);
+        std::thread::spawn(move || relay.send(Event::Suspending))
+            .join()
+            .expect("thread");
+        assert!(matches!(rx.try_recv(), Ok(Event::Suspending)));
+    }
+
+    #[test]
+    fn session_notifications_become_the_matching_events() {
+        assert!(matches!(
+            session_event(SessionNotification::Locked),
+            Event::ScreenLocked
+        ));
+        assert!(matches!(
+            session_event(SessionNotification::Suspending),
+            Event::Suspending
+        ));
+    }
+
+    #[test]
+    fn the_shortcut_carries_the_window_title() {
+        match shortcut_event(Some("Notepad".to_owned())) {
+            Event::GlobalShortcut {
+                active_window_title,
+            } => assert_eq!(active_window_title.as_deref(), Some("Notepad")),
+            other => panic!("unexpected {other:?}"),
+        }
+        assert!(matches!(
+            shortcut_event(None),
+            Event::GlobalShortcut {
+                active_window_title: None
+            }
+        ));
+    }
+
+    #[test]
+    fn tray_picker_and_verifier_answers_are_wrapped_untouched() {
+        assert!(matches!(
+            tray_event(TrayAction::Quit),
+            Event::Tray(TrayAction::Quit)
+        ));
+        match picked_event(Picked {
+            token: 7,
+            path: None,
+        }) {
+            Event::Picked(picked) => assert_eq!(picked.token, 7),
+            other => panic!("unexpected {other:?}"),
+        }
+        let answer = Verification {
+            token: 3,
+            outcome: VerificationOutcome::Cancelled,
+        };
+        match verification_event(answer.clone()) {
+            Event::SystemVerification(got) => assert_eq!(got, answer),
+            other => panic!("unexpected {other:?}"),
+        }
+    }
+}

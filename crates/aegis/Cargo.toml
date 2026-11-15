@@ -9,5 +9,17 @@ publish.workspace = true
 name = "aegis"
 path = "src/main.rs"
 
+[features]
+# The GUI is a compile-time choice (section 2.1 of the plan): replacing it means writing another
+# `ui-*` crate and a feature for it here.
+default = ["ui-slint"]
+ui-slint = ["dep:aegis-ui-slint"]
+
 [lints]
 workspace = true
+
+[dependencies]
+aegis-app = { path = "../app" }
+aegis-platform = { path = "../platform" }
+aegis-ui-api = { path = "../ui-api" }
+aegis-ui-slint = { path = "../ui-slint", optional = true }

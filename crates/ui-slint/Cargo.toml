@@ -1,0 +1,31 @@
+[package]
+name = "aegis-ui-slint"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+build = "build.rs"
+
+[lib]
+path = "src/lib.rs"
+
+[lints]
+workspace = true
+
+[dependencies]
+# The only dependency a ui-* crate may have inside the workspace (V8); checked by
+# crates/ui-null/tests/dependency_graph.rs.
+aegis-ui-api = { path = "../ui-api" }
+# The software renderer only (D33), chosen in code. No `accessibility` (D78) and no
+# `system-tray` (the tray lives in `aegis-platform`). `unstable-winit-030` is used for the window
+# events that Slint does not expose (minimise, user activity) and for the native window handle.
+slint = { version = "=1.18.1", default-features = false, features = [
+    "std",
+    "backend-winit",
+    "compat-1-2",
+    "renderer-software",
+    "unstable-winit-030",
+] }
+
+[build-dependencies]
+slint-build = "=1.18.1"

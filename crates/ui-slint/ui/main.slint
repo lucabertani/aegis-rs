@@ -1,0 +1,28 @@
+// The main window of step 4.0: a background, a title and one centred line. Everything that is
+// text arrives from Rust (the app's catalogue); this file has no visible string.
+
+export component MainWindow inherits Window {
+    in property <string> window-title;
+    in property <string> status-line;
+    in property <bool> dark;
+
+    title: root.window-title;
+    preferred-width: 900px;
+    preferred-height: 600px;
+    min-width: 480px;
+    min-height: 320px;
+    background: root.dark ? #1e1f22 : #f5f6f8;
+    default-font-size: 16px;
+
+    Text {
+        x: 0px;
+        y: 0px;
+        width: root.width;
+        height: root.height;
+        text: root.status-line;
+        color: root.dark ? #dfe1e5 : #1e1f22;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+}

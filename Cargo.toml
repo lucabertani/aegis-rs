@@ -8,6 +8,7 @@ members = [
     "crates/app",
     "crates/ui-api",
     "crates/ui-null",
+    "crates/ui-slint",
     "crates/aegis",
     "crates/nm-host",
     "tools/memcheck",
