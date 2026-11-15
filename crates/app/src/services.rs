@@ -29,8 +29,9 @@ pub trait Clock: Send {
     fn utc_offset_seconds(&self) -> i32;
 }
 
-/// The system clock. The local offset is 0 (dates shown in UTC) until Phase 3 supplies the
-/// operating system's own.
+/// The system clock. The local offset is always 0 (dates in UTC): the app never asks the
+/// system for its time zone. The executable wraps this clock with the operating system's offset
+/// (step 3.11).
 #[derive(Debug)]
 pub struct SystemClock {
     start: Instant,

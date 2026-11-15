@@ -550,5 +550,17 @@ pub(super) fn msg(msg: &Msg) -> String {
         HelloPrompt => "Sblocca il database di Aegis".into(),
         HelloFailed => "Windows Hello non ha dato la conferma. Riprova o inserisci la master password.".into(),
         HelloUnavailable => "Windows Hello non è disponibile. Inserisci la master password.".into(),
+        PickOpenDatabaseTitle => "Apri database".into(),
+        PickNewDatabaseTitle => "Crea database".into(),
+        PickKeyFileTitle => "Scegli il file chiave".into(),
+        PickNewKeyFileTitle => "Salva il nuovo file chiave".into(),
+        PickAttachmentTitle => "Aggiungi allegato".into(),
+        PickSaveAttachmentTitle => "Salva allegato".into(),
+        PickIconTitle => "Scegli un'icona".into(),
+        FilterDatabase => "Database KeePass (*.kdbx)".into(),
+        FilterKeyFile => "File chiave (*.keyx, *.key)".into(),
+        FilterPng => "Immagini PNG (*.png)".into(),
+        FilterAllFiles => "Tutti i file (*.*)".into(),
+        SessionEventsUnavailable => "Aegis non riceve da Windows gli avvisi di blocco schermo e sospensione: non si bloccherà da solo in quei casi.".into(),
     }
 }

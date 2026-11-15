@@ -199,3 +199,40 @@ fn new_root_and_recycle_bin_names_follow_the_language_and_existing_names_stay() 
     assert_eq!(group_names(&h), ["Radice", "Cestino"]);
     assert_eq!(store.value("language").as_deref(), Some("en"));
 }
+
+#[test]
+fn file_dialogs_get_their_title_and_file_type_names_in_the_current_language() {
+    use aegis_platform::PickRequest;
+
+    let h = Harness::new();
+    h.start();
+
+    // English first: the browse button of the unlock screen asks for a database
+    h.send(Action::Unlock(UnlockAction::BrowseDatabase));
+    h.send(Action::Unlock(UnlockAction::BrowseKeyFile));
+    // then Italian: the same requests, the other language, with no other call in between
+    switch(&h, Language::Italian);
+    h.send(Action::App(AppAction::CloseRequested(Surface::Settings)));
+    h.send(Action::Unlock(UnlockAction::BrowseDatabase));
+    h.send(Action::Unlock(UnlockAction::BrowseKeyFile));
+
+    let asked = h.picker.asked_with_texts();
+    assert_eq!(asked.len(), 4);
+    let (request, english) = &asked[0];
+    assert_eq!(*request, PickRequest::OpenDatabase);
+    assert_eq!(english.title, "Open database");
+    assert_eq!(english.database_filter, "KeePass databases (*.kdbx)");
+    assert_eq!(english.all_files_filter, "All files (*.*)");
+    assert_eq!(asked[1].0, PickRequest::OpenKeyFile);
+    assert_eq!(asked[1].1.title, "Choose the key file");
+    assert_eq!(asked[1].1.key_file_filter, "Key files (*.keyx, *.key)");
+
+    let (request, italian) = &asked[2];
+    assert_eq!(*request, PickRequest::OpenDatabase);
+    assert_eq!(italian.title, "Apri database");
+    assert_eq!(italian.database_filter, "Database KeePass (*.kdbx)");
+    assert_eq!(italian.all_files_filter, "Tutti i file (*.*)");
+    assert_eq!(asked[3].1.title, "Scegli il file chiave");
+    assert_eq!(asked[3].1.key_file_filter, "File chiave (*.keyx, *.key)");
+    assert_eq!(italian.png_filter, "Immagini PNG (*.png)");
+}

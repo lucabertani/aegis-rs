@@ -23,9 +23,9 @@ use aegis_core::vault::{
 };
 use aegis_platform::{
     AutoType, Autostart, Clipboard, FilePicker, GlobalHotkey, Hotkey, KeyProtector,
-    MEMORY_PROTECTION_BLOCK, MemoryProtector, PickRequest, PickToken, Picked, PlatformError,
-    PlatformErrorKind, SecretBytes, SystemLocale, Tray, TrayView, UrlOpener, UserVerifier,
-    Verification, VerificationOutcome, VerifierAvailability, VerifyToken,
+    MEMORY_PROTECTION_BLOCK, MemoryProtector, PickRequest, PickTexts, PickToken, Picked,
+    PlatformError, PlatformErrorKind, SecretBytes, SystemLocale, Tray, TrayView, UrlOpener,
+    UserVerifier, Verification, VerificationOutcome, VerifierAvailability, VerifyToken,
 };
 use aegis_ui_api::{Action, EntryId, EntryRow, Snapshot, Surface, UiUpdate, UpdateSink};
 use aegis_ui_null::NullUi;
@@ -259,7 +259,10 @@ impl UrlOpener for FakeUrls {
 }
 
 #[derive(Debug, Clone, Default)]
-pub struct FakePicker(Arc<Mutex<Vec<(PickToken, PickRequest)>>>);
+pub struct FakePicker(
+    Arc<Mutex<Vec<(PickToken, PickRequest)>>>,
+    Arc<Mutex<Vec<(PickRequest, PickTexts)>>>,
+);
 
 impl FakePicker {
     /// The requests not answered yet, oldest first.
@@ -274,8 +277,16 @@ impl FakePicker {
     }
 }
 
+impl FakePicker {
+    /// Every request with the texts it came with, in the order asked (answered or not).
+    pub fn asked_with_texts(&self) -> Vec<(PickRequest, PickTexts)> {
+        lock(&self.1).clone()
+    }
+}
+
 impl FilePicker for FakePicker {
-    fn request(&mut self, token: PickToken, request: PickRequest) {
+    fn request(&mut self, token: PickToken, request: PickRequest, texts: PickTexts) {
+        lock(&self.1).push((request.clone(), texts));
         lock(&self.0).push((token, request));
     }
 }

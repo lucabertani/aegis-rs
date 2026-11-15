@@ -81,6 +81,24 @@ pub fn session_event(notification: SessionNotification) -> Event {
     }
 }
 
+/// Windows would not deliver the session notifications: the app warns the user (D79/260).
+pub fn session_unavailable_event() -> Event {
+    Event::SessionEventsUnavailable
+}
+
+/// The session notifications' start-up result: the notifier when it started; when it did not,
+/// the app is told (once) and there is nothing to keep. The reason is not passed on: the user
+/// gets the same warning whatever it was.
+pub fn keep_or_warn<T, E>(started: Result<T, E>, relay: &EventRelay) -> Option<T> {
+    match started {
+        Ok(notifier) => Some(notifier),
+        Err(_) => {
+            relay.send(session_unavailable_event());
+            None
+        }
+    }
+}
+
 /// The user did something with the tray icon.
 pub fn tray_event(action: TrayAction) -> Event {
     Event::Tray(action)
@@ -159,6 +177,18 @@ mod tests {
             session_event(SessionNotification::Suspending),
             Event::Suspending
         ));
+    }
+
+    #[test]
+    fn a_failed_session_start_tells_the_app_once_and_a_good_one_tells_nothing() {
+        let relay = EventRelay::new();
+        let (target, rx) = collector();
+        assert_eq!(keep_or_warn(Ok::<_, ()>(5), &relay), Some(5));
+        assert_eq!(keep_or_warn(Err::<u8, _>("refused"), &relay), None);
+        // sent before the app was connected: it waits and arrives first
+        relay.connect(target);
+        assert!(matches!(rx.try_recv(), Ok(Event::SessionEventsUnavailable)));
+        assert!(rx.try_recv().is_err());
     }
 
     #[test]

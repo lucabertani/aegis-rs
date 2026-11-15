@@ -8,8 +8,8 @@
 use std::sync::Arc;
 
 use aegis_platform::{
-    FilePicker, PickRequest, PickToken, PlatformError, UserVerifier, VerifierAvailability,
-    VerifyToken,
+    FilePicker, PickRequest, PickTexts, PickToken, PlatformError, UserVerifier,
+    VerifierAvailability, VerifyToken,
 };
 
 /// Gives the handle of the main window (an `HWND` as an integer), when there is one.
@@ -35,9 +35,9 @@ impl<P: OwnedDialogs> OwnedPicker<P> {
 }
 
 impl<P: OwnedDialogs> FilePicker for OwnedPicker<P> {
-    fn request(&mut self, token: PickToken, request: PickRequest) {
+    fn request(&mut self, token: PickToken, request: PickRequest, texts: PickTexts) {
         self.inner.set_owner((self.owner)());
-        self.inner.request(token, request);
+        self.inner.request(token, request, texts);
     }
 }
 
@@ -78,11 +78,11 @@ mod tests {
     fn the_picker_gets_the_window_as_it_is_at_each_request() {
         // the fake must be `Send`, so its log is global to the test
         use std::sync::Mutex;
-        static LOG: Mutex<Vec<(Option<isize>, PickToken)>> = Mutex::new(Vec::new());
+        static LOG: Mutex<Vec<(Option<isize>, PickToken, String)>> = Mutex::new(Vec::new());
         struct Fake(Option<isize>);
         impl FilePicker for Fake {
-            fn request(&mut self, token: PickToken, _request: PickRequest) {
-                LOG.lock().expect("log").push((self.0, token));
+            fn request(&mut self, token: PickToken, _request: PickRequest, texts: PickTexts) {
+                LOG.lock().expect("log").push((self.0, token, texts.title));
             }
         }
         impl OwnedDialogs for Fake {
@@ -94,10 +94,21 @@ mod tests {
         let seen = Arc::clone(&current);
         let mut picker =
             OwnedPicker::new(Fake(None), Arc::new(move || *seen.lock().expect("window")));
-        picker.request(1, PickRequest::OpenDatabase);
+        let titled = |title: &str| PickTexts {
+            title: title.to_owned(),
+            ..PickTexts::default()
+        };
+        picker.request(1, PickRequest::OpenDatabase, titled("first"));
         *current.lock().expect("window") = None;
-        picker.request(2, PickRequest::OpenKeyFile);
-        assert_eq!(*LOG.lock().expect("log"), [(Some(10), 1), (None, 2)]);
+        picker.request(2, PickRequest::OpenKeyFile, titled("second"));
+        // the texts of each request reach the real picker untouched
+        assert_eq!(
+            *LOG.lock().expect("log"),
+            [
+                (Some(10), 1, "first".to_owned()),
+                (None, 2, "second".to_owned())
+            ]
+        );
     }
 
     struct FakeVerifier {

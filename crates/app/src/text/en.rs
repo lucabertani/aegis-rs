@@ -484,5 +484,17 @@ pub(super) fn msg(msg: &Msg) -> String {
         HelloPrompt => "Unlock the Aegis database".into(),
         HelloFailed => "Windows Hello did not confirm. Try again or enter the master password.".into(),
         HelloUnavailable => "Windows Hello is not available. Enter the master password.".into(),
+        PickOpenDatabaseTitle => "Open database".into(),
+        PickNewDatabaseTitle => "Create database".into(),
+        PickKeyFileTitle => "Choose the key file".into(),
+        PickNewKeyFileTitle => "Save the new key file".into(),
+        PickAttachmentTitle => "Add attachment".into(),
+        PickSaveAttachmentTitle => "Save attachment".into(),
+        PickIconTitle => "Choose an icon".into(),
+        FilterDatabase => "KeePass databases (*.kdbx)".into(),
+        FilterKeyFile => "Key files (*.keyx, *.key)".into(),
+        FilterPng => "PNG images (*.png)".into(),
+        FilterAllFiles => "All files (*.*)".into(),
+        SessionEventsUnavailable => "Aegis does not receive screen-lock and sleep notices from Windows: it will not lock itself in those cases.".into(),
     }
 }

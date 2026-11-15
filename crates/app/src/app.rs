@@ -151,6 +151,10 @@ pub struct App {
     /// The sticky notice was delivered to a window that is on screen; only then does the user's
     /// next action remove it.
     pub(crate) notice_seen: bool,
+    /// A warning the user is owed but that no window has shown yet (the lock-screen notices are
+    /// unavailable, D79/260). It is raised, as a sticky notice, when the main surfaces are on
+    /// screen; until then it waits here, through the tray and through the start.
+    pub(crate) owed_warning: Option<Msg>,
     pub(crate) next_token: u64,
     pub(crate) reveals: Vec<Reveal>,
     pub(crate) totp_watch: Vec<TotpWatch>,
@@ -245,6 +249,7 @@ impl App {
             notice_expires_at: None,
             notice_sticky: false,
             notice_seen: false,
+            owed_warning: None,
             next_token: 1,
             reveals: Vec::new(),
             totp_watch: Vec::new(),
@@ -432,6 +437,10 @@ impl App {
         match event {
             Event::ShowMainWindow => self.show_main(),
             Event::HideToTray => self.go_tray(),
+            Event::SessionEventsUnavailable => {
+                self.owed_warning = Some(Msg::SessionEventsUnavailable);
+                self.raise_owed_warning();
+            }
             Event::ScreenLocked | Event::Suspending | Event::InactivityTimeout => {
                 self.lock_automatically();
             }
@@ -707,6 +716,12 @@ impl App {
     /// Builds the GUI from nothing: a snapshot of everything now shown.
     pub(crate) fn present(&mut self) {
         self.gui_built = true;
+        // the snapshot below carries the notice: nothing else to send
+        if self.shown
+            && let Some(msg) = self.owed_warning.take()
+        {
+            self.set_sticky_notice(NoticeKind::Warning, msg);
+        }
         let snapshot = Box::new(self.snapshot());
         self.ui.send(UiUpdate::Snapshot(snapshot));
         self.note_sticky_delivered();
@@ -757,12 +772,42 @@ impl App {
     /// clears every notice. Raised while the GUI is released (the tray) nothing is sent; the
     /// window shows it when it comes back.
     pub(crate) fn notify_sticky(&mut self, kind: NoticeKind, msg: Msg) {
-        self.set_notice(kind, msg);
-        self.notice_expires_at = None;
-        self.notice_sticky = true;
+        self.set_sticky_notice(kind, msg);
         let notice = self.notice_view();
         self.push_global(StateUpdate::Notice(notice));
         self.note_sticky_delivered();
+    }
+
+    /// Stores a sticky notice without sending anything.
+    fn set_sticky_notice(&mut self, kind: NoticeKind, msg: Msg) {
+        self.set_notice(kind, msg);
+        self.notice_expires_at = None;
+        self.notice_sticky = true;
+    }
+
+    /// Raises the warning the user is owed if the main surfaces are on screen now; otherwise it
+    /// keeps waiting ([`present`](Self::present) raises it when they come).
+    fn raise_owed_warning(&mut self) {
+        if self.shown
+            && self.gui_built
+            && let Some(msg) = self.owed_warning.take()
+        {
+            self.notify_sticky(NoticeKind::Warning, msg);
+        }
+    }
+
+    /// A lock or an unlock removes the notice on screen, except the warning that Windows does
+    /// not deliver the lock-screen notices: that one is about the program, not about the
+    /// database, and an unlock at the start (key custody) must not hide it before it was read.
+    /// The user's next action after a window showed it removes it all the same.
+    pub(crate) fn clear_notice_on_state_change(&mut self) {
+        let is_session_warning = matches!(
+            self.notice,
+            Some((NoticeKind::Warning, Msg::SessionEventsUnavailable))
+        );
+        if !is_session_warning {
+            self.clear_notice();
+        }
     }
 
     /// Records that the sticky notice is now on a window the user can see: the GUI is built and
@@ -983,7 +1028,7 @@ impl App {
         self.stop_watching();
         self.picks.clear();
         self.reveals.clear();
-        self.clear_notice();
+        self.clear_notice_on_state_change();
         if let Some(db) = self.db.take() {
             db.file.lock();
         }

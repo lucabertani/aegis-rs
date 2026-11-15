@@ -14,6 +14,7 @@
 mod en;
 mod it;
 
+use aegis_platform::{PickRequest, PickTexts};
 use aegis_ui_api::{Catalog, CivilDateTime, Key, KeyChord, Language, TextKey};
 
 /// What a credential is, for the messages about copying and typing it.
@@ -344,6 +345,31 @@ pub enum Msg {
     /// Windows Hello cannot be used any more on this computer (not set up, no device, a
     /// policy); the master password is needed.
     HelloUnavailable,
+    /// Title of the dialog that asks for an existing database (D79/258).
+    PickOpenDatabaseTitle,
+    /// Title of the dialog that asks where to create a database.
+    PickNewDatabaseTitle,
+    /// Title of the dialog that asks for an existing key file.
+    PickKeyFileTitle,
+    /// Title of the dialog that asks where to write a new key file.
+    PickNewKeyFileTitle,
+    /// Title of the dialog that asks for a file to attach.
+    PickAttachmentTitle,
+    /// Title of the dialog that asks where to save an attachment.
+    PickSaveAttachmentTitle,
+    /// Title of the dialog that asks for a PNG icon.
+    PickIconTitle,
+    /// Name of the file type "KeePass database" in a file dialog.
+    FilterDatabase,
+    /// Name of the file type "key file" in a file dialog.
+    FilterKeyFile,
+    /// Name of the file type "PNG image" in a file dialog.
+    FilterPng,
+    /// Name of the file type "all files" in a file dialog.
+    FilterAllFiles,
+    /// Windows does not deliver the lock-screen and sleep notices: the program will not lock
+    /// itself in those cases (D79/260). A warning; the inactivity lock still works.
+    SessionEventsUnavailable,
     /// Details of the About screen.
     AboutTagline,
     /// A version row shown as "<date>" when its time is unknown.
@@ -396,6 +422,27 @@ impl Texts {
         match self.language {
             Language::English => en::msg(msg),
             Language::Italian => it::msg(msg),
+        }
+    }
+
+    /// The title and the file-type names of the file dialog for `request`, in this language
+    /// (D79/258). The platform crate has no visible text of its own.
+    pub fn pick_texts(&self, request: &PickRequest) -> PickTexts {
+        let title = match request {
+            PickRequest::OpenDatabase => Msg::PickOpenDatabaseTitle,
+            PickRequest::SaveNewDatabase => Msg::PickNewDatabaseTitle,
+            PickRequest::OpenKeyFile => Msg::PickKeyFileTitle,
+            PickRequest::SaveNewKeyFile => Msg::PickNewKeyFileTitle,
+            PickRequest::OpenAttachment => Msg::PickAttachmentTitle,
+            PickRequest::SaveAttachment { .. } => Msg::PickSaveAttachmentTitle,
+            PickRequest::OpenIcon => Msg::PickIconTitle,
+        };
+        PickTexts {
+            title: self.msg(&title),
+            database_filter: self.msg(&Msg::FilterDatabase),
+            key_file_filter: self.msg(&Msg::FilterKeyFile),
+            png_filter: self.msg(&Msg::FilterPng),
+            all_files_filter: self.msg(&Msg::FilterAllFiles),
         }
     }
 
@@ -651,6 +698,106 @@ mod tests {
     }
 
     #[test]
+    fn file_dialog_and_session_warning_texts_are_exact_in_both_languages() {
+        let en = Texts::new(Language::English);
+        let it = Texts::new(Language::Italian);
+        let all = [
+            (Msg::PickOpenDatabaseTitle, "Open database", "Apri database"),
+            (
+                Msg::PickNewDatabaseTitle,
+                "Create database",
+                "Crea database",
+            ),
+            (
+                Msg::PickKeyFileTitle,
+                "Choose the key file",
+                "Scegli il file chiave",
+            ),
+            (
+                Msg::PickNewKeyFileTitle,
+                "Save the new key file",
+                "Salva il nuovo file chiave",
+            ),
+            (
+                Msg::PickAttachmentTitle,
+                "Add attachment",
+                "Aggiungi allegato",
+            ),
+            (
+                Msg::PickSaveAttachmentTitle,
+                "Save attachment",
+                "Salva allegato",
+            ),
+            (Msg::PickIconTitle, "Choose an icon", "Scegli un'icona"),
+            (
+                Msg::FilterDatabase,
+                "KeePass databases (*.kdbx)",
+                "Database KeePass (*.kdbx)",
+            ),
+            (
+                Msg::FilterKeyFile,
+                "Key files (*.keyx, *.key)",
+                "File chiave (*.keyx, *.key)",
+            ),
+            (Msg::FilterPng, "PNG images (*.png)", "Immagini PNG (*.png)"),
+            (Msg::FilterAllFiles, "All files (*.*)", "Tutti i file (*.*)"),
+            (
+                Msg::SessionEventsUnavailable,
+                "Aegis does not receive screen-lock and sleep notices from Windows: it will not lock itself in those cases.",
+                "Aegis non riceve da Windows gli avvisi di blocco schermo e sospensione: non si bloccherà da solo in quei casi.",
+            ),
+        ];
+        for (msg, english, italian) in all {
+            assert_eq!(en.msg(&msg), english);
+            assert_eq!(it.msg(&msg), italian);
+        }
+    }
+
+    #[test]
+    fn every_pick_request_gets_a_title_and_all_the_names_in_the_current_language() {
+        let requests = [
+            PickRequest::OpenDatabase,
+            PickRequest::SaveNewDatabase,
+            PickRequest::OpenKeyFile,
+            PickRequest::SaveNewKeyFile,
+            PickRequest::OpenAttachment,
+            PickRequest::SaveAttachment {
+                suggested_name: "a.txt".to_owned(),
+            },
+            PickRequest::OpenIcon,
+        ];
+        let mut titles_it = Vec::new();
+        for language in [Language::English, Language::Italian] {
+            let texts = Texts::new(language);
+            let mut titles = Vec::new();
+            for request in &requests {
+                let given = texts.pick_texts(request);
+                assert!(!given.title.is_empty(), "{request:?}");
+                assert!(!given.database_filter.is_empty());
+                assert!(!given.key_file_filter.is_empty());
+                assert!(!given.png_filter.is_empty());
+                assert!(!given.all_files_filter.is_empty());
+                titles.push(given.title);
+            }
+            let mut unique = titles.clone();
+            unique.sort();
+            unique.dedup();
+            assert_eq!(
+                unique.len(),
+                requests.len(),
+                "one title per dialog: {titles:?}"
+            );
+            if language == Language::Italian {
+                titles_it = titles;
+            }
+        }
+        assert_eq!(titles_it[0], "Apri database");
+        let en = Texts::new(Language::English).pick_texts(&PickRequest::OpenIcon);
+        assert_eq!(en.title, "Choose an icon");
+        assert_eq!(en.all_files_filter, "All files (*.*)");
+    }
+
+    #[test]
     fn tray_texts_are_exact_in_both_languages() {
         let en = Texts::new(Language::English);
         let it = Texts::new(Language::Italian);
@@ -774,7 +921,7 @@ mod tests {
     }
 
     /// Number of variants of [`Msg`]; [`position`] numbers them from 0.
-    const VARIANTS: usize = 134;
+    const VARIANTS: usize = 146;
 
     /// The number of each variant. No wildcard: a new variant does not compile until it is
     /// numbered here, and [`every_message_has_a_sample`] then checks that it has a sample.
@@ -915,6 +1062,18 @@ mod tests {
             HelloPrompt => 131,
             HelloFailed => 132,
             HelloUnavailable => 133,
+            PickOpenDatabaseTitle => 134,
+            PickNewDatabaseTitle => 135,
+            PickKeyFileTitle => 136,
+            PickNewKeyFileTitle => 137,
+            PickAttachmentTitle => 138,
+            PickSaveAttachmentTitle => 139,
+            PickIconTitle => 140,
+            FilterDatabase => 141,
+            FilterKeyFile => 142,
+            FilterPng => 143,
+            FilterAllFiles => 144,
+            SessionEventsUnavailable => 145,
         }
     }
 
@@ -1049,6 +1208,18 @@ mod tests {
             Msg::HelloPrompt,
             Msg::HelloFailed,
             Msg::HelloUnavailable,
+            Msg::PickOpenDatabaseTitle,
+            Msg::PickNewDatabaseTitle,
+            Msg::PickKeyFileTitle,
+            Msg::PickNewKeyFileTitle,
+            Msg::PickAttachmentTitle,
+            Msg::PickSaveAttachmentTitle,
+            Msg::PickIconTitle,
+            Msg::FilterDatabase,
+            Msg::FilterKeyFile,
+            Msg::FilterPng,
+            Msg::FilterAllFiles,
+            Msg::SessionEventsUnavailable,
         ];
         for what in [
             What::Username,

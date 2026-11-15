@@ -8,10 +8,10 @@
 //!   (as if cancelled) and nothing is shown.
 //! - The owner window (optional, [`WindowsFilePicker::set_owner_window`]) makes the dialog modal
 //!   to it. It is read when the request is made.
-//! - **No visible string lives here.** The trait carries no titles or filter names, so the
-//!   dialogs keep the system's default titles ("Open", "Save As") and the filters are named by
-//!   their patterns (`*.kdbx`). What each request shows is the pure [`spec_for`], tested without
-//!   any dialog.
+//! - **No visible string lives here.** Every request carries the [`PickTexts`] the app wrote in
+//!   its current language (D79/258): the dialog's title and the name of each file type. An empty
+//!   title keeps the system's default one; an empty file-type name shows the pattern itself
+//!   (`*.kdbx`). What each request shows is the pure [`spec_for`], tested without any dialog.
 //! - The dialog options always include `FOS_FORCEFILESYSTEM` (a real path, never a library or
 //!   virtual item). Open dialogs require the file to exist; save dialogs ask before overwriting
 //!   and add the default extension when the user types none.
@@ -41,7 +41,7 @@ use windows::Win32::UI::Shell::{
 use windows::core::PCWSTR;
 
 use super::wide;
-use crate::{FilePicker, PickHandler, PickRequest, PickToken, Picked};
+use crate::{FilePicker, PickHandler, PickRequest, PickTexts, PickToken, Picked};
 
 /// Open an existing file, or choose where to save one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -50,10 +50,10 @@ pub(crate) enum DialogKind {
     Save,
 }
 
-/// One entry of the file-type list: the name shown (here the pattern itself) and the pattern.
+/// One entry of the file-type list: the name shown (the app's) and the pattern.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Filter {
-    pub name: &'static str,
+    pub name: String,
     pub pattern: &'static str,
 }
 
@@ -61,6 +61,8 @@ pub(crate) struct Filter {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct DialogSpec {
     pub kind: DialogKind,
+    /// Title of the dialog; `None` keeps the system's default.
+    pub title: Option<String>,
     /// In the order shown; the first is selected.
     pub filters: Vec<Filter>,
     /// Extension (no dot) added to a typed name that has none; save dialogs only.
@@ -69,54 +71,68 @@ pub(crate) struct DialogSpec {
     pub file_name: Option<String>,
 }
 
-const ALL_FILES: Filter = Filter {
-    name: "*.*",
-    pattern: "*.*",
-};
-
-/// The dialog `request` asks for.
-pub(crate) fn spec_for(request: &PickRequest) -> DialogSpec {
-    let one = |name, pattern| Filter { name, pattern };
+/// The dialog `request` asks for, with the texts the app gave.
+pub(crate) fn spec_for(request: &PickRequest, texts: &PickTexts) -> DialogSpec {
+    let filter = |name: &str, pattern: &'static str| Filter {
+        name: if name.is_empty() {
+            pattern.to_owned()
+        } else {
+            name.to_owned()
+        },
+        pattern,
+    };
+    let database = || filter(&texts.database_filter, "*.kdbx");
+    let key_file = || filter(&texts.key_file_filter, "*.keyx;*.key");
+    let png = || filter(&texts.png_filter, "*.png");
+    let all_files = || filter(&texts.all_files_filter, "*.*");
+    let title = (!texts.title.is_empty()).then(|| texts.title.clone());
     match request {
         PickRequest::OpenDatabase => DialogSpec {
             kind: DialogKind::Open,
-            filters: vec![one("*.kdbx", "*.kdbx"), ALL_FILES],
+            title,
+            filters: vec![database(), all_files()],
             default_extension: None,
             file_name: None,
         },
         PickRequest::SaveNewDatabase => DialogSpec {
             kind: DialogKind::Save,
-            filters: vec![one("*.kdbx", "*.kdbx")],
+            title,
+            filters: vec![database()],
             default_extension: Some("kdbx"),
             file_name: None,
         },
         PickRequest::OpenKeyFile => DialogSpec {
             kind: DialogKind::Open,
-            filters: vec![one("*.keyx;*.key", "*.keyx;*.key"), ALL_FILES],
+            title,
+            filters: vec![key_file(), all_files()],
             default_extension: None,
             file_name: None,
         },
         PickRequest::SaveNewKeyFile => DialogSpec {
             kind: DialogKind::Save,
-            filters: vec![one("*.keyx", "*.keyx")],
+            title,
+            filters: vec![filter(&texts.key_file_filter, "*.keyx")],
             default_extension: Some("keyx"),
             file_name: None,
         },
         PickRequest::OpenAttachment => DialogSpec {
             kind: DialogKind::Open,
-            filters: vec![ALL_FILES],
+            title,
+            filters: vec![all_files()],
             default_extension: None,
             file_name: None,
         },
         PickRequest::SaveAttachment { suggested_name } => DialogSpec {
             kind: DialogKind::Save,
-            filters: vec![ALL_FILES],
+            title,
+            filters: vec![all_files()],
             default_extension: None,
             file_name: Some(plain_file_name(suggested_name)),
         },
         PickRequest::OpenIcon => DialogSpec {
             kind: DialogKind::Open,
-            filters: vec![one("*.png", "*.png"), ALL_FILES],
+            title,
+            filters: vec![png(), all_files()],
             default_extension: None,
             file_name: None,
         },
@@ -185,7 +201,7 @@ fn answer(handler: &Mutex<PickHandler>, token: PickToken, path: Option<PathBuf>)
 }
 
 impl FilePicker for WindowsFilePicker {
-    fn request(&mut self, token: PickToken, request: PickRequest) {
+    fn request(&mut self, token: PickToken, request: PickRequest, texts: PickTexts) {
         if self
             .pending
             .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
@@ -202,7 +218,7 @@ impl FilePicker for WindowsFilePicker {
             0 => None,
             handle => Some(handle),
         };
-        let spec = spec_for(&request);
+        let spec = spec_for(&request, &texts);
         let started = thread::Builder::new()
             .name("aegis-file-dialog".to_owned())
             .spawn(move || {
@@ -257,7 +273,7 @@ fn show(spec: &DialogSpec, owner: Option<isize>) -> Result<Option<PathBuf>, Stri
     .map_err(|e| describe("CoCreateInstance", &e))?;
 
     // the wide strings must outlive `SetFileTypes`
-    let names: Vec<Vec<u16>> = spec.filters.iter().map(|f| wide(f.name)).collect();
+    let names: Vec<Vec<u16>> = spec.filters.iter().map(|f| wide(&f.name)).collect();
     let patterns: Vec<Vec<u16>> = spec.filters.iter().map(|f| wide(f.pattern)).collect();
     let types: Vec<COMDLG_FILTERSPEC> = names
         .iter()
@@ -289,6 +305,12 @@ fn show(spec: &DialogSpec, owner: Option<isize>) -> Result<Option<PathBuf>, Stri
         dialog
             .SetFileTypeIndex(1)
             .map_err(|e| describe("SetFileTypeIndex", &e))?;
+        if let Some(title) = &spec.title {
+            let title = wide(title);
+            dialog
+                .SetTitle(PCWSTR(title.as_ptr()))
+                .map_err(|e| describe("SetTitle", &e))?;
+        }
         if let Some(extension) = spec.default_extension {
             let extension = wide(extension);
             dialog
@@ -355,10 +377,25 @@ mod tests {
         spec.filters.iter().map(|f| f.pattern).collect()
     }
 
+    fn names(spec: &DialogSpec) -> Vec<&str> {
+        spec.filters.iter().map(|f| f.name.as_str()).collect()
+    }
+
+    /// Texts that tell which of them ended up where.
+    fn texts() -> PickTexts {
+        PickTexts {
+            title: "T".into(),
+            database_filter: "DB".into(),
+            key_file_filter: "KEY".into(),
+            png_filter: "PNG".into(),
+            all_files_filter: "ALL".into(),
+        }
+    }
+
     #[test]
     fn every_request_has_a_filter_and_the_right_kind() {
         for request in all_requests() {
-            let spec = spec_for(&request);
+            let spec = spec_for(&request, &texts());
             assert!(!spec.filters.is_empty(), "{request:?}");
             let saving = matches!(
                 request,
@@ -380,37 +417,64 @@ mod tests {
     #[test]
     fn filters_and_extensions_match_each_request() {
         assert_eq!(
-            patterns(&spec_for(&PickRequest::OpenDatabase)),
+            patterns(&spec_for(&PickRequest::OpenDatabase, &texts())),
             ["*.kdbx", "*.*"]
         );
-        let new_db = spec_for(&PickRequest::SaveNewDatabase);
+        let new_db = spec_for(&PickRequest::SaveNewDatabase, &texts());
         assert_eq!(patterns(&new_db), ["*.kdbx"]);
         assert_eq!(new_db.default_extension, Some("kdbx"));
         assert_eq!(
-            patterns(&spec_for(&PickRequest::OpenKeyFile)),
+            patterns(&spec_for(&PickRequest::OpenKeyFile, &texts())),
             ["*.keyx;*.key", "*.*"]
         );
-        let new_key = spec_for(&PickRequest::SaveNewKeyFile);
+        let new_key = spec_for(&PickRequest::SaveNewKeyFile, &texts());
         assert_eq!(patterns(&new_key), ["*.keyx"]);
         assert_eq!(new_key.default_extension, Some("keyx"));
-        assert_eq!(patterns(&spec_for(&PickRequest::OpenAttachment)), ["*.*"]);
         assert_eq!(
-            patterns(&spec_for(&PickRequest::OpenIcon)),
+            patterns(&spec_for(&PickRequest::OpenAttachment, &texts())),
+            ["*.*"]
+        );
+        assert_eq!(
+            patterns(&spec_for(&PickRequest::OpenIcon, &texts())),
             ["*.png", "*.*"]
         );
-        let attachment = spec_for(&PickRequest::SaveAttachment {
-            suggested_name: "report.pdf".into(),
-        });
+        let attachment = spec_for(
+            &PickRequest::SaveAttachment {
+                suggested_name: "report.pdf".into(),
+            },
+            &texts(),
+        );
         assert_eq!(patterns(&attachment), ["*.*"]);
         assert_eq!(attachment.file_name.as_deref(), Some("report.pdf"));
         assert_eq!(attachment.default_extension, None);
     }
 
     #[test]
-    fn filter_names_are_patterns_not_words() {
-        // the platform crate has no visible text of its own: a name is the pattern itself
+    fn the_app_names_every_file_type_and_the_dialog() {
+        let spec = |r: PickRequest| spec_for(&r, &texts());
+        assert_eq!(names(&spec(PickRequest::OpenDatabase)), ["DB", "ALL"]);
+        assert_eq!(names(&spec(PickRequest::SaveNewDatabase)), ["DB"]);
+        assert_eq!(names(&spec(PickRequest::OpenKeyFile)), ["KEY", "ALL"]);
+        assert_eq!(names(&spec(PickRequest::SaveNewKeyFile)), ["KEY"]);
+        assert_eq!(names(&spec(PickRequest::OpenAttachment)), ["ALL"]);
+        assert_eq!(names(&spec(PickRequest::OpenIcon)), ["PNG", "ALL"]);
         for request in all_requests() {
-            for filter in spec_for(&request).filters {
+            let built = spec(request.clone());
+            assert_eq!(built.title.as_deref(), Some("T"), "{request:?}");
+            // a text of the platform itself never shows: every name is the app's
+            for filter in &built.filters {
+                assert!(["DB", "KEY", "PNG", "ALL"].contains(&filter.name.as_str()));
+            }
+        }
+    }
+
+    #[test]
+    fn empty_texts_fall_back_to_the_system_title_and_the_patterns() {
+        let empty = PickTexts::default();
+        for request in all_requests() {
+            let built = spec_for(&request, &empty);
+            assert_eq!(built.title, None, "{request:?}");
+            for filter in &built.filters {
                 assert_eq!(filter.name, filter.pattern);
             }
         }
@@ -475,12 +539,12 @@ mod tests {
     fn a_chosen_path_comes_back_with_the_token() {
         let fake = Fake::new(|| Ok(Some(PathBuf::from(r"C:\x\a.kdbx"))));
         let (mut picker, rx) = picker_with(&fake);
-        picker.request(7, PickRequest::OpenDatabase);
+        picker.request(7, PickRequest::OpenDatabase, texts());
         let picked = rx.recv_timeout(WAIT).expect("answer");
         assert_eq!(picked.token, 7);
         assert_eq!(picked.path, Some(PathBuf::from(r"C:\x\a.kdbx")));
         let seen = fake.seen.lock().expect("lock");
-        assert_eq!(seen[0].0, spec_for(&PickRequest::OpenDatabase));
+        assert_eq!(seen[0].0, spec_for(&PickRequest::OpenDatabase, &texts()));
     }
 
     #[test]
@@ -492,7 +556,7 @@ mod tests {
                 _ => panic!("dialog crashed"),
             });
             let (mut picker, rx) = picker_with(&fake);
-            picker.request(u64::from(script), PickRequest::OpenIcon);
+            picker.request(u64::from(script), PickRequest::OpenIcon, texts());
             let picked = rx.recv_timeout(WAIT).expect("answer");
             assert_eq!(picked.token, u64::from(script));
             assert_eq!(picked.path, None, "script {script}");
@@ -512,11 +576,11 @@ mod tests {
             Ok(Some(PathBuf::from(r"C:\x\first")))
         });
         let (mut picker, rx) = picker_with(&fake);
-        picker.request(1, PickRequest::OpenAttachment);
+        picker.request(1, PickRequest::OpenAttachment, texts());
         // we are here while the "dialog" is still open: the call did not block
         entered_rx.recv_timeout(WAIT).expect("dialog entered");
         assert!(picker.is_pending());
-        picker.request(2, PickRequest::OpenIcon);
+        picker.request(2, PickRequest::OpenIcon, texts());
         let second = rx.recv_timeout(WAIT).expect("second answered at once");
         assert_eq!((second.token, second.path), (2, None));
         assert_eq!(fake.seen.lock().expect("lock").len(), 1, "no second dialog");
@@ -530,13 +594,13 @@ mod tests {
     fn the_owner_window_is_given_to_the_dialog() {
         let fake = Fake::new(|| Ok(None));
         let (mut picker, rx) = picker_with(&fake);
-        picker.request(1, PickRequest::OpenDatabase);
+        picker.request(1, PickRequest::OpenDatabase, texts());
         rx.recv_timeout(WAIT).expect("answer");
         picker.set_owner_window(Some(0x1234));
-        picker.request(2, PickRequest::OpenDatabase);
+        picker.request(2, PickRequest::OpenDatabase, texts());
         rx.recv_timeout(WAIT).expect("answer");
         picker.set_owner_window(None);
-        picker.request(3, PickRequest::OpenDatabase);
+        picker.request(3, PickRequest::OpenDatabase, texts());
         rx.recv_timeout(WAIT).expect("answer");
         let owners: Vec<_> = fake
             .seen

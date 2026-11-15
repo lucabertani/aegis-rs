@@ -13,6 +13,7 @@ use report::{Report, Sample, check_thresholds};
 use std::process::ExitCode;
 use std::thread::sleep;
 use std::time::{Duration, Instant};
+use windows::Win32::Foundation::HWND;
 
 fn log(msg: &str) {
     eprintln!("[memcheck] {msg}");
@@ -40,11 +41,17 @@ fn take(pid: u32, name: &str) -> Result<Sample, String> {
 }
 
 /// Runs scroll/minimize/tray phases shared by both modes. `r.a` and `r.b` are already set.
-fn invasive_phases(cli: &Cli, pid: u32, r: &mut Report) -> Result<(), String> {
+fn invasive_phases(
+    cli: &Cli,
+    pid: u32,
+    r: &mut Report,
+    driven: &mut Option<HWND>,
+) -> Result<(), String> {
     if !cli.no_scroll {
         let pids = win::tree_pids(pid);
         match win::main_window(&pids) {
             Some(hwnd) => {
+                *driven = Some(hwnd);
                 log("posting 200 wheel notches down, 200 up (~4 s)");
                 for down in [true, false] {
                     for _ in 0..200 {
@@ -61,6 +68,7 @@ fn invasive_phases(cli: &Cli, pid: u32, r: &mut Report) -> Result<(), String> {
         let pids = win::tree_pids(pid);
         match win::main_window(&pids) {
             Some(hwnd) => {
+                *driven = Some(hwnd);
                 log("posting SC_MINIMIZE");
                 win::post_minimize(hwnd);
                 wait(cli.idle_secs, pid, "tray")?;
@@ -74,6 +82,28 @@ fn invasive_phases(cli: &Cli, pid: u32, r: &mut Report) -> Result<(), String> {
 
 fn file_size(p: &str) -> Option<u64> {
     std::fs::metadata(p).ok().map(|m| m.len())
+}
+
+/// Asks the launched program to close, as gently as it can be asked: WM_CLOSE to its main window
+/// only (the one visible now, or the one the run drove if it still exists). Windows the program
+/// keeps hidden for its own machinery (winit's event window, a tray icon's window) are left
+/// alone: closing them does not make the program quit and can stall it.
+///
+/// A program with no window at all (it went to the tray) has nothing to be asked, and nothing
+/// short of its own "quit" menu item would end it by itself: nothing is posted, and the caller's
+/// grace period then ends in `TerminateProcess`.
+fn close_launched(pid: u32, driven: Option<HWND>) {
+    let pids = win::tree_pids(pid);
+    let target = win::main_window(&pids).or_else(|| driven.filter(|h| win::window_exists(*h)));
+    match target {
+        Some(hwnd) => {
+            log("closing launched process: WM_CLOSE to its main window, 3 s grace");
+            win::post_close_window(hwnd);
+        }
+        None => {
+            log("no main window to close (the program is in the tray?): 3 s grace, then terminate");
+        }
+    }
 }
 
 fn do_run(cli: &Cli, exe: &str, args: &[String]) -> Result<Report, String> {
@@ -96,6 +126,8 @@ fn do_run(cli: &Cli, exe: &str, args: &[String]) -> Result<Report, String> {
         exe_size: file_size(exe),
         ..Default::default()
     };
+    // the window the run drives (found at the start): what is closed at the end, if it is still there
+    let mut driven: Option<HWND> = None;
     let result = (|| -> Result<(), String> {
         // Startup: poll for a visible main window of the root process (every ms), and of its
         // descendants (every 20th poll, a process snapshot is comparatively costly).
@@ -108,7 +140,8 @@ fn do_run(cli: &Cli, exe: &str, args: &[String]) -> Result<Report, String> {
                 vec![pid]
             };
             n += 1;
-            if win::main_window(&pids).is_some() {
+            if let Some(hwnd) = win::main_window(&pids) {
+                driven = Some(hwnd);
                 r.startup_ms = Some(t0.elapsed().as_secs_f64() * 1000.0);
                 break;
             }
@@ -131,12 +164,11 @@ fn do_run(cli: &Cli, exe: &str, args: &[String]) -> Result<Report, String> {
         r.a = Some(take(pid, "after_start")?);
         wait(cli.idle_secs, pid, "idle")?;
         r.b = Some(take(pid, "idle_open")?);
-        invasive_phases(cli, pid, &mut r)
+        invasive_phases(cli, pid, &mut r, &mut driven)
     })();
     // Always clean up what we launched (and only that).
     if matches!(child.try_wait(), Ok(None)) {
-        log("closing launched process (WM_CLOSE, 3 s grace)");
-        win::post_close(&[pid]);
+        close_launched(pid, driven);
         let end = Instant::now() + Duration::from_secs(3);
         while Instant::now() < end && matches!(child.try_wait(), Ok(None)) {
             sleep(Duration::from_millis(50));
@@ -198,7 +230,7 @@ fn do_attach(cli: &Cli, pid: Option<u32>, name: Option<&str>) -> Result<Report, 
     r.a = Some(take(pid, "after_start")?);
     wait(cli.idle_secs, pid, "idle")?;
     r.b = Some(take(pid, "idle_open")?);
-    invasive_phases(cli, pid, &mut r)?;
+    invasive_phases(cli, pid, &mut r, &mut None)?;
     Ok(r)
 }
 

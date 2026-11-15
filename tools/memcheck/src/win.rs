@@ -16,7 +16,7 @@ use windows::Win32::System::Threading::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     EnumWindows, GW_OWNER, GWL_EXSTYLE, GetWindow, GetWindowLongPtrW, GetWindowRect,
-    GetWindowThreadProcessId, IsWindowVisible, PostMessageW, WM_CLOSE, WM_MOUSEWHEEL,
+    GetWindowThreadProcessId, IsWindow, IsWindowVisible, PostMessageW, WM_CLOSE, WM_MOUSEWHEEL,
     WM_SYSCOMMAND, WS_EX_TOOLWINDOW,
 };
 use windows::core::PWSTR;
@@ -257,28 +257,16 @@ pub fn post_minimize(hwnd: HWND) {
     }
 }
 
-/// Posts WM_CLOSE to every visible-or-not top-level window of the given pids.
-pub fn post_close(pids: &[u32]) {
-    struct Close<'a>(&'a [u32]);
-    unsafe extern "system" fn cb(hwnd: HWND, lparam: LPARAM) -> windows::core::BOOL {
-        // SAFETY: lparam is the `&Close` passed below, alive for the whole call.
-        let st = unsafe { &*(lparam.0 as *const Close) };
-        let mut pid = 0u32;
-        // SAFETY: valid window handle from EnumWindows.
-        unsafe {
-            GetWindowThreadProcessId(hwnd, Some(&mut pid));
-            if st.0.contains(&pid) {
-                let _ = PostMessageW(Some(hwnd), WM_CLOSE, WPARAM(0), LPARAM(0));
-            }
-        }
-        true.into()
-    }
-    let st = Close(pids);
-    // SAFETY: synchronous enumeration; the pointer outlives the call.
+/// True while `hwnd` still names a window.
+pub fn window_exists(hwnd: HWND) -> bool {
+    // SAFETY: IsWindow accepts any handle value.
+    unsafe { IsWindow(Some(hwnd)) }.as_bool()
+}
+
+/// Posts WM_CLOSE to one window.
+pub fn post_close_window(hwnd: HWND) {
+    // SAFETY: see `post_wheel`.
     unsafe {
-        let _ = EnumWindows(
-            Some(cb),
-            LPARAM((&st as *const Close).cast::<()>() as isize),
-        );
+        let _ = PostMessageW(Some(hwnd), WM_CLOSE, WPARAM(0), LPARAM(0));
     }
 }

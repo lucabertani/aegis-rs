@@ -11,6 +11,7 @@ mod keyprotect;
 mod memprotect;
 mod session;
 mod sysinfo;
+mod timezone;
 mod tray;
 mod urlopen;
 pub(crate) mod wipe;
@@ -25,6 +26,7 @@ pub use keyprotect::{KEY_CUSTODY_ENTROPY, WindowsKeyProtector};
 pub use memprotect::WindowsMemoryProtector;
 pub use session::WindowsSessionEvents;
 pub use sysinfo::{WindowsSettingsDirectory, WindowsSystemLocale};
+pub use timezone::WindowsLocalTimeZone;
 pub use tray::WindowsTray;
 pub use urlopen::WindowsUrlOpener;
 

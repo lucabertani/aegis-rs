@@ -38,6 +38,10 @@ pub enum Event {
         /// Title of the active window, if known.
         active_window_title: Option<String>,
     },
+    /// Windows would not deliver the lock-screen and sleep notices when the program started
+    /// (D79/260): the app will not lock by itself in those cases, and says so with a warning.
+    /// Sent at most once; the warning waits for the main window if none is on screen.
+    SessionEventsUnavailable,
     /// The user did something with the tray icon (D67): the platform layer reports it as
     /// plain data. Open and left click show the main window, lock and quit follow the same
     /// paths as the buttons of the window.

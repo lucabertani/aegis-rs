@@ -279,3 +279,96 @@ fn a_released_window_shows_the_warning_again_after_a_tray_round_trip() {
     h.ui.activity();
     assert!(h.ui.notice().is_none());
 }
+
+// ---- Windows does not deliver the lock-screen notices (D79/260) ------------------------------
+
+fn session_warning_text(h: &Harness) -> String {
+    h.ui.notice().expect("the warning is on screen").text
+}
+
+const SESSION_WARNING_EN: &str = "Aegis does not receive screen-lock and sleep notices from Windows: it will not lock itself in those cases.";
+
+#[test]
+fn the_session_warning_is_a_sticky_warning_shown_at_once_when_the_window_is_up() {
+    let h = Harness::new();
+    h.start();
+    h.event(aegis_app::Event::SessionEventsUnavailable);
+    let notice = h.ui.notice().expect("a notice");
+    assert_eq!(notice.kind, NoticeKind::Warning);
+    assert_eq!(notice.text, SESSION_WARNING_EN);
+    // no expiry: nothing to wait for, and it is still there a long time later
+    assert_timers(&h, &[]);
+    h.advance(3600);
+    assert_eq!(session_warning_text(&h), SESSION_WARNING_EN);
+    // the user's first action after the window showed it removes it, as for every sticky warning
+    h.ui.activity();
+    assert!(h.ui.notice().is_none());
+}
+
+#[test]
+fn the_session_warning_is_not_lost_before_the_first_window() {
+    let mut settings = Settings::default();
+    settings.values.start_minimized = true;
+    let h = Harness::with_settings(settings);
+    h.ui.ready();
+    assert!(!h.ui.has_state());
+    // arrives while nothing is on screen: nothing is sent to the GUI
+    h.event(aegis_app::Event::SessionEventsUnavailable);
+    assert!(!h.ui.has_state());
+    h.advance(3600);
+    // the first time the main window is shown, the warning is in its very first snapshot
+    h.event(aegis_app::Event::ShowMainWindow);
+    let notice = h.ui.notice().expect("the warning");
+    assert_eq!(notice.kind, NoticeKind::Warning);
+    assert_eq!(notice.text, SESSION_WARNING_EN);
+}
+
+#[test]
+fn the_session_warning_waits_in_the_tray_and_the_quick_popup_does_not_spend_it() {
+    let h = Harness::new();
+    h.start();
+    h.event(aegis_app::Event::HideToTray);
+    assert!(h.ui.is_released());
+    let sent = h.sent_log().len();
+    h.event(aegis_app::Event::SessionEventsUnavailable);
+    assert_eq!(
+        h.sent_log().len(),
+        sent,
+        "a released GUI was sent something"
+    );
+    // the popup alone is not the main window: the warning stays owed
+    h.event(aegis_app::Event::GlobalShortcut {
+        active_window_title: None,
+    });
+    assert!(h.ui.notice().is_none());
+    h.event(aegis_app::Event::ShowMainWindow);
+    assert_eq!(session_warning_text(&h), SESSION_WARNING_EN);
+    assert_eq!(h.ui.notice().unwrap().kind, NoticeKind::Warning);
+}
+
+#[test]
+fn the_session_warning_survives_a_lock_that_nobody_asked_for_and_returns_after_the_tray() {
+    let h = open_standard();
+    h.event(aegis_app::Event::SessionEventsUnavailable);
+    assert_eq!(session_warning_text(&h), SESSION_WARNING_EN);
+    // the system locks the screen while no user action happened: the lock keeps the warning
+    h.event(aegis_app::Event::ScreenLocked);
+    assert_eq!(h.ui.lifecycle(), Some(aegis_ui_api::Lifecycle::Locked));
+    assert_eq!(session_warning_text(&h), SESSION_WARNING_EN);
+    // a window that was gone showed nothing: it comes back with the window
+    h.event(aegis_app::Event::HideToTray);
+    h.event(aegis_app::Event::ShowMainWindow);
+    assert_eq!(session_warning_text(&h), SESSION_WARNING_EN);
+    h.ui.activity();
+    assert!(h.ui.notice().is_none());
+}
+
+#[test]
+fn another_notice_replaces_the_session_warning() {
+    let h = open_standard();
+    h.event(aegis_app::Event::SessionEventsUnavailable);
+    copy(&h, "Bank");
+    assert_eq!(h.ui.notice().unwrap().kind, NoticeKind::Success);
+    h.advance(6);
+    assert!(h.ui.notice().is_none());
+}

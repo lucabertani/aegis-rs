@@ -173,11 +173,32 @@ pub enum PickRequest {
 /// Identifies a file-picker request; the answer carries the same token.
 pub type PickToken = u64;
 
+/// The texts of one file dialog, already translated: this crate has no visible string of its own
+/// (D79/258). They travel with every request, so a change of language needs no other call.
+///
+/// The names of the file types are all given, whatever the request: the implementation uses the
+/// ones the request's dialog lists (see the file types of each [`PickRequest`]). A name left empty
+/// is replaced by the pattern itself (`*.kdbx`); an empty title keeps the system's default one.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct PickTexts {
+    /// Title of the dialog.
+    pub title: String,
+    /// Name of the file type "KeePass database" (`*.kdbx`).
+    pub database_filter: String,
+    /// Name of the file type "key file" (`*.keyx`, `*.key`).
+    pub key_file_filter: String,
+    /// Name of the file type "PNG image" (`*.png`).
+    pub png_filter: String,
+    /// Name of the file type "all files" (`*.*`).
+    pub all_files_filter: String,
+}
+
 /// Native file dialogs. Asking never blocks: the answer comes back later, as an event of the
 /// app, with the token given here (`None` when the user cancelled).
 pub trait FilePicker: Send {
-    /// Shows a dialog for `request`; the app is told the outcome with `token`.
-    fn request(&mut self, token: PickToken, request: PickRequest);
+    /// Shows a dialog for `request`, with the title and the file-type names of `texts`; the app
+    /// is told the outcome with `token`.
+    fn request(&mut self, token: PickToken, request: PickRequest, texts: PickTexts);
 }
 
 /// Receives the outcome of each file-picker request, from a thread of the picker: it must only
@@ -213,6 +234,16 @@ pub trait SettingsDirectory: Send {
     /// The folder for the settings file, or `None` when the system has no such folder (then the
     /// settings are not kept between runs).
     fn settings_dir(&self) -> Option<PathBuf>;
+}
+
+/// The time zone of the user's computer, as the offset that holds **now** (step 3.11).
+///
+/// The app formats every date with it. It is asked each time, never cached, so that a change of
+/// daylight saving time (or of the zone) while the program runs is followed.
+pub trait LocalTimeZone: Send {
+    /// Seconds the local time is ahead of UTC at this moment (negative to the west), daylight
+    /// saving time included. `0` when the system does not say.
+    fn utc_offset_seconds(&self) -> i32;
 }
 
 /// Something that happened to the user's session or to the machine, which the app answers by
@@ -629,8 +660,8 @@ mod win;
 pub use win::{
     ForegroundMemory, KEY_CUSTODY_ENTROPY, RUN_KEY_PATH, RUN_VALUE_NAME, WindowsAutoType,
     WindowsAutostart, WindowsClipboard, WindowsFilePicker, WindowsHotkey, WindowsKeyProtector,
-    WindowsMemoryProtector, WindowsSessionEvents, WindowsSettingsDirectory, WindowsSystemLocale,
-    WindowsTray, WindowsUrlOpener, WindowsUserVerifier,
+    WindowsLocalTimeZone, WindowsMemoryProtector, WindowsSessionEvents, WindowsSettingsDirectory,
+    WindowsSystemLocale, WindowsTray, WindowsUrlOpener, WindowsUserVerifier,
 };
 
 #[cfg(test)]

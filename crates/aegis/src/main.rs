@@ -11,6 +11,8 @@
 compile_error!("enable one GUI feature: `ui-slint`");
 
 mod args;
+#[cfg(windows)]
+mod clock;
 mod owner;
 mod relay;
 mod stubs;

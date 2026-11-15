@@ -117,7 +117,8 @@ impl App {
     pub(crate) fn request_pick(&mut self, purpose: PickPurpose, request: PickRequest) {
         let token = self.token();
         self.picks.insert(token, purpose);
-        self.services.picker.request(token, request);
+        let texts = self.texts.pick_texts(&request);
+        self.services.picker.request(token, request, texts);
     }
 
     pub(crate) fn on_unlock_action(&mut self, action: UnlockAction) {
@@ -477,7 +478,7 @@ impl App {
         self.db = Some(Db::new(file, memo, &ctx));
         self.draft = None;
         self.reveals.clear();
-        self.clear_notice();
+        self.clear_notice_on_state_change();
         self.start_watching();
         // unlocking restarts the count of the inactivity lock
         self.note_activity();

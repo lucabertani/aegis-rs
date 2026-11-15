@@ -1,4 +1,4 @@
-//! Manual test of the small services: prints the settings folder and the language tag, then
+//! Manual test of the small services: prints the settings folder, the language tag and the UTC offset, then
 //! waits and prints every session lock and suspend notification.
 //!
 //! Run: `cargo run --release -p aegis-platform --example services_demo -- [pick-open | pick-save |
@@ -18,8 +18,9 @@ fn main() {
     use std::time::{Duration, Instant};
 
     use aegis_platform::{
-        FilePicker, PickRequest, SettingsDirectory, SystemLocale, UrlOpener, WindowsFilePicker,
-        WindowsSessionEvents, WindowsSettingsDirectory, WindowsSystemLocale, WindowsUrlOpener,
+        FilePicker, LocalTimeZone, PickRequest, PickTexts, SettingsDirectory, SystemLocale,
+        UrlOpener, WindowsFilePicker, WindowsLocalTimeZone, WindowsSessionEvents,
+        WindowsSettingsDirectory, WindowsSystemLocale, WindowsUrlOpener,
     };
 
     let mut mode = None;
@@ -50,7 +51,15 @@ fn main() {
                     suggested_name: "demo.txt".to_owned(),
                 }
             };
-            picker.request(1, request);
+            // the demo's own texts: the real ones are the app's, in the user's language
+            let texts = PickTexts {
+                title: "Demo dialog title".to_owned(),
+                database_filter: "Demo databases (*.kdbx)".to_owned(),
+                key_file_filter: "Demo key files (*.keyx, *.key)".to_owned(),
+                png_filter: "Demo PNG images (*.png)".to_owned(),
+                all_files_filter: "Demo all files (*.*)".to_owned(),
+            };
+            picker.request(1, request, texts);
             println!("the dialog is open; the program was not blocked by it");
             match rx.recv() {
                 Ok(picked) => println!("token {}: {:?}", picked.token, picked.path),
@@ -77,6 +86,10 @@ fn main() {
         WindowsSettingsDirectory.settings_dir()
     );
     println!("language tag:    {:?}", WindowsSystemLocale.language_tag());
+    println!(
+        "UTC offset now:  {} s",
+        WindowsLocalTimeZone.utc_offset_seconds()
+    );
 
     let (tx, rx) = mpsc::channel();
     let events = match WindowsSessionEvents::new(Box::new(move |notification| {

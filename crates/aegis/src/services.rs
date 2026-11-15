@@ -6,16 +6,19 @@
 use std::path::PathBuf;
 
 use aegis_app::runner::PlatformServices;
-use aegis_app::{StdFiles, StdSettingsStore, SystemClock};
+use aegis_app::{StdFiles, StdSettingsStore};
 use aegis_platform::{
     ForegroundMemory, PlatformError, WindowsAutoType, WindowsAutostart, WindowsClipboard,
-    WindowsFilePicker, WindowsHotkey, WindowsKeyProtector, WindowsMemoryProtector,
-    WindowsSessionEvents, WindowsSystemLocale, WindowsTray, WindowsUrlOpener, WindowsUserVerifier,
+    WindowsFilePicker, WindowsHotkey, WindowsKeyProtector, WindowsLocalTimeZone,
+    WindowsMemoryProtector, WindowsSessionEvents, WindowsSystemLocale, WindowsTray,
+    WindowsUrlOpener, WindowsUserVerifier,
 };
 
+use crate::clock::LocalClock;
 use crate::owner::{OwnedDialogs, OwnedPicker, OwnedVerifier, OwnerWindow};
 use crate::relay::{
-    EventRelay, picked_event, session_event, shortcut_event, tray_event, verification_event,
+    EventRelay, keep_or_warn, picked_event, session_event, shortcut_event, tray_event,
+    verification_event,
 };
 use crate::stubs::UnavailableHotkey;
 
@@ -64,7 +67,7 @@ pub fn build(
     }));
 
     Ok(PlatformServices {
-        clock: Box::new(SystemClock::new()),
+        clock: Box::new(LocalClock::new(WindowsLocalTimeZone)),
         clipboard: Box::new(WindowsClipboard::new()),
         autotype: Box::new(WindowsAutoType::new(foreground)),
         picker: Box::new(OwnedPicker::new(picker, owner.clone())),
@@ -82,11 +85,14 @@ pub fn build(
 }
 
 /// Starts the session notifications (lock, suspend). A failure leaves the program running
-/// without them and shows nothing (open question 260).
+/// without them and tells the app, which warns the user (D79/260): the warning waits in the
+/// relay until the app is connected, and in the app until a window shows it.
 pub fn session_events(relay: &EventRelay) -> Option<WindowsSessionEvents> {
-    let relay = relay.clone();
-    WindowsSessionEvents::new(Box::new(move |notification| {
-        relay.send(session_event(notification));
-    }))
-    .ok()
+    let handler_relay = relay.clone();
+    keep_or_warn(
+        WindowsSessionEvents::new(Box::new(move |notification| {
+            handler_relay.send(session_event(notification));
+        })),
+        relay,
+    )
 }
