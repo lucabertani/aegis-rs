@@ -4,21 +4,29 @@
 mod autostart;
 mod autotype;
 mod clipboard;
+mod filepicker;
 mod hello;
 mod hotkey;
 mod keyprotect;
 mod memprotect;
+mod session;
+mod sysinfo;
 mod tray;
+mod urlopen;
 pub(crate) mod wipe;
 
 pub use autostart::{RUN_KEY_PATH, RUN_VALUE_NAME, WindowsAutostart};
 pub use autotype::WindowsAutoType;
 pub use clipboard::WindowsClipboard;
+pub use filepicker::WindowsFilePicker;
 pub use hello::WindowsUserVerifier;
 pub use hotkey::{ForegroundMemory, WindowsHotkey};
 pub use keyprotect::{KEY_CUSTODY_ENTROPY, WindowsKeyProtector};
 pub use memprotect::WindowsMemoryProtector;
+pub use session::WindowsSessionEvents;
+pub use sysinfo::{WindowsSettingsDirectory, WindowsSystemLocale};
 pub use tray::WindowsTray;
+pub use urlopen::WindowsUrlOpener;
 
 /// A string as the NUL-terminated UTF-16 the system wants.
 pub(crate) fn wide(text: &str) -> Vec<u16> {

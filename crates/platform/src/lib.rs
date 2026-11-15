@@ -1,4 +1,4 @@
-//! OS services: tray, global hotkey, autostart, auto-type, clipboard, key custody, Windows Hello.
+//! OS services: tray, global hotkey, autostart, auto-type, clipboard, key custody, Windows Hello, file dialogs, URL opening, session events.
 //!
 //! Phase 3 fills this crate with the real implementations. It holds the **traits**
 //! that `aegis-app` needs to deliver a value (clipboard, auto-type) and to ask the user for a
@@ -180,6 +180,10 @@ pub trait FilePicker: Send {
     fn request(&mut self, token: PickToken, request: PickRequest);
 }
 
+/// Receives the outcome of each file-picker request, from a thread of the picker: it must only
+/// hand the answer over (to the app's mailbox) and return.
+pub type PickHandler = Box<dyn Fn(Picked) + Send>;
+
 /// A path chosen by the user, with the token of the request it answers.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Picked {
@@ -210,6 +214,21 @@ pub trait SettingsDirectory: Send {
     /// settings are not kept between runs).
     fn settings_dir(&self) -> Option<PathBuf>;
 }
+
+/// Something that happened to the user's session or to the machine, which the app answers by
+/// locking the database (D11). The executable turns each one into an event of the app; this crate
+/// does not know the app.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum SessionNotification {
+    /// The Windows session was locked (Win+L, or the screen saver with a password).
+    Locked,
+    /// The machine is about to go to sleep or hibernate.
+    Suspending,
+}
+
+/// Receives each [`SessionNotification`]. Called from the notifier's own thread, so it must only
+/// hand the notification over (to the app's mailbox) and return.
+pub type SessionHandler = Box<dyn Fn(SessionNotification) + Send>;
 
 /// Which of the two tray icons to show. They have the same shape and differ only by colour; the
 /// drawings are provisional until the GUI step.
@@ -609,8 +628,9 @@ mod win;
 #[cfg(windows)]
 pub use win::{
     ForegroundMemory, KEY_CUSTODY_ENTROPY, RUN_KEY_PATH, RUN_VALUE_NAME, WindowsAutoType,
-    WindowsAutostart, WindowsClipboard, WindowsHotkey, WindowsKeyProtector, WindowsMemoryProtector,
-    WindowsTray, WindowsUserVerifier,
+    WindowsAutostart, WindowsClipboard, WindowsFilePicker, WindowsHotkey, WindowsKeyProtector,
+    WindowsMemoryProtector, WindowsSessionEvents, WindowsSettingsDirectory, WindowsSystemLocale,
+    WindowsTray, WindowsUrlOpener, WindowsUserVerifier,
 };
 
 #[cfg(test)]
