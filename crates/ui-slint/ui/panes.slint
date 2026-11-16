@@ -1,0 +1,726 @@
+// The three panes of the main window: the group tree, the entry list and the detail pane. Each is
+// one focus scope (one stop of the Tab key); the keys inside a pane are decided by Rust
+// (`src/nav.rs`), which is told every key the pane does not take itself.
+
+import { Skin } from "skin.slint";
+import { Icon, IconName } from "icon.slint";
+import { Button, ButtonKind, IconButton } from "button.slint";
+import { Label, SecondaryLabel, SectionHeader, Separator } from "text.slint";
+import { ListRow, TreeRow } from "lists.slint";
+import { Badge, TagChip, EmptyState, Tone } from "feedback.slint";
+import { ListView, ScrollView } from "std-widgets.slint";
+import {
+    Labels, CommandFlags, Cmd, GroupRowData, EntryRowData, DetailData,
+} from "data.slint";
+
+// The box of a pane: the panel colour and a border that turns into the focus ring while the pane
+// has the keyboard. The content is the children.
+component PaneBox inherits Rectangle {
+    in property <bool> focused: false;
+
+    background: Skin.panel;
+    border-width: root.focused ? Skin.focus-width : Skin.border-width;
+    border-color: root.focused ? Skin.focus-ring : Skin.border;
+    border-radius: Skin.radius;
+}
+
+// The header line of a pane: its title, then the pane's own buttons (the children).
+component PaneHeader inherits HorizontalLayout {
+    in property <string> title;
+
+    height: Skin.control-height + Skin.space-s;
+    padding-left: Skin.space-m;
+    padding-right: Skin.space-s;
+    spacing: Skin.space-xs;
+    SectionHeader {
+        horizontal-stretch: 1;
+        vertical-alignment: center;
+        text: root.title;
+    }
+    @children
+}
+
+// A small icon button, centred in the header line or at the top of a row.
+component SmallButton inherits VerticalLayout {
+    in property <IconName> icon: IconName.none;
+    in property <string> tooltip;
+    in property <bool> enabled: true;
+    in property <ButtonKind> kind: ButtonKind.normal;
+    in property <bool> centred: true;
+    callback clicked;
+
+    alignment: root.centred ? center : start;
+    IconButton {
+        size: 24px;
+        icon-size: 14px;
+        icon: root.icon;
+        tooltip: root.tooltip;
+        enabled: root.enabled;
+        kind: root.kind;
+        clicked => {
+            root.clicked();
+        }
+    }
+}
+
+export component GroupsPane inherits Rectangle {
+    in property <[GroupRowData]> rows;
+    // the position of the selected group in `rows`, -1: none; the pane scrolls to it
+    in property <int> selected-row: -1;
+    in property <Labels> t;
+    in property <CommandFlags> can;
+    out property <bool> focused: scope.has-focus;
+    // a key the pane does not take itself: Rust decides (true: taken)
+    callback key(string, bool, bool, bool, int) -> bool;
+    callback row-clicked(int);
+    callback row-toggled(int);
+    callback command(Cmd, int);
+    callback focus-gained();
+
+    public function take-focus() {
+        scope.focus();
+    }
+    changed selected-row => {
+        if root.selected-row >= 0 {
+            root.ensure-visible(root.selected-row);
+        }
+    }
+    // scrolls the tree so that the row is in view
+    public function ensure-visible(index: int) {
+        let top = index * Skin.row-height;
+        if top + list.content-y < 0px {
+            list.content-y = -top;
+        } else if top + Skin.row-height + list.content-y > list.visible-height {
+            list.content-y = list.visible-height - top - Skin.row-height;
+        }
+    }
+
+    scope := FocusScope {
+        key-pressed(event) => {
+            if root.key(event.text, event.modifiers.control, event.modifiers.shift,
+                    event.modifiers.alt, floor(list.visible-height / Skin.row-height)) {
+                return accept;
+            }
+            reject
+        }
+        focus-gained => {
+            root.focus-gained();
+        }
+
+        PaneBox {
+            focused: scope.has-focus;
+            VerticalLayout {
+                padding: Skin.focus-width;
+                PaneHeader {
+                    title: root.t.groups;
+                    SmallButton {
+                        icon: IconName.add;
+                        tooltip: root.t.new-group;
+                        enabled: root.can.new-group;
+                        clicked => {
+                            root.command(Cmd.new-group, 0);
+                        }
+                    }
+                    SmallButton {
+                        icon: IconName.edit;
+                        tooltip: root.t.rename-group;
+                        enabled: root.can.rename-group;
+                        clicked => {
+                            root.command(Cmd.rename-group, 0);
+                        }
+                    }
+                    SmallButton {
+                        icon: IconName.delete;
+                        tooltip: root.t.delete-group;
+                        enabled: root.can.delete-group;
+                        kind: ButtonKind.danger;
+                        clicked => {
+                            root.command(Cmd.delete-group, 0);
+                        }
+                    }
+                    if root.can.empty-bin: SmallButton {
+                        icon: IconName.trash;
+                        tooltip: root.t.empty-bin;
+                        kind: ButtonKind.danger;
+                        clicked => {
+                            root.command(Cmd.empty-bin, 0);
+                        }
+                    }
+                    if root.can.restore-group: SmallButton {
+                        icon: IconName.restore;
+                        tooltip: root.t.restore;
+                        clicked => {
+                            root.command(Cmd.restore-group, 0);
+                        }
+                    }
+                }
+                Separator { }
+                Rectangle {
+                    vertical-stretch: 1;
+                    list := ListView {
+                        width: parent.width;
+                        height: parent.height;
+                        for row[index] in root.rows: TreeRow {
+                            text: row.name;
+                            count: row.count;
+                            depth: row.depth;
+                            expanded: row.expanded;
+                            has-children: row.has-children;
+                            selected: row.selected;
+                            list-focused: scope.has-focus;
+                            glyph: row.glyph;
+                            clicked => {
+                                scope.focus();
+                                root.row-clicked(index);
+                            }
+                            toggled => {
+                                scope.focus();
+                                root.row-toggled(index);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+export component EntriesPane inherits Rectangle {
+    in property <[EntryRowData]> rows;
+    in property <int> selected: -1;
+    // a search lists the whole database: the third column is the group
+    in property <bool> searching: false;
+    in property <Labels> t;
+    in property <CommandFlags> can;
+    out property <bool> focused: scope.has-focus;
+    // changes when the list shows another set of rows (another group, a search): it goes back
+    // to the top, then to the selection
+    in property <int> scroll-token: 0;
+    out property <int> page-rows: floor(list.visible-height / Skin.row-height);
+    callback key(string, bool, bool, bool, int) -> bool;
+    callback row-clicked(int);
+    callback command(Cmd, int);
+    callback focus-gained();
+
+    public function take-focus() {
+        scope.focus();
+    }
+    changed selected => {
+        if root.selected >= 0 {
+            root.ensure-visible(root.selected);
+        }
+    }
+    changed scroll-token => {
+        list.content-y = 0px;
+        if root.selected >= 0 {
+            root.ensure-visible(root.selected);
+        }
+    }
+    public function ensure-visible(index: int) {
+        let top = index * Skin.row-height;
+        if top + list.content-y < 0px {
+            list.content-y = -top;
+        } else if top + Skin.row-height + list.content-y > list.visible-height {
+            list.content-y = list.visible-height - top - Skin.row-height;
+        }
+    }
+
+    scope := FocusScope {
+        key-pressed(event) => {
+            if root.key(event.text, event.modifiers.control, event.modifiers.shift,
+                    event.modifiers.alt, root.page-rows) {
+                return accept;
+            }
+            reject
+        }
+        focus-gained => {
+            root.focus-gained();
+        }
+
+        PaneBox {
+            focused: scope.has-focus;
+            VerticalLayout {
+                padding: Skin.focus-width;
+                PaneHeader {
+                    title: root.t.entries;
+                    if root.can.restore-entry: SmallButton {
+                        icon: IconName.restore;
+                        tooltip: root.t.restore;
+                        clicked => {
+                            root.command(Cmd.restore-entry, 0);
+                        }
+                    }
+                    SmallButton {
+                        icon: IconName.delete;
+                        tooltip: root.t.delete-entry;
+                        enabled: root.can.delete-entry;
+                        kind: ButtonKind.danger;
+                        clicked => {
+                            root.command(Cmd.delete-entry, 0);
+                        }
+                    }
+                }
+                Separator { }
+                // the column titles, aligned with the cells of the rows below
+                HorizontalLayout {
+                    height: 24px;
+                    padding-left: Skin.space-m;
+                    padding-right: Skin.space-m;
+                    spacing: Skin.space-m;
+                    Rectangle {
+                        width: Skin.icon-size;
+                    }
+                    SectionHeader {
+                        preferred-width: 0px;
+                        min-width: 0px;
+                        horizontal-stretch: 38;
+                        vertical-alignment: center;
+                        text: root.t.title;
+                    }
+                    SectionHeader {
+                        preferred-width: 0px;
+                        min-width: 0px;
+                        horizontal-stretch: 30;
+                        vertical-alignment: center;
+                        text: root.t.username;
+                    }
+                    SectionHeader {
+                        preferred-width: 0px;
+                        min-width: 0px;
+                        horizontal-stretch: 32;
+                        vertical-alignment: center;
+                        text: root.searching ? root.t.groups : root.t.url;
+                    }
+                }
+                Separator { }
+                Rectangle {
+                    vertical-stretch: 1;
+                    list := ListView {
+                        width: parent.width;
+                        height: parent.height;
+                        for row[index] in root.rows: ListRow {
+                            selected: index == root.selected;
+                            list-focused: scope.has-focus;
+                            glyph: row.glyph;
+                            clicked => {
+                                scope.focus();
+                                root.row-clicked(index);
+                            }
+                            Label {
+                                preferred-width: 0px;
+                        min-width: 0px;
+                        horizontal-stretch: 38;
+                                text: row.title;
+                                color: (row.expired && index != root.selected) ? Skin.danger
+                                    : (row.in-bin && index != root.selected) ? Skin.text-secondary
+                                    : parent.text-color;
+                            }
+                            Label {
+                                preferred-width: 0px;
+                        min-width: 0px;
+                        horizontal-stretch: 30;
+                                text: row.username;
+                                color: parent.secondary-color;
+                            }
+                            Label {
+                                preferred-width: 0px;
+                        min-width: 0px;
+                        horizontal-stretch: 32;
+                                text: row.third;
+                                color: parent.secondary-color;
+                            }
+                        }
+                    }
+                    if root.rows.length == 0: EmptyState {
+                        width: parent.width;
+                        height: parent.height;
+                        icon: IconName.search;
+                        text: root.t.no-entries;
+                    }
+                }
+            }
+        }
+    }
+}
+
+// A labelled value of the detail pane: the label and the pane's buttons for it on one line, the
+// value (wrapped) below.
+component DetailField inherits VerticalLayout {
+    in property <string> label;
+    in property <string> value;
+    in property <brush> value-color: Skin.text;
+
+    spacing: Skin.space-xs;
+    HorizontalLayout {
+        spacing: Skin.space-xs;
+        SectionHeader {
+            horizontal-stretch: 1;
+            vertical-alignment: center;
+            text: root.label;
+        }
+        @children
+    }
+    if root.value != "": Text {
+        text: root.value;
+        color: root.value-color;
+        font-size: Skin.font-size;
+        wrap: word-wrap;
+    }
+}
+
+export component DetailPane inherits Rectangle {
+    in property <bool> has-detail: false;
+    in property <DetailData> detail;
+    in property <Labels> t;
+    in property <CommandFlags> can;
+    out property <bool> focused: scope.has-focus;
+    callback key(string, bool, bool, bool, int) -> bool;
+    callback command(Cmd, int);
+    callback focus-gained();
+
+    // changes when another entry is shown: the pane goes back to the top
+    in property <int> scroll-token: 0;
+
+    public function take-focus() {
+        scope.focus();
+    }
+    changed scroll-token => {
+        sv.content-y = 0px;
+    }
+    function scroll-to(y: length) {
+        sv.content-y = min(0px, max(sv.visible-height - sv.content-height, y));
+    }
+
+    scope := FocusScope {
+        key-pressed(event) => {
+            if root.key(event.text, event.modifiers.control, event.modifiers.shift,
+                    event.modifiers.alt, 0) {
+                return accept;
+            }
+            // the pane has nothing to select: the keys scroll it
+            if event.text == Key.DownArrow {
+                root.scroll-to(sv.content-y - 48px);
+                return accept;
+            }
+            if event.text == Key.UpArrow {
+                root.scroll-to(sv.content-y + 48px);
+                return accept;
+            }
+            if event.text == Key.PageDown {
+                root.scroll-to(sv.content-y - sv.visible-height + 24px);
+                return accept;
+            }
+            if event.text == Key.PageUp {
+                root.scroll-to(sv.content-y + sv.visible-height - 24px);
+                return accept;
+            }
+            if event.text == Key.Home {
+                root.scroll-to(0px);
+                return accept;
+            }
+            if event.text == Key.End {
+                root.scroll-to(-sv.content-height);
+                return accept;
+            }
+            reject
+        }
+        focus-gained => {
+            root.focus-gained();
+        }
+
+        PaneBox {
+            focused: scope.has-focus;
+            VerticalLayout {
+                padding: Skin.focus-width;
+                PaneHeader {
+                    title: root.t.details;
+                }
+                Separator { }
+                Rectangle {
+                    vertical-stretch: 1;
+                    if !root.has-detail: EmptyState {
+                        width: parent.width;
+                        height: parent.height;
+                        icon: IconName.key;
+                        text: root.t.no-selection;
+                    }
+                    sv := ScrollView {
+                        visible: root.has-detail;
+                        width: parent.width;
+                        height: parent.height;
+                        VerticalLayout {
+                            padding: Skin.space-l;
+                            spacing: Skin.space-l;
+                            // an older version of the entry (read only)
+                            if root.detail.viewing-version: Rectangle {
+                                height: banner.preferred-height + 2 * Skin.space-s;
+                                background: Skin.notice-info-bg;
+                                border-width: Skin.border-width;
+                                border-color: Skin.info;
+                                border-radius: Skin.radius;
+                                banner := VerticalLayout {
+                                    padding: Skin.space-s;
+                                    spacing: Skin.space-s;
+                                    Text {
+                                        text: root.t.viewing-version;
+                                        color: Skin.text;
+                                        font-size: Skin.font-size;
+                                        wrap: word-wrap;
+                                    }
+                                    HorizontalLayout {
+                                        alignment: start;
+                                        Button {
+                                            text: root.t.back;
+                                            clicked => {
+                                                root.command(Cmd.back-to-entry, 0);
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            HorizontalLayout {
+                                spacing: Skin.space-m;
+                                VerticalLayout {
+                                    alignment: start;
+                                    Icon {
+                                        glyph: root.detail.glyph;
+                                        size: 24px;
+                                        icon-color: Skin.text-secondary;
+                                    }
+                                }
+                                Text {
+                                    horizontal-stretch: 1;
+                                    text: root.detail.title;
+                                    color: Skin.text;
+                                    font-size: Skin.font-size-large;
+                                    font-weight: 600;
+                                    wrap: word-wrap;
+                                    vertical-alignment: center;
+                                }
+                            }
+                            if root.detail.username != "": DetailField {
+                                label: root.t.username;
+                                value: root.detail.username;
+                                SmallButton {
+                                    icon: IconName.copy;
+                                    tooltip: root.t.copy;
+                                    clicked => {
+                                        root.command(Cmd.copy-username, 0);
+                                    }
+                                }
+                            }
+                            if root.detail.has-password: DetailField {
+                                label: root.t.password;
+                                value: root.detail.password-text;
+                                SmallButton {
+                                    icon: root.detail.password-revealed ? IconName.hide : IconName.show;
+                                    tooltip: root.detail.password-revealed ? root.t.conceal : root.t.reveal;
+                                    clicked => {
+                                        root.command(Cmd.toggle-password, 0);
+                                    }
+                                }
+                                SmallButton {
+                                    icon: IconName.copy;
+                                    tooltip: root.t.copy;
+                                    clicked => {
+                                        root.command(Cmd.copy-password, 0);
+                                    }
+                                }
+                            }
+                            if root.detail.url != "": DetailField {
+                                label: root.t.url;
+                                value: root.detail.url;
+                                SmallButton {
+                                    icon: IconName.external-link;
+                                    tooltip: root.t.open-url;
+                                    clicked => {
+                                        root.command(Cmd.open-url, 0);
+                                    }
+                                }
+                                SmallButton {
+                                    icon: IconName.copy;
+                                    tooltip: root.t.copy;
+                                    clicked => {
+                                        root.command(Cmd.copy-url, 0);
+                                    }
+                                }
+                            }
+                            if root.detail.totp != 0: DetailField {
+                                label: root.t.totp;
+                                value: root.detail.totp == 2 ? root.t.totp-invalid : "";
+                                value-color: Skin.danger;
+                                if root.detail.totp == 1: SmallButton {
+                                    icon: IconName.copy;
+                                    tooltip: root.t.copy;
+                                    clicked => {
+                                        root.command(Cmd.copy-totp, 0);
+                                    }
+                                }
+                            }
+                            if root.detail.notes != "": DetailField {
+                                label: root.t.notes;
+                                value: root.detail.notes;
+                            }
+                            if root.detail.tags.length > 0: VerticalLayout {
+                                spacing: Skin.space-xs;
+                                SectionHeader {
+                                    text: root.t.tags;
+                                }
+                                HorizontalLayout {
+                                    spacing: Skin.space-s;
+                                    alignment: start;
+                                    for tag in root.detail.tags: TagChip {
+                                        text: tag;
+                                    }
+                                }
+                            }
+                            DetailField {
+                                label: root.t.expires;
+                                value: root.detail.expiry;
+                                value-color: root.detail.expired ? Skin.danger : Skin.text;
+                                if root.detail.expired: Badge {
+                                    text: root.t.expired;
+                                    tone: Tone.error;
+                                }
+                            }
+                            if root.detail.fields.length > 0: VerticalLayout {
+                                spacing: Skin.space-m;
+                                SectionHeader {
+                                    text: root.t.custom-fields;
+                                }
+                                Separator { }
+                                for field[index] in root.detail.fields: DetailField {
+                                    label: field.name;
+                                    value: field.value;
+                                    if field.protected: SmallButton {
+                                        icon: field.revealed ? IconName.hide : IconName.show;
+                                        tooltip: field.revealed ? root.t.conceal : root.t.reveal;
+                                        clicked => {
+                                            root.command(Cmd.toggle-field, index);
+                                        }
+                                    }
+                                    SmallButton {
+                                        icon: IconName.copy;
+                                        tooltip: root.t.copy;
+                                        clicked => {
+                                            root.command(Cmd.copy-field, index);
+                                        }
+                                    }
+                                }
+                            }
+                            if root.detail.attachments.length > 0: VerticalLayout {
+                                spacing: Skin.space-s;
+                                SectionHeader {
+                                    text: root.t.attachments;
+                                }
+                                Separator { }
+                                for item[index] in root.detail.attachments: HorizontalLayout {
+                                    spacing: Skin.space-s;
+                                    VerticalLayout {
+                                        alignment: center;
+                                        Icon {
+                                            name: IconName.attachment;
+                                            icon-color: Skin.text-secondary;
+                                        }
+                                    }
+                                    Label {
+                                        horizontal-stretch: 1;
+                                        min-width: 0px;
+                                        text: item.name;
+                                        vertical-alignment: center;
+                                    }
+                                    SecondaryLabel {
+                                        text: item.size;
+                                        vertical-alignment: center;
+                                    }
+                                    SmallButton {
+                                        icon: IconName.save;
+                                        tooltip: root.t.save-attachment;
+                                        clicked => {
+                                            root.command(Cmd.save-attachment, index);
+                                        }
+                                    }
+                                }
+                            }
+                            if root.detail.history.length > 0: VerticalLayout {
+                                spacing: Skin.space-s;
+                                SectionHeader {
+                                    text: root.t.history;
+                                }
+                                Separator { }
+                                for version[index] in root.detail.history: HorizontalLayout {
+                                    spacing: Skin.space-s;
+                                    VerticalLayout {
+                                        horizontal-stretch: 1;
+                                        alignment: center;
+                                        Label {
+                                            text: version.title;
+                                        }
+                                        SecondaryLabel {
+                                            text: version.modified;
+                                            font-size: Skin.font-size-small;
+                                        }
+                                    }
+                                    SmallButton {
+                                        icon: IconName.history;
+                                        tooltip: root.t.view-version;
+                                        clicked => {
+                                            root.command(Cmd.show-version, index);
+                                        }
+                                    }
+                                }
+                            }
+                            if root.detail.passkeys.length > 0: VerticalLayout {
+                                spacing: Skin.space-s;
+                                SectionHeader {
+                                    text: root.t.passkeys;
+                                }
+                                Separator { }
+                                for passkey in root.detail.passkeys: HorizontalLayout {
+                                    spacing: Skin.space-s;
+                                    VerticalLayout {
+                                        Label {
+                                            text: passkey.site;
+                                        }
+                                        SecondaryLabel {
+                                            text: passkey.user;
+                                            font-size: Skin.font-size-small;
+                                        }
+                                    }
+                                }
+                            }
+                            if root.detail.created != "" || root.detail.modified != "": VerticalLayout {
+                                spacing: Skin.space-xs;
+                                Separator { }
+                                if root.detail.created != "": HorizontalLayout {
+                                    spacing: Skin.space-s;
+                                    SecondaryLabel {
+                                        font-size: Skin.font-size-small;
+                                        text: root.t.created;
+                                    }
+                                    SecondaryLabel {
+                                        horizontal-stretch: 1;
+                                        font-size: Skin.font-size-small;
+                                        text: root.detail.created;
+                                    }
+                                }
+                                if root.detail.modified != "": HorizontalLayout {
+                                    spacing: Skin.space-s;
+                                    SecondaryLabel {
+                                        font-size: Skin.font-size-small;
+                                        text: root.t.modified;
+                                    }
+                                    SecondaryLabel {
+                                        horizontal-stretch: 1;
+                                        font-size: Skin.font-size-small;
+                                        text: root.detail.modified;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

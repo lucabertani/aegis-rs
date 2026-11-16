@@ -1,0 +1,158 @@
+// The data the main window draws. Rust (`src/shell.rs`) fills these structures from the state of
+// `ui-api`; the markup only draws them. No visible string is written here: every text of the
+// window is in `Labels` (the app's catalogue) or in the data itself (already translated).
+
+// The fixed labels, from the app's catalogue (names follow the catalogue keys).
+export struct Labels {
+    title: string,
+    search-placeholder: string,
+    clear-search: string,
+    groups: string,
+    entries: string,
+    details: string,
+    no-selection: string,
+    no-entries: string,
+    unsaved: string,
+    read-only: string,
+    expired: string,
+    save: string,
+    lock: string,
+    new-group: string,
+    rename-group: string,
+    delete-group: string,
+    empty-bin: string,
+    restore: string,
+    delete-entry: string,
+    open-url: string,
+    copy: string,
+    reveal: string,
+    conceal: string,
+    username: string,
+    password: string,
+    url: string,
+    notes: string,
+    tags: string,
+    expires: string,
+    created: string,
+    modified: string,
+    custom-fields: string,
+    attachments: string,
+    history: string,
+    totp: string,
+    totp-invalid: string,
+    passkeys: string,
+    save-attachment: string,
+    view-version: string,
+    viewing-version: string,
+    back: string,
+    name: string,
+    ok: string,
+    cancel: string,
+}
+
+// Which commands the panes offer now.
+export struct CommandFlags {
+    save: bool,
+    new-group: bool,
+    rename-group: bool,
+    delete-group: bool,
+    empty-bin: bool,
+    restore-group: bool,
+    delete-entry: bool,
+    restore-entry: bool,
+}
+
+// What a button asks for; Rust turns it into the action of the contract.
+export enum Cmd {
+    save,
+    lock,
+    new-group,
+    rename-group,
+    delete-group,
+    empty-bin,
+    restore-group,
+    delete-entry,
+    restore-entry,
+    copy-username,
+    copy-password,
+    copy-url,
+    copy-totp,
+    open-url,
+    toggle-password,
+    toggle-field,
+    copy-field,
+    save-attachment,
+    show-version,
+    back-to-entry,
+}
+
+export struct GroupRowData {
+    name: string,
+    depth: int,
+    has-children: bool,
+    expanded: bool,
+    selected: bool,
+    glyph: string,
+    count: string,
+}
+
+export struct EntryRowData {
+    title: string,
+    username: string,
+    third: string,
+    glyph: string,
+    expired: bool,
+    in-bin: bool,
+}
+
+export struct FieldData {
+    name: string,
+    value: string,
+    protected: bool,
+    revealed: bool,
+}
+
+export struct AttachmentData {
+    name: string,
+    size: string,
+}
+
+export struct HistoryData {
+    modified: string,
+    title: string,
+}
+
+export struct PasskeyData {
+    site: string,
+    user: string,
+}
+
+export struct DetailData {
+    title: string,
+    glyph: string,
+    username: string,
+    url: string,
+    notes: string,
+    has-password: bool,
+    // the mask, or the secret the app sent
+    password-text: string,
+    password-revealed: bool,
+    tags: [string],
+    expiry: string,
+    expired: bool,
+    created: string,
+    modified: string,
+    fields: [FieldData],
+    attachments: [AttachmentData],
+    history: [HistoryData],
+    passkeys: [PasskeyData],
+    // 0 none, 1 configured, 2 invalid
+    totp: int,
+    viewing-version: bool,
+}
+
+export struct DialogChoiceData {
+    label: string,
+    // 0 primary, 1 neutral, 2 destructive, 3 cancel
+    role: int,
+}

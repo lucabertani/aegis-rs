@@ -1,22 +1,32 @@
-//! What the main window shows and what the GUI does with each update, as plain Rust.
+//! What the window shows and what the GUI does with each update, as plain Rust.
 //!
 //! Nothing here touches Slint: [`Core`] folds the updates of the app into a [`Mirror`] and says
-//! what the window must look like afterwards ([`Outcome`]). The shell (`shell.rs`) only applies
-//! that to the real window, so every rule of the contract (D59) is tested without a window.
+//! what the window must look like afterwards ([`Outcome`]) and which of its parts changed
+//! ([`Dirty`]). The shell (`shell.rs`) only applies that to the real window, so every rule of the
+//! contract (D59) is tested without a window. The structures the markup draws are built in
+//! `views.rs`; what the keys and clicks mean is in `nav.rs`.
 //!
-//! Step 4.0 draws one thing: the background (dark or light), the window title and one line that
-//! names the state. Every other part of the state is accepted by the mirror and not drawn yet.
+//! The window has two faces: the main window of an unlocked database (step 4.2) and, until the
+//! unlock screen exists (step 4.3), one centred line that names the state.
 
-use aegis_ui_api::{Snapshot, Surface, TextKey, Theme, Transient, UiUpdate};
+use std::collections::HashMap;
 
-/// What the main window shows.
+use aegis_ui_api::{
+    Mirror, RevealTarget, SecretText, Snapshot, StateUpdate, Surface, TextKey, Theme, Transient,
+    UiUpdate,
+};
+
+use crate::views::{self, Revealed};
+
+/// What the window shows.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct View {
     /// Dark background and light text, or the reverse.
     pub dark: bool,
     /// The title of the window.
     pub title: String,
-    /// The centred line that names the state.
+    /// The centred line that names the state, for the surface that has no screen yet (the unlock
+    /// screen, step 4.3); empty for the main window.
     pub line: String,
     /// The surface the window stands for (what a close request refers to).
     pub surface: Surface,
@@ -38,9 +48,12 @@ pub(crate) fn is_dark(theme: Theme) -> bool {
 /// yet.
 pub(crate) fn view_of(snapshot: &Snapshot) -> Option<View> {
     let catalog = &snapshot.catalog;
-    let (surface, line) = if let Some(main) = snapshot.main.as_deref() {
-        // already translated by the app: the name of the open database
-        (Surface::Main, main.header.name.clone())
+    let (surface, title, line) = if let Some(main) = snapshot.main.as_deref() {
+        (
+            Surface::Main,
+            views::window_title(main, catalog),
+            String::new(),
+        )
     } else {
         let unlock = snapshot.unlock.as_deref()?;
         // no key says "no database" or "locked" for a window title, so the closest existing
@@ -50,14 +63,156 @@ pub(crate) fn view_of(snapshot: &Snapshot) -> Option<View> {
         } else {
             TextKey::QuickLocked
         };
-        (Surface::Unlock, catalog.get(key).to_owned())
+        (
+            Surface::Unlock,
+            catalog.get(TextKey::AppName).to_owned(),
+            catalog.get(key).to_owned(),
+        )
     };
     Some(View {
         dark: is_dark(snapshot.appearance.theme),
-        title: catalog.get(TextKey::AppName).to_owned(),
+        title,
         line,
         surface,
     })
+}
+
+/// Which parts of the window an update changed. The shell redraws only these: a keystroke in the
+/// search box changes the list and nothing else, so nothing else is rebuilt.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Dirty {
+    /// Theme, title, surface.
+    pub window: bool,
+    /// The fixed labels (language).
+    pub labels: bool,
+    /// The group tree.
+    pub groups: bool,
+    /// The entry rows and their order.
+    pub list: bool,
+    /// The selected entry.
+    pub selection: bool,
+    /// The detail pane (including what is revealed in it).
+    pub detail: bool,
+    /// The dialog.
+    pub dialog: bool,
+    /// The notice.
+    pub notice: bool,
+    /// The text of the search box.
+    pub search: bool,
+    /// Which commands are available.
+    pub commands: bool,
+}
+
+impl Dirty {
+    /// Everything: a snapshot, or a state that replaces the whole window.
+    pub(crate) fn all() -> Self {
+        Self {
+            window: true,
+            labels: true,
+            groups: true,
+            list: true,
+            selection: true,
+            detail: true,
+            dialog: true,
+            notice: true,
+            search: true,
+            commands: true,
+        }
+    }
+
+    fn merge(&mut self, other: Self) {
+        self.window |= other.window;
+        self.labels |= other.labels;
+        self.groups |= other.groups;
+        self.list |= other.list;
+        self.selection |= other.selection;
+        self.detail |= other.detail;
+        self.dialog |= other.dialog;
+        self.notice |= other.notice;
+        self.search |= other.search;
+        self.commands |= other.commands;
+    }
+
+    /// What `update` changes. An update of a surface the window does not draw changes nothing.
+    fn of(update: &UiUpdate) -> Self {
+        match update {
+            UiUpdate::Snapshot(_) => Self::all(),
+            UiUpdate::Release => Self {
+                window: true,
+                ..Self::default()
+            },
+            UiUpdate::State(change) => Self::of_state(change),
+            UiUpdate::Batch(changes) => {
+                let mut dirty = Self::default();
+                for change in changes {
+                    dirty.merge(Self::of_state(change));
+                }
+                dirty
+            }
+            UiUpdate::Transient(_) => Self::default(),
+        }
+    }
+
+    fn of_state(change: &StateUpdate) -> Self {
+        let window = Self {
+            window: true,
+            ..Self::default()
+        };
+        match change {
+            StateUpdate::Catalog(_) | StateUpdate::Main(_) => Self::all(),
+            StateUpdate::Appearance(_) | StateUpdate::Lifecycle(_) | StateUpdate::Unlock(_) => {
+                window
+            }
+            StateUpdate::Header(_) => Self {
+                commands: true,
+                ..window
+            },
+            // the tree decides whether the list shows a group or a search
+            StateUpdate::Groups { .. } => Self {
+                groups: true,
+                list: true,
+                commands: true,
+                ..Self::default()
+            },
+            StateUpdate::EntryList(_) => Self {
+                list: true,
+                selection: true,
+                ..Self::default()
+            },
+            StateUpdate::EntryOrder { .. } => Self {
+                list: true,
+                selection: true,
+                search: true,
+                ..Self::default()
+            },
+            StateUpdate::SelectedEntry(_) => Self {
+                selection: true,
+                ..Self::default()
+            },
+            StateUpdate::Detail(_) => Self {
+                detail: true,
+                commands: true,
+                ..Self::default()
+            },
+            StateUpdate::Dialogs(_) => Self {
+                dialog: true,
+                ..Self::default()
+            },
+            StateUpdate::Notice(_) => Self {
+                notice: true,
+                ..Self::default()
+            },
+            // the keyboard focus is the GUI's to move; the app only remembers it
+            StateUpdate::Focus(_)
+            | StateUpdate::Icons(_)
+            | StateUpdate::Editor(_)
+            | StateUpdate::QuickSearch(_)
+            | StateUpdate::QuickSearchResults { .. }
+            | StateUpdate::Settings(_)
+            | StateUpdate::DatabaseSettings(_)
+            | StateUpdate::About(_) => Self::default(),
+        }
+    }
 }
 
 /// What the window must do after an update.
@@ -67,12 +222,23 @@ pub(crate) struct Outcome {
     pub view: Option<View>,
     /// Bring the window to the front and give it the focus.
     pub raise: bool,
+    /// What changed.
+    pub dirty: Dirty,
 }
 
-/// The GUI's state: the mirror of the app's, and the rules of the contract.
+/// The GUI's state: the mirror of the app's, the values the app revealed, and the rules of the
+/// contract.
 #[derive(Debug, Default)]
 pub(crate) struct Core {
-    mirror: aegis_ui_api::Mirror,
+    mirror: Mirror,
+    /// The secrets the app sent on request, until it conceals them. Wiped when dropped.
+    reveals: HashMap<RevealTarget, SecretText>,
+}
+
+impl Revealed for Core {
+    fn revealed(&self, target: RevealTarget) -> Option<&str> {
+        self.reveals.get(&target).map(SecretText::as_str)
+    }
 }
 
 impl Core {
@@ -83,21 +249,56 @@ impl Core {
 
     /// Folds one update in and says what the window must do.
     ///
-    /// - a snapshot rebuilds everything, whatever came before; a release leaves nothing;
+    /// - a snapshot rebuilds everything, whatever came before, and **keeps** what is revealed; a
+    ///   release leaves nothing, revealed values included (D59);
     /// - a partial update with no snapshot is refused by the mirror and changes nothing;
-    /// - a transient is never kept: with no window it is dropped, and with a window it is
-    ///   dropped too, because step 4.0 draws no secret (a reveal or a TOTP code is wiped as it
-    ///   is dropped); only a raise of the window that exists has an effect.
+    /// - a revealed value is kept until the app conceals it, and dropped on arrival when there is
+    ///   no main window to show it in; a TOTP code is always dropped (step 4.5 draws it); a raise
+    ///   of the window that exists has an effect.
     pub(crate) fn apply(&mut self, update: UiUpdate) -> Outcome {
+        let mut dirty = Dirty::of(&update);
+        let releasing = matches!(update, UiUpdate::Release);
         let mut raise = false;
-        if let Some(transient) = self.mirror.apply(update) {
+        let transient = self.mirror.apply(update);
+        if releasing {
+            self.reveals.clear();
+        }
+        let had_main = self
+            .mirror
+            .state()
+            .is_some_and(|state| state.main.is_some());
+        if let Some(transient) = transient {
             let had_window = self.view().is_some();
-            raise = had_window
-                && matches!(transient, Transient::Raise(Surface::Main | Surface::Unlock));
+            match transient {
+                Transient::Raise(Surface::Main | Surface::Unlock) => raise = had_window,
+                Transient::Reveal { target, value } => {
+                    if had_main {
+                        self.reveals.insert(target, value);
+                        dirty.detail = true;
+                    }
+                }
+                Transient::Conceal(target) => {
+                    self.reveals.remove(&target);
+                    dirty.detail = true;
+                }
+                Transient::ConcealAll => {
+                    self.reveals.clear();
+                    dirty.detail = true;
+                }
+                Transient::Raise(_)
+                | Transient::ClearSecretInputs
+                | Transient::TotpCode(_)
+                | Transient::TotpHidden(_) => {}
+            }
+        }
+        // nothing to show a secret in any more (locked, or no window)
+        if !had_main {
+            self.reveals.clear();
         }
         Outcome {
             view: self.view(),
             raise,
+            dirty,
         }
     }
 
@@ -106,10 +307,21 @@ impl Core {
         self.mirror.state().and_then(view_of)
     }
 
+    /// The state the window draws; `None` before the first snapshot and after a release.
+    pub(crate) fn state(&self) -> Option<&Snapshot> {
+        self.mirror.state()
+    }
+
     /// Updates the app sent in the wrong order (a partial update with no snapshot).
     #[cfg(test)]
     pub(crate) fn rejected(&self) -> usize {
         self.mirror.rejected()
+    }
+
+    /// How many values are revealed (for tests).
+    #[cfg(test)]
+    pub(crate) fn revealed_count(&self) -> usize {
+        self.reveals.len()
     }
 }
 
@@ -118,8 +330,9 @@ mod tests {
     use std::sync::Arc;
 
     use aegis_ui_api::{
-        Appearance, Catalog, DatabaseHeader, EntryList, GroupTree, Language, Lifecycle, MainWindow,
-        Pane, Revision, RowView, SecretText, StateUpdate, TotpCode, TotpOwner, UnlockScreen,
+        Appearance, Catalog, DatabaseHeader, Dialog, DialogChoice, DialogId, DialogKind, EntryId,
+        EntryList, GroupId, GroupTree, Language, Lifecycle, MainWindow, Notice, NoticeKind, Pane,
+        Revision, RowOrder, RowView, SecretText, StateUpdate, TotpCode, TotpOwner, UnlockScreen,
     };
 
     use super::*;
@@ -184,10 +397,26 @@ mod tests {
         UiUpdate::Snapshot(Box::new(snapshot))
     }
 
+    fn state(change: StateUpdate) -> UiUpdate {
+        UiUpdate::State(change)
+    }
+
+    fn reveal(target: RevealTarget, text: &str) -> UiUpdate {
+        UiUpdate::Transient(Transient::Reveal {
+            target,
+            value: SecretText::copy_of(text),
+        })
+    }
+
+    fn password_of(n: u8) -> RevealTarget {
+        RevealTarget::EntryPassword(EntryId::from_bytes([n; 16]))
+    }
+
     #[test]
     fn nothing_is_drawn_before_the_first_snapshot() {
         let core = Core::new();
         assert_eq!(core.view(), None);
+        assert!(core.state().is_none());
     }
 
     #[test]
@@ -206,9 +435,10 @@ mod tests {
     }
 
     #[test]
-    fn unlocked_shows_the_name_the_app_sent() {
+    fn unlocked_is_the_main_window_titled_with_the_database() {
         let view = view_of(&unlocked("Family")).expect("window");
-        assert_eq!(view.line, "Family");
+        assert_eq!(view.title, "Family - <app.name>");
+        assert_eq!(view.line, "");
         assert_eq!(view.surface, Surface::Main);
     }
 
@@ -229,19 +459,19 @@ mod tests {
         let mut core = Core::new();
         let out = core.apply(snapshot_update(locked(Theme::Dark, "")));
         assert!(out.view.is_some());
+        assert_eq!(out.dirty, Dirty::all());
         let out = core.apply(UiUpdate::Release);
         assert_eq!(out.view, None);
+        assert!(core.state().is_none());
         // and a later snapshot builds it again from nothing
         let out = core.apply(snapshot_update(unlocked("Again")));
-        assert_eq!(out.view.expect("window").line, "Again");
+        assert_eq!(out.view.expect("window").title, "Again - <app.name>");
     }
 
     #[test]
     fn partial_updates_with_no_snapshot_are_ignored() {
         let mut core = Core::new();
-        let out = core.apply(UiUpdate::State(StateUpdate::Appearance(appearance(
-            Theme::Light,
-        ))));
+        let out = core.apply(state(StateUpdate::Appearance(appearance(Theme::Light))));
         assert_eq!(out.view, None);
         let out = core.apply(UiUpdate::Batch(vec![
             StateUpdate::Lifecycle(Lifecycle::Unlocked),
@@ -252,7 +482,7 @@ mod tests {
         // and after a release as well
         core.apply(snapshot_update(locked(Theme::Dark, "")));
         core.apply(UiUpdate::Release);
-        let out = core.apply(UiUpdate::State(StateUpdate::Main(Some(main_window("x")))));
+        let out = core.apply(state(StateUpdate::Main(Some(main_window("x")))));
         assert_eq!(out.view, None);
     }
 
@@ -260,9 +490,7 @@ mod tests {
     fn partial_updates_change_the_window() {
         let mut core = Core::new();
         core.apply(snapshot_update(locked(Theme::Dark, "")));
-        let out = core.apply(UiUpdate::State(StateUpdate::Appearance(appearance(
-            Theme::Light,
-        ))));
+        let out = core.apply(state(StateUpdate::Appearance(appearance(Theme::Light))));
         assert!(!out.view.expect("window").dark);
         let out = core.apply(UiUpdate::Batch(vec![
             StateUpdate::Lifecycle(Lifecycle::Unlocked),
@@ -270,11 +498,11 @@ mod tests {
             StateUpdate::Main(Some(main_window("Work"))),
         ]));
         let view = out.view.expect("window");
-        assert_eq!(view.line, "Work");
+        assert_eq!(view.title, "Work - <app.name>");
         assert_eq!(view.surface, Surface::Main);
-        // parts that are not drawn are accepted
-        let out = core.apply(UiUpdate::State(StateUpdate::Focus(Pane::Search)));
-        assert_eq!(out.view.expect("window").line, "Work");
+        // the keyboard focus is the GUI's own: the app's note of it changes nothing
+        let out = core.apply(state(StateUpdate::Focus(Pane::Search)));
+        assert_eq!(out.dirty, Dirty::default());
         assert_eq!(core.rejected(), 0);
     }
 
@@ -283,23 +511,190 @@ mod tests {
         let mut core = Core::new();
         core.apply(snapshot_update(unlocked("One")));
         let out = core.apply(snapshot_update(unlocked("Two")));
-        assert_eq!(out.view.expect("window").line, "Two");
+        assert_eq!(out.view.expect("window").title, "Two - <app.name>");
+        assert_eq!(out.dirty, Dirty::all());
+    }
+
+    #[test]
+    fn each_update_marks_only_the_parts_it_changes() {
+        let mut core = Core::new();
+        core.apply(snapshot_update(unlocked("Db")));
+        let revision = Revision::new(1);
+        let order = RowOrder {
+            table: revision,
+            indices: Arc::from(Vec::new()),
+        };
+        // a new table first, so that an order for it is accepted
+        core.apply(state(StateUpdate::EntryList(EntryList {
+            rows: RowView::empty(revision),
+            selected: None,
+        })));
+        let dirty = |core: &mut Core, change: StateUpdate| core.apply(state(change)).dirty;
+
+        let search = dirty(
+            &mut core,
+            StateUpdate::EntryOrder {
+                query: "x".to_owned(),
+                order,
+                selected: None,
+            },
+        );
+        assert!(search.list && search.selection && search.search);
+        assert!(!search.groups && !search.detail && !search.window && !search.dialog);
+
+        let selection = dirty(&mut core, StateUpdate::SelectedEntry(None));
+        assert!(selection.selection);
+        assert!(!selection.list && !selection.detail && !selection.groups);
+
+        let detail = dirty(&mut core, StateUpdate::Detail(None));
+        assert!(detail.detail && detail.commands);
+        assert!(!detail.list);
+
+        let groups = dirty(
+            &mut core,
+            StateUpdate::Groups {
+                tree: GroupTree::default(),
+                selected: Some(GroupId::from_bytes([1; 16])),
+            },
+        );
+        assert!(groups.groups && groups.list && groups.commands);
+        assert!(!groups.detail && !groups.dialog);
+
+        let notice = dirty(
+            &mut core,
+            StateUpdate::Notice(Some(Notice {
+                kind: NoticeKind::Info,
+                text: "x".to_owned(),
+            })),
+        );
+        assert_eq!(
+            notice,
+            Dirty {
+                notice: true,
+                ..Dirty::default()
+            }
+        );
+
+        let dialogs = dirty(&mut core, StateUpdate::Dialogs(Vec::new()));
+        assert_eq!(
+            dialogs,
+            Dirty {
+                dialog: true,
+                ..Dirty::default()
+            }
+        );
+
+        let header = dirty(
+            &mut core,
+            StateUpdate::Header(DatabaseHeader {
+                name: "n".to_owned(),
+                path: String::new(),
+                unsaved: true,
+                read_only: false,
+            }),
+        );
+        assert!(header.window && header.commands);
+
+        // surfaces this window does not draw change nothing
+        assert_eq!(
+            dirty(&mut core, StateUpdate::Editor(None)),
+            Dirty::default()
+        );
+        assert_eq!(
+            dirty(&mut core, StateUpdate::Settings(None)),
+            Dirty::default()
+        );
+    }
+
+    #[test]
+    fn a_batch_marks_the_union_of_its_parts() {
+        let mut core = Core::new();
+        core.apply(snapshot_update(unlocked("Db")));
+        let out = core.apply(UiUpdate::Batch(vec![
+            StateUpdate::SelectedEntry(None),
+            StateUpdate::Detail(None),
+            StateUpdate::Notice(None),
+        ]));
+        assert!(out.dirty.selection && out.dirty.detail && out.dirty.notice);
+        assert!(!out.dirty.list && !out.dirty.groups);
+    }
+
+    #[test]
+    fn a_dialog_in_the_state_is_found_in_the_mirror() {
+        let mut core = Core::new();
+        core.apply(snapshot_update(unlocked("Db")));
+        core.apply(state(StateUpdate::Dialogs(vec![Dialog {
+            id: DialogId::new(1),
+            kind: DialogKind::Info,
+            title: "t".to_owned(),
+            message: "m".to_owned(),
+            detail: None,
+            choices: Vec::<DialogChoice>::new(),
+            default_choice: None,
+            cancel_choice: None,
+        }])));
+        assert_eq!(core.state().expect("state").dialogs.len(), 1);
+    }
+
+    // ---- secrets (D59) -------------------------------------------------------------------------
+
+    #[test]
+    fn a_revealed_value_is_kept_until_the_app_conceals_it() {
+        let mut core = Core::new();
+        core.apply(snapshot_update(unlocked("Db")));
+        let out = core.apply(reveal(password_of(1), "hunter2"));
+        assert!(out.dirty.detail, "the pane is redrawn with the value");
+        assert_eq!(core.revealed(password_of(1)), Some("hunter2"));
+        // other updates leave it alone
+        core.apply(state(StateUpdate::Notice(None)));
+        assert_eq!(core.revealed(password_of(1)), Some("hunter2"));
+        // a resync keeps it (D59)
+        core.apply(snapshot_update(unlocked("Db")));
+        assert_eq!(core.revealed(password_of(1)), Some("hunter2"));
+        // one value concealed, the other stays
+        core.apply(reveal(password_of(2), "other"));
+        let out = core.apply(UiUpdate::Transient(Transient::Conceal(password_of(1))));
+        assert!(out.dirty.detail);
+        assert_eq!(core.revealed(password_of(1)), None);
+        assert_eq!(core.revealed(password_of(2)), Some("other"));
+        let out = core.apply(UiUpdate::Transient(Transient::ConcealAll));
+        assert!(out.dirty.detail);
+        assert_eq!(core.revealed_count(), 0);
+    }
+
+    #[test]
+    fn a_release_drops_every_revealed_value() {
+        let mut core = Core::new();
+        core.apply(snapshot_update(unlocked("Db")));
+        core.apply(reveal(password_of(1), "hunter2"));
+        core.apply(UiUpdate::Release);
+        assert_eq!(core.revealed_count(), 0);
+        core.apply(snapshot_update(unlocked("Db")));
+        assert_eq!(core.revealed(password_of(1)), None, "not shown again");
+    }
+
+    #[test]
+    fn a_lock_with_no_main_window_drops_the_values_too() {
+        let mut core = Core::new();
+        core.apply(snapshot_update(unlocked("Db")));
+        core.apply(reveal(password_of(1), "hunter2"));
+        core.apply(snapshot_update(locked(Theme::Dark, "x.kdbx")));
+        assert_eq!(core.revealed_count(), 0);
     }
 
     #[test]
     fn secrets_and_raise_with_no_window_are_dropped() {
         let mut core = Core::new();
-        let reveal = UiUpdate::Transient(Transient::Reveal {
-            target: aegis_ui_api::RevealTarget::EditorPassword,
-            value: SecretText::copy_of("secret"),
-        });
+        let out = core.apply(reveal(RevealTarget::EditorPassword, "secret"));
         assert_eq!(
-            core.apply(reveal),
+            out,
             Outcome {
                 view: None,
-                raise: false
+                raise: false,
+                dirty: Dirty::default()
             }
         );
+        assert_eq!(core.revealed_count(), 0);
         let code = UiUpdate::Transient(Transient::TotpCode(TotpCode {
             owner: TotpOwner::Editor,
             code: SecretText::copy_of("123456"),
@@ -312,9 +707,35 @@ mod tests {
         // after a release too
         core.apply(snapshot_update(unlocked("x")));
         core.apply(UiUpdate::Release);
+        let out = core.apply(reveal(password_of(1), "late"));
+        assert_eq!(core.revealed_count(), 0);
+        assert!(!out.dirty.detail);
         let out = core.apply(UiUpdate::Transient(Transient::Raise(Surface::Unlock)));
         assert!(!out.raise);
         assert_eq!(out.view, None);
+    }
+
+    #[test]
+    fn a_value_revealed_while_only_the_unlock_screen_exists_is_dropped() {
+        let mut core = Core::new();
+        core.apply(snapshot_update(locked(Theme::Dark, "")));
+        core.apply(reveal(password_of(1), "secret"));
+        assert_eq!(core.revealed_count(), 0);
+    }
+
+    #[test]
+    fn a_totp_code_is_never_kept() {
+        let mut core = Core::new();
+        core.apply(snapshot_update(unlocked("x")));
+        let code = UiUpdate::Transient(Transient::TotpCode(TotpCode {
+            owner: TotpOwner::Entry(EntryId::from_bytes([1; 16])),
+            code: SecretText::copy_of("123456"),
+            seconds_remaining: 5,
+            period: 30,
+        }));
+        let out = core.apply(code);
+        assert_eq!(out.dirty, Dirty::default());
+        assert_eq!(core.revealed_count(), 0);
     }
 
     #[test]
@@ -327,20 +748,15 @@ mod tests {
         )));
         // a state with no drawn surface: still nothing to raise
         let out = core.apply(UiUpdate::Transient(Transient::Raise(Surface::Main)));
-        assert_eq!(
-            out,
-            Outcome {
-                view: None,
-                raise: false
-            }
-        );
+        assert!(!out.raise);
+        assert_eq!(out.view, None);
     }
 
     #[test]
     fn raise_with_a_window_asks_to_bring_it_to_the_front() {
         let mut core = Core::new();
-        core.apply(snapshot_update(locked(Theme::Dark, "")));
-        let out = core.apply(UiUpdate::Transient(Transient::Raise(Surface::Unlock)));
+        core.apply(snapshot_update(unlocked("x")));
+        let out = core.apply(UiUpdate::Transient(Transient::Raise(Surface::Main)));
         assert!(out.raise);
         assert!(out.view.is_some());
         // a surface that is not drawn has nothing to raise
@@ -351,17 +767,16 @@ mod tests {
     #[test]
     fn other_transients_change_nothing() {
         let mut core = Core::new();
-        core.apply(snapshot_update(locked(Theme::Dark, "")));
+        core.apply(snapshot_update(unlocked("x")));
         let before = core.view();
         for transient in [
-            Transient::ConcealAll,
             Transient::ClearSecretInputs,
             Transient::TotpHidden(TotpOwner::Editor),
-            Transient::Conceal(aegis_ui_api::RevealTarget::GeneratorPreview),
         ] {
             let out = core.apply(UiUpdate::Transient(transient));
             assert_eq!(out.view, before);
             assert!(!out.raise);
+            assert_eq!(out.dirty, Dirty::default());
         }
     }
 }

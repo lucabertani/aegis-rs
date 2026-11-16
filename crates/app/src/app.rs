@@ -82,13 +82,14 @@ pub enum Timer {
 /// Whether `action` is something the user commanded (a click on a button, a search, a selection,
 /// a choice in a dialog…), as opposed to a sign of life of the window: the notice that stays
 /// until "the user acts" (D61/176, D79/260) is removed only by the first (D80/269). Not commands:
-/// the GUI is ready, plain activity (key, click or scroll that commanded nothing), the keyboard
+/// the GUI is ready, the window back in front, plain activity (key, click or scroll that
+/// commanded nothing), the keyboard
 /// focus moving to another pane, and the GUI starting or stopping to watch a TOTP code (the
 /// window does that by itself).
 fn is_command(action: &Action) -> bool {
     !matches!(
         action,
-        Action::App(AppAction::Ready | AppAction::Activity)
+        Action::App(AppAction::Ready | AppAction::Activity | AppAction::WindowActivated)
             | Action::Main(MainAction::Focus(_))
             | Action::WatchTotp(_)
     )
@@ -572,6 +573,8 @@ impl App {
             }
             // counted with every other action, before it is dispatched (see `handle`)
             AppAction::Activity => {}
+            // the window is in front again: look at the file (thorough and silent, D79/262)
+            AppAction::WindowActivated => self.check_disk(Origin::Hint),
             AppAction::Lock => self.request_leave(Leaving::Lock),
             AppAction::Save => self.explicit_save(),
             AppAction::OpenSettings => {

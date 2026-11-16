@@ -79,6 +79,8 @@ export component ListRow inherits Rectangle {
 // the name. Clicking the arrow area toggles; clicking elsewhere selects.
 export component TreeRow inherits Rectangle {
     in property <string> text;
+    // how many entries the group holds (a number, empty: none shown)
+    in property <string> count;
     in property <int> depth: 0;
     in property <bool> expanded: false;
     in property <bool> has-children: false;
@@ -137,11 +139,19 @@ export component TreeRow inherits Rectangle {
             }
         }
         Text {
+            horizontal-stretch: 1;
+            min-width: 0px;
             text: root.text;
             color: root.selected ? Skin.selection-text : Skin.text;
             font-size: Skin.font-size;
             vertical-alignment: center;
             overflow: elide;
+        }
+        if root.count != "": Text {
+            text: root.count;
+            color: root.selected ? Skin.selection-text : Skin.text-secondary;
+            font-size: Skin.font-size-small;
+            vertical-alignment: center;
         }
     }
 }

@@ -17,12 +17,26 @@
 //! gui.run(actions)?;                      // returns when `quit.quit()` is called
 //! ```
 //!
-//! # What is drawn in steps 4.0 and 4.1
+//! # What is drawn (steps 4.0 to 4.2)
 //!
-//! One window with the background of the theme, the title and one centred line naming the state.
+//! One window. While the database is unlocked it is the **main window** (step 4.2): a bar with
+//! the database name and the search box, the group tree, the entry list (virtual: only the rows
+//! in view exist, so thousands of entries cost nothing), the detail pane, the notice bar, and the
+//! dialogs of the app drawn over the darkened content (D81/277). Every part of the main window
+//! can be reached and used with the keyboard; the keys are listed in `nav.rs`. While the
+//! database is locked the window shows one centred line naming the state, until the unlock
+//! screen exists (step 4.3). The editor, the settings, the About screen and the quick-search
+//! popup are accepted in the state and not drawn yet (steps 4.4 to 4.7).
+//!
 //! The look (palette, metrics, fonts), the icons and the base components are in `ui/` (see the
-//! gallery: `cargo run --release -p aegis-ui-slint --example gallery`); no screen uses them yet.
-//! Every other part of the state is accepted and not drawn yet; see `model.rs`.
+//! gallery: `cargo run --release -p aegis-ui-slint --example gallery`). The main window can be
+//! tried with made-up data, with the real GUI and a small fake app:
+//! `cargo run --release -p aegis-ui-slint --example main_window_demo`.
+//!
+//! Where things are: `model.rs` folds the updates of the app and says what changed, `views.rs`
+//! turns the state into what the markup draws, `nav.rs` turns keys and clicks into actions,
+//! `signals.rs` is what the window tells the app by itself, `shell.rs` is the only file that
+//! touches the Slint window. All but the last are plain Rust and are tested without a window.
 //!
 //! # The contract (D59)
 //!
@@ -33,13 +47,24 @@
 //! - partial updates with no snapshot are ignored;
 //! - revealed values, TOTP codes and raise requests that arrive with no window are discarded;
 //! - closing the window sends `AppAction::CloseRequested` and minimising it sends
-//!   `AppAction::MinimizeRequested`; the window itself is destroyed only by a release.
+//!   `AppAction::MinimizeRequested`; the window itself is destroyed only by a release;
+//! - the window coming back to the front sends `AppAction::WindowActivated` (the app then checks
+//!   the file, D79/262);
+//! - a key, a click, a scroll or a move of the mouse sends `AppAction::Activity`, at most once a
+//!   second, and nothing else; what the user commanded sends its own action (D80/269);
+//! - a revealed value is kept until the app conceals it (a snapshot that is not a rebuild after a
+//!   release keeps it, D59); the copy in Slint's own text cannot be wiped (see `ui-api`);
+//! - the keyboard stays inside a dialog while it is open, and goes back to the pane that had it
+//!   when the dialog closes.
 
 #[cfg(test)]
 mod contrast;
 pub mod icons;
 mod model;
+mod nav;
 mod shell;
+mod signals;
+mod views;
 
 use std::fmt;
 use std::sync::Arc;

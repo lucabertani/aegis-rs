@@ -1,0 +1,928 @@
+//! Tests of the keys and clicks of the main window.
+
+use std::sync::Arc;
+
+use aegis_ui_api::{
+    Appearance, AttachmentId, AttachmentRow, Catalog, ChoiceRole, DatabaseHeader, Dialog,
+    DialogChoice, DialogKind, EntryDetail, EntryList, EntryRow, FieldId, FieldRow, GroupNode,
+    GroupTree, HistoryRow, Language, Lifecycle, Revision, RowOrder, RowTable, RowView, Theme,
+    TotpStatus, VersionId,
+};
+
+use super::*;
+
+const NONE: &NoReveals = &NoReveals;
+
+struct NoReveals;
+
+impl Revealed for NoReveals {
+    fn revealed(&self, _: RevealTarget) -> Option<&str> {
+        None
+    }
+}
+
+struct Shown(RevealTarget);
+
+impl Revealed for Shown {
+    fn revealed(&self, target: RevealTarget) -> Option<&str> {
+        (target == self.0).then_some("secret")
+    }
+}
+
+fn gid(n: u8) -> GroupId {
+    GroupId::from_bytes([n; 16])
+}
+
+fn eid(n: u8) -> EntryId {
+    EntryId::from_bytes([n; 16])
+}
+
+fn group(n: u8, depth: u16, children: bool, expanded: bool) -> GroupNode {
+    GroupNode {
+        id: gid(n),
+        depth,
+        name: format!("group {n}"),
+        icon: None,
+        entry_count: 0,
+        has_children: children,
+        expanded,
+        is_recycle_bin: false,
+        in_recycle_bin: false,
+    }
+}
+
+fn row(n: u8) -> EntryRow {
+    EntryRow {
+        id: eid(n),
+        title: format!("entry {n}"),
+        username: String::new(),
+        url: String::new(),
+        group_path: String::new(),
+        icon: None,
+        expired: false,
+        has_totp: false,
+        has_attachments: false,
+        in_recycle_bin: false,
+    }
+}
+
+fn detail(n: u8) -> Box<EntryDetail> {
+    Box::new(EntryDetail {
+        id: eid(n),
+        version: None,
+        title: format!("entry {n}"),
+        username: "me".to_owned(),
+        url: "x.example".to_owned(),
+        notes: String::new(),
+        has_password: true,
+        tags: Vec::new(),
+        icon: None,
+        expiry: None,
+        expired: false,
+        created: None,
+        modified: None,
+        fields: vec![
+            FieldRow {
+                id: FieldId::new(7),
+                name: "PIN".to_owned(),
+                protected: true,
+                value: None,
+            },
+            FieldRow {
+                id: FieldId::new(8),
+                name: "Plain".to_owned(),
+                protected: false,
+                value: Some("v".to_owned()),
+            },
+        ],
+        attachments: vec![AttachmentRow {
+            id: AttachmentId::new(3),
+            name: "a.txt".to_owned(),
+            size_bytes: 1,
+            size_text: "1 B".to_owned(),
+        }],
+        totp: TotpStatus::None,
+        history: vec![HistoryRow {
+            id: VersionId::new(5),
+            modified: "then".to_owned(),
+            title: "old".to_owned(),
+        }],
+        passkeys: Vec::new(),
+        in_recycle_bin: false,
+    })
+}
+
+/// Root (open) with Mail (open, with Inbox) and Shop, listing `entries` entries.
+fn state_with(entries: u8, selected_entry: Option<u8>, selected_group: Option<u8>) -> Snapshot {
+    let revision = Revision::new(1);
+    let table = RowTable {
+        revision,
+        rows: (1..=entries).map(row).collect(),
+    };
+    let order = RowOrder {
+        table: revision,
+        indices: (0..u32::from(entries)).collect(),
+    };
+    let nodes = vec![
+        group(1, 0, true, true),
+        group(2, 1, true, true),
+        group(3, 2, false, false),
+        group(4, 1, false, false),
+    ];
+    let mut snapshot = Snapshot::new(
+        Arc::new(Catalog::build(Language::English, |key| key.id().to_owned())),
+        Appearance {
+            theme: Theme::Dark,
+            language: Language::English,
+        },
+        Lifecycle::Unlocked,
+    );
+    snapshot.main = Some(Box::new(MainWindow {
+        header: DatabaseHeader {
+            name: "db".to_owned(),
+            path: "db.kdbx".to_owned(),
+            unsaved: false,
+            read_only: false,
+        },
+        groups: GroupTree {
+            nodes: Arc::from(nodes),
+        },
+        selected_group: selected_group.map(gid),
+        search_query: String::new(),
+        list: EntryList {
+            rows: RowView { table, order },
+            selected: selected_entry.map(eid),
+        },
+        detail: selected_entry.map(detail),
+        focus: Pane::Entries,
+    }));
+    snapshot
+}
+
+fn main_mut(snapshot: &mut Snapshot) -> &mut MainWindow {
+    snapshot.main.as_deref_mut().expect("main")
+}
+
+/// The main-window actions among the effects, in order.
+fn main_actions(effects: &[Effect]) -> Vec<MainAction> {
+    effects
+        .iter()
+        .filter_map(|effect| match effect {
+            Effect::Send(Action::Main(action)) => Some(action.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+fn only_main(effects: &[Effect]) -> MainAction {
+    let mut actions = main_actions(effects);
+    assert_eq!(actions.len(), 1, "{effects:?}");
+    actions.remove(0)
+}
+
+fn key(snapshot: &Snapshot, pane: Option<Pane>, input: KeyInput) -> Vec<Effect> {
+    on_key(snapshot, pane, input, 3)
+}
+
+fn slint_text(key: SlintKey) -> String {
+    String::from(char::from(key))
+}
+
+// ---- reading keys ------------------------------------------------------------------------------
+
+#[test]
+fn slint_key_codes_are_read() {
+    let up = parse_key(&slint_text(SlintKey::UpArrow), false, false, false);
+    assert_eq!(up, Some(KeyInput::plain(Key::Up)));
+    let enter = parse_key("\n", false, false, false);
+    assert_eq!(enter, Some(KeyInput::plain(Key::Enter)));
+    let f6 = parse_key(&slint_text(SlintKey::F6), false, true, false);
+    assert_eq!(f6.map(|k| (k.key, k.shift)), Some((Key::F6, true)));
+    let delete = parse_key(&slint_text(SlintKey::Delete), false, false, false);
+    assert_eq!(delete.map(|k| k.key), Some(Key::Delete));
+    let escape = parse_key(&slint_text(SlintKey::Escape), false, false, false);
+    assert_eq!(escape.map(|k| k.key), Some(Key::Escape));
+    let insert = parse_key(&slint_text(SlintKey::Insert), false, false, false);
+    assert_eq!(insert.map(|k| k.key), Some(Key::Insert));
+    let f2 = parse_key(&slint_text(SlintKey::F2), false, false, false);
+    assert_eq!(f2.map(|k| k.key), Some(Key::F2));
+}
+
+#[test]
+fn letters_are_lowercase_and_control_codes_become_letters() {
+    assert_eq!(
+        parse_key("F", true, false, false),
+        Some(KeyInput::ctrl('f'))
+    );
+    assert_eq!(
+        parse_key("f", true, false, false),
+        Some(KeyInput::ctrl('f'))
+    );
+    // Ctrl+F as the control character 6
+    assert_eq!(
+        parse_key("\u{6}", true, false, false),
+        Some(KeyInput::ctrl('f'))
+    );
+    assert_eq!(
+        parse_key("\u{c}", true, false, false),
+        Some(KeyInput::ctrl('l'))
+    );
+}
+
+#[test]
+fn keys_the_window_has_no_use_for_are_not_read() {
+    assert_eq!(parse_key("", false, false, false), None);
+    assert_eq!(parse_key("ab", false, false, false), None);
+    // a control character without Ctrl, and the code Slint gives to a key we do not name
+    assert_eq!(parse_key("\u{1}", false, false, false), None);
+    assert_eq!(
+        parse_key(&slint_text(SlintKey::F5), false, false, false),
+        None
+    );
+    assert_eq!(
+        parse_key(&slint_text(SlintKey::Tab), false, false, false),
+        None
+    );
+}
+
+// ---- the entry list ----------------------------------------------------------------------------
+
+#[test]
+fn down_and_up_move_the_selection_by_one() {
+    let state = state_with(5, Some(2), Some(1));
+    let effects = key(&state, Some(Pane::Entries), KeyInput::plain(Key::Down));
+    assert_eq!(only_main(&effects), MainAction::SelectEntry(Some(eid(3))));
+    let effects = key(&state, Some(Pane::Entries), KeyInput::plain(Key::Up));
+    assert_eq!(only_main(&effects), MainAction::SelectEntry(Some(eid(1))));
+}
+
+#[test]
+fn the_selection_stops_at_the_ends_and_the_key_is_then_not_taken() {
+    let state = state_with(3, Some(3), Some(1));
+    assert!(key(&state, Some(Pane::Entries), KeyInput::plain(Key::Down)).is_empty());
+    assert!(key(&state, Some(Pane::Entries), KeyInput::plain(Key::End)).is_empty());
+    let state = state_with(3, Some(1), Some(1));
+    assert!(key(&state, Some(Pane::Entries), KeyInput::plain(Key::Up)).is_empty());
+    assert!(key(&state, Some(Pane::Entries), KeyInput::plain(Key::Home)).is_empty());
+}
+
+#[test]
+fn home_end_and_pages_jump() {
+    let state = state_with(10, Some(5), Some(1));
+    let to = |k: Key| only_main(&key(&state, Some(Pane::Entries), KeyInput::plain(k)));
+    assert_eq!(to(Key::Home), MainAction::SelectEntry(Some(eid(1))));
+    assert_eq!(to(Key::End), MainAction::SelectEntry(Some(eid(10))));
+    // a page is 3 rows in these tests
+    assert_eq!(to(Key::PageDown), MainAction::SelectEntry(Some(eid(8))));
+    assert_eq!(to(Key::PageUp), MainAction::SelectEntry(Some(eid(2))));
+}
+
+#[test]
+fn with_nothing_selected_down_picks_the_first_and_up_the_last() {
+    let state = state_with(4, None, Some(1));
+    let to = |k: Key| only_main(&key(&state, Some(Pane::Entries), KeyInput::plain(k)));
+    assert_eq!(to(Key::Down), MainAction::SelectEntry(Some(eid(1))));
+    assert_eq!(to(Key::Up), MainAction::SelectEntry(Some(eid(4))));
+    assert_eq!(to(Key::End), MainAction::SelectEntry(Some(eid(4))));
+}
+
+#[test]
+fn an_empty_list_takes_no_movement_key() {
+    let state = state_with(0, None, Some(1));
+    for k in [
+        Key::Up,
+        Key::Down,
+        Key::Home,
+        Key::End,
+        Key::PageUp,
+        Key::PageDown,
+    ] {
+        assert!(key(&state, Some(Pane::Entries), KeyInput::plain(k)).is_empty());
+    }
+}
+
+#[test]
+fn a_selected_entry_that_is_not_listed_counts_as_no_selection() {
+    // after a search the selected entry may be outside the rows shown
+    let mut state = state_with(3, None, None);
+    main_mut(&mut state).list.selected = Some(eid(99));
+    assert_eq!(
+        only_main(&key(
+            &state,
+            Some(Pane::Entries),
+            KeyInput::plain(Key::Down)
+        )),
+        MainAction::SelectEntry(Some(eid(1)))
+    );
+}
+
+#[test]
+fn a_long_list_is_walked_with_one_action_per_key() {
+    // thousands of rows: movement is one lookup, never work per row drawn
+    let state = state_with(200, Some(100), Some(1));
+    let effects = key(&state, Some(Pane::Entries), KeyInput::plain(Key::PageDown));
+    assert_eq!(effects.len(), 1);
+    assert_eq!(only_main(&effects), MainAction::SelectEntry(Some(eid(103))));
+}
+
+#[test]
+fn delete_in_the_list_deletes_the_selected_entry() {
+    let state = state_with(3, Some(2), Some(1));
+    assert_eq!(
+        only_main(&key(
+            &state,
+            Some(Pane::Entries),
+            KeyInput::plain(Key::Delete)
+        )),
+        MainAction::DeleteEntry(eid(2))
+    );
+    let state = state_with(3, None, Some(1));
+    assert!(key(&state, Some(Pane::Entries), KeyInput::plain(Key::Delete)).is_empty());
+}
+
+#[test]
+fn left_and_right_in_the_list_move_between_panes() {
+    let state = state_with(3, Some(2), Some(1));
+    assert!(matches!(
+        key(&state, Some(Pane::Entries), KeyInput::plain(Key::Left)).as_slice(),
+        [Effect::Focus(Pane::Groups)]
+    ));
+    assert!(matches!(
+        key(&state, Some(Pane::Entries), KeyInput::plain(Key::Right)).as_slice(),
+        [Effect::Focus(Pane::Detail)]
+    ));
+    // nothing selected: no details to go to
+    let state = state_with(3, None, Some(1));
+    assert!(key(&state, Some(Pane::Entries), KeyInput::plain(Key::Right)).is_empty());
+}
+
+#[test]
+fn enter_in_the_list_does_nothing_yet() {
+    let state = state_with(3, Some(2), Some(1));
+    assert!(key(&state, Some(Pane::Entries), KeyInput::plain(Key::Enter)).is_empty());
+}
+
+// ---- the group tree ----------------------------------------------------------------------------
+
+#[test]
+fn up_and_down_in_the_tree_select_the_neighbour_in_display_order() {
+    let state = state_with(0, None, Some(2));
+    let effects = key(&state, Some(Pane::Groups), KeyInput::plain(Key::Down));
+    assert_eq!(only_main(&effects), MainAction::SelectGroup(gid(3)));
+    let to = |k: Key| only_main(&key(&state, Some(Pane::Groups), KeyInput::plain(k)));
+    assert_eq!(to(Key::Up), MainAction::SelectGroup(gid(1)));
+    assert_eq!(to(Key::End), MainAction::SelectGroup(gid(4)));
+    assert_eq!(to(Key::Home), MainAction::SelectGroup(gid(1)));
+}
+
+#[test]
+fn with_a_search_listing_everything_down_picks_the_first_group() {
+    let state = state_with(2, None, None);
+    assert_eq!(
+        only_main(&key(&state, Some(Pane::Groups), KeyInput::plain(Key::Down))),
+        MainAction::SelectGroup(gid(1))
+    );
+}
+
+#[test]
+fn left_collapses_an_open_group_and_goes_to_the_parent_from_a_closed_one() {
+    let left =
+        |state: &Snapshot| only_main(&key(state, Some(Pane::Groups), KeyInput::plain(Key::Left)));
+    let state = state_with(0, None, Some(2));
+    assert_eq!(
+        left(&state),
+        MainAction::SetGroupExpanded {
+            group: gid(2),
+            expanded: false
+        }
+    );
+    // Inbox (depth 2) is a leaf: its parent is Mail, the nearest row above with less depth
+    assert_eq!(
+        left(&state_with(0, None, Some(3))),
+        MainAction::SelectGroup(gid(2))
+    );
+    // Shop (depth 1) comes after Inbox: its parent is the root, not Mail
+    assert_eq!(
+        left(&state_with(0, None, Some(4))),
+        MainAction::SelectGroup(gid(1))
+    );
+    // an open root collapses
+    assert_eq!(
+        left(&state_with(0, None, Some(1))),
+        MainAction::SetGroupExpanded {
+            group: gid(1),
+            expanded: false
+        }
+    );
+}
+
+#[test]
+fn left_on_a_closed_root_does_nothing() {
+    let mut state = state_with(0, None, Some(1));
+    main_mut(&mut state).groups = GroupTree {
+        nodes: Arc::from(vec![group(1, 0, true, false)]),
+    };
+    assert!(key(&state, Some(Pane::Groups), KeyInput::plain(Key::Left)).is_empty());
+}
+
+#[test]
+fn right_expands_then_enters_then_goes_to_the_list() {
+    let right = |state: &Snapshot| key(state, Some(Pane::Groups), KeyInput::plain(Key::Right));
+    // a closed group with children expands
+    let mut state = state_with(0, None, Some(2));
+    main_mut(&mut state).groups = GroupTree {
+        nodes: Arc::from(vec![
+            group(1, 0, true, true),
+            group(2, 1, true, false),
+            group(4, 1, false, false),
+        ]),
+    };
+    assert_eq!(
+        only_main(&right(&state)),
+        MainAction::SetGroupExpanded {
+            group: gid(2),
+            expanded: true
+        }
+    );
+    // an open one goes to its first subgroup
+    assert_eq!(
+        only_main(&right(&state_with(0, None, Some(2)))),
+        MainAction::SelectGroup(gid(3))
+    );
+    // a leaf goes to the list
+    assert!(matches!(
+        right(&state_with(0, None, Some(3))).as_slice(),
+        [Effect::Focus(Pane::Entries)]
+    ));
+    // with no group selected there is nothing to open or close
+    let none = state_with(0, None, None);
+    assert!(right(&none).is_empty());
+    assert!(key(&none, Some(Pane::Groups), KeyInput::plain(Key::Left)).is_empty());
+}
+
+#[test]
+fn enter_in_the_tree_goes_to_the_list() {
+    let state = state_with(0, None, Some(2));
+    assert!(matches!(
+        key(&state, Some(Pane::Groups), KeyInput::plain(Key::Enter)).as_slice(),
+        [Effect::Focus(Pane::Entries)]
+    ));
+}
+
+#[test]
+fn insert_f2_and_delete_in_the_tree_ask_for_the_group_commands() {
+    let state = state_with(0, None, Some(2));
+    assert!(matches!(
+        key(&state, Some(Pane::Groups), KeyInput::plain(Key::Insert)).as_slice(),
+        [Effect::PromptNewGroup(g)] if *g == gid(2)
+    ));
+    match key(&state, Some(Pane::Groups), KeyInput::plain(Key::F2)).as_slice() {
+        [Effect::PromptRenameGroup(g, name)] => {
+            assert_eq!(*g, gid(2));
+            assert_eq!(name, "group 2");
+        }
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(
+        only_main(&key(
+            &state,
+            Some(Pane::Groups),
+            KeyInput::plain(Key::Delete)
+        )),
+        MainAction::DeleteGroup(gid(2))
+    );
+    // the root cannot be deleted; no group, no command
+    let root = state_with(0, None, Some(1));
+    assert!(key(&root, Some(Pane::Groups), KeyInput::plain(Key::Delete)).is_empty());
+    let none = state_with(0, None, None);
+    assert!(key(&none, Some(Pane::Groups), KeyInput::plain(Key::Insert)).is_empty());
+    assert!(key(&none, Some(Pane::Groups), KeyInput::plain(Key::F2)).is_empty());
+}
+
+// ---- the search box ----------------------------------------------------------------------------
+
+#[test]
+fn escape_in_the_search_box_clears_it_and_then_goes_to_the_list() {
+    let mut state = state_with(3, None, None);
+    main_mut(&mut state).search_query = "ba".to_owned();
+    let effects = key(&state, Some(Pane::Search), KeyInput::plain(Key::Escape));
+    assert!(matches!(effects[0], Effect::ClearSearchText));
+    assert_eq!(only_main(&effects), MainAction::ClearSearch);
+    main_mut(&mut state).search_query.clear();
+    assert!(matches!(
+        key(&state, Some(Pane::Search), KeyInput::plain(Key::Escape)).as_slice(),
+        [Effect::Focus(Pane::Entries)]
+    ));
+}
+
+#[test]
+fn enter_and_down_in_the_search_box_go_to_the_list_and_pick_the_first_match() {
+    let state = state_with(3, None, None);
+    for k in [Key::Enter, Key::Down] {
+        let effects = key(&state, Some(Pane::Search), KeyInput::plain(k));
+        assert!(matches!(effects[0], Effect::Focus(Pane::Entries)));
+        assert_eq!(only_main(&effects), MainAction::SelectEntry(Some(eid(1))));
+    }
+    // something already selected stays
+    let state = state_with(3, Some(2), None);
+    let effects = key(&state, Some(Pane::Search), KeyInput::plain(Key::Enter));
+    assert!(main_actions(&effects).is_empty());
+    assert!(matches!(effects.as_slice(), [Effect::Focus(Pane::Entries)]));
+    // nothing to pick in an empty list
+    let state = state_with(0, None, None);
+    let effects = key(&state, Some(Pane::Search), KeyInput::plain(Key::Enter));
+    assert!(matches!(effects.as_slice(), [Effect::Focus(Pane::Entries)]));
+}
+
+// ---- the whole window --------------------------------------------------------------------------
+
+#[test]
+fn f6_visits_the_panes_in_a_circle_in_both_directions() {
+    let state = state_with(3, Some(1), Some(1));
+    let next = |pane: Pane, shift: bool| {
+        let input = KeyInput {
+            key: Key::F6,
+            ctrl: false,
+            shift,
+            alt: false,
+        };
+        match key(&state, Some(pane), input).as_slice() {
+            [Effect::Focus(p)] => *p,
+            other => panic!("{other:?}"),
+        }
+    };
+    assert_eq!(next(Pane::Search, false), Pane::Groups);
+    assert_eq!(next(Pane::Groups, false), Pane::Entries);
+    assert_eq!(next(Pane::Entries, false), Pane::Detail);
+    assert_eq!(next(Pane::Detail, false), Pane::Search);
+    assert_eq!(next(Pane::Search, true), Pane::Detail);
+    assert_eq!(next(Pane::Entries, true), Pane::Groups);
+    // from a control in no pane
+    let f6 = KeyInput::plain(Key::F6);
+    assert!(matches!(
+        key(&state, None, f6).as_slice(),
+        [Effect::Focus(Pane::Entries)]
+    ));
+}
+
+#[test]
+fn the_shortcuts_of_the_whole_window() {
+    let state = state_with(3, Some(2), Some(1));
+    assert!(matches!(
+        key(&state, None, KeyInput::ctrl('f')).as_slice(),
+        [Effect::FocusSearch]
+    ));
+    assert!(matches!(
+        key(&state, None, KeyInput::ctrl('l')).as_slice(),
+        [Effect::Send(Action::App(AppAction::Lock))]
+    ));
+    assert!(matches!(
+        key(&state, None, KeyInput::ctrl('s')).as_slice(),
+        [Effect::Send(Action::App(AppAction::Save))]
+    ));
+    let deliver_of = |c: char| match key(&state, None, KeyInput::ctrl(c)).as_slice() {
+        [
+            Effect::Send(Action::Deliver {
+                entry,
+                credential,
+                delivery,
+            }),
+        ] => (*entry, *credential, *delivery),
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(
+        deliver_of('b'),
+        (eid(2), Credential::Username, Delivery::Copy)
+    );
+    assert_eq!(
+        deliver_of('p'),
+        (eid(2), Credential::Password, Delivery::Copy)
+    );
+    assert_eq!(deliver_of('t'), (eid(2), Credential::Totp, Delivery::Copy));
+    assert_eq!(
+        only_main(&key(&state, None, KeyInput::ctrl('u'))),
+        MainAction::OpenUrl(eid(2))
+    );
+}
+
+#[test]
+fn the_entry_shortcuts_need_a_selected_entry() {
+    let state = state_with(3, None, Some(1));
+    for c in ['b', 'p', 't', 'u'] {
+        assert!(key(&state, None, KeyInput::ctrl(c)).is_empty(), "{c}");
+    }
+    // but lock and save work
+    assert_eq!(key(&state, None, KeyInput::ctrl('l')).len(), 1);
+}
+
+#[test]
+fn keys_a_pane_does_not_use_are_passed_on_to_the_window() {
+    let state = state_with(3, Some(2), Some(1));
+    // a pane never takes a key with Ctrl: the whole window gets it
+    for pane in [Pane::Search, Pane::Groups, Pane::Entries, Pane::Detail] {
+        assert!(key(&state, Some(pane), KeyInput::ctrl('l')).is_empty());
+        assert!(key(&state, Some(pane), KeyInput::ctrl('f')).is_empty());
+    }
+    // an unknown key means nothing anywhere
+    assert!(key(&state, None, KeyInput::plain(Key::Char('x'))).is_empty());
+    assert!(key(&state, None, KeyInput::plain(Key::Down)).is_empty());
+    let alt = KeyInput {
+        key: Key::Down,
+        ctrl: false,
+        shift: false,
+        alt: true,
+    };
+    assert!(key(&state, Some(Pane::Entries), alt).is_empty());
+    // shift with an arrow is not a plain movement
+    let shifted = KeyInput {
+        key: Key::Down,
+        ctrl: false,
+        shift: true,
+        alt: false,
+    };
+    assert!(key(&state, Some(Pane::Entries), shifted).is_empty());
+    // Ctrl+Shift+letter is nothing of ours
+    let both = KeyInput {
+        key: Key::Char('l'),
+        ctrl: true,
+        shift: true,
+        alt: false,
+    };
+    assert!(key(&state, None, both).is_empty());
+}
+
+fn confirm_dialog() -> Dialog {
+    Dialog {
+        id: DialogId::new(1),
+        kind: DialogKind::Confirm,
+        title: "t".to_owned(),
+        message: "m".to_owned(),
+        detail: None,
+        choices: vec![DialogChoice {
+            id: ChoiceId::new(2),
+            label: "ok".to_owned(),
+            role: ChoiceRole::Primary,
+        }],
+        default_choice: None,
+        cancel_choice: None,
+    }
+}
+
+#[test]
+fn no_key_does_anything_while_a_dialog_is_open() {
+    let mut state = state_with(3, Some(2), Some(1));
+    state.dialogs.push(confirm_dialog());
+    assert!(key(&state, Some(Pane::Entries), KeyInput::plain(Key::Down)).is_empty());
+    assert!(key(&state, None, KeyInput::ctrl('l')).is_empty());
+    assert!(command(&state, NONE, Command::Lock).is_empty());
+    assert!(click_entry(&state, 0).is_empty());
+    assert!(click_group(&state, 0).is_empty());
+    assert!(toggle_group(&state, 0).is_empty());
+}
+
+#[test]
+fn no_key_does_anything_without_a_main_window() {
+    let state = Snapshot::new(
+        Arc::new(Catalog::build(Language::English, |_| String::new())),
+        Appearance {
+            theme: Theme::Dark,
+            language: Language::English,
+        },
+        Lifecycle::Locked,
+    );
+    assert!(key(&state, None, KeyInput::ctrl('l')).is_empty());
+    assert!(key(&state, Some(Pane::Entries), KeyInput::plain(Key::Down)).is_empty());
+    assert!(click_entry(&state, 0).is_empty());
+    assert!(command(&state, NONE, Command::Lock).is_empty());
+}
+
+// ---- buttons and clicks ------------------------------------------------------------------------
+
+#[test]
+fn clicks_select_what_is_not_selected_and_nothing_twice() {
+    let state = state_with(3, Some(2), Some(2));
+    assert_eq!(
+        only_main(&click_entry(&state, 0)),
+        MainAction::SelectEntry(Some(eid(1)))
+    );
+    assert!(click_entry(&state, 1).is_empty(), "already selected");
+    assert!(click_entry(&state, 9).is_empty(), "no such row");
+    assert_eq!(
+        only_main(&click_group(&state, 3)),
+        MainAction::SelectGroup(gid(4))
+    );
+    assert!(click_group(&state, 1).is_empty(), "already selected");
+    assert!(click_group(&state, 9).is_empty());
+}
+
+#[test]
+fn the_arrow_of_a_row_toggles_only_groups_with_children() {
+    let state = state_with(0, None, Some(2));
+    assert_eq!(
+        only_main(&toggle_group(&state, 1)),
+        MainAction::SetGroupExpanded {
+            group: gid(2),
+            expanded: false
+        }
+    );
+    assert!(toggle_group(&state, 2).is_empty(), "a leaf");
+}
+
+#[test]
+fn the_buttons_of_the_panes_send_the_matching_actions() {
+    let state = state_with(3, Some(2), Some(2));
+    let one = |c: Command| only_main(&command(&state, NONE, c));
+    assert_eq!(one(Command::DeleteEntry), MainAction::DeleteEntry(eid(2)));
+    assert_eq!(one(Command::DeleteGroup), MainAction::DeleteGroup(gid(2)));
+    assert_eq!(
+        one(Command::SaveAttachment(0)),
+        MainAction::SaveAttachment(AttachmentId::new(3))
+    );
+    assert_eq!(
+        one(Command::ShowVersion(0)),
+        MainAction::ShowVersion(Some(VersionId::new(5)))
+    );
+    assert_eq!(one(Command::BackToEntry), MainAction::ShowVersion(None));
+    assert!(command(&state, NONE, Command::SaveAttachment(4)).is_empty());
+    assert!(command(&state, NONE, Command::ShowVersion(4)).is_empty());
+    assert!(
+        command(&state, NONE, Command::RestoreEntry).is_empty(),
+        "not in the bin"
+    );
+    assert!(
+        command(&state, NONE, Command::EmptyBin).is_empty(),
+        "not the bin"
+    );
+    assert!(command(&state, NONE, Command::RestoreGroup).is_empty());
+    match command(&state, NONE, Command::CopyField(1)).as_slice() {
+        [Effect::Send(Action::Deliver { credential, .. })] => {
+            assert_eq!(*credential, Credential::Field(FieldId::new(8)));
+        }
+        other => panic!("{other:?}"),
+    }
+    assert!(command(&state, NONE, Command::CopyField(5)).is_empty());
+    assert!(matches!(
+        command(&state, NONE, Command::CopyUrl).as_slice(),
+        [Effect::Send(Action::Deliver {
+            credential: Credential::Url,
+            ..
+        })]
+    ));
+}
+
+#[test]
+fn the_bin_commands_follow_the_selected_group_and_entry() {
+    let mut state = state_with(3, Some(2), Some(2));
+    {
+        let main = main_mut(&mut state);
+        let mut nodes: Vec<GroupNode> = main.groups.nodes.to_vec();
+        nodes[1].is_recycle_bin = true;
+        nodes[2].in_recycle_bin = true;
+        main.groups = GroupTree {
+            nodes: Arc::from(nodes),
+        };
+        main.detail.as_mut().expect("detail").in_recycle_bin = true;
+    }
+    assert_eq!(
+        only_main(&command(&state, NONE, Command::EmptyBin)),
+        MainAction::EmptyRecycleBin
+    );
+    assert_eq!(
+        only_main(&command(&state, NONE, Command::RestoreEntry)),
+        MainAction::RestoreEntry(eid(2))
+    );
+    main_mut(&mut state).selected_group = Some(gid(3));
+    assert_eq!(
+        only_main(&command(&state, NONE, Command::RestoreGroup)),
+        MainAction::RestoreGroup(gid(3))
+    );
+}
+
+#[test]
+fn the_eye_asks_for_the_secret_and_a_second_press_masks_it_again() {
+    let state = state_with(3, Some(2), Some(2));
+    let password = RevealTarget::EntryPassword(eid(2));
+    assert!(matches!(
+        command(&state, NONE, Command::TogglePassword).as_slice(),
+        [Effect::Send(Action::Reveal(t))] if *t == password
+    ));
+    assert!(matches!(
+        command(&state, &Shown(password), Command::TogglePassword).as_slice(),
+        [Effect::Send(Action::Conceal(t))] if *t == password
+    ));
+    let field = RevealTarget::EntryField(eid(2), FieldId::new(7));
+    assert!(matches!(
+        command(&state, NONE, Command::ToggleField(0)).as_slice(),
+        [Effect::Send(Action::Reveal(t))] if *t == field
+    ));
+    assert!(matches!(
+        command(&state, &Shown(field), Command::ToggleField(0)).as_slice(),
+        [Effect::Send(Action::Conceal(t))] if *t == field
+    ));
+    // an unprotected field has nothing to reveal
+    assert!(command(&state, NONE, Command::ToggleField(1)).is_empty());
+}
+
+#[test]
+fn a_history_version_is_revealed_through_its_own_target() {
+    let mut state = state_with(3, Some(2), Some(2));
+    main_mut(&mut state)
+        .detail
+        .as_mut()
+        .expect("detail")
+        .version = Some(VersionId::new(5));
+    assert!(matches!(
+        command(&state, NONE, Command::TogglePassword).as_slice(),
+        [Effect::Send(Action::Reveal(RevealTarget::VersionPassword(v)))]
+            if *v == VersionId::new(5)
+    ));
+}
+
+#[test]
+fn the_group_buttons_open_the_name_prompt() {
+    let state = state_with(0, None, Some(2));
+    assert!(matches!(
+        command(&state, NONE, Command::NewGroup).as_slice(),
+        [Effect::PromptNewGroup(g)] if *g == gid(2)
+    ));
+    assert!(matches!(
+        command(&state, NONE, Command::RenameGroup).as_slice(),
+        [Effect::PromptRenameGroup(g, _)] if *g == gid(2)
+    ));
+    let none = state_with(0, None, None);
+    assert!(command(&none, NONE, Command::NewGroup).is_empty());
+    assert!(command(&none, NONE, Command::RenameGroup).is_empty());
+}
+
+#[test]
+fn the_name_typed_goes_to_the_app_untouched() {
+    match name_answer(NameFor::NewGroup(gid(2)), " Work ".to_owned()) {
+        Action::Main(MainAction::NewGroup { parent, name }) => {
+            assert_eq!(parent, gid(2));
+            assert_eq!(name, " Work ", "the app trims and refuses an empty name");
+        }
+        other => panic!("{other:?}"),
+    }
+    match name_answer(NameFor::Rename(gid(3)), "x".to_owned()) {
+        Action::Main(MainAction::RenameGroup { group, name }) => {
+            assert_eq!((group, name.as_str()), (gid(3), "x"));
+        }
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn save_and_lock_are_plain_app_actions() {
+    let state = state_with(0, None, None);
+    assert!(matches!(
+        command(&state, NONE, Command::Save).as_slice(),
+        [Effect::Send(Action::App(AppAction::Save))]
+    ));
+    assert!(matches!(
+        command(&state, NONE, Command::Lock).as_slice(),
+        [Effect::Send(Action::App(AppAction::Lock))]
+    ));
+}
+
+// ---- dialogs -----------------------------------------------------------------------------------
+
+#[test]
+fn a_button_of_the_top_dialog_answers_it() {
+    let mut state = state_with(0, None, None);
+    let dialog = |id: u64, first: u64| Dialog {
+        id: DialogId::new(id),
+        choices: vec![
+            DialogChoice {
+                id: ChoiceId::new(first),
+                label: "a".to_owned(),
+                role: ChoiceRole::Primary,
+            },
+            DialogChoice {
+                id: ChoiceId::new(first + 1),
+                label: "b".to_owned(),
+                role: ChoiceRole::Cancel,
+            },
+        ],
+        ..confirm_dialog()
+    };
+    assert!(dialog_answer(&state, 0).is_none(), "no dialog");
+    state.dialogs.push(dialog(1, 10));
+    state.dialogs.push(dialog(2, 20));
+    match dialog_answer(&state, 1) {
+        Some(Action::Dialog { dialog, choice }) => {
+            assert_eq!(dialog, DialogId::new(2), "only the top dialog takes input");
+            assert_eq!(choice, ChoiceId::new(21));
+        }
+        other => panic!("{other:?}"),
+    }
+    assert!(dialog_answer(&state, 2).is_none(), "no such button");
+}
+
+#[test]
+fn pane_codes_round_trip() {
+    for pane in PANES {
+        assert_eq!(pane_of_code(pane_code(pane)), Some(pane));
+    }
+    assert_eq!(pane_of_code(-1), None);
+    assert_eq!(pane_of_code(4), None);
+}

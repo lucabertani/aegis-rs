@@ -61,6 +61,10 @@ pub enum AppAction {
     /// The user did something (key, click, scroll). Used for the inactivity lock (D11); a GUI
     /// sends it at most about once a second.
     Activity,
+    /// The main window came back to the foreground (it was activated again after another program
+    /// had the focus). The app then checks whether the database file changed on disk (D79/262).
+    /// Not a command (D80/269): it does not remove a notice that stays.
+    WindowActivated,
     /// Lock the database.
     Lock,
     /// Save the database.

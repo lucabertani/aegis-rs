@@ -373,6 +373,11 @@ impl NullUi {
         self.send_action(Action::App(AppAction::Activity));
     }
 
+    /// [`AppAction::WindowActivated`]: the main window is in front again (D79/262).
+    pub fn window_activated(&self) {
+        self.send_action(Action::App(AppAction::WindowActivated));
+    }
+
     /// [`AppAction::Lock`].
     pub fn lock_database(&self) {
         self.send_action(Action::App(AppAction::Lock));

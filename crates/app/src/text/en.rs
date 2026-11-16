@@ -76,6 +76,7 @@ pub(super) fn label(key: TextKey) -> &'static str {
         MainEntries => "Entries",
         MainDetails => "Details",
         MainSearchPlaceholder => "Search",
+        MainClearSearch => "Clear the search",
         MainNoSelection => "Select an entry",
         MainNoEntries => "No entries",
         MainNewEntry => "New entry",

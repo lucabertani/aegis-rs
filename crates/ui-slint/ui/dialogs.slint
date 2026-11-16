@@ -1,0 +1,196 @@
+// The dialog of the main window (D81/277): drawn inside the window, over the content, which is
+// darkened. The buttons come from the app (a dialog can offer more than two choices), each with a
+// role that sets its look.
+//
+// The keyboard stays inside the dialog: while it is open it takes every key. Tab, Shift+Tab and
+// the arrows move between its buttons (and its text box, when it has one), Space presses the
+// button that has the focus, Enter presses the default button the app named, Escape the cancel
+// button the app named. Nothing behind it can be reached with the keyboard, and the mouse is
+// blocked by the dark layer. The window gives the focus back to the pane that had it when the
+// dialog closes.
+
+import { Skin } from "skin.slint";
+import { Icon, IconName } from "icon.slint";
+import { Button, ButtonKind } from "button.slint";
+import { TextField } from "fields.slint";
+import { Separator } from "text.slint";
+import { DialogChoiceData } from "data.slint";
+
+export component ChoiceDialog inherits Rectangle {
+    in property <string> title;
+    in property <string> message;
+    // the technical detail, smaller; empty: none
+    in property <string> detail;
+    // 0 info, 1 success, 2 warning, 3 error
+    in property <int> tone: 0;
+    in property <[DialogChoiceData]> choices;
+    // the button Enter presses, -1: none
+    in property <int> default-index: -1;
+    // the button Escape presses, -1: none
+    in property <int> cancel-index: -1;
+    // a one-line text box above the buttons (to ask for a name)
+    in property <bool> has-input: false;
+    in property <string> input-placeholder;
+    in-out property <string> input-text;
+    // a button was pressed (its position)
+    callback chosen(int);
+
+    // where the focus is: -1 the text box, 0 and up a button
+    in-out property <int> focused: 0;
+
+    function reset-focus() {
+        if root.has-input {
+            root.focused = -1;
+            input.focus();
+            input.select-all();
+        } else {
+            root.focused = root.default-index >= 0 ? root.default-index : 0;
+            scope.focus();
+        }
+    }
+
+    function step(by: int) {
+        let first = root.has-input ? -1 : 0;
+        let moved = root.focused + by;
+        let next = moved >= root.choices.length ? first
+            : moved < first ? root.choices.length - 1 : moved;
+        root.focused = next;
+        if next < 0 {
+            input.focus();
+        } else {
+            scope.focus();
+        }
+    }
+
+    background: Skin.scrim;
+    init => {
+        root.reset-focus();
+    }
+    changed choices => {
+        root.reset-focus();
+    }
+
+    TouchArea { }
+    scope := FocusScope {
+        // the whole dialog is one focus scope; the buttons take no focus of their own
+        key-pressed(event) => {
+            if event.text == Key.Escape {
+                if root.cancel-index >= 0 {
+                    root.chosen(root.cancel-index);
+                }
+                return accept;
+            }
+            if event.text == Key.Backtab || (event.text == Key.Tab && event.modifiers.shift) {
+                root.step(-1);
+                return accept;
+            }
+            if event.text == Key.Tab {
+                root.step(1);
+                return accept;
+            }
+            if event.text == Key.Return {
+                if root.default-index >= 0 {
+                    root.chosen(root.default-index);
+                }
+                return accept;
+            }
+            if root.focused >= 0 {
+                if event.text == Key.LeftArrow {
+                    root.step(-1);
+                    return accept;
+                }
+                if event.text == Key.RightArrow {
+                    root.step(1);
+                    return accept;
+                }
+                if event.text == " " {
+                    root.chosen(root.focused);
+                    return accept;
+                }
+            }
+            // the rest of the keyboard belongs to the dialog too: nothing goes behind it
+            accept
+        }
+
+        Rectangle {
+            x: (root.width - self.width) / 2;
+            y: max(Skin.space-xl, (root.height - self.height) / 3);
+            width: min(Skin.dialog-width, root.width - 2 * Skin.space-xl);
+            height: card.preferred-height;
+            background: Skin.panel;
+            border-width: Skin.border-width;
+            border-color: Skin.border-strong;
+            border-radius: Skin.radius-large;
+            card := VerticalLayout {
+                padding: Skin.space-xl;
+                spacing: Skin.space-l;
+                HorizontalLayout {
+                    spacing: Skin.space-m;
+                    VerticalLayout {
+                        alignment: center;
+                        Icon {
+                            name: root.tone == 3 ? IconName.error
+                                : root.tone == 2 ? IconName.warning
+                                : root.tone == 1 ? IconName.check : IconName.info;
+                            size: 20px;
+                            icon-color: root.tone == 3 ? Skin.danger
+                                : root.tone == 2 ? Skin.warning
+                                : root.tone == 1 ? Skin.success : Skin.info;
+                        }
+                    }
+                    Text {
+                        horizontal-stretch: 1;
+                        text: root.title;
+                        color: Skin.text;
+                        font-size: Skin.font-size-large;
+                        font-weight: 600;
+                        wrap: word-wrap;
+                        vertical-alignment: center;
+                    }
+                }
+                if root.message != "": Text {
+                    text: root.message;
+                    color: Skin.text;
+                    font-size: Skin.font-size;
+                    wrap: word-wrap;
+                }
+                if root.detail != "": Text {
+                    text: root.detail;
+                    color: Skin.text-secondary;
+                    font-size: Skin.font-size-small;
+                    wrap: word-wrap;
+                }
+                // always there (an element inside `if` cannot be named from outside) but shown and
+                // focusable only when the dialog asks for a text
+                input := TextField {
+                    text <=> root.input-text;
+                    placeholder: root.input-placeholder;
+                    clearable: false;
+                    enabled: root.has-input;
+                    visible: root.has-input;
+                    height: root.has-input ? Skin.control-height : 0px;
+                    accepted => {
+                        if root.default-index >= 0 {
+                            root.chosen(root.default-index);
+                        }
+                    }
+                }
+                Separator { }
+                HorizontalLayout {
+                    spacing: Skin.space-m;
+                    alignment: end;
+                    for choice[index] in root.choices: Button {
+                        text: choice.label;
+                        kind: choice.role == 0 ? ButtonKind.primary
+                            : choice.role == 2 ? ButtonKind.danger : ButtonKind.normal;
+                        focusable: false;
+                        ring: root.focused == index;
+                        clicked => {
+                            root.chosen(index);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

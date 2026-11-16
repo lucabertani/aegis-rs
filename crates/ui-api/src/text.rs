@@ -119,6 +119,7 @@ text_keys! {
     MainEntries = "main.entries",
     MainDetails = "main.details",
     MainSearchPlaceholder = "main.search_placeholder",
+    MainClearSearch = "main.clear_search",
     MainNoSelection = "main.no_selection",
     MainNoEntries = "main.no_entries",
     MainNewEntry = "main.new_entry",

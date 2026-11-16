@@ -122,6 +122,57 @@ fn a_change_with_nothing_unsaved_is_reloaded_in_the_background_and_the_place_is_
 }
 
 #[test]
+fn the_window_coming_back_to_the_front_checks_the_file_at_once() {
+    let (h, path) = open_standard();
+    external_entry(&path, "External");
+    // well before the poll is due: the window being activated again is the trigger (D79/262)
+    h.advance(1);
+    assert_eq!(h.spawner.pending(), 0, "the poll is not due yet");
+    h.ui.window_activated();
+    assert_eq!(h.spawner.pending(), 1, "the file is read again");
+    h.run_jobs();
+    assert_eq!(h.ui.notice().expect("told").kind, NoticeKind::Success);
+    h.send(Action::Main(MainAction::SelectGroup(group(&h, "Root"))));
+    assert_eq!(h.ui.main_titles(), ["Bank", "External", "Shop"]);
+}
+
+#[test]
+fn the_window_coming_back_to_the_front_is_silent_when_the_file_is_as_it_was() {
+    let (h, _) = open_standard();
+    h.ui.window_activated();
+    assert_eq!(h.spawner.pending(), 0);
+    assert_eq!(dialog_count(&h), 0);
+    assert!(h.ui.notice().is_none(), "no notice when nothing changed");
+}
+
+#[test]
+fn the_window_coming_back_to_the_front_asks_when_there_are_unsaved_changes() {
+    let (h, path) = open_standard();
+    delete(&h, "Bank");
+    external_entry(&path, "External");
+    h.ui.window_activated();
+    assert_eq!(
+        h.spawner.pending(),
+        0,
+        "nothing is read over unsaved changes"
+    );
+    let dialog = h.ui.top_dialog().expect("a question");
+    assert_eq!(dialog.kind, DialogKind::FileChangedOnDisk);
+    // activated again: still one question for the same change
+    h.ui.window_activated();
+    assert_eq!(dialog_count(&h), 1);
+}
+
+#[test]
+fn the_window_coming_back_to_the_front_with_no_database_does_nothing() {
+    let h = Harness::new();
+    h.start();
+    h.ui.window_activated();
+    assert_eq!(h.spawner.pending(), 0);
+    assert!(h.ui.notice().is_none());
+}
+
+#[test]
 fn the_search_text_and_the_search_index_follow_the_reload() {
     let (h, path) = open_standard();
     h.send(Action::Main(MainAction::Search("bank".into())));

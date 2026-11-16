@@ -286,6 +286,7 @@ fn not_commands(h: &Harness) {
     h.ui.ready();
     h.send(Action::Main(MainAction::Focus(aegis_ui_api::Pane::Entries)));
     h.send(Action::WatchTotp(None));
+    h.ui.window_activated();
 }
 
 #[test]

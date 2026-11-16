@@ -149,6 +149,8 @@ export component Badge inherits Rectangle {
 
     height: 18px;
     preferred-width: label.preferred-width + 2 * Skin.space-m;
+    // a badge is as wide as its text, also inside a layout that has room to give
+    max-width: self.preferred-width;
     border-radius: 9px;
     background: root.tone == Tone.success ? Skin.notice-success-bg
         : root.tone == Tone.warning ? Skin.notice-warning-bg

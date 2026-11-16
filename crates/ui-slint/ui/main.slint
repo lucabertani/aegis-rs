@@ -1,25 +1,123 @@
-// The main window. In step 4.1 it still shows one centred line (the state); the look comes from
-// `Skin`, and the components in the other files are what the later screens will compose.
+// The main window. Until the unlock screen exists (step 4.3) a locked app shows one centred line;
+// an unlocked one shows the main window of step 4.2: a bar with the database name and the search
+// box, the group tree, the entry list, the detail pane and the notice bar. A dialog of the app,
+// or the box that asks for the name of a group, is drawn over all of it.
 // Everything that is text arrives from Rust (the app's catalogue); this file has no visible
 // string.
 
 import { ThemedWindow } from "window.slint";
 import { Skin } from "skin.slint";
+import { IconName } from "icon.slint";
+import { IconButton } from "button.slint";
+import { TextField } from "fields.slint";
+import { NoticeBar, Badge, Tone } from "feedback.slint";
+import { ChoiceDialog } from "dialogs.slint";
+import { GroupsPane, EntriesPane, DetailPane } from "panes.slint";
+import {
+    Labels, CommandFlags, Cmd, GroupRowData, EntryRowData, FieldData, AttachmentData, HistoryData,
+    PasskeyData, DetailData, DialogChoiceData,
+} from "data.slint";
 
-// Rust reads and writes the look through this global (`dark`, `icon-font`).
-export { Skin }
+// Rust reads and writes the look through this global (`dark`, `icon-font`), and fills these
+// structures.
+export {
+    Skin, Labels, CommandFlags, Cmd, GroupRowData, EntryRowData, FieldData, AttachmentData,
+    HistoryData, PasskeyData, DetailData, DialogChoiceData,
+}
 
 export component MainWindow inherits ThemedWindow {
     in property <string> window-title;
+    // the centred line of the face that has no screen yet
     in property <string> status-line;
+    // true: the main window; false: the centred line
+    in property <bool> main-face: false;
+    in property <Labels> t;
+
+    in property <string> db-name;
+    in property <bool> unsaved: false;
+    in property <bool> read-only: false;
+    in-out property <string> search-text;
+
+    in property <[GroupRowData]> groups;
+    in property <int> selected-group: -1;
+    in property <[EntryRowData]> entries;
+    in property <int> selected-entry: -1;
+    in property <bool> searching: false;
+    in property <int> entries-token: 0;
+    in property <bool> has-detail: false;
+    in property <DetailData> detail;
+    in property <int> detail-token: 0;
+    in property <CommandFlags> can;
+    in property <string> notice-text;
+    // 0 info, 1 success, 2 warning, 3 error
+    in property <int> notice-tone: 0;
+
+    // the dialog of the app
+    in property <bool> dialog-open: false;
+    in property <string> dialog-title;
+    in property <string> dialog-message;
+    in property <string> dialog-detail;
+    in property <int> dialog-tone: 0;
+    in property <[DialogChoiceData]> dialog-choices;
+    in property <int> dialog-default: -1;
+    in property <int> dialog-cancel: -1;
+    // the box that asks for a name (new group, rename)
+    in-out property <bool> prompt-open: false;
+    in property <string> prompt-title;
+    in-out property <string> prompt-text;
+
+    // the pane that last had the keyboard (0 search, 1 groups, 2 entries, 3 details)
+    in-out property <int> last-pane: 2;
+    // the search box has the keyboard: the app's copy of its text is not written over it
+    out property <bool> search-focused: search.focused;
+
+    // every key a pane does not take, with the pane it came from (-1: none); Rust says whether
+    // it took it
+    callback key(int, string, bool, bool, bool, int) -> bool;
+    callback entry-clicked(int);
+    callback group-clicked(int);
+    callback group-toggled(int);
+    callback command(Cmd, int);
+    callback search-edited(string);
+    callback pane-focused(int);
+    callback dialog-chosen(int);
+    callback prompt-answered(string);
+
+    public function focus-pane(pane: int) {
+        if pane == 0 {
+            search.focus();
+        } else if pane == 1 {
+            groups-pane.take-focus();
+        } else if pane == 2 {
+            entries-pane.take-focus();
+        } else if pane == 3 {
+            detail-pane.take-focus();
+        }
+    }
+    public function focus-search() {
+        search.focus();
+        search.select-all();
+    }
 
     title: root.window-title;
-    preferred-width: 900px;
-    preferred-height: 600px;
-    min-width: 480px;
-    min-height: 320px;
+    preferred-width: 960px;
+    preferred-height: 620px;
+    min-width: 760px;
+    min-height: 440px;
 
-    Text {
+    // when a dialog or the name box closes the keyboard goes back where it was
+    changed dialog-open => {
+        if !root.dialog-open && !root.prompt-open && root.main-face {
+            root.focus-pane(root.last-pane);
+        }
+    }
+    changed prompt-open => {
+        if !root.dialog-open && !root.prompt-open && root.main-face {
+            root.focus-pane(root.last-pane);
+        }
+    }
+
+    if !root.main-face: Text {
         x: 0px;
         y: 0px;
         width: root.width;
@@ -30,5 +128,234 @@ export component MainWindow inherits ThemedWindow {
         horizontal-alignment: center;
         vertical-alignment: center;
         overflow: elide;
+    }
+
+    // The keys no pane takes arrive here (shortcuts of the whole window). This scope is not a
+    // stop of the Tab key and does not take the focus by a click: it only listens.
+    FocusScope {
+        visible: root.main-face;
+        x: 0px;
+        y: 0px;
+        width: root.width;
+        height: root.height;
+        focus-on-click: false;
+        focus-on-tab-navigation: false;
+        key-pressed(event) => {
+            if root.key(-1, event.text, event.modifiers.control, event.modifiers.shift,
+                    event.modifiers.alt, 0) {
+                return accept;
+            }
+            reject
+        }
+
+        VerticalLayout {
+            padding: Skin.space-m;
+            spacing: Skin.space-m;
+
+            // the bar: database, search, commands of the window
+            HorizontalLayout {
+                height: Skin.control-height;
+                spacing: Skin.space-m;
+                VerticalLayout {
+                    alignment: center;
+                    Text {
+                        max-width: 220px;
+                        text: root.db-name;
+                        color: Skin.text;
+                        font-size: Skin.font-size-large;
+                        font-weight: 600;
+                        overflow: elide;
+                    }
+                }
+                if root.unsaved: VerticalLayout {
+                    alignment: center;
+                    Badge {
+                        text: root.t.unsaved;
+                        tone: Tone.warning;
+                    }
+                }
+                if root.read-only: VerticalLayout {
+                    alignment: center;
+                    Badge {
+                        text: root.t.read-only;
+                        tone: Tone.info;
+                    }
+                }
+                // Keys typed in the search box that it does not use itself reach this scope.
+                FocusScope {
+                    horizontal-stretch: 1;
+                    focus-on-click: false;
+                    focus-on-tab-navigation: false;
+                    // the text box uses Enter and the arrows itself: they are looked at first,
+                    // here, to move on to the list
+                    capture-key-pressed(event) => {
+                        if (event.text == Key.Return || event.text == Key.DownArrow)
+                                && root.key(0, event.text, event.modifiers.control,
+                                    event.modifiers.shift, event.modifiers.alt, 0) {
+                            return accept;
+                        }
+                        reject
+                    }
+                    key-pressed(event) => {
+                        if root.key(0, event.text, event.modifiers.control, event.modifiers.shift,
+                                event.modifiers.alt, 0) {
+                            return accept;
+                        }
+                        reject
+                    }
+                    search := TextField {
+                        x: 0px;
+                        y: 0px;
+                        width: parent.width;
+                        height: parent.height;
+                        text <=> root.search-text;
+                        placeholder: root.t.search-placeholder;
+                        icon: IconName.search;
+                        clear-tooltip: root.t.clear-search;
+                        edited(text) => {
+                            root.search-edited(text);
+                        }
+                        changed focused => {
+                            if self.focused {
+                                root.last-pane = 0;
+                                root.pane-focused(0);
+                            }
+                        }
+                    }
+                }
+                IconButton {
+                    icon: IconName.save;
+                    tooltip: root.t.save;
+                    enabled: root.can.save;
+                    clicked => {
+                        root.command(Cmd.save, 0);
+                    }
+                }
+                IconButton {
+                    icon: IconName.lock;
+                    tooltip: root.t.lock;
+                    clicked => {
+                        root.command(Cmd.lock, 0);
+                    }
+                }
+            }
+
+            HorizontalLayout {
+                vertical-stretch: 1;
+                spacing: Skin.space-m;
+                groups-pane := GroupsPane {
+                    width: 200px;
+                    t: root.t;
+                    can: root.can;
+                    rows: root.groups;
+                    selected-row: root.selected-group;
+                    key(text, ctrl, shift, alt, page) => {
+                        return root.key(1, text, ctrl, shift, alt, page);
+                    }
+                    row-clicked(index) => {
+                        root.group-clicked(index);
+                    }
+                    row-toggled(index) => {
+                        root.group-toggled(index);
+                    }
+                    command(cmd, index) => {
+                        root.command(cmd, index);
+                    }
+                    focus-gained => {
+                        root.last-pane = 1;
+                        root.pane-focused(1);
+                    }
+                }
+                entries-pane := EntriesPane {
+                    horizontal-stretch: 1;
+                    min-width: 200px;
+                    t: root.t;
+                    can: root.can;
+                    rows: root.entries;
+                    selected: root.selected-entry;
+                    searching: root.searching;
+                    scroll-token: root.entries-token;
+                    key(text, ctrl, shift, alt, page) => {
+                        return root.key(2, text, ctrl, shift, alt, page);
+                    }
+                    row-clicked(index) => {
+                        root.entry-clicked(index);
+                    }
+                    command(cmd, index) => {
+                        root.command(cmd, index);
+                    }
+                    focus-gained => {
+                        root.last-pane = 2;
+                        root.pane-focused(2);
+                    }
+                }
+                detail-pane := DetailPane {
+                    width: 300px;
+                    t: root.t;
+                    can: root.can;
+                    has-detail: root.has-detail;
+                    detail: root.detail;
+                    scroll-token: root.detail-token;
+                    key(text, ctrl, shift, alt, page) => {
+                        return root.key(3, text, ctrl, shift, alt, page);
+                    }
+                    command(cmd, index) => {
+                        root.command(cmd, index);
+                    }
+                    focus-gained => {
+                        root.last-pane = 3;
+                        root.pane-focused(3);
+                    }
+                }
+            }
+
+            if root.notice-text != "": NoticeBar {
+                tone: root.notice-tone == 3 ? Tone.error
+                    : root.notice-tone == 2 ? Tone.warning
+                    : root.notice-tone == 1 ? Tone.success : Tone.info;
+                text: root.notice-text;
+            }
+        }
+    }
+
+    // over everything: the dialog of the app, and the box that asks for a name
+    if root.dialog-open: ChoiceDialog {
+        x: 0px;
+        y: 0px;
+        width: root.width;
+        height: root.height;
+        title: root.dialog-title;
+        message: root.dialog-message;
+        detail: root.dialog-detail;
+        tone: root.dialog-tone;
+        choices: root.dialog-choices;
+        default-index: root.dialog-default;
+        cancel-index: root.dialog-cancel;
+        chosen(index) => {
+            root.dialog-chosen(index);
+        }
+    }
+    if root.prompt-open: ChoiceDialog {
+        x: 0px;
+        y: 0px;
+        width: root.width;
+        height: root.height;
+        title: root.prompt-title;
+        tone: 0;
+        has-input: true;
+        input-placeholder: root.t.name;
+        input-text <=> root.prompt-text;
+        choices: [
+            { label: root.t.ok, role: 0 },
+            { label: root.t.cancel, role: 3 },
+        ];
+        default-index: 0;
+        cancel-index: 1;
+        chosen(index) => {
+            root.prompt-open = false;
+            if index == 0 {
+                root.prompt-answered(root.prompt-text);
+            }
+        }
     }
 }
