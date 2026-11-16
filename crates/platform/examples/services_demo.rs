@@ -86,10 +86,16 @@ fn main() {
         WindowsSettingsDirectory.settings_dir()
     );
     println!("language tag:    {:?}", WindowsSystemLocale.language_tag());
-    println!(
-        "UTC offset now:  {} s",
-        WindowsLocalTimeZone.utc_offset_seconds()
-    );
+    // the offset of the day, not of today (D80/271): the two usually differ in a zone with daylight saving time
+    for (label, unix) in [
+        ("2024-01-15", 1705320000_i64),
+        ("2024-07-15", 1721044800_i64),
+    ] {
+        println!(
+            "UTC offset {label}: {} s",
+            WindowsLocalTimeZone.utc_offset_seconds_at(unix)
+        );
+    }
 
     let (tx, rx) = mpsc::channel();
     let events = match WindowsSessionEvents::new(Box::new(move |notification| {

@@ -46,4 +46,4 @@ pub use settings::{
     AUTO_LOCK_MINUTES, CLIPBOARD_CLEAR_SECONDS, NOTICE_TIMEOUT_SECONDS, REVEAL_TIMEOUT_SECONDS,
     SettingRefusal, Settings, default_shortcut,
 };
-pub use text::Texts;
+pub use text::{StartupProblem, Texts};

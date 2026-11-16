@@ -10,6 +10,7 @@ use aegis_ui_api::{
 
 use crate::App;
 use crate::convert::{core_entry_id, core_group_id, core_icon_ref, entry_id, group_id};
+use crate::db::Ctx;
 use crate::dialogs::{Label, Pending};
 use crate::errors::edit_msg;
 use crate::text::Msg;
@@ -109,7 +110,7 @@ impl App {
     /// Rebuilds the model after the vault changed, tells the GUI, and requests a save when the
     /// app saves after every change.
     pub(crate) fn after_mutation(&mut self) {
-        let ctx = self.ctx();
+        let ctx = Ctx::new(self.texts, &*self.services.clock);
         {
             let Some(db) = self.db.as_mut() else {
                 return;
@@ -127,7 +128,7 @@ impl App {
 
     /// Sends header, tree, list and detail pane.
     pub(crate) fn push_main_refresh(&mut self) {
-        let ctx = self.ctx();
+        let ctx = Ctx::new(self.texts, &*self.services.clock);
         let read_only = self.read_only;
         let Some(db) = self.db.as_ref() else {
             return;
@@ -146,7 +147,7 @@ impl App {
 
     /// Sends the header alone (the unsaved marker changed).
     pub(crate) fn push_header(&mut self) {
-        let ctx = self.ctx();
+        let ctx = Ctx::new(self.texts, &*self.services.clock);
         let read_only = self.read_only;
         let Some(db) = self.db.as_ref() else {
             return;
@@ -226,7 +227,7 @@ impl App {
     }
 
     fn select_entry(&mut self, entry: Option<EntryId>) {
-        let ctx = self.ctx();
+        let ctx = Ctx::new(self.texts, &*self.services.clock);
         let Some(db) = self.db.as_mut() else {
             return;
         };
@@ -256,7 +257,7 @@ impl App {
     }
 
     fn show_version(&mut self, version: Option<VersionId>) {
-        let ctx = self.ctx();
+        let ctx = Ctx::new(self.texts, &*self.services.clock);
         let Some(db) = self.db.as_mut() else {
             return;
         };

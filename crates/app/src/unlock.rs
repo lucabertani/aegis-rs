@@ -16,7 +16,7 @@ use aegis_ui_api::{
 
 use crate::App;
 use crate::crypto;
-use crate::db::{Db, file_stem};
+use crate::db::{Ctx, Db, file_stem};
 use crate::errors::failure_msg;
 use crate::event::{CredentialMemo, Event, Failure, JobDone, JobOutcome};
 use crate::text::{Msg, Texts};
@@ -474,7 +474,7 @@ impl App {
         let key_file = self.unlock.key_file.clone();
         self.remember_database(&self.unlock.path.clone(), key_file.as_deref());
         self.read_only = file_is_read_only(file.path());
-        let ctx = self.ctx();
+        let ctx = Ctx::new(self.texts, &*self.services.clock);
         self.db = Some(Db::new(file, memo, &ctx));
         self.draft = None;
         self.reveals.clear();

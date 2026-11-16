@@ -16,21 +16,35 @@ use aegis_ui_api as ui;
 
 use crate::convert;
 use crate::event::CredentialMemo;
+use crate::services::Clock;
 use crate::text::Texts;
 
-/// What the views need besides the vault: language, the local time offset and "now".
+/// What the views need besides the vault: language, the clock (for the local time offset of
+/// each date) and "now".
 #[derive(Clone, Copy)]
-pub(crate) struct Ctx {
+pub(crate) struct Ctx<'a> {
     pub texts: Texts,
-    pub utc_offset: i32,
+    pub clock: &'a dyn Clock,
     pub now: Timestamp,
 }
 
-impl Ctx {
+impl<'a> Ctx<'a> {
+    /// The context for the texts and clock of the app. Built from the two fields rather than
+    /// from the whole app, so that the database can be borrowed mutably while it is in use.
+    pub(crate) fn new(texts: Texts, clock: &'a dyn Clock) -> Self {
+        Self {
+            texts,
+            clock,
+            now: Timestamp::from_unix_seconds(clock.unix_seconds()),
+        }
+    }
+
+    /// A date as shown to the user, with the offset from UTC that held on that very day.
     pub(crate) fn date(&self, time: Option<Timestamp>) -> Option<String> {
         time.map(|t| {
+            let offset = self.clock.utc_offset_seconds_at(t.unix_seconds());
             self.texts
-                .date_time(convert::civil_from_timestamp(t, self.utc_offset))
+                .date_time(convert::civil_from_timestamp(t, offset))
         })
     }
 }

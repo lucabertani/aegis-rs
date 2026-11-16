@@ -28,9 +28,10 @@ use crate::App;
 use crate::convert::{
     civil_from_timestamp, core_icon_ref, entry_id, group_id, icon_ref, timestamp_from_civil,
 };
-use crate::db::{group_paths, history_rows};
+use crate::db::{Ctx, group_paths, history_rows};
 use crate::dialogs::{Label, Pending};
 use crate::errors::{edit_msg, edit_part, totp_error_msg, totp_msg};
+use crate::services::Clock;
 use crate::text::Msg;
 use crate::unlock::PickPurpose;
 
@@ -210,7 +211,7 @@ impl Draft {
     }
 
     /// Loads an existing entry. The password is not read.
-    fn load(vault: &Vault, id: core::EntryId, utc_offset: i32) -> Option<Self> {
+    fn load(vault: &Vault, id: core::EntryId, clock: &dyn Clock) -> Option<Self> {
         let entry = vault.entry(id)?;
         let mut draft = Self::fresh(entry.group(), entry.username());
         draft.entry = Some(id);
@@ -222,7 +223,7 @@ impl Draft {
         draft.expiry = entry
             .times()
             .expiry
-            .map(|t| civil_from_timestamp(t, utc_offset));
+            .map(|t| civil_from_timestamp(t, clock.utc_offset_seconds_at(t.unix_seconds())));
         draft.icon = icon_ref(entry.icon());
         for field in entry.custom_fields().filter(|f| !f.is_totp()) {
             let id = draft.token();
@@ -397,7 +398,7 @@ impl App {
     pub(crate) fn editor_view(&self, draft: &Draft) -> Option<EntryEditor> {
         let db = self.db.as_ref()?;
         let vault = db.vault();
-        let ctx = self.ctx();
+        let ctx = Ctx::new(self.texts, &*self.services.clock);
         let paths = group_paths(vault);
         let group_path = match paths.get(&draft.group) {
             Some(path) if !path.is_empty() => path.clone(),
@@ -612,8 +613,7 @@ impl App {
             self.transient(aegis_ui_api::Transient::Raise(Surface::Editor));
             return;
         }
-        let offset = self.services.clock.utc_offset_seconds();
-        let Some(draft) = Draft::load(db.vault(), id, offset) else {
+        let Some(draft) = Draft::load(db.vault(), id, &*self.services.clock) else {
             return;
         };
         self.draft = Some(draft);
@@ -740,7 +740,7 @@ impl App {
 
     /// The actions that only change the draft.
     fn edit_draft(&mut self, action: EditorAction) {
-        let offset = self.services.clock.utc_offset_seconds();
+        let clock = &*self.services.clock;
         let Some(draft) = self.draft.as_mut() else {
             return;
         };
@@ -757,7 +757,10 @@ impl App {
             EditorAction::SetExpiry(expiry) => {
                 draft.errors.retain(|(p, _)| *p != EditorPart::Expiry);
                 match expiry {
-                    Some(civil) if timestamp_from_civil(civil, offset).is_none() => {
+                    Some(civil)
+                        if timestamp_from_civil(civil, |t| clock.utc_offset_seconds_at(t))
+                            .is_none() =>
+                    {
                         draft.error(EditorPart::Expiry, Msg::ExpiryInvalid);
                     }
                     other => draft.expiry = other,
@@ -1214,7 +1217,7 @@ impl App {
     fn history_target(&self, version: VersionId) -> Option<(core::EntryId, usize, String)> {
         let id = self.draft.as_ref()?.entry?;
         let index = Self::version_index(version);
-        let ctx = self.ctx();
+        let ctx = Ctx::new(self.texts, &*self.services.clock);
         let entry = self.db.as_ref()?.vault().entry(id)?;
         let found = entry.history_version(index)?;
         let date = ctx
@@ -1316,9 +1319,8 @@ impl App {
         self.finish_edit(result);
         if ok {
             // the draft goes back to what the entry is now
-            let offset = self.services.clock.utc_offset_seconds();
             if let Some(db) = self.db.as_ref() {
-                self.draft = Draft::load(db.vault(), entry, offset);
+                self.draft = Draft::load(db.vault(), entry, &*self.services.clock);
             }
             self.push_editor();
         }
@@ -1348,7 +1350,7 @@ impl App {
         let Some(id) = self.draft.as_ref().and_then(|d| d.entry) else {
             return;
         };
-        let ctx = self.ctx();
+        let ctx = Ctx::new(self.texts, &*self.services.clock);
         let index = Self::version_index(version);
         let Some(db) = self.db.as_mut() else {
             return;
@@ -1487,11 +1489,11 @@ impl App {
     /// recorded in the draft and nothing more is done (what was applied before stays applied,
     /// and a second try applies only the rest).
     fn apply_draft(&mut self) -> Option<core::EntryId> {
-        let offset = self.services.clock.utc_offset_seconds();
+        let clock = &*self.services.clock;
         let draft = self.draft.as_mut()?;
         let db = self.db.as_mut()?;
         draft.errors.clear();
-        match apply(db.vault_mut(), draft, offset) {
+        match apply(db.vault_mut(), draft, clock) {
             Ok(id) => Some(id),
             Err((part, msg)) => {
                 draft.error(part, msg);
@@ -1508,7 +1510,11 @@ fn general(error: &core::EditError) -> Problem {
 }
 
 /// Applies the draft as the difference from the vault.
-fn apply(vault: &mut Vault, draft: &mut Draft, utc_offset: i32) -> Result<core::EntryId, Problem> {
+fn apply(
+    vault: &mut Vault,
+    draft: &mut Draft,
+    clock: &dyn Clock,
+) -> Result<core::EntryId, Problem> {
     let is_new = draft.entry.is_none();
     let password_text = match &draft.password {
         PasswordDraft::Set(secret) => Some(secret.as_str().to_owned()),
@@ -1562,7 +1568,7 @@ fn apply(vault: &mut Vault, draft: &mut Draft, utc_offset: i32) -> Result<core::
     }
     let expiry = match draft.expiry {
         Some(civil) => Some(
-            timestamp_from_civil(civil, utc_offset)
+            timestamp_from_civil(civil, |t| clock.utc_offset_seconds_at(t))
                 .ok_or((EditorPart::Expiry, Msg::ExpiryInvalid))?,
         ),
         None => None,

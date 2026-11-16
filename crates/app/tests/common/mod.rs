@@ -85,6 +85,16 @@ impl Drop for TestDir {
 struct ClockState {
     unix_base: i64,
     mono_ms: u64,
+    /// The local offset: none (UTC) unless a test sets a zone.
+    zone: Option<Zone>,
+}
+
+/// A zone with one change of offset, at a given instant (daylight saving time starting).
+#[derive(Debug, Clone, Copy)]
+struct Zone {
+    before: i32,
+    after: i32,
+    switch_at: i64,
 }
 
 /// A clock that only moves when the test moves it.
@@ -96,7 +106,18 @@ impl FakeClock {
         Self(Arc::new(Mutex::new(ClockState {
             unix_base: unix_seconds,
             mono_ms: 0,
+            zone: None,
         })))
+    }
+
+    /// Makes the local time `before` seconds ahead of UTC until `switch_at` (unix seconds) and
+    /// `after` seconds from then on, like a zone that starts daylight saving time.
+    pub fn set_zone(&self, before: i32, after: i32, switch_at: i64) {
+        lock(&self.0).zone = Some(Zone {
+            before,
+            after,
+            switch_at,
+        });
     }
 
     pub fn advance_ms(&self, ms: u64) {
@@ -124,8 +145,12 @@ impl Clock for FakeClock {
         lock(&self.0).mono_ms
     }
 
-    fn utc_offset_seconds(&self) -> i32 {
-        0
+    fn utc_offset_seconds_at(&self, unix_seconds: i64) -> i32 {
+        match lock(&self.0).zone {
+            Some(zone) if unix_seconds >= zone.switch_at => zone.after,
+            Some(zone) => zone.before,
+            None => 0,
+        }
     }
 }
 

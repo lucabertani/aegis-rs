@@ -43,6 +43,21 @@ pub enum Leaving {
     Quit,
 }
 
+/// Why the program could not start (D80/267). The executable shows it in a message box, before
+/// any window of the program exists, with [`Texts::startup`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum StartupProblem {
+    /// The command line was refused; the detail says why (technical, in English).
+    BadArguments(String),
+    /// The system has no folder for the settings and none was given.
+    NoSettingsFolder,
+    /// The window system could not start; the detail is the system's own (technical).
+    Gui(String),
+    /// A service of the system (tray, autostart, single instance…) could not start; the detail
+    /// is the system's own (technical).
+    Service(String),
+}
+
 /// The encryption setting a message is about.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CryptoProblem {
@@ -370,6 +385,10 @@ pub enum Msg {
     /// Windows does not deliver the lock-screen and sleep notices: the program will not lock
     /// itself in those cases (D79/260). A warning; the inactivity lock still works.
     SessionEventsUnavailable,
+    /// Title of the message box that tells the program could not start (D80/267).
+    StartupTitle,
+    /// The text of that message box.
+    Startup(StartupProblem),
     /// Details of the About screen.
     AboutTagline,
     /// A version row shown as "<date>" when its time is unknown.
@@ -423,6 +442,22 @@ impl Texts {
             Language::English => en::msg(msg),
             Language::Italian => it::msg(msg),
         }
+    }
+
+    /// The title and the text of the message box for a program that could not start (D80/267),
+    /// in this language.
+    pub fn startup(&self, problem: &StartupProblem) -> (String, String) {
+        (
+            self.msg(&Msg::StartupTitle),
+            self.msg(&Msg::Startup(problem.clone())),
+        )
+    }
+
+    /// The texts in the language of the system, for what is shown before the settings are
+    /// read: Italian when the locale tag names Italian, English otherwise and when the system
+    /// does not say (D28, D60/153).
+    pub fn for_system(locale_tag: Option<&str>) -> Self {
+        Self::new(locale_tag.map_or(Language::English, crate::persist::language_from_tag))
     }
 
     /// The title and the file-type names of the file dialog for `request`, in this language
@@ -743,8 +778,8 @@ mod tests {
             (Msg::FilterAllFiles, "All files (*.*)", "Tutti i file (*.*)"),
             (
                 Msg::SessionEventsUnavailable,
-                "Aegis does not receive screen-lock and sleep notices from Windows: it will not lock itself in those cases.",
-                "Aegis non riceve da Windows gli avvisi di blocco schermo e sospensione: non si bloccherà da solo in quei casi.",
+                "Aegis does not receive screen-lock and sleep notices from Windows: it will not lock itself in those cases. Locking on inactivity still works.",
+                "Aegis non riceve da Windows gli avvisi di blocco schermo e sospensione: non si bloccherà da solo in quei casi. Il blocco per inattività funziona comunque.",
             ),
         ];
         for (msg, english, italian) in all {
@@ -921,7 +956,7 @@ mod tests {
     }
 
     /// Number of variants of [`Msg`]; [`position`] numbers them from 0.
-    const VARIANTS: usize = 146;
+    const VARIANTS: usize = 148;
 
     /// The number of each variant. No wildcard: a new variant does not compile until it is
     /// numbered here, and [`every_message_has_a_sample`] then checks that it has a sample.
@@ -1074,7 +1109,18 @@ mod tests {
             FilterPng => 143,
             FilterAllFiles => 144,
             SessionEventsUnavailable => 145,
+            StartupTitle => 146,
+            Startup(_) => 147,
         }
+    }
+
+    fn startup_problems() -> Vec<StartupProblem> {
+        vec![
+            StartupProblem::BadArguments("sample".to_owned()),
+            StartupProblem::NoSettingsFolder,
+            StartupProblem::Gui("sample".to_owned()),
+            StartupProblem::Service("sample".to_owned()),
+        ]
     }
 
     /// One message of every variant, and of every case of the enums they carry.
@@ -1220,7 +1266,11 @@ mod tests {
             Msg::FilterPng,
             Msg::FilterAllFiles,
             Msg::SessionEventsUnavailable,
+            Msg::StartupTitle,
         ];
+        for problem in startup_problems() {
+            all.push(Msg::Startup(problem));
+        }
         for what in [
             What::Username,
             What::Password,
@@ -1253,6 +1303,41 @@ mod tests {
             all.push(Msg::FileChangedText(change));
         }
         all
+    }
+
+    #[test]
+    fn a_startup_problem_has_a_title_and_a_text_in_each_language_with_its_detail() {
+        for (language, title) in [
+            (Language::English, "Aegis could not start"),
+            (Language::Italian, "Aegis non è partito"),
+        ] {
+            let texts = Texts::new(language);
+            for problem in startup_problems() {
+                let (got_title, text) = texts.startup(&problem);
+                assert_eq!(got_title, title);
+                assert!(!text.trim().is_empty(), "{problem:?} in {language:?}");
+                // the technical detail is passed on, so that the report of a bug can say it
+                if let StartupProblem::BadArguments(d)
+                | StartupProblem::Gui(d)
+                | StartupProblem::Service(d) = &problem
+                {
+                    assert!(text.contains(d.as_str()), "{text}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn before_the_settings_are_read_the_language_is_the_systems() {
+        for (tag, language) in [
+            (Some("it-IT"), Language::Italian),
+            (Some("it"), Language::Italian),
+            (Some("en-US"), Language::English),
+            (Some("de-DE"), Language::English),
+            (None, Language::English),
+        ] {
+            assert_eq!(Texts::for_system(tag).language(), language, "{tag:?}");
+        }
     }
 
     #[test]

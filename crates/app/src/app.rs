@@ -27,11 +27,11 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use aegis_core::vault::Timestamp;
 use aegis_platform::{TrayAction, TrayIcon, TrayView};
 use aegis_ui_api::{
     Action, AppAction, Appearance, Catalog, ChoiceRole, DialogId, DialogKind, Language, Lifecycle,
-    Notice, NoticeKind, Snapshot, StateUpdate, Surface, Transient, UiUpdate, UpdateSink,
+    MainAction, Notice, NoticeKind, Snapshot, StateUpdate, Surface, Transient, UiUpdate,
+    UpdateSink,
 };
 
 use crate::db::{Ctx, Db};
@@ -77,6 +77,21 @@ pub enum Timer {
     NoticeExpiry,
     /// The database locks by itself after the time without activity (D11, step 2.6).
     InactivityLock,
+}
+
+/// Whether `action` is something the user commanded (a click on a button, a search, a selection,
+/// a choice in a dialog…), as opposed to a sign of life of the window: the notice that stays
+/// until "the user acts" (D61/176, D79/260) is removed only by the first (D80/269). Not commands:
+/// the GUI is ready, plain activity (key, click or scroll that commanded nothing), the keyboard
+/// focus moving to another pane, and the GUI starting or stopping to watch a TOTP code (the
+/// window does that by itself).
+fn is_command(action: &Action) -> bool {
+    !matches!(
+        action,
+        Action::App(AppAction::Ready | AppAction::Activity)
+            | Action::Main(MainAction::Focus(_))
+            | Action::WatchTotp(_)
+    )
 }
 
 /// How long a notice of this kind stays before the app removes it (D60/158). `None`: it stays
@@ -346,7 +361,7 @@ impl App {
             },
             lifecycle,
         );
-        let ctx = self.ctx();
+        let ctx = Ctx::new(self.texts, &*self.services.clock);
         if let Some(db) = &self.db {
             snapshot.icons = db.icons();
         }
@@ -407,8 +422,11 @@ impl App {
     /// [`pump`](Self::pump) when the queue of inputs is empty.
     pub fn handle(&mut self, action: Action) {
         // decided before anything else: an action that makes the app lock first (time already up)
-        // must not remove the warning that lock raises, which the user has not seen
-        self.dismiss_seen_sticky_notice();
+        // must not remove the warning that lock raises, which the user has not seen. Only a real
+        // command removes it (D80/269): a mouse move or an idle key is no answer to the warning.
+        if is_command(&action) {
+            self.dismiss_seen_sticky_notice();
+        }
         self.on_action_activity(&action);
         match action {
             Action::App(action) => self.on_app_action(action),
@@ -732,14 +750,6 @@ impl App {
         if self.gui_built {
             self.gui_built = false;
             self.ui.send(UiUpdate::Release);
-        }
-    }
-
-    pub(crate) fn ctx(&self) -> Ctx {
-        Ctx {
-            texts: self.texts,
-            utc_offset: self.services.clock.utc_offset_seconds(),
-            now: Timestamp::from_unix_seconds(self.services.clock.unix_seconds()),
         }
     }
 

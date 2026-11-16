@@ -34,6 +34,7 @@ use aegis_core::vault::{Check, DiskState, Error, VaultFile};
 use aegis_ui_api::{NoticeKind, StateUpdate};
 
 use crate::App;
+use crate::db::Ctx;
 use crate::errors::failure_msg;
 use crate::event::{CredentialMemo, Event, Failure, JobDone, JobOutcome};
 use crate::text::Msg;
@@ -389,8 +390,8 @@ impl App {
             .vault_mut()
             .set_recycle_bin_name(self.texts.recycle_bin_name());
         self.read_only = crate::save::is_read_only(file.path());
-        let ctx = self.ctx();
         self.hide_secrets();
+        let ctx = Ctx::new(self.texts, &*self.services.clock);
         self.draft = None;
         self.db_settings = None;
         self.save = crate::save::SaveQueue::keep_counts(&self.save);

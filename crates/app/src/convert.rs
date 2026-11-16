@@ -102,11 +102,17 @@ pub(crate) fn civil_from_timestamp(time: Timestamp, utc_offset_seconds: i32) -> 
     }
 }
 
-/// The instant of a local date and time, for a clock `utc_offset_seconds` ahead of UTC; `None`
-/// when the fields are not a real date.
+/// The instant of a local date and time; `None` when the fields are not a real date.
+///
+/// `offset_at(unix_seconds)` is the offset from UTC that held at that instant (D80/271), so the
+/// answer is the instant whose own offset gives back the local time. Around a change of daylight
+/// saving time that can have no answer or two:
+/// - a local time that does not exist (the hour skipped in spring) becomes the instant that the
+///   offset in force **before** the change gives, which shows as the time one hour later;
+/// - a local time that exists twice (the hour repeated in autumn) becomes the first of the two.
 pub(crate) fn timestamp_from_civil(
     civil: ui::CivilDateTime,
-    utc_offset_seconds: i32,
+    offset_at: impl Fn(i64) -> i32,
 ) -> Option<Timestamp> {
     if !civil.is_valid() {
         return None;
@@ -114,9 +120,19 @@ pub(crate) fn timestamp_from_civil(
     let days = days_from_civil(civil.year, civil.month, civil.day);
     let local =
         days * SECONDS_PER_DAY + i64::from(civil.hour) * 3600 + i64::from(civil.minute) * 60;
-    Some(Timestamp::from_unix_seconds(
-        local - i64::from(utc_offset_seconds),
-    ))
+    // the offsets in force a day before and a day after the local time: a change of daylight
+    // saving time is in between, or none
+    let before = i64::from(offset_at(local - SECONDS_PER_DAY));
+    let after = i64::from(offset_at(local + SECONDS_PER_DAY));
+    let consistent = |offset: i64| offset_at(local - offset) == i32::try_from(offset).unwrap_or(0);
+    let unix = [before, after]
+        .into_iter()
+        .map(|offset| (local - offset, offset))
+        .filter(|&(_, offset)| consistent(offset))
+        .map(|(unix, _)| unix)
+        .min()
+        .unwrap_or(local - before);
+    Some(Timestamp::from_unix_seconds(unix))
 }
 
 #[cfg(test)]
@@ -135,7 +151,7 @@ mod tests {
             let time = Timestamp::from_unix_seconds(secs);
             let civil = civil_from_timestamp(time, offset);
             assert!(civil.is_valid(), "{civil:?}");
-            let back = timestamp_from_civil(civil, offset).expect("valid");
+            let back = timestamp_from_civil(civil, |_| offset).expect("valid");
             // minutes only: the seconds are not part of a CivilDateTime
             assert_eq!(back.unix_seconds(), secs - secs.rem_euclid(60), "{secs}");
         }
@@ -159,9 +175,77 @@ mod tests {
                     hour: 0,
                     minute: 0
                 },
-                0
+                |_| 0
             )
             .is_none()
         );
+    }
+
+    /// W. Europe as a function of the instant: UTC+1, UTC+2 from 2024-03-31 01:00 UTC to
+    /// 2024-10-27 01:00 UTC.
+    fn europe(unix: i64) -> i32 {
+        const SPRING: i64 = 1_711_846_800;
+        const AUTUMN: i64 = 1_729_990_800;
+        if (SPRING..AUTUMN).contains(&unix) {
+            7200
+        } else {
+            3600
+        }
+    }
+
+    fn civil(month: u8, day: u8, hour: u8, minute: u8) -> ui::CivilDateTime {
+        ui::CivilDateTime {
+            year: 2024,
+            month,
+            day,
+            hour,
+            minute,
+        }
+    }
+
+    #[test]
+    fn a_date_is_shown_with_the_offset_of_its_own_day() {
+        // 2024-01-15 12:00 UTC is 13:00 in Rome; 2024-07-15 12:00 UTC is 14:00
+        let winter = Timestamp::from_unix_seconds(1_705_320_000);
+        let summer = Timestamp::from_unix_seconds(1_721_044_800);
+        let shown = |time: Timestamp| {
+            let c = civil_from_timestamp(time, europe(time.unix_seconds()));
+            (c.month, c.day, c.hour)
+        };
+        assert_eq!(shown(winter), (1, 15, 13));
+        assert_eq!(shown(summer), (7, 15, 14));
+    }
+
+    #[test]
+    fn a_local_time_is_read_with_the_offset_of_its_own_day_and_comes_back() {
+        for (month, day, hour) in [(1, 15, 13), (7, 15, 14), (3, 30, 23), (10, 28, 12)] {
+            let local = civil(month, day, hour, 30);
+            let time = timestamp_from_civil(local, europe).expect("valid");
+            let back = civil_from_timestamp(time, europe(time.unix_seconds()));
+            assert_eq!(back, local);
+        }
+        // the very values: 13:00 on 15 January is 12:00 UTC, 14:00 on 15 July is 12:00 UTC
+        let time = |m, d, h| timestamp_from_civil(civil(m, d, h, 0), europe).unwrap();
+        assert_eq!(time(1, 15, 13).unix_seconds(), 1_705_320_000);
+        assert_eq!(time(7, 15, 14).unix_seconds(), 1_721_044_800);
+    }
+
+    #[test]
+    fn around_a_change_of_daylight_saving_time_the_answer_is_defined() {
+        // 2024-03-31 02:30 does not exist (02:00 became 03:00): the offset before the change
+        // gives 01:30 UTC, which shows as 03:30
+        let skipped = timestamp_from_civil(civil(3, 31, 2, 30), europe).expect("valid");
+        assert_eq!(skipped.unix_seconds(), 1_711_848_600);
+        let shown = civil_from_timestamp(skipped, europe(skipped.unix_seconds()));
+        assert_eq!((shown.hour, shown.minute), (3, 30));
+        // 2024-10-27 02:30 exists twice (00:30 UTC and 01:30 UTC): the first one
+        let repeated = timestamp_from_civil(civil(10, 27, 2, 30), europe).expect("valid");
+        assert_eq!(repeated.unix_seconds(), 1_729_989_000);
+    }
+
+    #[test]
+    fn a_zone_with_no_changes_is_the_old_plain_offset() {
+        let time = timestamp_from_civil(civil(5, 1, 12, 0), |_| -18_000).expect("valid");
+        assert_eq!(civil_from_timestamp(time, -18_000), civil(5, 1, 12, 0));
     }
 }

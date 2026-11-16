@@ -814,3 +814,63 @@ fn only_one_editor_is_open_at_a_time() {
     h.send(ed(EditorAction::SetTitle("late".into())));
     assert!(!h.is_open(Surface::Editor));
 }
+
+// ---- dates carry the offset from UTC of their own day (D80/271) -------------------------------
+
+/// 2024-03-31 01:00 UTC: the zone of these tests goes from UTC+1 to UTC+2.
+const SPRING_FORWARD: i64 = 1_711_846_800;
+
+fn civil(year: i32, month: u8, day: u8, hour: u8) -> CivilDateTime {
+    CivilDateTime {
+        year,
+        month,
+        day,
+        hour,
+        minute: 0,
+    }
+}
+
+#[test]
+fn an_expiry_date_is_stored_and_shown_with_the_offset_of_its_own_day() {
+    let (h, path) = open_standard();
+    // the clock is in November 2023, winter time: the offset of today is not the one of July
+    h.clock.set_zone(3600, 7200, SPRING_FORWARD);
+
+    edit(&h, "Shop");
+    h.send(ed(EditorAction::SetExpiry(Some(civil(2024, 7, 15, 14)))));
+    assert!(editor(&h).errors.is_empty());
+    h.send(ed(EditorAction::Save));
+    // what the user reads is what he typed, in the summer offset of that day
+    assert_eq!(
+        h.snapshot().main.unwrap().detail.unwrap().expiry.as_deref(),
+        Some("2024-07-15 14:00")
+    );
+    edit(&h, "Shop");
+    assert_eq!(editor(&h).expiry, Some(civil(2024, 7, 15, 14)));
+    h.send(ed(EditorAction::Save));
+
+    // a January date of the same year, in the winter offset
+    edit(&h, "Bank");
+    h.send(ed(EditorAction::SetExpiry(Some(civil(2024, 1, 15, 13)))));
+    h.send(ed(EditorAction::Save));
+    assert_eq!(
+        h.snapshot().main.unwrap().detail.unwrap().expiry.as_deref(),
+        Some("2024-01-15 13:00")
+    );
+    save_file(&h);
+
+    // in the file the instants are UTC: 14:00 in July is 12:00 UTC, 13:00 in January too
+    let file = read_db(&path);
+    let expiry_of = |title: &str| {
+        file.vault()
+            .entries()
+            .find(|e| e.title() == title)
+            .unwrap()
+            .times()
+            .expiry
+            .unwrap()
+            .unix_seconds()
+    };
+    assert_eq!(expiry_of("Shop"), 1_721_044_800);
+    assert_eq!(expiry_of("Bank"), 1_705_320_000);
+}

@@ -192,7 +192,7 @@ fn the_locked_changes_lost_warning_does_not_expire_and_goes_at_the_first_action(
     assert!(h.snapshot().notice.is_some());
     assert_timers(&h, &[]);
     // the first action of the user removes it, and the GUI is told
-    h.ui.activity();
+    h.ui.search("x");
     assert!(h.ui.notice().is_none());
     assert!(h.snapshot().notice.is_none());
 }
@@ -228,7 +228,7 @@ fn in_the_tray_the_warning_waits_for_the_window_and_showing_it_does_not_remove_i
     h.advance(60);
     assert_eq!(h.ui.notice().unwrap().kind, NoticeKind::Warning);
     assert_timers(&h, &[]);
-    h.ui.activity();
+    h.ui.search("x");
     assert!(h.ui.notice().is_none());
 }
 
@@ -241,7 +241,7 @@ fn the_action_that_meets_the_lock_does_not_remove_the_warning_it_raised() {
     readonly(&path, false);
     assert_eq!(h.ui.lifecycle(), Some(aegis_ui_api::Lifecycle::Locked));
     assert_eq!(h.ui.notice().unwrap().kind, NoticeKind::Warning);
-    h.ui.activity();
+    h.ui.search("x");
     assert!(h.ui.notice().is_none());
 }
 
@@ -276,8 +276,53 @@ fn a_released_window_shows_the_warning_again_after_a_tray_round_trip() {
     h.event(aegis_app::Event::HideToTray);
     h.event(aegis_app::Event::ShowMainWindow);
     assert_eq!(h.ui.notice().unwrap().kind, NoticeKind::Warning);
-    h.ui.activity();
+    h.ui.search("x");
     assert!(h.ui.notice().is_none());
+}
+
+/// What the window sends without the user having commanded anything (D80/269).
+fn not_commands(h: &Harness) {
+    h.ui.activity();
+    h.ui.ready();
+    h.send(Action::Main(MainAction::Focus(aegis_ui_api::Pane::Entries)));
+    h.send(Action::WatchTotp(None));
+}
+
+#[test]
+fn the_locked_changes_lost_warning_survives_what_is_not_a_command() {
+    let (h, path) = with_unsavable_change();
+    h.advance(15 * MINUTE);
+    readonly(&path, false);
+    assert_eq!(h.ui.notice().unwrap().kind, NoticeKind::Warning);
+    // a mouse move, a key that does nothing, the focus moving: the warning is still there
+    not_commands(&h);
+    assert_eq!(h.ui.notice().unwrap().kind, NoticeKind::Warning);
+    assert!(h.snapshot().notice.is_some());
+    // a command removes it
+    h.send(Action::App(AppAction::OpenSettings));
+    assert!(h.ui.notice().is_none());
+}
+
+/// Something the user commands, sent to the app.
+type Command = Box<dyn Fn(&Harness)>;
+
+#[test]
+fn every_kind_of_command_removes_a_seen_sticky_warning() {
+    let commands: Vec<Command> = vec![
+        Box::new(|h| h.ui.search("x")),
+        Box::new(|h| h.ui.lock_database()),
+        Box::new(|h| h.send(Action::App(AppAction::OpenAbout))),
+        Box::new(|h| h.send(Action::Main(MainAction::ClearSearch))),
+        Box::new(|h| h.send(Action::Main(MainAction::SelectEntry(None)))),
+    ];
+    for command in commands {
+        let h = Harness::new();
+        h.start();
+        h.event(aegis_app::Event::SessionEventsUnavailable);
+        assert!(h.ui.notice().is_some());
+        command(&h);
+        assert!(h.ui.notice().is_none());
+    }
 }
 
 // ---- Windows does not deliver the lock-screen notices (D79/260) ------------------------------
@@ -286,7 +331,7 @@ fn session_warning_text(h: &Harness) -> String {
     h.ui.notice().expect("the warning is on screen").text
 }
 
-const SESSION_WARNING_EN: &str = "Aegis does not receive screen-lock and sleep notices from Windows: it will not lock itself in those cases.";
+const SESSION_WARNING_EN: &str = "Aegis does not receive screen-lock and sleep notices from Windows: it will not lock itself in those cases. Locking on inactivity still works.";
 
 #[test]
 fn the_session_warning_is_a_sticky_warning_shown_at_once_when_the_window_is_up() {
@@ -301,8 +346,36 @@ fn the_session_warning_is_a_sticky_warning_shown_at_once_when_the_window_is_up()
     h.advance(3600);
     assert_eq!(session_warning_text(&h), SESSION_WARNING_EN);
     // the user's first action after the window showed it removes it, as for every sticky warning
-    h.ui.activity();
+    h.ui.search("x");
     assert!(h.ui.notice().is_none());
+}
+
+#[test]
+fn the_session_warning_survives_what_is_not_a_command() {
+    let h = Harness::new();
+    h.start();
+    h.event(aegis_app::Event::SessionEventsUnavailable);
+    not_commands(&h);
+    h.advance(3600);
+    not_commands(&h);
+    assert_eq!(session_warning_text(&h), SESSION_WARNING_EN);
+    h.ui.search("x");
+    assert!(h.ui.notice().is_none());
+}
+
+#[test]
+fn the_session_warning_says_that_the_inactivity_lock_still_works_in_both_languages() {
+    assert!(SESSION_WARNING_EN.ends_with(" Locking on inactivity still works."));
+    let mut settings = Settings::default();
+    settings.values.language = aegis_ui_api::Language::Italian;
+    let h = Harness::with_settings(settings);
+    h.start();
+    h.event(aegis_app::Event::SessionEventsUnavailable);
+    let text = session_warning_text(&h);
+    assert!(
+        text.ends_with(" Il blocco per inattività funziona comunque."),
+        "{text}"
+    );
 }
 
 #[test]
@@ -359,7 +432,7 @@ fn the_session_warning_survives_a_lock_that_nobody_asked_for_and_returns_after_t
     h.event(aegis_app::Event::HideToTray);
     h.event(aegis_app::Event::ShowMainWindow);
     assert_eq!(session_warning_text(&h), SESSION_WARNING_EN);
-    h.ui.activity();
+    h.ui.search("x");
     assert!(h.ui.notice().is_none());
 }
 

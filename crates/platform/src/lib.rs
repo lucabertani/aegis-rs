@@ -236,15 +236,21 @@ pub trait SettingsDirectory: Send {
     fn settings_dir(&self) -> Option<PathBuf>;
 }
 
-/// The time zone of the user's computer, as the offset that holds **now** (step 3.11).
+/// The time zone of the user's computer, as the offset that held **on the date being shown**
+/// (D80/271).
 ///
-/// The app formats every date with it. It is asked each time, never cached, so that a change of
-/// daylight saving time (or of the zone) while the program runs is followed.
+/// The app formats every date with it: a date in July gets the summer offset and a date in
+/// January the winter one, whatever the season now. It is asked each time, never cached, so that
+/// a change of the zone while the program runs is followed.
 pub trait LocalTimeZone: Send {
-    /// Seconds the local time is ahead of UTC at this moment (negative to the west), daylight
+    /// Seconds the local time was ahead of UTC at `unix_seconds` (negative to the west), daylight
     /// saving time included. `0` when the system does not say.
-    fn utc_offset_seconds(&self) -> i32;
+    fn utc_offset_seconds_at(&self, unix_seconds: i64) -> i32;
 }
+
+/// Called, on a thread of the platform, each time a later launch of the program asks the first one
+/// to show its window (D80/266). It must only hand the request over and return.
+pub type InstanceHandler = Box<dyn Fn() + Send>;
 
 /// Something that happened to the user's session or to the machine, which the app answers by
 /// locking the database (D11). The executable turns each one into an event of the app; this crate
@@ -658,10 +664,11 @@ mod win;
 
 #[cfg(windows)]
 pub use win::{
-    ForegroundMemory, KEY_CUSTODY_ENTROPY, RUN_KEY_PATH, RUN_VALUE_NAME, WindowsAutoType,
-    WindowsAutostart, WindowsClipboard, WindowsFilePicker, WindowsHotkey, WindowsKeyProtector,
-    WindowsLocalTimeZone, WindowsMemoryProtector, WindowsSessionEvents, WindowsSettingsDirectory,
-    WindowsSystemLocale, WindowsTray, WindowsUrlOpener, WindowsUserVerifier,
+    ForegroundMemory, InstanceClaim, KEY_CUSTODY_ENTROPY, RUN_KEY_PATH, RUN_VALUE_NAME,
+    SingleInstance, WindowsAutoType, WindowsAutostart, WindowsClipboard, WindowsFilePicker,
+    WindowsHotkey, WindowsKeyProtector, WindowsLocalTimeZone, WindowsMemoryProtector,
+    WindowsSessionEvents, WindowsSettingsDirectory, WindowsSystemLocale, WindowsTray,
+    WindowsUrlOpener, WindowsUserVerifier, show_error_box,
 };
 
 #[cfg(test)]

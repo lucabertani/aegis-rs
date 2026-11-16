@@ -25,13 +25,15 @@ pub trait Clock: Send {
     /// Milliseconds on a clock that only moves forward. Used for every timer (auto-conceal,
     /// TOTP refresh, clipboard clearing, save retries).
     fn monotonic_ms(&self) -> u64;
-    /// Seconds the local time is ahead of UTC (negative to the west), to show and read dates.
-    fn utc_offset_seconds(&self) -> i32;
+    /// Seconds the local time was ahead of UTC (negative to the west) at `unix_seconds`, to show
+    /// and read the dates: the offset of **that** day, daylight saving time included (D80/271),
+    /// not the one of today.
+    fn utc_offset_seconds_at(&self, unix_seconds: i64) -> i32;
 }
 
 /// The system clock. The local offset is always 0 (dates in UTC): the app never asks the
 /// system for its time zone. The executable wraps this clock with the operating system's offset
-/// (step 3.11).
+/// of each date (steps 3.11 and 3.12).
 #[derive(Debug)]
 pub struct SystemClock {
     start: Instant,
@@ -65,7 +67,7 @@ impl Clock for SystemClock {
         u64::try_from(self.start.elapsed().as_millis()).unwrap_or(u64::MAX)
     }
 
-    fn utc_offset_seconds(&self) -> i32 {
+    fn utc_offset_seconds_at(&self, _unix_seconds: i64) -> i32 {
         0
     }
 }

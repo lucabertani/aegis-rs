@@ -13,8 +13,10 @@ compile_error!("enable one GUI feature: `ui-slint`");
 mod args;
 #[cfg(windows)]
 mod clock;
+mod instance;
 mod owner;
 mod relay;
+mod startup;
 mod stubs;
 
 #[cfg(feature = "ui-slint")]
@@ -30,8 +32,8 @@ fn main() -> std::process::ExitCode {
     match run() {
         Ok(()) => std::process::ExitCode::SUCCESS,
         Err(failure) => {
-            // there is no console (windows subsystem): the exit code is what a script sees
-            eprintln!("aegis: {}", failure.message);
+            // there is no console (windows subsystem): the user is told with a message box
+            startup::report(&failure);
             std::process::ExitCode::from(failure.code)
         }
     }
@@ -42,22 +44,7 @@ fn main() {
     eprintln!("aegis: this build only supports Windows for now");
 }
 
-/// Why the program stopped before or while running.
-#[cfg(windows)]
-struct Failure {
-    code: u8,
-    message: String,
-}
-
-#[cfg(windows)]
-impl Failure {
-    fn new(code: u8, message: impl Into<String>) -> Self {
-        Self {
-            code,
-            message: message.into(),
-        }
-    }
-}
+use startup::Failure;
 
 #[cfg(windows)]
 fn run() -> Result<(), Failure> {
@@ -66,21 +53,38 @@ fn run() -> Result<(), Failure> {
 
     use aegis_app::AppConfig;
     use aegis_app::runner::Runner;
-    use aegis_platform::{SettingsDirectory, WindowsSettingsDirectory};
+    use aegis_platform::{
+        InstanceClaim, SettingsDirectory, SingleInstance, WindowsSettingsDirectory,
+    };
     use aegis_ui_api::{Action, AppAction};
 
-    let options = args::parse(std::env::args_os().skip(1))
-        .map_err(|e| Failure::new(2, format!("{e}; usage: aegis [--data-dir <folder>]")))?;
+    let options =
+        args::parse(std::env::args_os().skip(1)).map_err(|e| Failure::bad_arguments(&e))?;
+
+    // One Aegis per session (D80/266): a later launch has asked the first one to show its
+    // window and has nothing else to do. The request that comes while the first is still
+    // starting waits in the relay for the app.
+    let relay = relay::EventRelay::new();
+    let request_relay = relay.clone();
+    let claim = SingleInstance::claim(
+        instance::instance_name(&options),
+        Box::new(move || request_relay.send(relay::show_window_event())),
+    )
+    .map_err(Failure::service)?;
+    // kept until the end: dropping it frees the name
+    let _instance = match claim {
+        InstanceClaim::First(instance) => instance,
+        InstanceClaim::Second => return Ok(()),
+    };
+
     let settings_dir = options
         .data_dir
         .or_else(|| WindowsSettingsDirectory.settings_dir())
-        .ok_or_else(|| Failure::new(1, "the settings folder is not known"))?;
+        .ok_or_else(Failure::no_settings_folder)?;
 
-    let ui = ui::Ui::new().map_err(|e| Failure::new(1, e))?;
-    let relay = relay::EventRelay::new();
+    let ui = ui::Ui::new().map_err(Failure::gui)?;
     let owner = ui.owner_window();
-    let platform = services::build(&relay, settings_dir, &owner)
-        .map_err(|e| Failure::new(1, format!("a Windows service could not start: {e}")))?;
+    let platform = services::build(&relay, settings_dir, &owner).map_err(Failure::service)?;
     // kept until the end: dropping it stops the notifications
     let session = services::session_events(&relay);
 
@@ -107,7 +111,7 @@ fn run() -> Result<(), Failure> {
         actions.send(Action::App(AppAction::Quit));
         let _ = done_rx.recv_timeout(Duration::from_secs(3));
         drop(session);
-        return Err(Failure::new(1, error));
+        return Err(Failure::gui(error));
     }
     let _ = waiter.join();
     drop(session);

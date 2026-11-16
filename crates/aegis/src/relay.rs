@@ -66,6 +66,12 @@ impl Default for EventRelay {
     }
 }
 
+/// A later launch of the program asked this one to show its window (D80/266): the same as the
+/// tray's "open", which also brings the window out of the tray.
+pub fn show_window_event() -> Event {
+    Event::ShowMainWindow
+}
+
 /// The global shortcut was pressed.
 pub fn shortcut_event(active_window_title: Option<String>) -> Event {
     Event::GlobalShortcut {
@@ -189,6 +195,25 @@ mod tests {
         relay.connect(target);
         assert!(matches!(rx.try_recv(), Ok(Event::SessionEventsUnavailable)));
         assert!(rx.try_recv().is_err());
+    }
+
+    #[test]
+    fn a_later_launch_is_a_request_to_show_the_main_window() {
+        assert!(matches!(show_window_event(), Event::ShowMainWindow));
+        // the same event as the tray's "open": one path in the app for both
+        assert!(matches!(
+            tray_event(TrayAction::Open),
+            Event::Tray(TrayAction::Open)
+        ));
+    }
+
+    #[test]
+    fn a_request_that_comes_while_the_program_starts_waits_for_the_app() {
+        let relay = EventRelay::new();
+        relay.send(show_window_event());
+        let (target, rx) = collector();
+        relay.connect(target);
+        assert!(matches!(rx.try_recv(), Ok(Event::ShowMainWindow)));
     }
 
     #[test]

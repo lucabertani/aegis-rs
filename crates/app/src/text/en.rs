@@ -2,7 +2,7 @@
 
 use aegis_ui_api::TextKey;
 
-use super::{CryptoProblem, DiskChange, Leaving, Msg, What};
+use super::{CryptoProblem, DiskChange, Leaving, Msg, StartupProblem, What};
 
 pub(super) fn label(key: TextKey) -> &'static str {
     use TextKey::*;
@@ -495,6 +495,20 @@ pub(super) fn msg(msg: &Msg) -> String {
         FilterKeyFile => "Key files (*.keyx, *.key)".into(),
         FilterPng => "PNG images (*.png)".into(),
         FilterAllFiles => "All files (*.*)".into(),
-        SessionEventsUnavailable => "Aegis does not receive screen-lock and sleep notices from Windows: it will not lock itself in those cases.".into(),
+        StartupTitle => "Aegis could not start".into(),
+        Startup(problem) => match problem {
+            StartupProblem::BadArguments(why) => {
+                format!("The command line is not valid: {why}.\n\nUsage: aegis [--data-dir <folder>]")
+            }
+            StartupProblem::NoSettingsFolder => {
+                "Windows does not say where the settings of the program are kept. Use --data-dir <folder> to choose a folder."
+                    .into()
+            }
+            StartupProblem::Gui(why) => format!("The window system could not start: {why}"),
+            StartupProblem::Service(why) => {
+                format!("A Windows service the program needs could not start: {why}")
+            }
+        },
+        SessionEventsUnavailable => "Aegis does not receive screen-lock and sleep notices from Windows: it will not lock itself in those cases. Locking on inactivity still works.".into(),
     }
 }

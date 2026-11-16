@@ -2,7 +2,7 @@
 
 use aegis_ui_api::TextKey;
 
-use super::{CryptoProblem, DiskChange, Leaving, Msg, What};
+use super::{CryptoProblem, DiskChange, Leaving, Msg, StartupProblem, What};
 
 pub(super) fn label(key: TextKey) -> &'static str {
     use TextKey::*;
@@ -561,6 +561,22 @@ pub(super) fn msg(msg: &Msg) -> String {
         FilterKeyFile => "File chiave (*.keyx, *.key)".into(),
         FilterPng => "Immagini PNG (*.png)".into(),
         FilterAllFiles => "Tutti i file (*.*)".into(),
-        SessionEventsUnavailable => "Aegis non riceve da Windows gli avvisi di blocco schermo e sospensione: non si bloccherà da solo in quei casi.".into(),
+        StartupTitle => "Aegis non è partito".into(),
+        Startup(problem) => match problem {
+            StartupProblem::BadArguments(why) => {
+                format!("La riga di comando non è valida: {why}.\n\nUso: aegis [--data-dir <cartella>]")
+            }
+            StartupProblem::NoSettingsFolder => {
+                "Windows non indica dove tenere le impostazioni del programma. Scegli una cartella con --data-dir <cartella>."
+                    .into()
+            }
+            StartupProblem::Gui(why) => {
+                format!("Il sistema delle finestre non è partito: {why}")
+            }
+            StartupProblem::Service(why) => {
+                format!("Un servizio di Windows di cui il programma ha bisogno non è partito: {why}")
+            }
+        },
+        SessionEventsUnavailable => "Aegis non riceve da Windows gli avvisi di blocco schermo e sospensione: non si bloccherà da solo in quei casi. Il blocco per inattività funziona comunque.".into(),
     }
 }
