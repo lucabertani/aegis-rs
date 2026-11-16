@@ -42,6 +42,11 @@ pub enum Event {
     /// (D79/260): the app will not lock by itself in those cases, and says so with a warning.
     /// Sent at most once; the warning waits for the main window if none is on screen.
     SessionEventsUnavailable,
+    /// The system font of the icons, "Segoe Fluent Icons", is not installed (D81/272): some icons
+    /// may be missing (the GUI falls back on an older font, and on the texts). The app shows a
+    /// warning. Sent at most once; the warning waits for the main window if none is on screen,
+    /// and gives way to the lock-screen warning if both are owed (that one is about security).
+    IconFontMissing,
     /// The user did something with the tray icon (D67): the platform layer reports it as
     /// plain data. Open and left click show the main window, lock and quit follow the same
     /// paths as the buttons of the window.

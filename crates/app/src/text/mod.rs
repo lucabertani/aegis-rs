@@ -385,6 +385,9 @@ pub enum Msg {
     /// Windows does not deliver the lock-screen and sleep notices: the program will not lock
     /// itself in those cases (D79/260). A warning; the inactivity lock still works.
     SessionEventsUnavailable,
+    /// The icon font "Segoe Fluent Icons" is not installed: some icons may be missing (D81/272).
+    /// A warning shown at start.
+    IconFontMissing,
     /// Title of the message box that tells the program could not start (D80/267).
     StartupTitle,
     /// The text of that message box.
@@ -781,6 +784,11 @@ mod tests {
                 "Aegis does not receive screen-lock and sleep notices from Windows: it will not lock itself in those cases. Locking on inactivity still works.",
                 "Aegis non riceve da Windows gli avvisi di blocco schermo e sospensione: non si bloccherà da solo in quei casi. Il blocco per inattività funziona comunque.",
             ),
+            (
+                Msg::IconFontMissing,
+                "The icon font \"Segoe Fluent Icons\" is not installed on this computer: some icons may be missing or shown as text. Everything still works.",
+                "Il carattere delle icone \"Segoe Fluent Icons\" non è installato su questo computer: alcune icone possono mancare o comparire come testo. Tutto funziona comunque.",
+            ),
         ];
         for (msg, english, italian) in all {
             assert_eq!(en.msg(&msg), english);
@@ -956,7 +964,7 @@ mod tests {
     }
 
     /// Number of variants of [`Msg`]; [`position`] numbers them from 0.
-    const VARIANTS: usize = 148;
+    const VARIANTS: usize = 149;
 
     /// The number of each variant. No wildcard: a new variant does not compile until it is
     /// numbered here, and [`every_message_has_a_sample`] then checks that it has a sample.
@@ -1111,6 +1119,7 @@ mod tests {
             SessionEventsUnavailable => 145,
             StartupTitle => 146,
             Startup(_) => 147,
+            IconFontMissing => 148,
         }
     }
 
@@ -1266,6 +1275,7 @@ mod tests {
             Msg::FilterPng,
             Msg::FilterAllFiles,
             Msg::SessionEventsUnavailable,
+            Msg::IconFontMissing,
             Msg::StartupTitle,
         ];
         for problem in startup_problems() {

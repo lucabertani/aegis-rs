@@ -105,6 +105,18 @@ pub fn keep_or_warn<T, E>(started: Result<T, E>, relay: &EventRelay) -> Option<T
     }
 }
 
+/// The icon font is not installed: the app warns the user (D81/272).
+pub fn icon_font_missing_event() -> Event {
+    Event::IconFontMissing
+}
+
+/// Tells the app, once, that the icon font is missing; says nothing when it is installed.
+pub fn warn_if_icon_font_missing(installed: bool, relay: &EventRelay) {
+    if !installed {
+        relay.send(icon_font_missing_event());
+    }
+}
+
 /// The user did something with the tray icon.
 pub fn tray_event(action: TrayAction) -> Event {
     Event::Tray(action)
@@ -183,6 +195,17 @@ mod tests {
             session_event(SessionNotification::Suspending),
             Event::Suspending
         ));
+    }
+
+    #[test]
+    fn a_missing_icon_font_tells_the_app_once_and_an_installed_one_tells_nothing() {
+        let relay = EventRelay::new();
+        let (target, rx) = collector();
+        warn_if_icon_font_missing(true, &relay);
+        warn_if_icon_font_missing(false, &relay);
+        relay.connect(target);
+        assert!(matches!(rx.try_recv(), Ok(Event::IconFontMissing)));
+        assert!(rx.try_recv().is_err());
     }
 
     #[test]

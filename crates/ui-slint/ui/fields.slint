@@ -16,7 +16,7 @@ component FieldFrame inherits Rectangle {
     in property <bool> enabled: true;
     background: root.enabled ? Skin.input-bg : Skin.disabled-bg;
     border-width: (root.focused || root.error) ? Skin.focus-width : Skin.border-width;
-    border-color: root.error ? Skin.danger : root.focused ? Skin.focus-ring : Skin.border-strong;
+    border-color: root.error ? Skin.danger : root.focused ? Skin.focus-ring : Skin.field-border;
     border-radius: Skin.radius;
     @children
 }

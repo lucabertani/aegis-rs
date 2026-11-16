@@ -668,7 +668,7 @@ pub use win::{
     SingleInstance, WindowsAutoType, WindowsAutostart, WindowsClipboard, WindowsFilePicker,
     WindowsHotkey, WindowsKeyProtector, WindowsLocalTimeZone, WindowsMemoryProtector,
     WindowsSessionEvents, WindowsSettingsDirectory, WindowsSystemLocale, WindowsTray,
-    WindowsUrlOpener, WindowsUserVerifier, show_error_box,
+    WindowsUrlOpener, WindowsUserVerifier, fluent_icons_installed, show_error_box,
 };
 
 #[cfg(test)]

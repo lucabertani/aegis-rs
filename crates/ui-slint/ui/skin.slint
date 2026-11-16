@@ -19,6 +19,9 @@ export global Skin {
     out property <color> input-bg: dark ? #1e1f22 : #ffffff;
     out property <color> border: dark ? #3c3f41 : #cfd3da;
     out property <color> border-strong: dark ? #565a5e : #9aa1ab;
+    // The edge of a text field at rest (D81/275): at least 3:1 against every surface a field
+    // is on and against its own fill, in both themes (a test of Rust checks it).
+    out property <color> field-border: dark ? #7a7f85 : #7a818c;
     out property <color> scrim: dark ? #000000a0 : #1e1f2260;
 
     // ----- text -----

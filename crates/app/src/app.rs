@@ -459,6 +459,13 @@ impl App {
                 self.owed_warning = Some(Msg::SessionEventsUnavailable);
                 self.raise_owed_warning();
             }
+            Event::IconFontMissing => {
+                // the lock-screen warning is about security: it is not pushed out by this one
+                if self.owed_warning != Some(Msg::SessionEventsUnavailable) {
+                    self.owed_warning = Some(Msg::IconFontMissing);
+                }
+                self.raise_owed_warning();
+            }
             Event::ScreenLocked | Event::Suspending | Event::InactivityTimeout => {
                 self.lock_automatically();
             }
@@ -811,11 +818,14 @@ impl App {
     /// database, and an unlock at the start (key custody) must not hide it before it was read.
     /// The user's next action after a window showed it removes it all the same.
     pub(crate) fn clear_notice_on_state_change(&mut self) {
-        let is_session_warning = matches!(
+        let is_program_warning = matches!(
             self.notice,
-            Some((NoticeKind::Warning, Msg::SessionEventsUnavailable))
+            Some((
+                NoticeKind::Warning,
+                Msg::SessionEventsUnavailable | Msg::IconFontMissing
+            ))
         );
-        if !is_session_warning {
+        if !is_program_warning {
             self.clear_notice();
         }
     }

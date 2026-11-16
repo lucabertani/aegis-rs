@@ -561,6 +561,7 @@ pub(super) fn msg(msg: &Msg) -> String {
         FilterKeyFile => "File chiave (*.keyx, *.key)".into(),
         FilterPng => "Immagini PNG (*.png)".into(),
         FilterAllFiles => "Tutti i file (*.*)".into(),
+        IconFontMissing => "Il carattere delle icone \"Segoe Fluent Icons\" non è installato su questo computer: alcune icone possono mancare o comparire come testo. Tutto funziona comunque.".into(),
         StartupTitle => "Aegis non è partito".into(),
         Startup(problem) => match problem {
             StartupProblem::BadArguments(why) => {

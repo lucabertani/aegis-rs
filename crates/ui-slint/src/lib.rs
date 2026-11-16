@@ -35,6 +35,8 @@
 //! - closing the window sends `AppAction::CloseRequested` and minimising it sends
 //!   `AppAction::MinimizeRequested`; the window itself is destroyed only by a release.
 
+#[cfg(test)]
+mod contrast;
 pub mod icons;
 mod model;
 mod shell;

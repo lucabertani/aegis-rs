@@ -445,3 +445,87 @@ fn another_notice_replaces_the_session_warning() {
     h.advance(6);
     assert!(h.ui.notice().is_none());
 }
+
+// ---- The icon font is missing (D81/272) -----------------------------------------------------
+
+const ICON_FONT_WARNING_EN: &str = "The icon font \"Segoe Fluent Icons\" is not installed on this computer: some icons may be missing or shown as text. Everything still works.";
+
+#[test]
+fn the_icon_font_warning_is_a_sticky_warning_shown_at_once_in_both_languages() {
+    let h = Harness::new();
+    h.start();
+    h.event(aegis_app::Event::IconFontMissing);
+    let notice = h.ui.notice().expect("a notice");
+    assert_eq!(notice.kind, NoticeKind::Warning);
+    assert_eq!(notice.text, ICON_FONT_WARNING_EN);
+    assert_timers(&h, &[]);
+    h.advance(3600);
+    assert_eq!(
+        h.ui.notice().expect("still there").text,
+        ICON_FONT_WARNING_EN
+    );
+    // what is not a command leaves it, a command removes it
+    not_commands(&h);
+    assert!(h.ui.notice().is_some());
+    h.ui.search("x");
+    assert!(h.ui.notice().is_none());
+
+    let mut settings = Settings::default();
+    settings.values.language = aegis_ui_api::Language::Italian;
+    let h = Harness::with_settings(settings);
+    h.start();
+    h.event(aegis_app::Event::IconFontMissing);
+    let text = h.ui.notice().expect("a notice").text;
+    assert!(text.contains("Segoe Fluent Icons"), "{text}");
+    assert!(text.contains("icone"), "{text}");
+}
+
+#[test]
+fn the_icon_font_warning_waits_for_the_first_window_and_survives_an_unlock_at_start() {
+    let mut settings = Settings::default();
+    settings.values.start_minimized = true;
+    let h = Harness::with_settings(settings);
+    h.ui.ready();
+    h.event(aegis_app::Event::IconFontMissing);
+    assert!(!h.ui.has_state());
+    h.event(aegis_app::Event::ShowMainWindow);
+    assert_eq!(
+        h.ui.notice().expect("the warning").text,
+        ICON_FONT_WARNING_EN
+    );
+    // a lock nobody asked for does not hide it before it was read
+    h.event(aegis_app::Event::ScreenLocked);
+    assert_eq!(
+        h.ui.notice().expect("still there").text,
+        ICON_FONT_WARNING_EN
+    );
+}
+
+#[test]
+fn the_lock_screen_warning_is_not_pushed_out_by_the_icon_font_warning() {
+    for session_first in [true, false] {
+        let mut settings = Settings::default();
+        settings.values.start_minimized = true;
+        let h = Harness::with_settings(settings);
+        h.ui.ready();
+        if session_first {
+            h.event(aegis_app::Event::SessionEventsUnavailable);
+            h.event(aegis_app::Event::IconFontMissing);
+        } else {
+            h.event(aegis_app::Event::IconFontMissing);
+            h.event(aegis_app::Event::SessionEventsUnavailable);
+        }
+        h.event(aegis_app::Event::ShowMainWindow);
+        assert_eq!(session_warning_text(&h), SESSION_WARNING_EN);
+    }
+}
+
+#[test]
+fn another_notice_replaces_the_icon_font_warning() {
+    let h = open_standard();
+    h.event(aegis_app::Event::IconFontMissing);
+    copy(&h, "Bank");
+    assert_eq!(h.ui.notice().unwrap().kind, NoticeKind::Success);
+    h.advance(6);
+    assert!(h.ui.notice().is_none());
+}

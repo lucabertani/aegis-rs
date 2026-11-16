@@ -61,20 +61,26 @@ fn run() -> Result<(), Failure> {
     let options =
         args::parse(std::env::args_os().skip(1)).map_err(|e| Failure::bad_arguments(&e))?;
 
-    // One Aegis per session (D80/266): a later launch has asked the first one to show its
-    // window and has nothing else to do. The request that comes while the first is still
-    // starting waits in the relay for the app.
+    // One Aegis per session with the default data folder (D80/266): a later launch has asked the
+    // first one to show its window and has nothing else to do. A launch with an explicit
+    // `--data-dir` claims nothing and always starts (D82/278). The request that comes while the
+    // first is still starting waits in the relay for the app.
     let relay = relay::EventRelay::new();
-    let request_relay = relay.clone();
-    let claim = SingleInstance::claim(
-        instance::instance_name(&options),
-        Box::new(move || request_relay.send(relay::show_window_event())),
-    )
-    .map_err(Failure::service)?;
     // kept until the end: dropping it frees the name
-    let _instance = match claim {
-        InstanceClaim::First(instance) => instance,
-        InstanceClaim::Second => return Ok(()),
+    let _instance = match instance::instance_name(&options) {
+        Some(name) => {
+            let request_relay = relay.clone();
+            let claim = SingleInstance::claim(
+                name,
+                Box::new(move || request_relay.send(relay::show_window_event())),
+            )
+            .map_err(Failure::service)?;
+            match claim {
+                InstanceClaim::First(instance) => Some(instance),
+                InstanceClaim::Second => return Ok(()),
+            }
+        }
+        None => None,
     };
 
     let settings_dir = options
@@ -87,6 +93,8 @@ fn run() -> Result<(), Failure> {
     let platform = services::build(&relay, settings_dir, &owner).map_err(Failure::service)?;
     // kept until the end: dropping it stops the notifications
     let session = services::session_events(&relay);
+    // the GUI falls back on older icon fonts: the user is told that some icons may be missing
+    relay::warn_if_icon_font_missing(aegis_platform::fluent_icons_installed(), &relay);
 
     let runner = Runner::start(AppConfig::default(), platform, ui.updates());
     let events = runner.events();
