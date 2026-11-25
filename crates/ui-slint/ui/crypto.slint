@@ -1,0 +1,176 @@
+// The encryption settings of a database: cipher, key derivation, and the numbers of the chosen
+// key derivation (D45, D85). One component, used by the "new database" form (step 4.3) and, later,
+// by the database settings window (step 4.10): the owner binds `value` and `limits` and listens to
+// `edited`; nothing here knows what the settings are for.
+//
+// Only the numbers of the chosen key derivation are shown (AES-KDF: the rounds; Argon2: iterations,
+// memory and parallelism); the others keep their values, so that going back and forth loses
+// nothing. Every number is kept within `limits` (the app's), and its range is written next to it.
+// Tab goes through the controls in the order they are drawn; a combo box changes with Up and Down.
+
+import { Skin } from "skin.slint";
+import { Label, SecondaryLabel } from "text.slint";
+import { ComboBox, CheckBox } from "choices.slint";
+import { NumberField } from "fields.slint";
+import { CryptoLabels, CryptoData, CryptoLimitsData, IntRange } from "data.slint";
+
+// One line: the name on the left, the control (the children) on the right.
+component SettingRow inherits HorizontalLayout {
+    in property <string> label;
+
+    spacing: Skin.space-m;
+    height: Skin.control-height;
+    Label {
+        width: 150px;
+        vertical-alignment: center;
+        text: root.label;
+    }
+    @children
+}
+
+// A bounded number and its range.
+component NumberRow inherits SettingRow {
+    in-out property <int> value;
+    in property <IntRange> range;
+    in property <int> step: 1;
+    in property <bool> enabled: true;
+    callback edited(int);
+
+    NumberField {
+        width: 140px;
+        minimum: root.range.min;
+        maximum: root.range.max;
+        step: root.step;
+        enabled: root.enabled;
+        value <=> root.value;
+        edited(v) => {
+            root.edited(v);
+        }
+    }
+    SecondaryLabel {
+        horizontal-stretch: 1;
+        vertical-alignment: center;
+        font-size: Skin.font-size-small;
+        text: "\{root.range.min} \u{2013} \{root.range.max}";
+    }
+}
+
+export component CryptoForm inherits VerticalLayout {
+    in property <CryptoLabels> t;
+    in-out property <CryptoData> value;
+    in property <CryptoLimitsData> limits;
+    in property <bool> enabled: true;
+    // the settings after the user changed one
+    callback edited(CryptoData);
+
+    // what the controls show; `value` is copied into them when it changes
+    property <int> l-cipher;
+    property <int> l-kdf;
+    property <int> l-rounds;
+    property <int> l-iterations;
+    property <int> l-memory;
+    property <int> l-parallelism;
+    property <bool> l-compression;
+
+    function pull() {
+        root.l-cipher = root.value.cipher;
+        root.l-kdf = root.value.kdf;
+        root.l-rounds = root.value.aes-rounds;
+        root.l-iterations = root.value.iterations;
+        root.l-memory = root.value.memory-mib;
+        root.l-parallelism = root.value.parallelism;
+        root.l-compression = root.value.compression;
+    }
+    function push() {
+        root.value = {
+            cipher: root.l-cipher,
+            kdf: root.l-kdf,
+            aes-rounds: root.l-rounds,
+            iterations: root.l-iterations,
+            memory-mib: root.l-memory,
+            parallelism: root.l-parallelism,
+            compression: root.l-compression,
+        };
+        root.edited(root.value);
+    }
+
+    init => {
+        root.pull();
+    }
+    changed value => {
+        root.pull();
+    }
+
+    spacing: Skin.space-m;
+
+    SettingRow {
+        label: root.t.cipher;
+        ComboBox {
+            horizontal-stretch: 1;
+            enabled: root.enabled;
+            model: [root.t.aes256, root.t.twofish, root.t.chacha20];
+            current-index <=> root.l-cipher;
+            selected(i) => {
+                root.push();
+            }
+        }
+    }
+    SettingRow {
+        label: root.t.kdf;
+        ComboBox {
+            horizontal-stretch: 1;
+            enabled: root.enabled;
+            model: [root.t.kdf-aes, root.t.kdf-argon2d, root.t.kdf-argon2id];
+            current-index <=> root.l-kdf;
+            selected(i) => {
+                root.push();
+            }
+        }
+    }
+    if root.l-kdf == 0: NumberRow {
+        label: root.t.aes-rounds;
+        range: root.limits.aes-rounds;
+        step: 10000;
+        enabled: root.enabled;
+        value <=> root.l-rounds;
+        edited(v) => {
+            root.push();
+        }
+    }
+    if root.l-kdf != 0: NumberRow {
+        label: root.t.iterations;
+        range: root.limits.iterations;
+        enabled: root.enabled;
+        value <=> root.l-iterations;
+        edited(v) => {
+            root.push();
+        }
+    }
+    if root.l-kdf != 0: NumberRow {
+        label: root.t.memory-mib;
+        range: root.limits.memory-mib;
+        step: 16;
+        enabled: root.enabled;
+        value <=> root.l-memory;
+        edited(v) => {
+            root.push();
+        }
+    }
+    if root.l-kdf != 0: NumberRow {
+        label: root.t.parallelism;
+        range: root.limits.parallelism;
+        enabled: root.enabled;
+        value <=> root.l-parallelism;
+        edited(v) => {
+            root.push();
+        }
+    }
+    CheckBox {
+        text: root.t.compression;
+        enabled: root.enabled;
+        checked <=> root.l-compression;
+        toggled(on) => {
+            root.push();
+        }
+    }
+}

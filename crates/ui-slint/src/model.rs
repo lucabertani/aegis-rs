@@ -6,8 +6,8 @@
 //! contract (D59) is tested without a window. The structures the markup draws are built in
 //! `views.rs`; what the keys and clicks mean is in `nav.rs`.
 //!
-//! The window has two faces: the main window of an unlocked database (step 4.2) and, until the
-//! unlock screen exists (step 4.3), one centred line that names the state.
+//! The window has two faces: the main window of an unlocked database (step 4.2) and the unlock
+//! screen with the "new database" form (step 4.3).
 
 use std::collections::HashMap;
 
@@ -25,9 +25,6 @@ pub(crate) struct View {
     pub dark: bool,
     /// The title of the window.
     pub title: String,
-    /// The centred line that names the state, for the surface that has no screen yet (the unlock
-    /// screen, step 4.3); empty for the main window.
-    pub line: String,
     /// The surface the window stands for (what a close request refers to).
     pub surface: Surface,
 }
@@ -48,31 +45,15 @@ pub(crate) fn is_dark(theme: Theme) -> bool {
 /// yet.
 pub(crate) fn view_of(snapshot: &Snapshot) -> Option<View> {
     let catalog = &snapshot.catalog;
-    let (surface, title, line) = if let Some(main) = snapshot.main.as_deref() {
-        (
-            Surface::Main,
-            views::window_title(main, catalog),
-            String::new(),
-        )
+    let (surface, title) = if let Some(main) = snapshot.main.as_deref() {
+        (Surface::Main, views::window_title(main, catalog))
     } else {
-        let unlock = snapshot.unlock.as_deref()?;
-        // no key says "no database" or "locked" for a window title, so the closest existing
-        // ones are used (see the report of step 4.0)
-        let key = if unlock.database_path.is_empty() {
-            TextKey::UnlockOpenOther
-        } else {
-            TextKey::QuickLocked
-        };
-        (
-            Surface::Unlock,
-            catalog.get(TextKey::AppName).to_owned(),
-            catalog.get(key).to_owned(),
-        )
+        snapshot.unlock.as_deref()?;
+        (Surface::Unlock, catalog.get(TextKey::AppName).to_owned())
     };
     Some(View {
         dark: is_dark(snapshot.appearance.theme),
         title,
-        line,
         surface,
     })
 }
@@ -99,6 +80,8 @@ pub(crate) struct Dirty {
     pub notice: bool,
     /// The text of the search box.
     pub search: bool,
+    /// The unlock screen and the "new database" form.
+    pub unlock: bool,
     /// Which commands are available.
     pub commands: bool,
 }
@@ -116,6 +99,7 @@ impl Dirty {
             dialog: true,
             notice: true,
             search: true,
+            unlock: true,
             commands: true,
         }
     }
@@ -130,6 +114,7 @@ impl Dirty {
         self.dialog |= other.dialog;
         self.notice |= other.notice;
         self.search |= other.search;
+        self.unlock |= other.unlock;
         self.commands |= other.commands;
     }
 
@@ -160,9 +145,11 @@ impl Dirty {
         };
         match change {
             StateUpdate::Catalog(_) | StateUpdate::Main(_) => Self::all(),
-            StateUpdate::Appearance(_) | StateUpdate::Lifecycle(_) | StateUpdate::Unlock(_) => {
-                window
-            }
+            StateUpdate::Appearance(_) | StateUpdate::Lifecycle(_) => window,
+            StateUpdate::Unlock(_) => Self {
+                unlock: true,
+                ..window
+            },
             StateUpdate::Header(_) => Self {
                 commands: true,
                 ..window
@@ -222,6 +209,8 @@ pub(crate) struct Outcome {
     pub view: Option<View>,
     /// Bring the window to the front and give it the focus.
     pub raise: bool,
+    /// Empty every box that holds a password (`Transient::ClearSecretInputs`).
+    pub clear_secrets: bool,
     /// What changed.
     pub dirty: Dirty,
 }
@@ -259,6 +248,7 @@ impl Core {
         let mut dirty = Dirty::of(&update);
         let releasing = matches!(update, UiUpdate::Release);
         let mut raise = false;
+        let mut clear_secrets = false;
         let transient = self.mirror.apply(update);
         if releasing {
             self.reveals.clear();
@@ -285,10 +275,8 @@ impl Core {
                     self.reveals.clear();
                     dirty.detail = true;
                 }
-                Transient::Raise(_)
-                | Transient::ClearSecretInputs
-                | Transient::TotpCode(_)
-                | Transient::TotpHidden(_) => {}
+                Transient::ClearSecretInputs => clear_secrets = true,
+                Transient::Raise(_) | Transient::TotpCode(_) | Transient::TotpHidden(_) => {}
             }
         }
         // nothing to show a secret in any more (locked, or no window)
@@ -298,6 +286,7 @@ impl Core {
         Outcome {
             view: self.view(),
             raise,
+            clear_secrets,
             dirty,
         }
     }
@@ -420,25 +409,18 @@ mod tests {
     }
 
     #[test]
-    fn no_database_names_the_state_with_a_catalogue_text() {
-        let view = view_of(&locked(Theme::Dark, "")).expect("window");
-        assert_eq!(view.line, "<unlock.open_other>");
-        assert_eq!(view.title, "<app.name>");
-        assert_eq!(view.surface, Surface::Unlock);
-    }
-
-    #[test]
-    fn locked_names_the_state_with_a_catalogue_text() {
-        let view = view_of(&locked(Theme::Dark, "C:\\db.kdbx")).expect("window");
-        assert_eq!(view.line, "<quick.locked>");
-        assert_eq!(view.surface, Surface::Unlock);
+    fn the_unlock_screen_is_a_window_titled_with_the_app() {
+        for path in ["", "C:\\db.kdbx"] {
+            let view = view_of(&locked(Theme::Dark, path)).expect("window");
+            assert_eq!(view.title, "<app.name>");
+            assert_eq!(view.surface, Surface::Unlock);
+        }
     }
 
     #[test]
     fn unlocked_is_the_main_window_titled_with_the_database() {
         let view = view_of(&unlocked("Family")).expect("window");
         assert_eq!(view.title, "Family - <app.name>");
-        assert_eq!(view.line, "");
         assert_eq!(view.surface, Surface::Main);
     }
 
@@ -607,6 +589,29 @@ mod tests {
     }
 
     #[test]
+    fn a_change_of_the_unlock_screen_marks_only_it() {
+        let mut core = Core::new();
+        core.apply(snapshot_update(locked(Theme::Dark, "")));
+        let out = core.apply(state(StateUpdate::Unlock(Some(unlock_screen("x.kdbx")))));
+        assert!(out.dirty.unlock && out.dirty.window);
+        assert!(!out.dirty.list && !out.dirty.groups && !out.dirty.labels);
+        assert!(!out.clear_secrets);
+    }
+
+    #[test]
+    fn clearing_the_secret_boxes_is_asked_of_the_window() {
+        let mut core = Core::new();
+        core.apply(snapshot_update(locked(Theme::Dark, "")));
+        let out = core.apply(UiUpdate::Transient(Transient::ClearSecretInputs));
+        assert!(out.clear_secrets);
+        assert_eq!(out.dirty, Dirty::default());
+        assert!(out.view.is_some());
+        // an ordinary update asks nothing of the kind
+        let out = core.apply(state(StateUpdate::Appearance(appearance(Theme::Light))));
+        assert!(!out.clear_secrets);
+    }
+
+    #[test]
     fn a_batch_marks_the_union_of_its_parts() {
         let mut core = Core::new();
         core.apply(snapshot_update(unlocked("Db")));
@@ -691,6 +696,7 @@ mod tests {
             Outcome {
                 view: None,
                 raise: false,
+                clear_secrets: false,
                 dirty: Dirty::default()
             }
         );

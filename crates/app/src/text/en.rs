@@ -71,6 +71,7 @@ pub(super) fn label(key: TextKey) -> &'static str {
         CryptoMemoryMib => "Memory (MiB)",
         CryptoParallelism => "Parallelism",
         CryptoCompression => "Compress the database",
+        CryptoAdvanced => "Advanced settings",
         // Main window
         MainGroups => "Groups",
         MainEntries => "Entries",

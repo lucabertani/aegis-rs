@@ -1,0 +1,567 @@
+// The unlock screen and the "new database" form (step 4.3). Both are one centred card on the
+// window's background, in a scroll view for a window that is too small for it.
+//
+// What the user types stays in the properties bound to the boxes (`path`, `password`…): the
+// path boxes are the app's to rewrite when it picks a file, the password boxes are emptied by the
+// window when the app says so (`ClearSecretInputs`). Nothing here decides anything: a press of
+// Enter or of a button is a callback, and Rust turns it into the action of the contract.
+//
+// The keyboard: Tab goes through the controls in the order they are drawn, Enter in a box presses
+// the main button (Unlock, Create), Escape in the new database form goes back. The focus goes to
+// the password box when the screen is shown (to the location box of a new database that has none
+// yet), and comes back to it when a request that was busy ends.
+
+import { Skin } from "skin.slint";
+import { Icon, IconName } from "icon.slint";
+import { Button, ButtonKind, IconButton } from "button.slint";
+import { TextField, PasswordField } from "fields.slint";
+import { ComboBox } from "choices.slint";
+import { NoticeBar, Tone } from "feedback.slint";
+import { SecondaryLabel, Separator } from "text.slint";
+import { ScrollView } from "std-widgets.slint";
+import { CryptoForm } from "crypto.slint";
+import { UnlockLabels, CryptoLabels, CryptoData, CryptoLimitsData } from "data.slint";
+
+// The card: centred, with the panel colour and a border. The content is the children.
+component ScreenFrame inherits Rectangle {
+    sv := ScrollView {
+        width: root.width;
+        height: root.height;
+        VerticalLayout {
+            min-height: sv.height;
+            padding: Skin.space-xl;
+            alignment: center;
+            HorizontalLayout {
+                alignment: center;
+                Rectangle {
+                    width: min(480px, root.width - 2 * Skin.space-xl - 12px);
+                    height: card.preferred-height;
+                    background: Skin.panel;
+                    border-width: Skin.border-width;
+                    border-color: Skin.border-strong;
+                    border-radius: Skin.radius-large;
+                    card := VerticalLayout {
+                        padding: Skin.space-xl;
+                        spacing: Skin.space-l;
+                        @children
+                    }
+                }
+            }
+        }
+    }
+}
+
+// The title of a screen: an icon and a line.
+component ScreenTitle inherits HorizontalLayout {
+    in property <IconName> icon;
+    in property <string> text;
+
+    spacing: Skin.space-m;
+    VerticalLayout {
+        alignment: center;
+        Icon {
+            name: root.icon;
+            size: 24px;
+            icon-color: Skin.accent;
+        }
+    }
+    Text {
+        horizontal-stretch: 1;
+        text: root.text;
+        color: Skin.text;
+        font-size: Skin.font-size-title;
+        font-weight: 600;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+}
+
+// A name above a control (the children).
+component Field inherits VerticalLayout {
+    in property <string> label;
+
+    spacing: Skin.space-s;
+    SecondaryLabel {
+        text: root.label;
+    }
+    @children
+}
+
+// "The key is being derived": a line and a bar that goes back and forth. It exists only while the
+// work lasts, and so does its timer.
+component BusyLine inherits VerticalLayout {
+    in property <string> text;
+    property <bool> right: false;
+
+    spacing: Skin.space-s;
+    Text {
+        text: root.text;
+        color: Skin.text-secondary;
+        font-size: Skin.font-size;
+    }
+    Rectangle {
+        height: 4px;
+        border-radius: 2px;
+        background: Skin.raised;
+        Rectangle {
+            x: root.right ? parent.width - self.width : 0px;
+            width: parent.width * 0.3;
+            height: parent.height;
+            border-radius: 2px;
+            background: Skin.accent;
+            animate x { duration: 700ms; easing: ease-in-out; }
+        }
+    }
+    Timer {
+        interval: 700ms;
+        running: true;
+        triggered => {
+            root.right = !root.right;
+        }
+    }
+}
+
+// A line that opens and closes what follows it (the advanced settings). Enter and Space toggle it,
+// and so do Right (open) and Left (close).
+component Disclosure inherits Rectangle {
+    in property <string> text;
+    in-out property <bool> open: false;
+    in property <bool> enabled: true;
+
+    forward-focus: fs;
+    height: Skin.control-height;
+    background: ta.has-hover && root.enabled ? Skin.hover : transparent;
+    border-radius: Skin.radius;
+
+    HorizontalLayout {
+        padding-left: Skin.space-s;
+        spacing: Skin.space-m;
+        VerticalLayout {
+            alignment: center;
+            Icon {
+                name: root.open ? IconName.chevron-down : IconName.chevron-right;
+                size: 12px;
+                icon-color: Skin.text-secondary;
+            }
+        }
+        Text {
+            text: root.text;
+            color: root.enabled ? Skin.text : Skin.text-disabled;
+            font-size: Skin.font-size;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+    }
+    ta := TouchArea {
+        enabled: root.enabled;
+        clicked => {
+            fs.focus();
+            root.open = !root.open;
+        }
+    }
+    fs := FocusScope {
+        enabled: root.enabled;
+        key-pressed(event) => {
+            if event.text == " " || event.text == Key.Return {
+                root.open = !root.open;
+                return accept;
+            }
+            if event.text == Key.RightArrow && !root.open {
+                root.open = true;
+                return accept;
+            }
+            if event.text == Key.LeftArrow && root.open {
+                root.open = false;
+                return accept;
+            }
+            reject
+        }
+    }
+    Rectangle {
+        visible: fs.has-focus;
+        x: -Skin.focus-width;
+        y: -Skin.focus-width;
+        width: root.width + 2 * Skin.focus-width;
+        height: root.height + 2 * Skin.focus-width;
+        border-width: Skin.focus-width;
+        border-color: Skin.focus-ring;
+        border-radius: Skin.radius + Skin.focus-width;
+    }
+}
+
+export component UnlockScreen inherits Rectangle {
+    in property <UnlockLabels> t;
+    // the key is being derived: nothing can be changed
+    in property <bool> busy: false;
+    // why the last attempt failed, translated; empty: no error
+    in property <string> error;
+    // "Unlock with Windows" is offered
+    in property <bool> hello: false;
+    // changes when the window wants the keyboard in the password box
+    in property <int> focus-token: 0;
+    in-out property <string> path;
+    in-out property <string> key-file;
+    in-out property <string> password;
+    in-out property <bool> revealed: false;
+    callback path-edited(string);
+    callback key-file-edited(string);
+    callback browse-database;
+    callback browse-key-file;
+    callback clear-key-file;
+    callback submit(string);
+    callback unlock-with-system;
+    callback start-create;
+    // which text box (0 database, 1 key file) has the keyboard, or lost it
+    callback field-focus(int, bool);
+
+    function focus-primary() {
+        pw.focus();
+    }
+    function go() {
+        if !root.busy {
+            root.submit(root.password);
+        }
+    }
+
+    init => {
+        root.focus-primary();
+    }
+    changed focus-token => {
+        root.focus-primary();
+    }
+    changed busy => {
+        if !root.busy {
+            root.focus-primary();
+        }
+    }
+
+    ScreenFrame {
+        ScreenTitle {
+            icon: IconName.lock;
+            text: root.t.unlock-title;
+        }
+        Field {
+            label: root.t.database-file;
+            HorizontalLayout {
+                spacing: Skin.space-m;
+                TextField {
+                    horizontal-stretch: 1;
+                    text <=> root.path;
+                    clearable: false;
+                    enabled: !root.busy;
+                    edited(text) => {
+                        root.path-edited(text);
+                    }
+                    accepted(text) => {
+                        root.go();
+                    }
+                    changed focused => {
+                        root.field-focus(0, self.focused);
+                    }
+                }
+                IconButton {
+                    icon: IconName.open-file;
+                    tooltip: root.t.open-other;
+                    enabled: !root.busy;
+                    clicked => {
+                        root.browse-database();
+                    }
+                }
+            }
+        }
+        Field {
+            label: root.t.password;
+            pw := PasswordField {
+                text <=> root.password;
+                revealed <=> root.revealed;
+                show-tooltip: root.t.show;
+                hide-tooltip: root.t.hide;
+                enabled: !root.busy;
+                accepted(text) => {
+                    root.go();
+                }
+            }
+        }
+        Field {
+            label: root.t.key-file;
+            HorizontalLayout {
+                spacing: Skin.space-m;
+                TextField {
+                    horizontal-stretch: 1;
+                    text <=> root.key-file;
+                    placeholder: root.t.no-key-file;
+                    clearable: false;
+                    enabled: !root.busy;
+                    edited(text) => {
+                        root.key-file-edited(text);
+                    }
+                    accepted(text) => {
+                        root.go();
+                    }
+                    changed focused => {
+                        root.field-focus(1, self.focused);
+                    }
+                }
+                Button {
+                    text: root.t.browse;
+                    enabled: !root.busy;
+                    clicked => {
+                        root.browse-key-file();
+                    }
+                }
+                if root.key-file != "": IconButton {
+                    icon: IconName.close;
+                    tooltip: root.t.remove-key-file;
+                    enabled: !root.busy;
+                    clicked => {
+                        root.clear-key-file();
+                    }
+                }
+            }
+        }
+        if root.error != "": NoticeBar {
+            tone: Tone.error;
+            text: root.error;
+        }
+        if root.busy: BusyLine {
+            text: root.t.busy;
+        }
+        VerticalLayout {
+            spacing: Skin.space-m;
+            Button {
+                text: root.t.submit;
+                kind: ButtonKind.primary;
+                enabled: !root.busy;
+                clicked => {
+                    root.go();
+                }
+            }
+            if root.hello: Button {
+                text: root.t.with-system;
+                enabled: !root.busy;
+                clicked => {
+                    root.unlock-with-system();
+                }
+            }
+        }
+        Separator { }
+        Button {
+            text: root.t.create-new;
+            icon: IconName.new-database;
+            enabled: !root.busy;
+            clicked => {
+                root.start-create();
+            }
+        }
+    }
+}
+
+export component NewDatabaseScreen inherits Rectangle {
+    in property <UnlockLabels> t;
+    in property <CryptoLabels> ct;
+    in property <bool> busy: false;
+    in property <string> error;
+    in property <int> focus-token: 0;
+    in-out property <string> path;
+    // 0 no key file, 1 an existing one, 2 a new one
+    in-out property <int> key-kind: 0;
+    in-out property <string> key-path;
+    in-out property <string> password;
+    in-out property <string> confirm;
+    in-out property <bool> revealed: false;
+    in-out property <bool> confirm-revealed: false;
+    in-out property <CryptoData> crypto;
+    in property <CryptoLimitsData> limits;
+    callback path-edited(string);
+    callback browse-path;
+    callback key-kind-changed(int);
+    callback key-path-edited(string);
+    callback browse-key-file;
+    callback crypto-edited(CryptoData);
+    callback submit(string, string);
+    callback cancel;
+    // which text box (2 location, 3 key file) has the keyboard, or lost it
+    callback field-focus(int, bool);
+
+    // the advanced settings are closed when the form opens
+    property <bool> advanced: false;
+
+    function focus-primary() {
+        if root.path == "" {
+            location.focus();
+        } else {
+            pw.focus();
+        }
+    }
+    function go() {
+        if !root.busy {
+            root.submit(root.password, root.confirm);
+        }
+    }
+
+    init => {
+        root.focus-primary();
+    }
+    changed focus-token => {
+        root.focus-primary();
+    }
+    changed busy => {
+        if !root.busy {
+            pw.focus();
+        }
+    }
+
+    FocusScope {
+        width: root.width;
+        height: root.height;
+        focus-on-click: false;
+        focus-on-tab-navigation: false;
+        key-pressed(event) => {
+            if event.text == Key.Escape {
+                if !root.busy {
+                    root.cancel();
+                }
+                return accept;
+            }
+            reject
+        }
+
+        ScreenFrame {
+            ScreenTitle {
+                icon: IconName.new-database;
+                text: root.t.create-title;
+            }
+            Field {
+                label: root.t.location;
+                HorizontalLayout {
+                    spacing: Skin.space-m;
+                    location := TextField {
+                        horizontal-stretch: 1;
+                        text <=> root.path;
+                        clearable: false;
+                        enabled: !root.busy;
+                        edited(text) => {
+                            root.path-edited(text);
+                        }
+                        accepted(text) => {
+                            root.go();
+                        }
+                        changed focused => {
+                            root.field-focus(2, self.focused);
+                        }
+                    }
+                    Button {
+                        text: root.t.browse;
+                        enabled: !root.busy;
+                        clicked => {
+                            root.browse-path();
+                        }
+                    }
+                }
+            }
+            Field {
+                label: root.t.create-password;
+                pw := PasswordField {
+                    text <=> root.password;
+                    revealed <=> root.revealed;
+                    show-tooltip: root.t.show;
+                    hide-tooltip: root.t.hide;
+                    enabled: !root.busy;
+                    accepted(text) => {
+                        root.go();
+                    }
+                }
+            }
+            Field {
+                label: root.t.confirm-password;
+                PasswordField {
+                    text <=> root.confirm;
+                    revealed <=> root.confirm-revealed;
+                    show-tooltip: root.t.show;
+                    hide-tooltip: root.t.hide;
+                    enabled: !root.busy;
+                    accepted(text) => {
+                        root.go();
+                    }
+                }
+            }
+            Field {
+                label: root.t.key-file;
+                ComboBox {
+                    model: [root.t.key-none, root.t.key-existing, root.t.key-generate];
+                    current-index <=> root.key-kind;
+                    enabled: !root.busy;
+                    selected(index) => {
+                        root.key-kind-changed(index);
+                    }
+                }
+                if root.key-kind != 0: HorizontalLayout {
+                    spacing: Skin.space-m;
+                    TextField {
+                        horizontal-stretch: 1;
+                        text <=> root.key-path;
+                        clearable: false;
+                        enabled: !root.busy;
+                        edited(text) => {
+                            root.key-path-edited(text);
+                        }
+                        accepted(text) => {
+                            root.go();
+                        }
+                        changed focused => {
+                            root.field-focus(3, self.focused);
+                        }
+                    }
+                    Button {
+                        text: root.t.browse;
+                        enabled: !root.busy;
+                        clicked => {
+                            root.browse-key-file();
+                        }
+                    }
+                }
+            }
+            Disclosure {
+                text: root.ct.advanced;
+                open <=> root.advanced;
+                enabled: !root.busy;
+            }
+            if root.advanced: CryptoForm {
+                t: root.ct;
+                value <=> root.crypto;
+                limits: root.limits;
+                enabled: !root.busy;
+                edited(value) => {
+                    root.crypto-edited(value);
+                }
+            }
+            if root.error != "": NoticeBar {
+                tone: Tone.error;
+                text: root.error;
+            }
+            if root.busy: BusyLine {
+                text: root.t.create-busy;
+            }
+            Separator { }
+            HorizontalLayout {
+                spacing: Skin.space-m;
+                alignment: end;
+                Button {
+                    text: root.t.cancel;
+                    enabled: !root.busy;
+                    clicked => {
+                        root.cancel();
+                    }
+                }
+                Button {
+                    text: root.t.create-submit;
+                    kind: ButtonKind.primary;
+                    enabled: !root.busy;
+                    clicked => {
+                        root.go();
+                    }
+                }
+            }
+        }
+    }
+}

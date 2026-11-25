@@ -114,6 +114,7 @@ text_keys! {
     CryptoMemoryMib = "crypto.memory_mib",
     CryptoParallelism = "crypto.parallelism",
     CryptoCompression = "crypto.compression",
+    CryptoAdvanced = "crypto.advanced",
     // Main window
     MainGroups = "main.groups",
     MainEntries = "main.entries",

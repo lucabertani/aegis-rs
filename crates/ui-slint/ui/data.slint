@@ -156,3 +156,78 @@ export struct DialogChoiceData {
     // 0 primary, 1 neutral, 2 destructive, 3 cancel
     role: int,
 }
+
+// ---- unlock screen and "new database" form (step 4.3) ----------------------------------------
+
+// The labels of the encryption settings (catalogue keys `crypto.*`). Kept apart from the unlock
+// labels because the database settings window (step 4.10) draws the same component.
+export struct CryptoLabels {
+    title: string,
+    cipher: string,
+    aes256: string,
+    twofish: string,
+    chacha20: string,
+    kdf: string,
+    kdf-aes: string,
+    kdf-argon2d: string,
+    kdf-argon2id: string,
+    aes-rounds: string,
+    iterations: string,
+    memory-mib: string,
+    parallelism: string,
+    compression: string,
+    advanced: string,
+}
+
+// The encryption settings as the form edits them (`ui-api` `CryptoForm`): the cipher is 0 AES-256,
+// 1 Twofish, 2 ChaCha20; the key derivation is 0 AES-KDF, 1 Argon2d, 2 Argon2id.
+export struct CryptoData {
+    cipher: int,
+    kdf: int,
+    aes-rounds: int,
+    iterations: int,
+    memory-mib: int,
+    parallelism: int,
+    compression: bool,
+}
+
+export struct IntRange {
+    min: int,
+    max: int,
+}
+
+// The limits of the numbers of `CryptoData`, from the app.
+export struct CryptoLimitsData {
+    aes-rounds: IntRange,
+    iterations: IntRange,
+    memory-mib: IntRange,
+    parallelism: IntRange,
+}
+
+// The labels of the unlock screen and of the "new database" form.
+export struct UnlockLabels {
+    unlock-title: string,
+    database-file: string,
+    password: string,
+    key-file: string,
+    no-key-file: string,
+    submit: string,
+    with-system: string,
+    open-other: string,
+    create-new: string,
+    busy: string,
+    create-title: string,
+    location: string,
+    create-password: string,
+    confirm-password: string,
+    key-none: string,
+    key-existing: string,
+    key-generate: string,
+    create-submit: string,
+    create-busy: string,
+    browse: string,
+    cancel: string,
+    remove-key-file: string,
+    show: string,
+    hide: string,
+}

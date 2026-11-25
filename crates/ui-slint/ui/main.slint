@@ -1,7 +1,8 @@
-// The main window. Until the unlock screen exists (step 4.3) a locked app shows one centred line;
-// an unlocked one shows the main window of step 4.2: a bar with the database name and the search
-// box, the group tree, the entry list, the detail pane and the notice bar. A dialog of the app,
-// or the box that asks for the name of a group, is drawn over all of it.
+// The window has two faces. While no database is unlocked it shows the unlock screen, or the "new
+// database" form (step 4.3, `unlock.slint`); while one is unlocked it shows the main window of step
+// 4.2: a bar with the database name and the search box, the group tree, the entry list, the detail
+// pane and the notice bar. A dialog of the app, or the box that asks for the name of a group, is
+// drawn over all of it.
 // Everything that is text arrives from Rust (the app's catalogue); this file has no visible
 // string.
 
@@ -13,25 +14,53 @@ import { TextField } from "fields.slint";
 import { NoticeBar, Badge, Tone } from "feedback.slint";
 import { ChoiceDialog } from "dialogs.slint";
 import { GroupsPane, EntriesPane, DetailPane } from "panes.slint";
+import { UnlockScreen, NewDatabaseScreen } from "unlock.slint";
 import {
     Labels, CommandFlags, Cmd, GroupRowData, EntryRowData, FieldData, AttachmentData, HistoryData,
-    PasskeyData, DetailData, DialogChoiceData,
+    PasskeyData, DetailData, DialogChoiceData, UnlockLabels, CryptoLabels, CryptoData, IntRange,
+    CryptoLimitsData,
 } from "data.slint";
 
 // Rust reads and writes the look through this global (`dark`, `icon-font`), and fills these
 // structures.
 export {
     Skin, Labels, CommandFlags, Cmd, GroupRowData, EntryRowData, FieldData, AttachmentData,
-    HistoryData, PasskeyData, DetailData, DialogChoiceData,
+    HistoryData, PasskeyData, DetailData, DialogChoiceData, UnlockLabels, CryptoLabels, CryptoData,
+    IntRange, CryptoLimitsData,
 }
 
 export component MainWindow inherits ThemedWindow {
     in property <string> window-title;
-    // the centred line of the face that has no screen yet
-    in property <string> status-line;
-    // true: the main window; false: the centred line
+    // true: the main window; false: the unlock screen (when `create-open` is false) or the
+    // "new database" form
     in property <bool> main-face: false;
     in property <Labels> t;
+
+    // ----- the unlock screen and the "new database" form -----
+    in property <UnlockLabels> ut;
+    in property <CryptoLabels> ct;
+    // the form instead of the unlock screen
+    in property <bool> create-open: false;
+    // changes when the keyboard must go to the first box of the screen
+    in property <int> focus-token: 0;
+    in property <bool> unlock-busy: false;
+    in property <string> unlock-error;
+    in property <bool> unlock-hello: false;
+    in-out property <string> unlock-path;
+    in-out property <string> unlock-key-file;
+    in-out property <string> unlock-password;
+    in-out property <bool> unlock-revealed: false;
+    in property <bool> create-busy: false;
+    in property <string> create-error;
+    in-out property <string> create-path;
+    in-out property <int> create-key-kind: 0;
+    in-out property <string> create-key-path;
+    in-out property <string> create-password;
+    in-out property <string> create-confirm;
+    in-out property <bool> create-revealed: false;
+    in-out property <bool> create-confirm-revealed: false;
+    in-out property <CryptoData> create-crypto;
+    in property <CryptoLimitsData> create-limits;
 
     in property <string> db-name;
     in property <bool> unsaved: false;
@@ -82,6 +111,35 @@ export component MainWindow inherits ThemedWindow {
     callback pane-focused(int);
     callback dialog-chosen(int);
     callback prompt-answered(string);
+    callback unlock-path-edited(string);
+    callback unlock-key-file-edited(string);
+    callback unlock-browse-database;
+    callback unlock-browse-key-file;
+    callback unlock-clear-key-file;
+    callback unlock-submit(string);
+    callback unlock-with-system;
+    callback start-create;
+    callback create-path-edited(string);
+    callback create-browse-path;
+    callback create-key-kind-changed(int);
+    callback create-key-path-edited(string);
+    callback create-browse-key-file;
+    callback create-crypto-edited(CryptoData);
+    callback create-submit(string, string);
+    callback create-cancel;
+    // which text box of the unlock screen has the keyboard (0 database, 1 key file, 2 new
+    // database location, 3 its key file), or lost it
+    callback field-focus(int, bool);
+
+    // Empties every box that holds a password and masks it again.
+    public function clear-secrets() {
+        root.unlock-password = "";
+        root.unlock-revealed = false;
+        root.create-password = "";
+        root.create-confirm = "";
+        root.create-revealed = false;
+        root.create-confirm-revealed = false;
+    }
 
     public function focus-pane(pane: int) {
         if pane == 0 {
@@ -117,17 +175,94 @@ export component MainWindow inherits ThemedWindow {
         }
     }
 
-    if !root.main-face: Text {
+    if !root.main-face && !root.create-open: UnlockScreen {
         x: 0px;
         y: 0px;
         width: root.width;
         height: root.height;
-        text: root.status-line;
-        color: Skin.text;
-        font-size: Skin.font-size-large;
-        horizontal-alignment: center;
-        vertical-alignment: center;
-        overflow: elide;
+        t: root.ut;
+        busy: root.unlock-busy;
+        error: root.unlock-error;
+        hello: root.unlock-hello;
+        focus-token: root.focus-token;
+        path <=> root.unlock-path;
+        key-file <=> root.unlock-key-file;
+        password <=> root.unlock-password;
+        revealed <=> root.unlock-revealed;
+        path-edited(text) => {
+            root.unlock-path-edited(text);
+        }
+        key-file-edited(text) => {
+            root.unlock-key-file-edited(text);
+        }
+        browse-database => {
+            root.unlock-browse-database();
+        }
+        browse-key-file => {
+            root.unlock-browse-key-file();
+        }
+        clear-key-file => {
+            root.unlock-clear-key-file();
+        }
+        submit(password) => {
+            root.unlock-submit(password);
+        }
+        unlock-with-system => {
+            root.unlock-with-system();
+        }
+        start-create => {
+            root.start-create();
+        }
+        field-focus(field, focused) => {
+            root.field-focus(field, focused);
+        }
+    }
+    if !root.main-face && root.create-open: NewDatabaseScreen {
+        x: 0px;
+        y: 0px;
+        width: root.width;
+        height: root.height;
+        t: root.ut;
+        ct: root.ct;
+        busy: root.create-busy;
+        error: root.create-error;
+        focus-token: root.focus-token;
+        limits: root.create-limits;
+        path <=> root.create-path;
+        key-kind <=> root.create-key-kind;
+        key-path <=> root.create-key-path;
+        password <=> root.create-password;
+        confirm <=> root.create-confirm;
+        revealed <=> root.create-revealed;
+        confirm-revealed <=> root.create-confirm-revealed;
+        crypto <=> root.create-crypto;
+        path-edited(text) => {
+            root.create-path-edited(text);
+        }
+        browse-path => {
+            root.create-browse-path();
+        }
+        key-kind-changed(kind) => {
+            root.create-key-kind-changed(kind);
+        }
+        key-path-edited(text) => {
+            root.create-key-path-edited(text);
+        }
+        browse-key-file => {
+            root.create-browse-key-file();
+        }
+        crypto-edited(value) => {
+            root.create-crypto-edited(value);
+        }
+        submit(password, confirmation) => {
+            root.create-submit(password, confirmation);
+        }
+        cancel => {
+            root.create-cancel();
+        }
+        field-focus(field, focused) => {
+            root.field-focus(field, focused);
+        }
     }
 
     // The keys no pane takes arrive here (shortcuts of the whole window). This scope is not a

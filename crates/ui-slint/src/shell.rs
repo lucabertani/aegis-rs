@@ -17,7 +17,7 @@ use std::time::{Duration, Instant};
 
 use aegis_ui_api::{
     Action, ActionSink, AppAction, Catalog, EntryId, Frontend, MainAction, RowView, Snapshot,
-    Surface, TextKey, UiUpdate, UpdateSink, VersionId,
+    Surface, TextKey, UiUpdate, UnlockScreen, UpdateSink, VersionId,
 };
 use slint::winit_030::winit::event::WindowEvent;
 use slint::winit_030::winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
@@ -32,6 +32,7 @@ use crate::icons;
 use crate::model::{Core, Dirty, Outcome, View};
 use crate::nav::{self, Command, Effect, NameFor};
 use crate::signals::Signals;
+use crate::unlock::{self, Event as UnlockEvent, Face, Field};
 use crate::views::{self, DetailView, EntryRowView, PasswordView, Tone};
 
 #[allow(missing_docs)]
@@ -39,8 +40,9 @@ mod generated {
     slint::include_modules!();
 }
 use generated::{
-    AttachmentData, Cmd, CommandFlags, DetailData, DialogChoiceData, EntryRowData, FieldData,
-    GroupRowData, HistoryData, Labels, MainWindow as WindowUi, PasskeyData, Skin,
+    AttachmentData, Cmd, CommandFlags, CryptoData, CryptoLabels, CryptoLimitsData, DetailData,
+    DialogChoiceData, EntryRowData, FieldData, GroupRowData, HistoryData, IntRange, Labels,
+    MainWindow as WindowUi, PasskeyData, Skin, UnlockLabels,
 };
 
 thread_local! {
@@ -182,6 +184,9 @@ struct Inner {
     actions: Arc<dyn ActionSink>,
     /// What the name box that is open is for.
     asking: Cell<Option<NameFor>>,
+    /// The text box of the unlock screen that has the keyboard: the app's copy of its text is not
+    /// written over it while the user types.
+    typing_in: Cell<Option<Field>>,
 }
 
 /// The window of this GUI and what it needs to answer the app.
@@ -198,6 +203,10 @@ struct WindowState {
     /// Counts the times the list or the detail pane must go back to the top.
     entries_token: Cell<i32>,
     detail_token: Cell<i32>,
+    /// The face the window shows now; `None` for a window that has shown nothing yet.
+    face: Cell<Option<Face>>,
+    /// Counts the times the unlock screen is asked to take the keyboard.
+    focus_token: Cell<i32>,
 }
 
 /// The Slint [`Frontend`]: draws what [`Core`] says and forwards what the user does.
@@ -216,6 +225,7 @@ impl SlintFrontend {
                 core: RefCell::new(Core::new()),
                 actions,
                 asking: Cell::new(None),
+                typing_in: Cell::new(None),
             }),
             window: None,
             shared,
@@ -237,8 +247,13 @@ impl SlintFrontend {
                     window.shown = view;
                 }
                 let core = self.inner.core.borrow();
-                sync_parts(window, &core, outcome.dirty, false);
+                sync_parts(window, &self.inner, &core, outcome.dirty, false);
             }
+        }
+        if outcome.clear_secrets
+            && let Some(window) = &self.window
+        {
+            window.ui.invoke_clear_secrets();
         }
         if outcome.raise
             && let Some(window) = &self.window
@@ -265,10 +280,12 @@ impl SlintFrontend {
             detail_of: Cell::new(None),
             entries_token: Cell::new(0),
             detail_token: Cell::new(0),
+            face: Cell::new(None),
+            focus_token: Cell::new(0),
         };
         {
             let core = self.inner.core.borrow();
-            sync_parts(&state, &core, Dirty::all(), true);
+            sync_parts(&state, &self.inner, &core, Dirty::all(), true);
             if let Some(main) = core.state().and_then(|s| s.main.as_deref()) {
                 state.ui.set_last_pane(nav::pane_code(main.focus));
             }
@@ -298,6 +315,9 @@ impl SlintFrontend {
             .map(|main| nav::pane_code(main.focus));
         if let Some(code) = focus {
             state.ui.invoke_focus_pane(code);
+        } else {
+            // the unlock screen: the keyboard goes to its first box
+            ask_unlock_focus(&state);
         }
         finish_native_window(&state.ui, self.icon.clone(), Arc::clone(&self.shared));
         self.window = Some(state);
@@ -374,6 +394,57 @@ fn labels(catalog: &Catalog) -> Labels {
         name: label(catalog, TextKey::DbName),
         ok: label(catalog, TextKey::Ok),
         cancel: label(catalog, TextKey::Cancel),
+    }
+}
+
+/// The labels of the unlock screen and of the "new database" form, from the catalogue.
+fn unlock_labels(catalog: &Catalog) -> UnlockLabels {
+    UnlockLabels {
+        unlock_title: label(catalog, TextKey::UnlockTitle),
+        database_file: label(catalog, TextKey::UnlockDatabaseFile),
+        password: label(catalog, TextKey::UnlockPassword),
+        key_file: label(catalog, TextKey::UnlockKeyFile),
+        no_key_file: label(catalog, TextKey::UnlockNoKeyFile),
+        submit: label(catalog, TextKey::UnlockSubmit),
+        with_system: label(catalog, TextKey::UnlockWithSystem),
+        open_other: label(catalog, TextKey::UnlockOpenOther),
+        create_new: label(catalog, TextKey::UnlockCreateNew),
+        busy: label(catalog, TextKey::UnlockBusy),
+        create_title: label(catalog, TextKey::CreateTitle),
+        location: label(catalog, TextKey::CreateLocation),
+        create_password: label(catalog, TextKey::CreatePassword),
+        confirm_password: label(catalog, TextKey::CreateConfirmPassword),
+        key_none: label(catalog, TextKey::CreateKeyFileNone),
+        key_existing: label(catalog, TextKey::CreateKeyFileExisting),
+        key_generate: label(catalog, TextKey::CreateKeyFileGenerate),
+        create_submit: label(catalog, TextKey::CreateSubmit),
+        create_busy: label(catalog, TextKey::CreateBusy),
+        browse: label(catalog, TextKey::Browse),
+        cancel: label(catalog, TextKey::Cancel),
+        remove_key_file: label(catalog, TextKey::DbRemoveKeyFile),
+        show: label(catalog, TextKey::Reveal),
+        hide: label(catalog, TextKey::Conceal),
+    }
+}
+
+/// The labels of the encryption settings, from the catalogue.
+fn crypto_labels(catalog: &Catalog) -> CryptoLabels {
+    CryptoLabels {
+        title: label(catalog, TextKey::CryptoTitle),
+        cipher: label(catalog, TextKey::CryptoCipher),
+        aes256: label(catalog, TextKey::CryptoCipherAes256),
+        twofish: label(catalog, TextKey::CryptoCipherTwofish),
+        chacha20: label(catalog, TextKey::CryptoCipherChaCha20),
+        kdf: label(catalog, TextKey::CryptoKdf),
+        kdf_aes: label(catalog, TextKey::CryptoKdfAes),
+        kdf_argon2d: label(catalog, TextKey::CryptoKdfArgon2d),
+        kdf_argon2id: label(catalog, TextKey::CryptoKdfArgon2id),
+        aes_rounds: label(catalog, TextKey::CryptoAesRounds),
+        iterations: label(catalog, TextKey::CryptoIterations),
+        memory_mib: label(catalog, TextKey::CryptoMemoryMib),
+        parallelism: label(catalog, TextKey::CryptoParallelism),
+        compression: label(catalog, TextKey::CryptoCompression),
+        advanced: label(catalog, TextKey::CryptoAdvanced),
     }
 }
 
@@ -519,23 +590,45 @@ fn tone_code(tone: Tone) -> i32 {
 }
 
 /// Copies the parts of the state that changed into the window.
-fn sync_parts(window: &WindowState, core: &Core, dirty: Dirty, fresh: bool) {
+fn sync_parts(window: &WindowState, inner: &Inner, core: &Core, dirty: Dirty, fresh: bool) {
     let ui = &window.ui;
     let Some(state) = core.state() else {
         return;
     };
     if dirty.labels {
         ui.set_t(labels(&state.catalog));
+        ui.set_ut(unlock_labels(&state.catalog));
+        ui.set_ct(crypto_labels(&state.catalog));
+    }
+    // a face that comes or goes: no box of the old one has the keyboard any more, nothing typed in
+    // a password box stays behind, and the new one takes the keyboard
+    let face = unlock::face_of(state);
+    let face_changed = window.face.replace(face) != face;
+    if face_changed {
+        inner.typing_in.set(None);
+        ui.invoke_clear_secrets();
     }
     let Some(main) = state.main.as_deref() else {
         // the unlock face; the dialog may be open on it too
         ui.set_main_face(false);
+        if let Some(screen) = state.unlock.as_deref()
+            && (dirty.unlock || face_changed)
+        {
+            sync_unlock(ui, &inner.typing_in, screen);
+        }
+        if face_changed {
+            ask_unlock_focus(window);
+        }
         if dirty.dialog {
             sync_dialog(ui, state);
         }
         return;
     };
     ui.set_main_face(true);
+    if face_changed && !fresh {
+        // the database was just unlocked: the keyboard goes where the app last knew it
+        ui.invoke_focus_pane(nav::pane_code(main.focus));
+    }
     if dirty.window || dirty.labels {
         ui.set_db_name(main.header.name.as_str().into());
         ui.set_unsaved(main.header.unsaved);
@@ -638,6 +731,117 @@ fn sync_parts(window: &WindowState, core: &Core, dirty: Dirty, fresh: bool) {
     }
 }
 
+/// Asks the unlock screen or the form to take the keyboard (its first box).
+fn ask_unlock_focus(window: &WindowState) {
+    let token = window.focus_token.get().wrapping_add(1);
+    window.focus_token.set(token);
+    window.ui.set_focus_token(token);
+}
+
+/// A text box takes the app's text unless the user is typing in it or it already shows it.
+fn app_text(
+    typing_in: &Cell<Option<Field>>,
+    field: Field,
+    shown: &SharedString,
+    text: &str,
+) -> Option<SharedString> {
+    if typing_in.get() == Some(field) || shown.as_str() == text {
+        None
+    } else {
+        Some(text.into())
+    }
+}
+
+/// Copies the unlock screen and the "new database" form of the state into the window.
+fn sync_unlock(ui: &WindowUi, typing_in: &Cell<Option<Field>>, screen: &UnlockScreen) {
+    let view = unlock::unlock_view(screen);
+    ui.set_unlock_busy(view.busy);
+    ui.set_unlock_error(view.error.into());
+    ui.set_unlock_hello(view.hello);
+    if let Some(text) = app_text(
+        typing_in,
+        Field::DatabasePath,
+        &ui.get_unlock_path(),
+        &view.path,
+    ) {
+        ui.set_unlock_path(text);
+    }
+    if let Some(text) = app_text(
+        typing_in,
+        Field::KeyFile,
+        &ui.get_unlock_key_file(),
+        &view.key_file,
+    ) {
+        ui.set_unlock_key_file(text);
+    }
+    let create = unlock::create_view(screen);
+    ui.set_create_open(create.is_some());
+    let Some(create) = create else {
+        return;
+    };
+    ui.set_create_busy(create.busy);
+    ui.set_create_error(create.error.into());
+    if let Some(text) = app_text(
+        typing_in,
+        Field::CreatePath,
+        &ui.get_create_path(),
+        &create.path,
+    ) {
+        ui.set_create_path(text);
+    }
+    ui.set_create_key_kind(create.key_kind);
+    // with no key file the box keeps what it has, so that choosing one again finds the path
+    if let Some(path) = &create.key_path
+        && let Some(text) = app_text(
+            typing_in,
+            Field::CreateKeyFile,
+            &ui.get_create_key_path(),
+            path,
+        )
+    {
+        ui.set_create_key_path(text);
+    }
+    let crypto = crypto_data(&create.crypto);
+    if ui.get_create_crypto() != crypto {
+        ui.set_create_crypto(crypto);
+    }
+    ui.set_create_limits(limits_data(&create.limits));
+}
+
+fn crypto_data(view: &unlock::CryptoView) -> CryptoData {
+    CryptoData {
+        cipher: view.cipher,
+        kdf: view.kdf,
+        aes_rounds: view.aes_rounds,
+        iterations: view.iterations,
+        memory_mib: view.memory_mib,
+        parallelism: view.parallelism,
+        compression: view.compression,
+    }
+}
+
+fn crypto_view(data: &CryptoData) -> unlock::CryptoView {
+    unlock::CryptoView {
+        cipher: data.cipher,
+        kdf: data.kdf,
+        aes_rounds: data.aes_rounds,
+        iterations: data.iterations,
+        memory_mib: data.memory_mib,
+        parallelism: data.parallelism,
+        compression: data.compression,
+    }
+}
+
+fn limits_data(view: &unlock::LimitsView) -> CryptoLimitsData {
+    let range = |(min, max): (i32, i32)| IntRange { min, max };
+    CryptoLimitsData {
+        aes_rounds: range(view.aes_rounds),
+        iterations: range(view.iterations),
+        memory_mib: range(view.memory_mib),
+        parallelism: range(view.parallelism),
+    }
+}
+
 /// The dialog on top of the stack, or none.
 fn sync_dialog(ui: &WindowUi, state: &Snapshot) {
     match state.dialogs.last() {
@@ -735,6 +939,7 @@ fn ask_name(inner: &Inner, ui: &WindowUi, what: NameFor, title: TextKey, current
 
 /// Connects what the user does in the window to `nav` and the app.
 fn connect(ui: &WindowUi, inner: &Rc<Inner>) {
+    connect_unlock(ui, inner);
     {
         let inner = Rc::clone(inner);
         let weak = ui.as_weak();
@@ -849,6 +1054,85 @@ fn connect(ui: &WindowUi, inner: &Rc<Inner>) {
     }
 }
 
+/// Connects the unlock screen and the "new database" form to the app.
+fn connect_unlock(ui: &WindowUi, inner: &Rc<Inner>) {
+    fn send(inner: &Inner, event: UnlockEvent<'_>) {
+        inner.actions.send(unlock::action(event));
+    }
+    macro_rules! forward {
+        ($on:ident, ($($arg:ident),*) => $event:expr) => {{
+            let inner = Rc::clone(inner);
+            ui.$on(move |$($arg),*| send(&inner, $event));
+        }};
+    }
+    forward!(on_unlock_path_edited, (text) => UnlockEvent::PathEdited(&text));
+    forward!(on_unlock_key_file_edited, (text) => UnlockEvent::KeyFileEdited(&text));
+    forward!(on_unlock_browse_database, () => UnlockEvent::BrowseDatabase);
+    forward!(on_unlock_browse_key_file, () => UnlockEvent::BrowseKeyFile);
+    forward!(on_unlock_clear_key_file, () => UnlockEvent::ClearKeyFile);
+    forward!(on_unlock_submit, (password) => UnlockEvent::Submit(&password));
+    forward!(on_unlock_with_system, () => UnlockEvent::UnlockWithSystem);
+    forward!(on_start_create, () => UnlockEvent::StartCreate);
+    forward!(on_create_path_edited, (text) => UnlockEvent::CreatePathEdited(&text));
+    forward!(on_create_browse_path, () => UnlockEvent::CreateBrowsePath);
+    forward!(on_create_browse_key_file, () => UnlockEvent::CreateBrowseKeyFile);
+    forward!(on_create_submit, (password, confirmation) => UnlockEvent::CreateSubmit(
+        &password,
+        &confirmation
+    ));
+    forward!(on_create_cancel, () => UnlockEvent::CreateCancel);
+    {
+        let inner = Rc::clone(inner);
+        let weak = ui.as_weak();
+        ui.on_create_key_kind_changed(move |kind| {
+            if let Some(ui) = weak.upgrade() {
+                let path = ui.get_create_key_path();
+                send(&inner, UnlockEvent::CreateKeyKind(kind, &path));
+            }
+        });
+    }
+    {
+        let inner = Rc::clone(inner);
+        let weak = ui.as_weak();
+        ui.on_create_key_path_edited(move |text| {
+            if let Some(ui) = weak.upgrade() {
+                let kind = ui.get_create_key_kind();
+                send(&inner, UnlockEvent::CreateKeyPathEdited(kind, &text));
+            }
+        });
+    }
+    {
+        let inner = Rc::clone(inner);
+        ui.on_create_crypto_edited(move |data| {
+            let limits = inner
+                .core
+                .borrow()
+                .state()
+                .and_then(|state| state.unlock.as_deref())
+                .and_then(|screen| screen.create.as_deref())
+                .map(|form| form.crypto_limits);
+            if let Some(limits) = limits {
+                inner
+                    .actions
+                    .send(unlock::crypto_action(&crypto_view(&data), &limits));
+            }
+        });
+    }
+    {
+        let inner = Rc::clone(inner);
+        ui.on_field_focus(move |code, focused| {
+            let Some(field) = Field::from_code(code) else {
+                return;
+            };
+            if focused {
+                inner.typing_in.set(Some(field));
+            } else if inner.typing_in.get() == Some(field) {
+                inner.typing_in.set(None);
+            }
+        });
+    }
+}
+
 /// Runs `read` on the state, or gives no effect when there is none.
 fn nav_state(inner: &Inner, read: impl FnOnce(&Snapshot) -> Vec<Effect>) -> Vec<Effect> {
     inner.core.borrow().state().map_or_else(Vec::new, read)
@@ -857,7 +1141,6 @@ fn nav_state(inner: &Inner, read: impl FnOnce(&Snapshot) -> Vec<Effect>) -> Vec<
 fn show_in(ui: &WindowUi, view: &View) {
     ui.global::<Skin>().set_dark(view.dark);
     ui.set_window_title(view.title.as_str().into());
-    ui.set_status_line(view.line.as_str().into());
 }
 
 fn raise(ui: &WindowUi) {

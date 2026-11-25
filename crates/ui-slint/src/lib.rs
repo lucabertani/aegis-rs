@@ -17,24 +17,29 @@
 //! gui.run(actions)?;                      // returns when `quit.quit()` is called
 //! ```
 //!
-//! # What is drawn (steps 4.0 to 4.2)
+//! # What is drawn (steps 4.0 to 4.3)
 //!
-//! One window. While the database is unlocked it is the **main window** (step 4.2): a bar with
+//! One window. While no database is unlocked it shows the **unlock screen** or, after "New
+//! database", the **new database form** (step 4.3); while one is unlocked it is the **main window**
+//! (step 4.2): a bar with
 //! the database name and the search box, the group tree, the entry list (virtual: only the rows
 //! in view exist, so thousands of entries cost nothing), the detail pane, the notice bar, and the
 //! dialogs of the app drawn over the darkened content (D81/277). Every part of the main window
-//! can be reached and used with the keyboard; the keys are listed in `nav.rs`. While the
-//! database is locked the window shows one centred line naming the state, until the unlock
-//! screen exists (step 4.3). The editor, the settings, the About screen and the quick-search
+//! can be reached and used with the keyboard; the keys are listed in `nav.rs`. The unlock screen
+//! and the form (`unlock.slint`) are keyboard-driven too (keys in `unlock.rs`); the encryption
+//! settings of the form are a component of their own (`crypto.slint`, `CryptoForm`) that the
+//! database settings window (step 4.10) draws again. The editor, the settings, the About screen and the quick-search
 //! popup are accepted in the state and not drawn yet (steps 4.4 to 4.7).
 //!
 //! The look (palette, metrics, fonts), the icons and the base components are in `ui/` (see the
 //! gallery: `cargo run --release -p aegis-ui-slint --example gallery`). The main window can be
 //! tried with made-up data, with the real GUI and a small fake app:
-//! `cargo run --release -p aegis-ui-slint --example main_window_demo`.
+//! `cargo run --release -p aegis-ui-slint --example main_window_demo`; the unlock screen and the
+//! new database form likewise: `cargo run --release -p aegis-ui-slint --example unlock_demo`.
 //!
 //! Where things are: `model.rs` folds the updates of the app and says what changed, `views.rs`
 //! turns the state into what the markup draws, `nav.rs` turns keys and clicks into actions,
+//! `unlock.rs` does both for the unlock screen and the form,
 //! `signals.rs` is what the window tells the app by itself, `shell.rs` is the only file that
 //! touches the Slint window. All but the last are plain Rust and are tested without a window.
 //!
@@ -64,6 +69,7 @@ mod model;
 mod nav;
 mod shell;
 mod signals;
+mod unlock;
 mod views;
 
 use std::fmt;
