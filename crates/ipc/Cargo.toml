@@ -10,3 +10,13 @@ path = "src/lib.rs"
 
 [lints]
 workspace = true
+
+[dependencies]
+# Session encryption uses only primitives that the browser's WebCrypto also has (AES-CTR,
+# HMAC-SHA-256, HKDF-SHA-256), so the extension needs no crypto code of its own. Same versions
+# as vendor/keepass and crates/core: nothing new in Cargo.lock.
+aes = { version = "=0.9.4", features = ["zeroize"] }
+getrandom = "=0.4.3"
+hmac = { version = "=0.13.0", features = ["zeroize"] }
+sha2 = { version = "=0.11.1", default-features = false, features = ["zeroize"] }
+zeroize = "=1.9.1"
