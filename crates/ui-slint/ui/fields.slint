@@ -246,7 +246,8 @@ export component MultilineField inherits FieldFrame {
 
 // A bounded whole number (minutes 1 to 999, for instance). Typing accepts digits; the value is
 // clamped to the bounds when the field loses the focus, and Up/Down or the two small buttons
-// change it by `step`.
+// change it by `step`. The two small buttons are outside the Tab order (D90/307): Tab goes
+// through the box only, and the Up/Down keys in the box do what the buttons do.
 export component NumberField inherits FieldFrame {
     in-out property <int> value: 0;
     in property <int> minimum: 0;
@@ -325,8 +326,10 @@ export component NumberField inherits FieldFrame {
                 icon-size: 9px;
                 icon: IconName.chevron-up;
                 tooltip: root.up-tooltip;
+                focusable: false;
                 enabled: root.enabled && root.value < root.maximum;
                 clicked => {
+                    ti.focus();
                     root.set-value(root.value + root.step);
                 }
             }
@@ -335,8 +338,10 @@ export component NumberField inherits FieldFrame {
                 icon-size: 9px;
                 icon: IconName.chevron-down;
                 tooltip: root.down-tooltip;
+                focusable: false;
                 enabled: root.enabled && root.value > root.minimum;
                 clicked => {
+                    ti.focus();
                     root.set-value(root.value - root.step);
                 }
             }

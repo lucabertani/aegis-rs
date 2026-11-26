@@ -611,9 +611,12 @@ fn the_generator_proposes_a_password_the_user_can_use_without_it_crossing_the_gu
     let panel = editor(&h).generator.expect("generator panel");
     assert!(panel.has_preview);
     assert!(panel.strength.is_some());
+    // nothing is sent until the GUI asks (D90/305)
+    assert_eq!(h.ui.revealed_text(RevealTarget::GeneratorPreview), None);
+    h.send(Action::Reveal(RevealTarget::GeneratorPreview));
     let first =
         h.ui.revealed_text(RevealTarget::GeneratorPreview)
-            .expect("a preview was sent");
+            .expect("a preview was sent on request");
     assert_eq!(first.chars().count(), panel.options.length as usize);
 
     h.send(ed(EditorAction::Generator(GeneratorAction::SetOptions(
@@ -622,8 +625,15 @@ fn the_generator_proposes_a_password_the_user_can_use_without_it_crossing_the_gu
             ..panel.options
         },
     ))));
+    // shown now: the new password replaces the shown one
     let second = h.ui.revealed_text(RevealTarget::GeneratorPreview).unwrap();
     assert_eq!(second.chars().count(), 33);
+    // concealed: a new password is not sent
+    h.send(Action::Conceal(RevealTarget::GeneratorPreview));
+    h.send(ed(EditorAction::Generator(GeneratorAction::Regenerate)));
+    assert_eq!(h.ui.revealed_text(RevealTarget::GeneratorPreview), None);
+    h.send(Action::Reveal(RevealTarget::GeneratorPreview));
+    assert!(h.ui.revealed_text(RevealTarget::GeneratorPreview).is_some());
     // no class chosen: an error, no preview
     h.send(ed(EditorAction::Generator(GeneratorAction::SetOptions(
         GeneratorOptions {
@@ -643,6 +653,8 @@ fn the_generator_proposes_a_password_the_user_can_use_without_it_crossing_the_gu
             ..panel.options
         },
     ))));
+    assert_eq!(h.ui.revealed_text(RevealTarget::GeneratorPreview), None);
+    h.send(Action::Reveal(RevealTarget::GeneratorPreview));
     let wanted = h.ui.revealed_text(RevealTarget::GeneratorPreview).unwrap();
     assert!(!h.sent_log().contains(&wanted));
 

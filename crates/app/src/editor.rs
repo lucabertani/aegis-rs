@@ -1425,8 +1425,13 @@ impl App {
         self.push_editor();
     }
 
-    /// Makes a new password with the generator's options and shows it.
+    /// Makes a new password with the generator's options. The GUI gets its text only when it asks
+    /// ("show", D90/305); if it is shown now, the new one replaces it, otherwise nothing is sent.
     fn generate_preview(&mut self) {
+        let was_shown = self
+            .reveals
+            .iter()
+            .any(|r| r.target == RevealTarget::GeneratorPreview);
         let Some(generator) = self.draft.as_mut().and_then(|d| d.generator.as_mut()) else {
             return;
         };
@@ -1446,6 +1451,9 @@ impl App {
             }
         }
         let has_preview = generator.preview.is_some();
+        if !was_shown {
+            return;
+        }
         if has_preview {
             self.reveal(RevealTarget::GeneratorPreview);
         } else {

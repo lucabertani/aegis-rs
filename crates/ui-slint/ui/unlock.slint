@@ -87,30 +87,21 @@ component Field inherits VerticalLayout {
     @children
 }
 
-// "The key is being derived": a line and a bar that goes back and forth. It exists only while the
-// work lasts, and so does its timer.
-component BusyLine inherits VerticalLayout {
-    in property <string> text;
+// "The key is being derived": a thick bar that goes back and forth (the text and the spinner are
+// in the main button, D90/306). It exists only while the work lasts, and so does its timer.
+component BusyLine inherits Rectangle {
     property <bool> right: false;
 
-    spacing: Skin.space-s;
-    Text {
-        text: root.text;
-        color: Skin.text-secondary;
-        font-size: Skin.font-size;
-    }
+    height: 8px;
+    border-radius: 4px;
+    background: Skin.raised;
     Rectangle {
-        height: 4px;
-        border-radius: 2px;
-        background: Skin.raised;
-        Rectangle {
-            x: root.right ? parent.width - self.width : 0px;
-            width: parent.width * 0.3;
-            height: parent.height;
-            border-radius: 2px;
-            background: Skin.accent;
-            animate x { duration: 700ms; easing: ease-in-out; }
-        }
+        x: root.right ? parent.width - self.width : 0px;
+        width: parent.width * 0.3;
+        height: parent.height;
+        border-radius: 4px;
+        background: Skin.accent;
+        animate x { duration: 700ms; easing: ease-in-out; }
     }
     Timer {
         interval: 700ms;
@@ -120,7 +111,6 @@ component BusyLine inherits VerticalLayout {
         }
     }
 }
-
 // A line that opens and closes what follows it (the advanced settings). Enter and Space toggle it,
 // and so do Right (open) and Left (close).
 component Disclosure inherits Rectangle {
@@ -323,15 +313,14 @@ export component UnlockScreen inherits Rectangle {
             tone: Tone.error;
             text: root.error;
         }
-        if root.busy: BusyLine {
-            text: root.t.busy;
-        }
+        if root.busy: BusyLine { }
         VerticalLayout {
             spacing: Skin.space-m;
             Button {
-                text: root.t.submit;
+                text: root.busy ? root.t.busy : root.t.submit;
                 kind: ButtonKind.primary;
                 enabled: !root.busy;
+                busy: root.busy;
                 clicked => {
                     root.go();
                 }
@@ -539,9 +528,7 @@ export component NewDatabaseScreen inherits Rectangle {
                 tone: Tone.error;
                 text: root.error;
             }
-            if root.busy: BusyLine {
-                text: root.t.create-busy;
-            }
+            if root.busy: BusyLine { }
             Separator { }
             HorizontalLayout {
                 spacing: Skin.space-m;
@@ -554,9 +541,10 @@ export component NewDatabaseScreen inherits Rectangle {
                     }
                 }
                 Button {
-                    text: root.t.create-submit;
+                    text: root.busy ? root.t.create-busy : root.t.create-submit;
                     kind: ButtonKind.primary;
                     enabled: !root.busy;
+                    busy: root.busy;
                     clicked => {
                         root.go();
                     }
