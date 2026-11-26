@@ -18,6 +18,7 @@ import { UnlockScreen, NewDatabaseScreen } from "unlock.slint";
 import { EditorScreen, EditorState } from "editor.slint";
 import { DbSettingsScreen, DbSettingsState, DbLabels } from "dbsettings.slint";
 import { SettingsScreen, AboutScreen, SettingsState, SettingsLabels, AboutLabels } from "settings.slint";
+import { QuickPopup, QuickLabels, QuickHintData } from "quick.slint";
 import {
     Labels, CommandFlags, Cmd, GroupRowData, EntryRowData, FieldData, AttachmentData, HistoryData,
     PasskeyData, DetailData, TotpData, DialogChoiceData, UnlockLabels, CryptoLabels, CryptoData,
@@ -33,6 +34,7 @@ export {
     CryptoData, IntRange, CryptoLimitsData, EditorLabels, EditorFieldData, EditorAttachmentData,
     EditorVersionData, EditorState, DbSettingsState, DbLabels, SettingsState, SettingsLabels,
     AboutLabels,
+    QuickPopup, QuickLabels, QuickHintData,
 }
 
 export component MainWindow inherits ThemedWindow {

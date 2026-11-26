@@ -40,6 +40,9 @@ use crate::views::{self, DetailView, EntryRowView, PasswordView, Revealed, Tone}
 
 mod dbwindow;
 
+mod popup;
+pub use popup::PopupStage;
+
 #[allow(missing_docs)]
 mod generated {
     slint::include_modules!();
@@ -71,6 +74,8 @@ pub(crate) struct Shared {
     quit: AtomicBool,
     /// The native handle of the main window, 0 when there is none.
     pub(crate) window: AtomicIsize,
+    /// Where the stages of the quick-search popup are reported (a measurement aid).
+    popup_probe: popup::ProbeSlot,
 }
 
 impl Shared {
@@ -81,6 +86,7 @@ impl Shared {
             closed: AtomicBool::new(false),
             quit: AtomicBool::new(false),
             window: AtomicIsize::new(0),
+            popup_probe: popup::ProbeSlot::default(),
         })
     }
 
@@ -130,6 +136,10 @@ impl Shared {
         let _ = slint::invoke_from_event_loop(|| {
             let _ = slint::quit_event_loop();
         });
+    }
+
+    pub(crate) fn set_popup_probe(&self, probe: popup::Probe) {
+        self.popup_probe.set(probe);
     }
 
     pub(crate) fn quit_requested(&self) -> bool {
@@ -284,6 +294,8 @@ struct WindowState {
 pub(crate) struct SlintFrontend {
     inner: Rc<Inner>,
     window: Option<WindowState>,
+    /// The quick-search popup, a window of its own (step 4.7).
+    popup: Option<popup::PopupWindow>,
     shared: Arc<Shared>,
     /// The window icon (the shield); the image is made when a window is built.
     icon: Option<WindowIcon>,
@@ -307,6 +319,7 @@ impl SlintFrontend {
                 key_rejected: Cell::new(false),
             }),
             window: None,
+            popup: None,
             shared,
             icon,
         }
@@ -463,8 +476,10 @@ impl Frontend for SlintFrontend {
     fn apply(&mut self, update: UiUpdate) {
         // the borrow ends before the window is touched: a callback that fires meanwhile reads the
         // state
+        let popup_change = crate::quick::PopupChange::of(&update);
         let outcome = self.inner.core.borrow_mut().apply(update);
         self.sync(outcome);
+        self.sync_popup(popup_change);
     }
 }
 

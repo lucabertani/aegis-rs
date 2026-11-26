@@ -80,6 +80,7 @@ mod editor;
 pub mod icons;
 mod model;
 mod nav;
+mod quick;
 mod settings;
 mod shell;
 mod signals;
@@ -91,6 +92,7 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
 use aegis_ui_api::{ActionSink, UpdateSink};
+pub use shell::PopupStage;
 use shell::{Shared, Sink};
 
 /// Why the GUI could not start or stopped.
@@ -198,6 +200,17 @@ impl Gui {
     /// GUI thread, in order.
     pub fn update_sink(&self) -> Arc<dyn UpdateSink> {
         Arc::new(Sink(Arc::clone(&self.shared)))
+    }
+
+    /// Reports the stages of the quick-search popup (step 4.7) to `probe`, with the instant they
+    /// happened: the window built and asked to be shown, and its first frame drawn. A measurement
+    /// aid (the demos and the checks of the V4 budget); the app never sets it. Callable from any
+    /// thread, before or after [`run`](Self::run) starts.
+    pub fn set_popup_probe(
+        &self,
+        probe: impl Fn(PopupStage, std::time::Instant) + Send + Sync + 'static,
+    ) {
+        self.shared.set_popup_probe(Arc::new(probe));
     }
 
     /// The native handle of the main window.

@@ -1,0 +1,239 @@
+// The quick-search popup (step 4.7): a window of its own, without a frame, above the window that
+// had the focus. A search box, the results (the first ones suggested for that window) and, always
+// visible, the shortcuts that type or copy a value of the selected result.
+//
+// Every key is looked at in Rust, on the native window event (`shell/popup.rs`, `quick.rs`): the
+// shortcuts use the physical digit keys, which do not depend on the keyboard layout. The markup
+// only draws, forwards the typed text and the clicks, and keeps the selected row in view. Every
+// visible string arrives as a property.
+
+import { ThemedWindow } from "window.slint";
+import { Skin } from "skin.slint";
+import { IconName, Icon } from "icon.slint";
+import { TextField } from "fields.slint";
+import { Label, SecondaryLabel, SectionHeader, Separator } from "text.slint";
+import { Badge, Tone, EmptyState } from "feedback.slint";
+import { ListRow } from "lists.slint";
+import { EntryRowData } from "data.slint";
+import { ListView } from "std-widgets.slint";
+
+export struct QuickLabels {
+    placeholder: string,
+    suggested: string,
+    no-results: string,
+    locked: string,
+}
+
+// A shortcut and what it does, as the app words them.
+export struct QuickHintData {
+    keys: string,
+    label: string,
+}
+
+// One shortcut: the keys in a small cap, then what they do. Clicking it does the same as the keys.
+component Hint inherits Rectangle {
+    in property <QuickHintData> hint;
+    in property <bool> enabled: true;
+    callback clicked;
+
+    height: 24px;
+    background: ta.has-hover && root.enabled ? Skin.hover : transparent;
+    border-radius: Skin.radius;
+
+    HorizontalLayout {
+        padding-left: Skin.space-s;
+        padding-right: Skin.space-s;
+        spacing: Skin.space-m;
+        VerticalLayout {
+            alignment: center;
+            Rectangle {
+                height: 18px;
+                width: keys.preferred-width + 2 * Skin.space-m;
+                background: Skin.raised;
+                border-width: Skin.border-width;
+                border-color: Skin.border-strong;
+                border-radius: Skin.radius;
+                keys := Text {
+                    x: Skin.space-m;
+                    width: parent.width - 2 * Skin.space-m;
+                    text: root.hint.keys;
+                    color: root.enabled ? Skin.text : Skin.text-disabled;
+                    font-size: Skin.font-size-small;
+                    font-weight: 600;
+                    vertical-alignment: center;
+                    horizontal-alignment: center;
+                }
+            }
+        }
+        Text {
+            horizontal-stretch: 1;
+            min-width: 0px;
+            text: root.hint.label;
+            color: root.enabled ? Skin.text-secondary : Skin.text-disabled;
+            font-size: Skin.font-size-small;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+    }
+    ta := TouchArea {
+        enabled: root.enabled;
+        clicked => {
+            root.clicked();
+        }
+    }
+}
+
+export component QuickPopup inherits ThemedWindow {
+    in property <QuickLabels> t;
+    in property <[EntryRowData]> rows;
+    // the position of the selected result in `rows`, -1: none
+    in property <int> selected: -1;
+    // how many of the first rows are suggested for the window that was active before
+    in property <int> suggested: 0;
+    // the title of the window the values are typed into
+    in property <string> target;
+    in property <[QuickHintData]> hints;
+    // the database is locked: nothing to search
+    in property <bool> locked: false;
+    // changes when the results are another set (a new query): the list goes back to the top
+    in property <int> scroll-token: 0;
+    in-out property <string> query;
+    callback query-edited(string);
+    callback row-clicked(int);
+    callback hint-clicked(int);
+
+    no-frame: true;
+    always-on-top: true;
+    title: "Aegis";
+    width: 680px;
+    height: 408px;
+    forward-focus: search;
+
+    changed selected => {
+        if root.selected >= 0 {
+            root.ensure-visible(root.selected);
+        }
+    }
+    changed scroll-token => {
+        list.content-y = 0px;
+        if root.selected >= 0 {
+            root.ensure-visible(root.selected);
+        }
+    }
+    public function ensure-visible(index: int) {
+        let top = index * Skin.row-height;
+        if top + list.content-y < 0px {
+            list.content-y = -top;
+        } else if top + Skin.row-height + list.content-y > list.visible-height {
+            list.content-y = list.visible-height - top - Skin.row-height;
+        }
+    }
+
+    Rectangle {
+        background: Skin.panel;
+        border-width: Skin.border-width;
+        border-color: Skin.border-strong;
+        VerticalLayout {
+            padding: Skin.space-l;
+            spacing: Skin.space-m;
+            search := TextField {
+                text <=> root.query;
+                placeholder: root.t.placeholder;
+                icon: IconName.quick-search;
+                height: 36px;
+                enabled: !root.locked;
+                clearable: false;
+                edited(text) => {
+                    root.query-edited(text);
+                }
+            }
+            if root.target != "": HorizontalLayout {
+                height: 18px;
+                spacing: Skin.space-s;
+                Icon {
+                    name: IconName.external-link;
+                    size: Skin.icon-size-small;
+                    icon-color: Skin.text-secondary;
+                    y: 3px;
+                }
+                SecondaryLabel {
+                    horizontal-stretch: 1;
+                    min-width: 0px;
+                    text: root.target;
+                    font-size: Skin.font-size-small;
+                    vertical-alignment: center;
+                }
+            }
+            Separator { }
+            Rectangle {
+                vertical-stretch: 1;
+                list := ListView {
+                    width: parent.width;
+                    height: parent.height;
+                    for row[index] in root.rows: ListRow {
+                        selected: index == root.selected;
+                        list-focused: false;
+                        glyph: row.glyph;
+                        image: row.image;
+                        clicked => {
+                            root.row-clicked(index);
+                        }
+                        Label {
+                            preferred-width: 0px;
+                            min-width: 0px;
+                            horizontal-stretch: 38;
+                            text: row.title;
+                            color: (row.expired && index != root.selected) ? Skin.danger
+                                : parent.text-color;
+                        }
+                        Label {
+                            preferred-width: 0px;
+                            min-width: 0px;
+                            horizontal-stretch: 30;
+                            text: row.username;
+                            color: parent.secondary-color;
+                        }
+                        Label {
+                            preferred-width: 0px;
+                            min-width: 0px;
+                            horizontal-stretch: 30;
+                            text: row.third;
+                            color: parent.secondary-color;
+                        }
+                        // a cell of its own, so that the columns line up with or without a badge
+                        VerticalLayout {
+                            width: 84px;
+                            alignment: center;
+                            if index < root.suggested: Badge {
+                                text: root.t.suggested;
+                                tone: Tone.info;
+                            }
+                        }
+                    }
+                }
+                if root.locked || root.rows.length == 0: EmptyState {
+                    width: parent.width;
+                    height: parent.height;
+                    icon: root.locked ? IconName.lock : IconName.search;
+                    text: root.locked ? root.t.locked : root.t.no-results;
+                }
+            }
+            Separator { }
+            // the shortcuts, two to a column: type, then copy, for the user name, the password and
+            // the one-time code
+            Rectangle {
+                height: 2 * 24px + Skin.space-s;
+                for hint[index] in root.hints: Hint {
+                    x: floor(index / 2) * (parent.width / 3);
+                    y: mod(index, 2) * (24px + Skin.space-s);
+                    width: parent.width / 3;
+                    hint: hint;
+                    enabled: root.selected >= 0 && !root.locked;
+                    clicked => {
+                        root.hint-clicked(index);
+                    }
+                }
+            }
+        }
+    }
+}
