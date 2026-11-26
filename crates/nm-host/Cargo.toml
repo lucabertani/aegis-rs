@@ -5,9 +5,29 @@ edition.workspace = true
 license.workspace = true
 publish.workspace = true
 
+[lib]
+path = "src/lib.rs"
+
 [[bin]]
 name = "aegis-nm-host"
 path = "src/main.rs"
 
 [lints]
 workspace = true
+
+[dependencies]
+aegis-ipc = { path = "../ipc" }
+
+# The pipe client needs overlapped I/O (a synchronous handle would serialise the read and the
+# write of the two relay directions), which std does not offer: only the `windows` crate (D66).
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_Storage_FileSystem",
+    "Win32_System_IO",
+    "Win32_System_Threading",
+] }
+
+[target.'cfg(windows)'.dev-dependencies]
+windows = { version = "0.62", features = ["Win32_System_Pipes"] }
