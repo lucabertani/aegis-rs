@@ -40,6 +40,7 @@ export struct Labels {
     history: string,
     totp: string,
     totp-invalid: string,
+    totp-show-code: string,
     passkeys: string,
     save-attachment: string,
     view-version: string,
@@ -83,6 +84,7 @@ export enum Cmd {
     copy-password,
     copy-url,
     copy-totp,
+    toggle-totp,
     open-url,
     toggle-password,
     toggle-field,
@@ -161,6 +163,19 @@ export struct DetailData {
     viewing-version: bool,
 }
 
+// The one-time code of the selected entry while the app sends it (step 4.5), and its countdown.
+export struct TotpData {
+    shown: bool,
+    // grouped for reading ("123 456")
+    code: string,
+    // "12 seconds left"
+    left: string,
+    // what is left of the period, 0 to 1000
+    permille: int,
+    // the last seconds
+    urgent: bool,
+}
+
 export struct DialogChoiceData {
     label: string,
     // 0 primary, 1 neutral, 2 destructive, 3 cancel
@@ -219,6 +234,17 @@ export struct EditorLabels {
     gen-use: string,
     gen-strength: string,
     close: string,
+    // the one-time password section (step 4.5)
+    totp: string,
+    totp-set-up: string,
+    totp-uri-or-secret: string,
+    totp-secret: string,
+    totp-algorithm: string,
+    totp-digits: string,
+    totp-period: string,
+    totp-steam: string,
+    totp-show-code: string,
+    totp-invalid: string,
 }
 
 // A custom field of the entry in the editor. `value` is the text the user types (or, for a

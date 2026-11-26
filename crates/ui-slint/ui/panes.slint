@@ -7,10 +7,10 @@ import { Icon, IconName } from "icon.slint";
 import { Button, ButtonKind, IconButton } from "button.slint";
 import { Label, SecondaryLabel, SectionHeader, Separator } from "text.slint";
 import { ListRow, TreeRow } from "lists.slint";
-import { Badge, TagChip, EmptyState, Tone } from "feedback.slint";
+import { Badge, TagChip, EmptyState, Tone, CountdownBar } from "feedback.slint";
 import { ListView, ScrollView } from "std-widgets.slint";
 import {
-    Labels, CommandFlags, Cmd, GroupRowData, EntryRowData, DetailData,
+    Labels, CommandFlags, Cmd, GroupRowData, EntryRowData, DetailData, TotpData,
 } from "data.slint";
 
 // The box of a pane: the panel colour and a border that turns into the focus ring while the pane
@@ -395,6 +395,8 @@ component DetailField inherits VerticalLayout {
 export component DetailPane inherits Rectangle {
     in property <bool> has-detail: false;
     in property <DetailData> detail;
+    // the code of the one-time password, while the app sends it
+    in property <TotpData> totp;
     in property <Labels> t;
     in property <CommandFlags> can;
     out property <bool> focused: scope.has-focus;
@@ -570,15 +572,43 @@ export component DetailPane inherits Rectangle {
                                     }
                                 }
                             }
-                            if root.detail.totp != 0: DetailField {
-                                label: root.t.totp;
-                                value: root.detail.totp == 2 ? root.t.totp-invalid : "";
-                                value-color: Skin.danger;
-                                if root.detail.totp == 1: SmallButton {
-                                    icon: IconName.copy;
-                                    tooltip: root.t.copy;
-                                    clicked => {
-                                        root.command(Cmd.copy-totp, 0);
+                            if root.detail.totp != 0: VerticalLayout {
+                                spacing: Skin.space-s;
+                                DetailField {
+                                    label: root.t.totp;
+                                    value: root.detail.totp == 2 ? root.t.totp-invalid : "";
+                                    value-color: Skin.danger;
+                                    if root.detail.totp == 1 && !root.detail.viewing-version: SmallButton {
+                                        icon: root.totp.shown ? IconName.hide : IconName.show;
+                                        tooltip: root.totp.shown ? root.t.conceal : root.t.totp-show-code;
+                                        clicked => {
+                                            root.command(Cmd.toggle-totp, 0);
+                                        }
+                                    }
+                                    if root.detail.totp == 1: SmallButton {
+                                        icon: IconName.copy;
+                                        tooltip: root.t.copy;
+                                        clicked => {
+                                            root.command(Cmd.copy-totp, 0);
+                                        }
+                                    }
+                                }
+                                if root.totp.shown && root.detail.totp == 1: VerticalLayout {
+                                    spacing: Skin.space-xs;
+                                    Text {
+                                        text: root.totp.code;
+                                        color: root.totp.urgent ? Skin.warning : Skin.text;
+                                        font-size: Skin.font-size-large;
+                                        font-weight: 700;
+                                    }
+                                    CountdownBar {
+                                        fraction: root.totp.permille / 1000.0;
+                                        urgent: root.totp.urgent;
+                                    }
+                                    Text {
+                                        text: root.totp.left;
+                                        color: Skin.text-secondary;
+                                        font-size: Skin.font-size-small;
                                     }
                                 }
                             }

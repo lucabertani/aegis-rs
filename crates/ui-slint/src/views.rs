@@ -8,7 +8,7 @@
 
 use aegis_ui_api::{
     Catalog, ChoiceRole, CustomIconId, Dialog, DialogKind, EntryDetail, EntryRow, GroupNode,
-    IconRef, MainWindow, NoticeKind, RevealTarget, TextKey, TotpStatus,
+    IconRef, MainWindow, NoticeKind, RevealTarget, TextKey, TotpOwner, TotpStatus,
 };
 
 use crate::icons;
@@ -192,12 +192,71 @@ pub(crate) struct PasskeyView {
     pub user_name: String,
 }
 
-/// The one-time password of an entry (the code and its countdown are step 4.5).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// The one-time password of an entry.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum TotpView {
     None,
+    /// Usable; the code is shown only after the user asks (D58/141).
     Configured,
+    /// Usable and shown: the code the app sent and its countdown.
+    Shown(TotpDisplay),
     Invalid,
+}
+
+/// A TOTP code and its countdown, as the markup draws them. The app sends a new one every second
+/// while the window shows it; the window runs no timer of its own.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct TotpDisplay {
+    /// The code, in groups to read it more easily ("123 456").
+    pub code: String,
+    /// "12 seconds left", from the catalogue.
+    pub left: String,
+    /// What is left of the period, from 0 to 1000 (a whole number so that the view compares).
+    pub permille: u32,
+    /// The last seconds of the period.
+    pub urgent: bool,
+}
+
+/// The last seconds of a period, drawn in the warning colour.
+const TOTP_URGENT_SECONDS: u32 = 5;
+
+/// A code the app sent, with its countdown.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct TotpShown<'a> {
+    pub code: &'a str,
+    pub seconds_remaining: u32,
+    pub period: u32,
+}
+
+/// A code in groups of three or four characters ("123 456", "1234 5678"); a code that does not
+/// split evenly (Steam's five letters, seven digits) is left as it is.
+pub(crate) fn group_code(code: &str) -> String {
+    let chars: Vec<char> = code.chars().collect();
+    let group = match chars.len() {
+        6 | 9 => 3,
+        8 => 4,
+        _ => return code.to_owned(),
+    };
+    let mut out = String::with_capacity(code.len() + chars.len() / group);
+    for (at, c) in chars.iter().enumerate() {
+        if at > 0 && at % group == 0 {
+            out.push(' ');
+        }
+        out.push(*c);
+    }
+    out
+}
+
+/// The code and countdown to draw.
+pub(crate) fn totp_display(shown: TotpShown<'_>, catalog: &Catalog) -> TotpDisplay {
+    let period = shown.period.max(1);
+    let left = shown.seconds_remaining.min(period);
+    TotpDisplay {
+        code: group_code(shown.code),
+        left: format!("{left} {}", catalog.get(TextKey::TotpSecondsLeft)),
+        permille: left.saturating_mul(1000) / period,
+        urgent: left <= TOTP_URGENT_SECONDS,
+    }
 }
 
 /// The detail pane of the selected entry (or of one of its history versions).
@@ -230,6 +289,11 @@ pub(crate) struct DetailView {
 pub(crate) trait Revealed {
     /// The revealed text of `target`, if the app sent it and it was not concealed.
     fn revealed(&self, target: RevealTarget) -> Option<&str>;
+
+    /// The TOTP code the app sent for `owner` and has not hidden; none by default.
+    fn totp(&self, _owner: TotpOwner) -> Option<TotpShown<'_>> {
+        None
+    }
 }
 
 /// The value a password reveal is asked and shown for.
@@ -245,6 +309,25 @@ pub(crate) fn field_target(detail: &EntryDetail, field: aegis_ui_api::FieldId) -
     match detail.version {
         Some(version) => RevealTarget::VersionField(version, field),
         None => RevealTarget::EntryField(detail.id, field),
+    }
+}
+
+/// The one-time password of the entry in the detail pane, with its code while the app sends it.
+pub(crate) fn totp_view(
+    detail: &EntryDetail,
+    revealed: &impl Revealed,
+    catalog: &Catalog,
+) -> TotpView {
+    match detail.totp {
+        TotpStatus::None => TotpView::None,
+        // (the code is the live entry's: a history version has none to show)
+        TotpStatus::Configured { .. } => match revealed.totp(TotpOwner::Entry(detail.id)) {
+            Some(shown) if detail.version.is_none() => {
+                TotpView::Shown(totp_display(shown, catalog))
+            }
+            _ => TotpView::Configured,
+        },
+        TotpStatus::Invalid => TotpView::Invalid,
     }
 }
 
@@ -313,11 +396,7 @@ pub(crate) fn detail_view(
                 size: attachment.size_text.clone(),
             })
             .collect(),
-        totp: match detail.totp {
-            TotpStatus::None => TotpView::None,
-            TotpStatus::Configured { .. } => TotpView::Configured,
-            TotpStatus::Invalid => TotpView::Invalid,
-        },
+        totp: totp_view(detail, revealed, catalog),
         history: detail
             .history
             .iter()
@@ -679,7 +758,11 @@ mod tests {
         assert_eq!(view.created, "2026-01-01");
         assert_eq!(view.modified, "");
         assert_eq!(view.attachments[0].size, "2 KB");
-        assert_eq!(view.totp, TotpView::Configured);
+        assert_eq!(
+            view.totp,
+            TotpView::Configured,
+            "hidden until asked (D58/141)"
+        );
         assert_eq!(view.history[0].title, "Old bank");
         assert_eq!(view.glyph, icons::standard_glyph(37));
         assert!(!view.viewing_version);
@@ -743,6 +826,94 @@ mod tests {
         let view = detail_view(&d, &Reveals(Vec::new()), &catalog());
         assert_eq!(view.expiry, "2030-02-03");
         assert!(view.expired);
+    }
+
+    /// A window that shows one TOTP code.
+    struct WithTotp(TotpOwner, &'static str, u32, u32);
+
+    impl Revealed for WithTotp {
+        fn revealed(&self, _target: RevealTarget) -> Option<&str> {
+            None
+        }
+
+        fn totp(&self, owner: TotpOwner) -> Option<TotpShown<'_>> {
+            (owner == self.0).then_some(TotpShown {
+                code: self.1,
+                seconds_remaining: self.2,
+                period: self.3,
+            })
+        }
+    }
+
+    #[test]
+    fn codes_are_grouped_to_be_read() {
+        assert_eq!(group_code("123456"), "123 456");
+        assert_eq!(group_code("12345678"), "1234 5678");
+        assert_eq!(group_code("123456789"), "123 456 789");
+        assert_eq!(group_code("1234567"), "1234567");
+        assert_eq!(group_code("2BC9D"), "2BC9D", "Steam codes stay whole");
+        assert_eq!(group_code(""), "");
+    }
+
+    #[test]
+    fn the_countdown_is_a_fraction_of_the_period_and_turns_urgent_at_the_end() {
+        let shown = |left, period| {
+            totp_display(
+                TotpShown {
+                    code: "123456",
+                    seconds_remaining: left,
+                    period,
+                },
+                &catalog(),
+            )
+        };
+        let full = shown(30, 30);
+        assert_eq!(full.permille, 1000);
+        assert!(!full.urgent);
+        assert_eq!(full.left, "30 <totp.seconds_left>");
+        assert_eq!(shown(15, 30).permille, 500);
+        assert!(!shown(6, 30).urgent);
+        assert!(shown(5, 30).urgent);
+        assert_eq!(shown(0, 30).permille, 0);
+        // a value the app should not send is kept inside the bar
+        assert_eq!(shown(99, 30).permille, 1000);
+        assert_eq!(shown(3, 0).permille, 1000, "no division by zero");
+    }
+
+    #[test]
+    fn the_code_is_drawn_only_while_the_app_sends_it_for_this_entry() {
+        let mut d = detail();
+        let own = WithTotp(TotpOwner::Entry(d.id), "492817", 12, 30);
+        match detail_view(&d, &own, &catalog()).totp {
+            TotpView::Shown(display) => {
+                assert_eq!(display.code, "492 817");
+                assert_eq!(display.permille, 400);
+            }
+            other => panic!("not shown: {other:?}"),
+        }
+        // the code of another entry (a late message) is not this one's
+        let other = WithTotp(
+            TotpOwner::Entry(EntryId::from_bytes([1; 16])),
+            "492817",
+            12,
+            30,
+        );
+        assert_eq!(
+            detail_view(&d, &other, &catalog()).totp,
+            TotpView::Configured
+        );
+        // nor is the editor's
+        let editor = WithTotp(TotpOwner::Editor, "492817", 12, 30);
+        assert_eq!(
+            detail_view(&d, &editor, &catalog()).totp,
+            TotpView::Configured
+        );
+        // a history version shows no code, and an invalid one never has one
+        d.version = Some(VersionId::new(0));
+        assert_eq!(detail_view(&d, &own, &catalog()).totp, TotpView::Configured);
+        d.version = None;
+        d.totp = TotpStatus::Invalid;
+        assert_eq!(detail_view(&d, &own, &catalog()).totp, TotpView::Invalid);
     }
 
     fn dialog(kind: DialogKind) -> Dialog {

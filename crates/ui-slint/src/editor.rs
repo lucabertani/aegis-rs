@@ -28,20 +28,23 @@
 //!
 //! Attachments, history and the password generator are drawn here (4.4b). A history version is
 //! shown by the app in the detail pane of the main window (its `ViewVersion` does that), which the
-//! editor covers: the window draws that pane over the editor while a version is shown. What this
-//! leaves out: the one-time password (4.5), passkeys (Phase 7).
+//! editor covers: the window draws that pane over the editor while a version is shown. The
+//! one-time password (4.5) has its own section: setting it up from an address or a secret, its
+//! settings, its secret (masked until shown), its code with a countdown (only after the user asks)
+//! and its removal. What this leaves out: passkeys (Phase 7).
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use aegis_ui_api::{
     Action, AttachmentId, Catalog, CivilDateTime, CustomIconId, EditorAction, EditorPart,
     EditorTarget, EntryEditor, FieldId, GeneratorAction, GeneratorOptions, IconRef, IconTable,
-    RevealTarget, SecretText, Strength, StrengthLevel, TextKey,
+    RevealTarget, SecretText, Strength, StrengthLevel, TextKey, TotpAlgorithm, TotpOwner,
+    TotpParams, TotpStatus,
 };
 
 use crate::icons;
 use crate::nav::{Key, KeyInput};
-use crate::views::{self, Revealed};
+use crate::views::{self, Revealed, TotpDisplay};
 
 /// How many icons a row of the picker holds.
 pub(crate) const PICKER_COLUMNS: usize = 12;
@@ -140,8 +143,90 @@ pub(crate) struct Errors {
     pub tags: String,
     pub expiry: String,
     pub icon: String,
+    /// The one-time password section.
+    pub totp: String,
     /// What belongs to no box that is drawn (the editor as a whole, and the parts of later steps).
     pub general: String,
+}
+
+/// The one-time password section of the editor.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct TotpSection {
+    /// 0: none, 1: configured, 2: a field exists that cannot be used (as the markup numbers them).
+    pub state: i32,
+    /// 0 SHA-1, 1 SHA-256, 2 SHA-512.
+    pub algorithm: i32,
+    pub digits: i32,
+    pub period: i32,
+    pub steam: bool,
+    pub digits_min: i32,
+    pub digits_max: i32,
+    pub period_min: i32,
+    pub period_max: i32,
+    /// The secret: masked until the app reveals it on request.
+    pub secret: SecretView,
+    /// The code and its countdown, while the app sends them (the user asked to see them).
+    pub code: Option<TotpDisplay>,
+}
+
+/// The number the markup uses for an algorithm.
+pub(crate) fn algorithm_code(algorithm: TotpAlgorithm) -> i32 {
+    match algorithm {
+        TotpAlgorithm::Sha1 => 0,
+        TotpAlgorithm::Sha256 => 1,
+        TotpAlgorithm::Sha512 => 2,
+    }
+}
+
+fn algorithm_of_code(code: i32) -> Option<TotpAlgorithm> {
+    match code {
+        0 => Some(TotpAlgorithm::Sha1),
+        1 => Some(TotpAlgorithm::Sha256),
+        2 => Some(TotpAlgorithm::Sha512),
+        _ => None,
+    }
+}
+
+fn to_i32(value: u64) -> i32 {
+    i32::try_from(value).unwrap_or(i32::MAX)
+}
+
+fn totp_section(editor: &EntryEditor, revealed: &impl Revealed, catalog: &Catalog) -> TotpSection {
+    let totp = &editor.totp;
+    let params = totp.params.filter(|_| totp.status != TotpStatus::None);
+    let configured = matches!(totp.status, TotpStatus::Configured { .. });
+    let secret = if configured {
+        revealed.revealed(RevealTarget::EditorTotpSecret)
+    } else {
+        None
+    };
+    TotpSection {
+        state: match totp.status {
+            TotpStatus::None => 0,
+            TotpStatus::Configured { .. } => 1,
+            TotpStatus::Invalid => 2,
+        },
+        algorithm: params.map_or(0, |p| algorithm_code(p.algorithm)),
+        digits: params.map_or(6, |p| i32::from(p.digits)),
+        period: params.map_or(30, |p| i32::try_from(p.period).unwrap_or(30)),
+        steam: params.is_some_and(|p| p.steam),
+        digits_min: to_i32(totp.digits.min),
+        digits_max: to_i32(totp.digits.max),
+        period_min: to_i32(totp.period.min),
+        period_max: to_i32(totp.period.max),
+        secret: SecretView {
+            has_value: totp.secret.has_value,
+            changed: totp.secret.changed,
+            revealed: secret.map(str::to_owned),
+        },
+        code: if configured {
+            revealed
+                .totp(TotpOwner::Editor)
+                .map(|shown| views::totp_display(shown, catalog))
+        } else {
+            None
+        },
+    }
 }
 
 /// The editor of a state, as the markup draws it.
@@ -163,6 +248,7 @@ pub(crate) struct EditorView {
     pub fields: Vec<RowView>,
     pub attachments: Vec<AttachmentView>,
     pub history: Vec<VersionView>,
+    pub totp: TotpSection,
     pub generator: Option<GeneratorView>,
     pub errors: Errors,
 }
@@ -256,8 +342,9 @@ pub(crate) fn editor_view(
                     None => &mut errors.general,
                 }
             }
-            // not drawn yet (the one-time password, 4.5), or about the editor as a whole
-            EditorPart::Totp | EditorPart::General => &mut errors.general,
+            EditorPart::Totp => &mut errors.totp,
+            // about the editor as a whole
+            EditorPart::General => &mut errors.general,
         };
         join(slot, &error.message);
     }
@@ -288,6 +375,7 @@ pub(crate) fn editor_view(
         fields,
         attachments,
         history,
+        totp: totp_section(editor, revealed, catalog),
         generator: editor.generator.as_ref().map(|panel| GeneratorView {
             options: panel.options,
             length_min: i32::try_from(panel.length.min).unwrap_or(i32::MAX),
@@ -503,6 +591,18 @@ pub(crate) enum Event<'a> {
     RestoreVersion(usize),
     DeleteVersion(usize),
     ClearHistory,
+    /// The address or secret typed in the one-time password box and accepted.
+    TotpSetUp(&'a str),
+    /// Show or mask the secret of the one-time password.
+    TotpToggleSecret,
+    /// Show the one-time code with its countdown, or stop showing it (D58/141).
+    TotpToggleCode,
+    /// The algorithm chosen (the markup's number, see [`algorithm_code`]).
+    TotpAlgorithm(i32),
+    TotpDigits(i32),
+    TotpPeriod(i32),
+    TotpSteam(bool),
+    TotpRemove,
     /// The button next to the password: opens the generator, or closes it.
     GeneratorToggle,
     GeneratorClose,
@@ -707,6 +807,54 @@ pub(crate) fn actions(
             Some(row) => one(EditorAction::DeleteVersion(row.id)),
             None => Vec::new(),
         },
+        Event::TotpSetUp(text) => {
+            let text = text.trim();
+            if text.is_empty() {
+                return Vec::new();
+            }
+            one(EditorAction::SetTotpFromText(SecretText::copy_of(text)))
+        }
+        Event::TotpToggleSecret => {
+            if !matches!(editor.totp.status, TotpStatus::Configured { .. }) {
+                return Vec::new();
+            }
+            vec![reveal_or_conceal(revealed, RevealTarget::EditorTotpSecret)]
+        }
+        Event::TotpToggleCode => {
+            if !matches!(editor.totp.status, TotpStatus::Configured { .. }) {
+                return Vec::new();
+            }
+            let watching = if revealed.totp(TotpOwner::Editor).is_some() {
+                None
+            } else {
+                Some(TotpOwner::Editor)
+            };
+            vec![Action::WatchTotp(watching)]
+        }
+        Event::TotpAlgorithm(code) => totp_params(editor, |params| {
+            if let Some(algorithm) = algorithm_of_code(code) {
+                params.algorithm = algorithm;
+            }
+        }),
+        Event::TotpDigits(digits) => totp_params(editor, |params| {
+            let bounds = editor.totp.digits;
+            let digits = bounds.clamp(u64::try_from(digits).unwrap_or(0));
+            params.digits = u8::try_from(digits).unwrap_or(params.digits);
+        }),
+        Event::TotpPeriod(period) => totp_params(editor, |params| {
+            let bounds = editor.totp.period;
+            let period = bounds.clamp(u64::try_from(period).unwrap_or(0));
+            params.period = u32::try_from(period).unwrap_or(params.period);
+        }),
+        Event::TotpSteam(steam) => totp_params(editor, |params| params.steam = steam),
+        Event::TotpRemove => {
+            let mut actions = vec![editor_action(EditorAction::RemoveTotp)];
+            // what the box showed of the secret goes with it
+            if revealed.revealed(RevealTarget::EditorTotpSecret).is_some() {
+                actions.push(Action::Conceal(RevealTarget::EditorTotpSecret));
+            }
+            actions
+        }
         Event::ClearHistory if editor.history.is_empty() => Vec::new(),
         Event::ClearHistory => one(EditorAction::ClearHistory),
         Event::GeneratorToggle => one(EditorAction::Generator(if editor.generator.is_some() {
@@ -770,6 +918,23 @@ pub(crate) fn actions(
         Event::Save => one(EditorAction::Save),
         Event::Cancel => one(EditorAction::Cancel),
     }
+}
+
+/// The action that changes the settings of a configured one-time password, or none when the
+/// change leaves them as they are (a box also reports a value it was only given).
+fn totp_params(editor: &EntryEditor, change: impl FnOnce(&mut TotpParams)) -> Vec<Action> {
+    let Some(old) = editor.totp.params else {
+        return Vec::new();
+    };
+    if !matches!(editor.totp.status, TotpStatus::Configured { .. }) {
+        return Vec::new();
+    }
+    let mut params = old;
+    change(&mut params);
+    if params == old {
+        return Vec::new();
+    }
+    vec![editor_action(EditorAction::SetTotpParams(params))]
 }
 
 /// The icon at a position of the picker.
@@ -878,6 +1043,9 @@ pub(crate) enum EditBox {
     Expiry(u8),
     AttachmentName(AttachmentId),
     GeneratorLength,
+    /// The digits and the period of the one-time password.
+    TotpDigits,
+    TotpPeriod,
 }
 
 impl EditBox {
@@ -907,6 +1075,8 @@ impl EditBox {
                 .copied()
                 .map(Self::AttachmentName),
             14 => Some(Self::GeneratorLength),
+            15 => Some(Self::TotpDigits),
+            16 => Some(Self::TotpPeriod),
             _ => None,
         }
     }
@@ -1299,8 +1469,9 @@ pub(crate) mod tests {
         assert_eq!(view.fields[1].error, "duplicate");
         assert_eq!(view.fields[0].error, "");
         assert_eq!(view.errors.expiry, "date");
-        // a part this step does not draw is not lost
-        assert_eq!(view.errors.general, "gone totp general");
+        // what belongs to no row is not lost
+        assert_eq!(view.errors.general, "gone general");
+        assert_eq!(view.errors.totp, "totp");
     }
 
     // ---- what the user does ----------------------------------------------------------------------
@@ -1650,7 +1821,9 @@ pub(crate) mod tests {
         assert_eq!(of(7, 2), None, "a row that is not there");
         assert_eq!(of(7, -1), None);
         assert_eq!(of(9, 0), Some(EditBox::Expiry(9)));
-        assert_eq!(of(15, 0), None);
+        assert_eq!(of(15, 0), Some(EditBox::TotpDigits));
+        assert_eq!(of(16, 0), Some(EditBox::TotpPeriod));
+        assert_eq!(of(17, 0), None);
         assert_eq!(of(-1, 0), None);
     }
 
@@ -2098,6 +2271,207 @@ pub(crate) mod tests {
                 Event::GeneratorTogglePreview
             )),
             Action::Conceal(RevealTarget::GeneratorPreview)
+        ));
+    }
+
+    // ---- the one-time password section (4.5) --------------------------------------------------
+
+    fn params() -> TotpParams {
+        TotpParams {
+            algorithm: TotpAlgorithm::Sha1,
+            digits: 6,
+            period: 30,
+            steam: false,
+        }
+    }
+
+    fn with_totp(status: TotpStatus) -> EntryEditor {
+        let mut state = editor();
+        state.totp.status = status;
+        state.totp.params = match status {
+            TotpStatus::Configured { .. } => Some(params()),
+            _ => None,
+        };
+        state.totp.secret = SecretState {
+            has_value: matches!(status, TotpStatus::Configured { .. }),
+            changed: false,
+        };
+        state
+    }
+
+    fn configured() -> EntryEditor {
+        with_totp(TotpStatus::Configured { period: 30 })
+    }
+
+    /// A window that shows the editor's code and its secret.
+    struct ShowsCode;
+
+    impl Revealed for ShowsCode {
+        fn revealed(&self, target: RevealTarget) -> Option<&str> {
+            (target == RevealTarget::EditorTotpSecret).then_some("JBSWY3DPEHPK3PXP")
+        }
+
+        fn totp(&self, owner: TotpOwner) -> Option<views::TotpShown<'_>> {
+            (owner == TotpOwner::Editor).then_some(views::TotpShown {
+                code: "492817",
+                seconds_remaining: 3,
+                period: 30,
+            })
+        }
+    }
+
+    #[test]
+    fn the_totp_section_follows_the_state() {
+        let none = view_of(&with_totp(TotpStatus::None), &NoReveals).totp;
+        assert_eq!(none.state, 0);
+        assert!(none.code.is_none() && none.secret.revealed.is_none());
+        assert_eq!((none.digits_min, none.digits_max), (6, 8));
+        let invalid = view_of(&with_totp(TotpStatus::Invalid), &NoReveals).totp;
+        assert_eq!(invalid.state, 2);
+        let mut state = configured();
+        state.totp.params = Some(TotpParams {
+            algorithm: TotpAlgorithm::Sha512,
+            digits: 8,
+            period: 60,
+            steam: true,
+        });
+        let view = view_of(&state, &NoReveals).totp;
+        assert_eq!(view.state, 1);
+        assert_eq!(
+            (view.algorithm, view.digits, view.period, view.steam),
+            (2, 8, 60, true)
+        );
+        assert!(view.secret.has_value && view.secret.revealed.is_none());
+        assert!(
+            view.code.is_none(),
+            "masked and hidden until asked (D58/139, 141)"
+        );
+    }
+
+    #[test]
+    fn the_secret_and_the_code_are_drawn_only_while_the_app_sends_them() {
+        let view = view_of(&configured(), &ShowsCode).totp;
+        assert_eq!(view.secret.revealed.as_deref(), Some("JBSWY3DPEHPK3PXP"));
+        let code = view.code.expect("code");
+        assert_eq!(code.code, "492 817");
+        assert!(code.urgent);
+        // a field that cannot be used, or none, has neither
+        for status in [TotpStatus::None, TotpStatus::Invalid] {
+            let view = view_of(&with_totp(status), &ShowsCode).totp;
+            assert!(view.code.is_none() && view.secret.revealed.is_none());
+        }
+    }
+
+    #[test]
+    fn setting_up_sends_the_trimmed_text_once_and_nothing_for_an_empty_box() {
+        let state = with_totp(TotpStatus::None);
+        match only(send(
+            &state,
+            Event::TotpSetUp("  otpauth://totp/x?secret=ABC  "),
+        )) {
+            Action::Editor(EditorAction::SetTotpFromText(text)) => {
+                assert_eq!(text.as_str(), "otpauth://totp/x?secret=ABC");
+            }
+            other => panic!("{other:?}"),
+        }
+        assert!(send(&state, Event::TotpSetUp("   ")).is_empty());
+        assert!(send(&state, Event::TotpSetUp("")).is_empty());
+    }
+
+    #[test]
+    fn the_code_is_asked_for_and_stopped_by_the_same_button() {
+        let state = configured();
+        assert!(matches!(
+            only(send(&state, Event::TotpToggleCode)),
+            Action::WatchTotp(Some(TotpOwner::Editor))
+        ));
+        assert!(matches!(
+            only(actions(
+                &state,
+                &table(2),
+                &ShowsCode,
+                Event::TotpToggleCode
+            )),
+            Action::WatchTotp(None)
+        ));
+        // nothing to show
+        for status in [TotpStatus::None, TotpStatus::Invalid] {
+            assert!(send(&with_totp(status), Event::TotpToggleCode).is_empty());
+            assert!(send(&with_totp(status), Event::TotpToggleSecret).is_empty());
+        }
+    }
+
+    #[test]
+    fn the_secret_is_revealed_and_concealed_like_the_password() {
+        let state = configured();
+        assert!(matches!(
+            only(send(&state, Event::TotpToggleSecret)),
+            Action::Reveal(RevealTarget::EditorTotpSecret)
+        ));
+        assert!(matches!(
+            only(actions(
+                &state,
+                &table(2),
+                &ShowsCode,
+                Event::TotpToggleSecret
+            )),
+            Action::Conceal(RevealTarget::EditorTotpSecret)
+        ));
+    }
+
+    #[test]
+    fn settings_change_one_thing_at_a_time_and_ask_nothing_when_nothing_changed() {
+        let state = configured();
+        let params_of = |event| match only(send(&state, event)) {
+            Action::Editor(EditorAction::SetTotpParams(params)) => params,
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(
+            params_of(Event::TotpAlgorithm(2)).algorithm,
+            TotpAlgorithm::Sha512
+        );
+        assert_eq!(params_of(Event::TotpDigits(8)).digits, 8);
+        assert_eq!(params_of(Event::TotpPeriod(60)).period, 60);
+        assert!(params_of(Event::TotpSteam(true)).steam);
+        // what the boxes were only given
+        assert!(send(&state, Event::TotpAlgorithm(0)).is_empty());
+        assert!(send(&state, Event::TotpDigits(6)).is_empty());
+        assert!(send(&state, Event::TotpPeriod(30)).is_empty());
+        assert!(send(&state, Event::TotpSteam(false)).is_empty());
+        assert!(
+            send(&state, Event::TotpAlgorithm(7)).is_empty(),
+            "no such algorithm"
+        );
+        // a number outside the limits is brought inside them
+        assert_eq!(params_of(Event::TotpDigits(99)).digits, 8);
+        assert!(
+            send(&state, Event::TotpDigits(-4)).is_empty(),
+            "brought up to 6, which it already is"
+        );
+        assert_eq!(params_of(Event::TotpPeriod(1_000_000)).period, 100);
+        // without a configured one-time password there is nothing to change
+        for status in [TotpStatus::None, TotpStatus::Invalid] {
+            assert!(send(&with_totp(status), Event::TotpDigits(8)).is_empty());
+        }
+    }
+
+    #[test]
+    fn removing_also_conceals_the_secret_that_was_shown() {
+        let state = configured();
+        let sent = send(&state, Event::TotpRemove);
+        assert_eq!(sent.len(), 1);
+        assert!(matches!(sent[0], Action::Editor(EditorAction::RemoveTotp)));
+        let sent = actions(&state, &table(2), &ShowsCode, Event::TotpRemove);
+        assert_eq!(sent.len(), 2);
+        assert!(matches!(sent[0], Action::Editor(EditorAction::RemoveTotp)));
+        assert!(matches!(
+            sent[1],
+            Action::Conceal(RevealTarget::EditorTotpSecret)
+        ));
+        // an unusable one can be removed too
+        assert!(matches!(
+            only(send(&with_totp(TotpStatus::Invalid), Event::TotpRemove)),
+            Action::Editor(EditorAction::RemoveTotp)
         ));
     }
 

@@ -1000,3 +1000,88 @@ fn pane_codes_round_trip() {
     assert_eq!(pane_of_code(-1), None);
     assert_eq!(pane_of_code(4), None);
 }
+
+// ---- the one-time code (step 4.5) --------------------------------------------------------------
+
+/// A window that shows the one-time code of the entry with this number.
+struct ShowsCode(u8);
+
+impl Revealed for ShowsCode {
+    fn revealed(&self, _: RevealTarget) -> Option<&str> {
+        None
+    }
+
+    fn totp(&self, owner: TotpOwner) -> Option<views::TotpShown<'_>> {
+        (owner == TotpOwner::Entry(eid(self.0))).then_some(views::TotpShown {
+            code: "123456",
+            seconds_remaining: 9,
+            period: 30,
+        })
+    }
+}
+
+fn with_totp(status: TotpStatus) -> Snapshot {
+    let mut state = state_with(3, Some(2), Some(1));
+    main_mut(&mut state)
+        .detail
+        .as_deref_mut()
+        .expect("detail")
+        .totp = status;
+    state
+}
+
+/// What the effects ask the app to watch: `None` when they ask nothing, `Some(None)` to stop.
+fn watch_of(effects: &[Effect]) -> Option<Option<TotpOwner>> {
+    match effects {
+        [Effect::Send(Action::WatchTotp(owner))] => Some(*owner),
+        [] => None,
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn the_code_is_asked_for_on_a_click_and_hidden_on_the_next() {
+    let state = with_totp(TotpStatus::Configured { period: 30 });
+    let owner = TotpOwner::Entry(eid(2));
+    assert_eq!(
+        watch_of(&command(&state, NONE, Command::ToggleTotp)),
+        Some(Some(owner))
+    );
+    // while it is shown the same button stops it (the app then stops its once-a-second timer)
+    assert_eq!(
+        watch_of(&command(&state, &ShowsCode(2), Command::ToggleTotp)),
+        Some(None)
+    );
+    // a code that arrived for another entry is not this one's
+    assert_eq!(
+        watch_of(&command(&state, &ShowsCode(3), Command::ToggleTotp)),
+        Some(Some(owner))
+    );
+}
+
+#[test]
+fn only_a_usable_one_time_password_of_the_entry_itself_can_be_shown() {
+    for status in [TotpStatus::None, TotpStatus::Invalid] {
+        assert!(command(&with_totp(status), NONE, Command::ToggleTotp).is_empty());
+    }
+    let mut state = with_totp(TotpStatus::Configured { period: 30 });
+    main_mut(&mut state)
+        .detail
+        .as_deref_mut()
+        .expect("detail")
+        .version = Some(VersionId::new(5));
+    assert!(command(&state, NONE, Command::ToggleTotp).is_empty());
+    let none = state_with(3, None, Some(1));
+    assert!(command(&none, NONE, Command::ToggleTotp).is_empty());
+}
+
+#[test]
+fn the_code_cannot_be_asked_for_behind_a_dialog_or_the_editor() {
+    let mut state = with_totp(TotpStatus::Configured { period: 30 });
+    state.dialogs.push(confirm_dialog());
+    assert!(command(&state, NONE, Command::ToggleTotp).is_empty());
+    state.dialogs.clear();
+    assert!(!command(&state, NONE, Command::ToggleTotp).is_empty());
+    state.editor = Some(Box::new(crate::editor::tests::editor()));
+    assert!(command(&state, NONE, Command::ToggleTotp).is_empty());
+}

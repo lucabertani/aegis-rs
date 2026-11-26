@@ -18,16 +18,17 @@ import { UnlockScreen, NewDatabaseScreen } from "unlock.slint";
 import { EditorScreen, EditorState } from "editor.slint";
 import {
     Labels, CommandFlags, Cmd, GroupRowData, EntryRowData, FieldData, AttachmentData, HistoryData,
-    PasskeyData, DetailData, DialogChoiceData, UnlockLabels, CryptoLabels, CryptoData, IntRange,
-    CryptoLimitsData, EditorLabels, EditorFieldData, EditorAttachmentData, EditorVersionData,
+    PasskeyData, DetailData, TotpData, DialogChoiceData, UnlockLabels, CryptoLabels, CryptoData,
+    IntRange, CryptoLimitsData, EditorLabels, EditorFieldData, EditorAttachmentData,
+    EditorVersionData,
 } from "data.slint";
 
 // Rust reads and writes the look through this global (`dark`, `icon-font`), and fills these
 // structures.
 export {
     Skin, Labels, CommandFlags, Cmd, GroupRowData, EntryRowData, FieldData, AttachmentData,
-    HistoryData, PasskeyData, DetailData, DialogChoiceData, UnlockLabels, CryptoLabels, CryptoData,
-    IntRange, CryptoLimitsData, EditorLabels, EditorFieldData, EditorAttachmentData,
+    HistoryData, PasskeyData, DetailData, TotpData, DialogChoiceData, UnlockLabels, CryptoLabels,
+    CryptoData, IntRange, CryptoLimitsData, EditorLabels, EditorFieldData, EditorAttachmentData,
     EditorVersionData, EditorState,
 }
 
@@ -77,6 +78,8 @@ export component MainWindow inherits ThemedWindow {
     in property <int> entries-token: 0;
     in property <bool> has-detail: false;
     in property <DetailData> detail;
+    // the one-time code of the selected entry, while the app sends it (step 4.5)
+    in property <TotpData> detail-totp;
     in property <int> detail-token: 0;
     in property <CommandFlags> can;
     in property <string> notice-text;
@@ -466,6 +469,7 @@ export component MainWindow inherits ThemedWindow {
                     can: root.can;
                     has-detail: root.has-detail;
                     detail: root.detail;
+                    totp: root.detail-totp;
                     scroll-token: root.detail-token;
                     key(text, ctrl, shift, alt, page) => {
                         return root.key(3, text, ctrl, shift, alt, page);

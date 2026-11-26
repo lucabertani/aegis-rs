@@ -37,7 +37,7 @@
 
 use aegis_ui_api::{
     Action, AppAction, ChoiceId, Credential, Delivery, DialogId, EntryId, GroupId, MainAction,
-    MainWindow, Pane, RevealTarget, Snapshot,
+    MainWindow, Pane, RevealTarget, Snapshot, TotpOwner, TotpStatus,
 };
 use slint::platform::Key as SlintKey;
 
@@ -408,6 +408,8 @@ pub(crate) enum Command {
     CopyPassword,
     CopyUrl,
     CopyTotp,
+    /// Show the one-time code of the selected entry, or stop showing it (D58/141).
+    ToggleTotp,
     OpenUrl,
     /// Show or mask the password.
     TogglePassword,
@@ -442,6 +444,23 @@ pub(crate) fn command(state: &Snapshot, revealed: &impl Revealed, command: Comma
         return Vec::new();
     }
     match command {
+        Command::ToggleTotp => {
+            let Some(detail) = main.detail.as_deref() else {
+                return Vec::new();
+            };
+            // only a usable one-time password of the entry itself (a history version has none to
+            // show)
+            if detail.version.is_some() || !matches!(detail.totp, TotpStatus::Configured { .. }) {
+                return Vec::new();
+            }
+            let owner = TotpOwner::Entry(detail.id);
+            let watching = if revealed.totp(owner).is_some() {
+                None
+            } else {
+                Some(owner)
+            };
+            vec![Effect::Send(Action::WatchTotp(watching))]
+        }
         Command::TogglePassword | Command::ToggleField(_) => {
             let Some(detail) = main.detail.as_deref() else {
                 return Vec::new();
@@ -560,7 +579,10 @@ fn command_in(main: &MainWindow, command: Command) -> Vec<Effect> {
         },
         Command::BackToEntry => main_action(MainAction::ShowVersion(None)),
         // the toggles are handled by `command`, which knows what is revealed
-        Command::EmptyBin | Command::TogglePassword | Command::ToggleField(_) => {
+        Command::EmptyBin
+        | Command::TogglePassword
+        | Command::ToggleField(_)
+        | Command::ToggleTotp => {
             return Vec::new();
         }
     };

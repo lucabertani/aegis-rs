@@ -18,7 +18,7 @@ use std::time::{Duration, Instant};
 use aegis_ui_api::{
     Action, ActionSink, AppAction, AttachmentId, Catalog, CustomIconId, EditorTarget, EntryEditor,
     EntryId, FieldId, Frontend, IconTable, MainAction, RowView, Snapshot, Surface, TextKey,
-    UiUpdate, UnlockScreen, UpdateSink, VersionId,
+    TotpOwner, UiUpdate, UnlockScreen, UpdateSink, VersionId,
 };
 use slint::winit_030::winit::event::WindowEvent;
 use slint::winit_030::winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
@@ -35,7 +35,7 @@ use crate::model::{Core, Dirty, Outcome, View};
 use crate::nav::{self, Command, Effect, NameFor};
 use crate::signals::Signals;
 use crate::unlock::{self, Event as UnlockEvent, Face, Field};
-use crate::views::{self, DetailView, EntryRowView, PasswordView, Tone};
+use crate::views::{self, DetailView, EntryRowView, PasswordView, Revealed, Tone};
 
 #[allow(missing_docs)]
 mod generated {
@@ -45,7 +45,7 @@ use generated::{
     AttachmentData, Cmd, CommandFlags, CryptoData, CryptoLabels, CryptoLimitsData, DetailData,
     DialogChoiceData, EditorAttachmentData, EditorFieldData, EditorLabels, EditorState,
     EditorVersionData, EntryRowData, FieldData, GroupRowData, HistoryData, IntRange, Labels,
-    MainWindow as WindowUi, PasskeyData, Skin, UnlockLabels,
+    MainWindow as WindowUi, PasskeyData, Skin, TotpData, UnlockLabels,
 };
 
 thread_local! {
@@ -493,6 +493,7 @@ fn labels(catalog: &Catalog) -> Labels {
         history: label(catalog, TextKey::FieldHistory),
         totp: label(catalog, TextKey::FieldTotp),
         totp_invalid: label(catalog, TextKey::TotpInvalid),
+        totp_show_code: label(catalog, TextKey::TotpShowCode),
         passkeys: label(catalog, TextKey::FieldPasskeys),
         save_attachment: label(catalog, TextKey::EditorSaveAttachment),
         view_version: label(catalog, TextKey::EditorHistoryView),
@@ -555,6 +556,16 @@ fn editor_labels(catalog: &Catalog) -> EditorLabels {
         gen_use: label(catalog, TextKey::GenUse),
         gen_strength: label(catalog, TextKey::GenStrength),
         close: label(catalog, TextKey::Close),
+        totp: label(catalog, TextKey::FieldTotp),
+        totp_set_up: label(catalog, TextKey::TotpSetUp),
+        totp_uri_or_secret: label(catalog, TextKey::TotpUriOrSecret),
+        totp_secret: label(catalog, TextKey::TotpSecret),
+        totp_algorithm: label(catalog, TextKey::TotpAlgorithm),
+        totp_digits: label(catalog, TextKey::TotpDigits),
+        totp_period: label(catalog, TextKey::TotpPeriod),
+        totp_steam: label(catalog, TextKey::TotpSteam),
+        totp_show_code: label(catalog, TextKey::TotpShowCode),
+        totp_invalid: label(catalog, TextKey::TotpInvalid),
     }
 }
 
@@ -752,10 +763,31 @@ fn detail_data(view: &DetailView, images: &mut Images) -> DetailData {
         )),
         totp: match view.totp {
             views::TotpView::None => 0,
-            views::TotpView::Configured => 1,
+            views::TotpView::Configured | views::TotpView::Shown(_) => 1,
             views::TotpView::Invalid => 2,
         },
         viewing_version: view.viewing_version,
+    }
+}
+
+/// The code of a one-time password and its countdown, as the markup draws them; `None`: nothing
+/// is shown.
+fn totp_data(display: Option<&views::TotpDisplay>) -> TotpData {
+    match display {
+        Some(display) => TotpData {
+            shown: true,
+            code: display.code.as_str().into(),
+            left: display.left.as_str().into(),
+            permille: i32::try_from(display.permille).unwrap_or(0),
+            urgent: display.urgent,
+        },
+        None => TotpData {
+            shown: false,
+            code: SharedString::new(),
+            left: SharedString::new(),
+            permille: 0,
+            urgent: false,
+        },
     }
 }
 
@@ -890,6 +922,15 @@ fn sync_parts(window: &WindowState, inner: &Inner, core: &Core, dirty: Dirty, fr
             }
         }
     }
+    if dirty.detail || dirty.totp {
+        ui.set_detail_totp(match main.detail.as_deref() {
+            Some(detail) => match views::totp_view(detail, core, &state.catalog) {
+                views::TotpView::Shown(display) => totp_data(Some(&display)),
+                _ => totp_data(None),
+            },
+            None => totp_data(None),
+        });
+    }
     if dirty.commands {
         let can = views::commands(main);
         ui.set_can(CommandFlags {
@@ -916,6 +957,12 @@ fn sync_parts(window: &WindowState, inner: &Inner, core: &Core, dirty: Dirty, fr
     }
     if dirty.editor || dirty.labels || dirty.icons {
         sync_editor(window, inner, core, state, dirty);
+    } else if dirty.totp && state.editor.is_some() {
+        // a new second of the code in the editor: nothing else changed
+        let display = core
+            .totp(TotpOwner::Editor)
+            .map(|shown| views::totp_display(shown, &state.catalog));
+        set_totp_code(&window.ui.global::<EditorState>(), display.as_ref());
     }
     if dirty.dialog {
         sync_dialog(ui, state);
@@ -1190,8 +1237,51 @@ fn sync_editor(window: &WindowState, inner: &Inner, core: &Core, state: &Snapsho
     es.set_err_tags(view.errors.tags.as_str().into());
     es.set_err_expiry(view.errors.expiry.as_str().into());
     es.set_err_icon(view.errors.icon.as_str().into());
+    es.set_err_totp(view.errors.totp.as_str().into());
+    sync_totp(&es, &view.totp, typing, fresh);
     es.set_err_general(view.errors.general.as_str().into());
     es.set_open(true);
+}
+
+/// The one-time password section: its state, settings and secret (not the numbers the user is
+/// typing in), and the code the app sends.
+fn sync_totp(
+    es: &EditorState<'_>,
+    totp: &editor::TotpSection,
+    typing: Option<EditBox>,
+    fresh: bool,
+) {
+    if fresh || totp.state == 1 {
+        // what was typed to set it up has been taken, or the editor is another one
+        es.set_totp_input(SharedString::new());
+        es.set_totp_input_revealed(false);
+    }
+    es.set_totp_state(totp.state);
+    es.set_totp_algorithm(totp.algorithm);
+    if typing != Some(EditBox::TotpDigits) {
+        es.set_totp_digits(totp.digits);
+    }
+    if typing != Some(EditBox::TotpPeriod) {
+        es.set_totp_period(totp.period);
+    }
+    es.set_totp_steam(totp.steam);
+    es.set_totp_digits_min(totp.digits_min);
+    es.set_totp_digits_max(totp.digits_max);
+    es.set_totp_period_min(totp.period_min);
+    es.set_totp_period_max(totp.period_max);
+    es.set_totp_secret_has(totp.secret.has_value);
+    es.set_totp_secret(totp.secret.revealed.as_deref().unwrap_or_default().into());
+    es.set_totp_secret_revealed(totp.secret.revealed.is_some());
+    set_totp_code(es, totp.code.as_ref());
+}
+
+/// The code and countdown of the editor's one-time password; `None`: nothing is shown.
+fn set_totp_code(es: &EditorState<'_>, code: Option<&views::TotpDisplay>) {
+    es.set_totp_code_shown(code.is_some());
+    es.set_totp_code(code.map_or_else(SharedString::new, |c| c.code.as_str().into()));
+    es.set_totp_left(code.map_or_else(SharedString::new, |c| c.left.as_str().into()));
+    es.set_totp_permille(code.map_or(0, |c| i32::try_from(c.permille).unwrap_or(0)));
+    es.set_totp_urgent(code.is_some_and(|c| c.urgent));
 }
 
 /// The suggestions under the tag box, for what is typed in it.
@@ -1239,6 +1329,11 @@ fn clear_editor_secrets(window: &WindowState) {
     let es = window.ui.global::<EditorState>();
     es.set_password(SharedString::new());
     es.set_password_revealed(false);
+    es.set_totp_input(SharedString::new());
+    es.set_totp_input_revealed(false);
+    es.set_totp_secret(SharedString::new());
+    es.set_totp_secret_revealed(false);
+    set_totp_code(&es, None);
     clear_generator_secret(&es);
     for position in 0..window.fields.row_count() {
         if let Some(mut row) = window.fields.row_data(position)
@@ -1407,6 +1502,7 @@ fn command_of(cmd: Cmd, index: i32) -> Option<Command> {
         Cmd::CopyPassword => Command::CopyPassword,
         Cmd::CopyUrl => Command::CopyUrl,
         Cmd::CopyTotp => Command::CopyTotp,
+        Cmd::ToggleTotp => Command::ToggleTotp,
         Cmd::OpenUrl => Command::OpenUrl,
         Cmd::TogglePassword => Command::TogglePassword,
         Cmd::ToggleField => Command::ToggleField(at?),
@@ -1665,6 +1761,40 @@ fn connect_editor(ui: &WindowUi, inner: &Rc<Inner>) {
     {
         let inner = Rc::clone(inner);
         es.on_toggle_password(move || editor_event(&inner, EditorEvent::TogglePassword));
+    }
+    {
+        let inner = Rc::clone(inner);
+        es.on_totp_setup(move |text| editor_event(&inner, EditorEvent::TotpSetUp(&text)));
+    }
+    {
+        let inner = Rc::clone(inner);
+        es.on_totp_toggle_secret(move || editor_event(&inner, EditorEvent::TotpToggleSecret));
+    }
+    {
+        let inner = Rc::clone(inner);
+        es.on_totp_toggle_code(move || editor_event(&inner, EditorEvent::TotpToggleCode));
+    }
+    {
+        let inner = Rc::clone(inner);
+        es.on_totp_algorithm_picked(move |code| {
+            editor_event(&inner, EditorEvent::TotpAlgorithm(code));
+        });
+    }
+    {
+        let inner = Rc::clone(inner);
+        es.on_totp_digits_edited(move |value| editor_event(&inner, EditorEvent::TotpDigits(value)));
+    }
+    {
+        let inner = Rc::clone(inner);
+        es.on_totp_period_edited(move |value| editor_event(&inner, EditorEvent::TotpPeriod(value)));
+    }
+    {
+        let inner = Rc::clone(inner);
+        es.on_totp_steam_toggled(move |on| editor_event(&inner, EditorEvent::TotpSteam(on)));
+    }
+    {
+        let inner = Rc::clone(inner);
+        es.on_totp_remove(move || editor_event(&inner, EditorEvent::TotpRemove));
     }
     {
         let inner = Rc::clone(inner);
