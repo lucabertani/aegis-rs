@@ -295,7 +295,7 @@ impl SettingsStore for StdSettingsStore {
 
 /// Writes `dir/name` through a temporary file in the same folder and a rename, creating the
 /// folder first. A failure removes the temporary file and leaves the old `dir/name` as it was.
-fn write_atomic(dir: &Path, name: &str, data: &[u8]) -> io::Result<()> {
+pub(crate) fn write_atomic(dir: &Path, name: &str, data: &[u8]) -> io::Result<()> {
     std::fs::create_dir_all(dir)?;
     let temporary = dir.join(format!("{name}.tmp"));
     let target = dir.join(name);

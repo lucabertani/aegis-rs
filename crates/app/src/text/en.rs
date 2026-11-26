@@ -534,6 +534,7 @@ pub(super) fn msg(msg: &Msg) -> String {
                 format!("A Windows service the program needs could not start: {why}")
             }
         },
+        Browser(msg) => super::browser::en(msg),
         SessionEventsUnavailable => "Aegis does not receive screen-lock and sleep notices from Windows: it will not lock itself in those cases. Locking on inactivity still works.".into(),
     }
 }

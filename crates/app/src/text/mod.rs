@@ -11,6 +11,7 @@
 //!   everything. Step 2.5 reviews and completes the wording; adding a message means adding a
 //!   variant and its two sentences.
 
+mod browser;
 mod en;
 mod it;
 
@@ -71,6 +72,27 @@ pub enum CryptoProblem {
     Parallelism,
     /// Anything else (version, inner stream).
     Other,
+}
+
+/// A message of the browser link (step 5.2); its texts are in `browser.rs`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BrowserMsg {
+    /// Title of the dialog that asks to approve a browser (D24).
+    AssociateTitle,
+    /// The question: which browser, under which name, and the code to compare with the one the
+    /// extension shows.
+    AssociateText {
+        /// The browser, as it introduced itself.
+        browser: String,
+        /// The name the extension gave.
+        name: String,
+        /// The confirmation code, `1234 5678`.
+        code: String,
+    },
+    /// The button that approves.
+    AssociateButton,
+    /// The approval could not be written to disk: it holds for this run only.
+    PairingNotSaved,
 }
 
 /// A dynamic, translatable message.
@@ -396,6 +418,8 @@ pub enum Msg {
     AboutTagline,
     /// A version row shown as "<date>" when its time is unknown.
     UnknownTime,
+    /// A message of the browser link (step 5.2).
+    Browser(BrowserMsg),
 }
 
 /// How the file on disk differs from the one that was read.
@@ -964,7 +988,7 @@ mod tests {
     }
 
     /// Number of variants of [`Msg`]; [`position`] numbers them from 0.
-    const VARIANTS: usize = 149;
+    const VARIANTS: usize = 150;
 
     /// The number of each variant. No wildcard: a new variant does not compile until it is
     /// numbered here, and [`every_message_has_a_sample`] then checks that it has a sample.
@@ -1120,6 +1144,7 @@ mod tests {
             StartupTitle => 146,
             Startup(_) => 147,
             IconFontMissing => 148,
+            Browser(_) => 149,
         }
     }
 
@@ -1280,6 +1305,18 @@ mod tests {
         ];
         for problem in startup_problems() {
             all.push(Msg::Startup(problem));
+        }
+        for browser in [
+            BrowserMsg::AssociateTitle,
+            BrowserMsg::AssociateText {
+                browser: text(),
+                name: text(),
+                code: text(),
+            },
+            BrowserMsg::AssociateButton,
+            BrowserMsg::PairingNotSaved,
+        ] {
+            all.push(Msg::Browser(browser));
         }
         for what in [
             What::Username,

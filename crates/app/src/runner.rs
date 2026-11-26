@@ -22,6 +22,7 @@ use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::{self, JoinHandle};
 
+use aegis_platform::browser::BrowserLink;
 use aegis_platform::{
     AutoType, Autostart, Clipboard, FilePicker, GlobalHotkey, KeyProtector, MemoryProtector,
     SystemLocale, Tray, UrlOpener, UserVerifier,
@@ -29,6 +30,7 @@ use aegis_platform::{
 use aegis_ui_api::{Action, ActionSink, UpdateSink};
 
 use crate::app::{App, AppConfig};
+use crate::browser::PairingStorage;
 use crate::event::Event;
 use crate::services::{Clock, Files, Job, Services, SettingsStore, Spawner};
 
@@ -87,6 +89,15 @@ pub struct PlatformServices {
     pub memory: Box<dyn MemoryProtector>,
 }
 
+/// The browser link of a running app (step 5.2): the transport, whose events must reach the app as
+/// [`Event::Browser`] through [`Runner::events`], and where the approved browsers are kept.
+pub struct BrowserParts {
+    /// The server side of the link.
+    pub link: Box<dyn BrowserLink>,
+    /// The file of approved browsers.
+    pub storage: Box<dyn PairingStorage>,
+}
+
 /// A handle to send [`Event`]s to a running app. Cheap to clone; never blocks.
 #[derive(Debug, Clone)]
 pub struct EventSender {
@@ -137,6 +148,17 @@ pub struct Runner {
 impl Runner {
     /// Starts an app that sends its updates to `ui`.
     pub fn start(config: AppConfig, platform: PlatformServices, ui: Arc<dyn UpdateSink>) -> Self {
+        Self::start_with_browser(config, platform, ui, None)
+    }
+
+    /// Like [`start`](Self::start), with the browser link attached to the app before it handles
+    /// anything.
+    pub fn start_with_browser(
+        config: AppConfig,
+        platform: PlatformServices,
+        ui: Arc<dyn UpdateSink>,
+        browser: Option<BrowserParts>,
+    ) -> Self {
         let (tx, rx) = mpsc::channel::<Input>();
         let spawner = ThreadSpawner {
             events: EventSender { tx: tx.clone() },
@@ -160,6 +182,9 @@ impl Runner {
                 spawner: Box::new(spawner),
             };
             let mut app = App::new(config, services, ui);
+            if let Some(browser) = browser {
+                app.attach_browser(browser.link, browser.storage);
+            }
             let mut stop = false;
             loop {
                 let input = match app.next_wakeup() {

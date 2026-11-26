@@ -194,6 +194,8 @@ pub struct App {
     pub(crate) key_job: Option<u64>,
     /// Windows Hello: the key kept while locked and the request being asked (see `hello`).
     pub(crate) hello: crate::hello::HelloState,
+    /// The browser link, once attached (step 5.2, see the `browser` module).
+    pub(crate) browser: Option<crate::browser::Bridge>,
 }
 
 impl App {
@@ -280,6 +282,7 @@ impl App {
             tray_shown: None,
             key_job: None,
             hello: crate::hello::HelloState::default(),
+            browser: None,
         };
         app.sync_tray();
         app.register_shortcut_at_start();
@@ -448,6 +451,7 @@ impl App {
             Action::WatchTotp(owner) => self.watch_totp(owner),
         }
         self.sync_tray();
+        self.browser_sync_lock();
     }
 
     /// Handles something that happened outside the GUI.
@@ -486,9 +490,11 @@ impl App {
             Event::SystemVerification(answer) => self.on_verification(answer),
             Event::CheckFileNow => self.check_disk(Origin::User),
             Event::FileMaybeChanged => self.check_disk(Origin::Hint),
+            Event::Browser(event) => self.on_browser_event(event),
             Event::JobDone(done) => self.on_job_done(done),
         }
         self.sync_tray();
+        self.browser_sync_lock();
     }
 
     /// Time has passed: expires revealed values, refreshes TOTP codes being watched, clears the
@@ -505,6 +511,7 @@ impl App {
         self.poll_disk_if_due(now);
         self.expire_notice(now);
         self.sync_tray();
+        self.browser_sync_lock();
     }
 
     /// How long until something needs a [`tick`](Self::tick); `None` when nothing is pending.
@@ -866,7 +873,7 @@ impl App {
         }
     }
 
-    fn show_main(&mut self) {
+    pub(crate) fn show_main(&mut self) {
         if self.quit {
             return;
         }
@@ -1163,6 +1170,10 @@ impl App {
             Pending::OverwriteSave => self.overwrite_save(),
             Pending::ReloadDiscard => self.start_reload(true),
             Pending::RetrySave => self.retry_save_now(),
+            Pending::BrowserApproval {
+                connection,
+                approve,
+            } => self.browser_approval(connection, approve),
         }
     }
 

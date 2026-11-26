@@ -8,6 +8,10 @@ publish.workspace = true
 [lib]
 path = "src/lib.rs"
 
+[dependencies]
+# Bytes read from the browser link are wiped when dropped. Already in Cargo.lock.
+zeroize = "=1.9.1"
+
 # The Windows implementations (tray, autostart, ...) use only the `windows` crate (D66), with the
 # features each of them needs. Other targets get the traits and nothing else.
 [target.'cfg(windows)'.dependencies]
@@ -18,11 +22,15 @@ windows = { version = "0.62", features = [
     "Win32_Globalization",
     "Win32_Graphics_Gdi",
     "Win32_Security",
+    "Win32_Security_Authorization",
     "Win32_Security_Cryptography",
+    "Win32_Storage_FileSystem",
     "Win32_System_Com",
     "Win32_System_DataExchange",
+    "Win32_System_IO",
     "Win32_System_LibraryLoader",
     "Win32_System_Memory",
+    "Win32_System_Pipes",
     "Win32_System_Registry",
     "Win32_System_RemoteDesktop",
     "Win32_System_Threading",

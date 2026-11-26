@@ -11,6 +11,7 @@
 compile_error!("enable one GUI feature: `ui-slint`");
 
 mod args;
+mod browser;
 #[cfg(windows)]
 mod clock;
 mod instance;
@@ -83,10 +84,13 @@ fn run() -> Result<(), Failure> {
         None => None,
     };
 
+    let explicit_data_dir = options.data_dir.clone();
     let settings_dir = options
         .data_dir
         .or_else(|| WindowsSettingsDirectory.settings_dir())
         .ok_or_else(Failure::no_settings_folder)?;
+    // the pipe of the browser extension; without it the program still runs
+    let browser = browser::start(&relay, explicit_data_dir.as_deref(), &settings_dir);
 
     let ui = ui::Ui::new().map_err(Failure::gui)?;
     let owner = ui.owner_window();
@@ -96,7 +100,7 @@ fn run() -> Result<(), Failure> {
     // the GUI falls back on older icon fonts: the user is told that some icons may be missing
     relay::warn_if_icon_font_missing(aegis_platform::fluent_icons_installed(), &relay);
 
-    let runner = Runner::start(AppConfig::default(), platform, ui.updates());
+    let runner = Runner::start_with_browser(AppConfig::default(), platform, ui.updates(), browser);
     let events = runner.events();
     relay.connect(move |event| events.send(event));
     let actions = runner.actions();
