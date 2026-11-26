@@ -99,7 +99,7 @@ Native Messaging standard dei browser. Il browser avvia `nm-host`, che inoltra i
   - `haiku` — boilerplate, scaffolding, configurazioni
   - `sonnet` — default per implementazione e ricerca
   - `opus` — step dove un errore compromette segreti o integrità del db
-- **Parallelo (D90, D91):** lo sviluppo va sempre in parallelo quando gli step non dipendono uno dall'altro, ognuno in un worktree git, con un intervallo di numeri riservato alle sue domande. Solo le verifiche grafiche con input simulato (tastiera, primo piano) si fanno una alla volta, dall'orchestratore, dopo l'unione.
+- **Parallelo (D90, D91):** lo sviluppo va sempre in parallelo quando gli step non dipendono uno dall'altro, **al massimo 4 subagent alla volta** (D92), ognuno in un worktree git, con un intervallo di numeri riservato alle sue domande. Solo le verifiche grafiche con input simulato (tastiera, primo piano) si fanno una alla volta, dall'orchestratore, dopo l'unione.
 - **Regole per ogni step:**
   1. Il subagent riceve: obiettivo, file toccabili, criteri di accettazione, vincoli V1–V8, decisioni pertinenti.
   2. Gate di chiusura: `cargo fmt` sulle crate nostre (D69; mai `--all`, che toccherebbe `vendor/keepass`), `cargo build --release`, `cargo clippy -- -D warnings`, `cargo test`, più `memcheck` per gli step con UI.
