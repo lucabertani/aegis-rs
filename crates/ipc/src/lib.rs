@@ -32,6 +32,8 @@ pub mod wire;
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod vectors;
 
 pub use error::{Error, ErrorCode, Result};
 
