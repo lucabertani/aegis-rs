@@ -5,16 +5,16 @@
 // No visible string is written here: every label comes from `EditorState.t` (the app's
 // catalogue) or from the data.
 //
-// Attachments, history and the password generator (4.4b) are drawn here too. What is not here yet:
-// the one-time password (4.5).
+// Attachments, history and the password generator (4.4b) are drawn here too, and the one-time
+// password section (4.5): its set-up, settings, secret, code with countdown, and removal.
 
 import { Skin } from "skin.slint";
 import { Icon, IconName } from "icon.slint";
 import { Button, ButtonKind, IconButton } from "button.slint";
 import { TextField, PasswordField, MultilineField, NumberField } from "fields.slint";
-import { CheckBox } from "choices.slint";
+import { CheckBox, ComboBox } from "choices.slint";
 import { Label, SecondaryLabel, SectionHeader, Separator } from "text.slint";
-import { TagChip } from "feedback.slint";
+import { TagChip, CountdownBar } from "feedback.slint";
 import { ScrollView } from "std-widgets.slint";
 import { EditorLabels, EditorFieldData, EditorAttachmentData, EditorVersionData } from "data.slint";
 
@@ -93,7 +93,33 @@ export global EditorState {
     in property <string> err-tags;
     in property <string> err-expiry;
     in property <string> err-icon;
+    in property <string> err-totp;
     in property <string> err-general;
+
+    // the one-time password: 0 none, 1 configured, 2 a field that cannot be used
+    in property <int> totp-state: 0;
+    // the address or secret being typed (it leaves the window when it is accepted)
+    in-out property <string> totp-input;
+    in-out property <bool> totp-input-revealed: false;
+    // 0 SHA-1, 1 SHA-256, 2 SHA-512
+    in property <int> totp-algorithm: 0;
+    in-out property <int> totp-digits: 6;
+    in-out property <int> totp-period: 30;
+    in-out property <bool> totp-steam: false;
+    in property <int> totp-digits-min: 6;
+    in property <int> totp-digits-max: 8;
+    in property <int> totp-period-min: 1;
+    in property <int> totp-period-max: 86400;
+    // the secret: shown only while the app has revealed it
+    in property <bool> totp-secret-has: false;
+    in property <bool> totp-secret-revealed: false;
+    in property <string> totp-secret;
+    // the code and its countdown, only while the user asked to see them
+    in property <bool> totp-code-shown: false;
+    in property <string> totp-code;
+    in property <string> totp-left;
+    in property <int> totp-permille: 0;
+    in property <bool> totp-urgent: false;
 
     // changes when the keyboard must go back into the editor (a dialog closed)
     in-out property <int> refocus: 0;
@@ -104,8 +130,17 @@ export global EditorState {
     callback edited(int, string);
     // a box took or lost the keyboard: 0..5 as above and 5 the tag box, 6 the name and 7 the value
     // of a custom field (the row number is the second argument), 8..12 the expiry, 13 the name of
-    // an attachment (the row number again) and 14 the length of the generator
+    // an attachment (the row number again), 14 the length of the generator, 15 the digits and 16
+    // the period of the one-time password
     callback box-focus(int, int, bool);
+    callback totp-setup(string);
+    callback totp-toggle-secret();
+    callback totp-toggle-code();
+    callback totp-algorithm-picked(int);
+    callback totp-digits-edited(int);
+    callback totp-period-edited(int);
+    callback totp-steam-toggled(bool);
+    callback totp-remove();
     callback toggle-password();
     callback tag-input-edited(string);
     callback tag-add(string);
@@ -665,6 +700,24 @@ export component EditorScreen inherits Rectangle {
     property <int> field-count: EditorState.fields.length;
     property <bool> tags-touched: false;
     property <int> tag-count: EditorState.tags.length;
+    // The one-time password section swaps its controls (set up, then settings): the keyboard
+    // would be nowhere, so it goes to an anchor of the section a moment later.
+    property <int> totp-state: EditorState.totp-state;
+    property <bool> totp-touched: false;
+    changed totp-state => {
+        if root.totp-touched {
+            root.totp-touched = false;
+            totp-timer.running = true;
+        }
+    }
+    totp-timer := Timer {
+        interval: 50ms;
+        running: false;
+        triggered => {
+            self.running = false;
+            totp-anchor.focus();
+        }
+    }
     // (the keyboard is lost while the form lays itself out again, so it is given back a moment
     // later, not in the handler)
     changed field-count => {
@@ -1321,6 +1374,214 @@ export component EditorScreen inherits Rectangle {
                                         EditorState.new-field-protected);
                                 }
                             }
+                        }
+                    }
+
+                    // one-time password
+                    VerticalLayout {
+                        spacing: Skin.space-m;
+                        SectionHeader {
+                            text: EditorState.t.totp;
+                        }
+                        Separator { }
+                        totp-anchor := FocusScope {
+                            width: 0px;
+                            height: 0px;
+                            focus-on-tab-navigation: false;
+                        }
+                        if EditorState.totp-state == 2: Text {
+                            text: EditorState.t.totp-invalid;
+                            color: Skin.danger;
+                            font-size: Skin.font-size;
+                            wrap: word-wrap;
+                        }
+                        if EditorState.totp-state != 1: HorizontalLayout {
+                            spacing: Skin.space-m;
+                            PasswordField {
+                                horizontal-stretch: 1;
+                                text <=> EditorState.totp-input;
+                                revealed <=> EditorState.totp-input-revealed;
+                                placeholder: EditorState.t.totp-uri-or-secret;
+                                show-tooltip: EditorState.t.show;
+                                hide-tooltip: EditorState.t.hide;
+                                focus-gained(y, h) => {
+                                    root.reveal(y, h);
+                                }
+                                accepted(text) => {
+                                    root.totp-touched = true;
+                                    EditorState.totp-setup(text);
+                                }
+                            }
+                            Button {
+                                text: EditorState.t.totp-set-up;
+                                enabled: EditorState.totp-input != "";
+                                changed has-focus => {
+                                    if self.has-focus {
+                                        root.reveal(self.absolute-position.y, self.height);
+                                    }
+                                }
+                                clicked => {
+                                    root.totp-touched = true;
+                                    EditorState.totp-setup(EditorState.totp-input);
+                                }
+                            }
+                        }
+                        if EditorState.totp-state == 1: VerticalLayout {
+                            spacing: Skin.space-m;
+                            HorizontalLayout {
+                                spacing: Skin.space-m;
+                                alignment: start;
+                                Button {
+                                    text: EditorState.totp-code-shown ? EditorState.t.hide : EditorState.t.totp-show-code;
+                                    icon: EditorState.totp-code-shown ? IconName.hide : IconName.show;
+                                    changed has-focus => {
+                                        if self.has-focus {
+                                            root.reveal(self.absolute-position.y, self.height);
+                                        }
+                                    }
+                                    clicked => {
+                                        EditorState.totp-toggle-code();
+                                    }
+                                }
+                                Button {
+                                    text: EditorState.t.remove;
+                                    icon: IconName.delete;
+                                    kind: ButtonKind.danger;
+                                    changed has-focus => {
+                                        if self.has-focus {
+                                            root.reveal(self.absolute-position.y, self.height);
+                                        }
+                                    }
+                                    clicked => {
+                                        root.totp-touched = true;
+                                        EditorState.totp-remove();
+                                    }
+                                }
+                            }
+                            if EditorState.totp-code-shown: VerticalLayout {
+                                spacing: Skin.space-xs;
+                                Text {
+                                    text: EditorState.totp-code;
+                                    color: EditorState.totp-urgent ? Skin.warning : Skin.text;
+                                    font-size: Skin.font-size-large;
+                                    font-weight: 700;
+                                }
+                                CountdownBar {
+                                    fraction: EditorState.totp-permille / 1000.0;
+                                    urgent: EditorState.totp-urgent;
+                                }
+                                Text {
+                                    text: EditorState.totp-left;
+                                    color: Skin.text-secondary;
+                                    font-size: Skin.font-size-small;
+                                }
+                            }
+                            VerticalLayout {
+                                spacing: Skin.space-s;
+                                SectionHeader {
+                                    text: EditorState.t.totp-secret;
+                                }
+                                PasswordField {
+                                    managed: true;
+                                    read-only: true;
+                                    text: EditorState.totp-secret;
+                                    revealed: EditorState.totp-secret-revealed;
+                                    placeholder: EditorState.totp-secret-has && !EditorState.totp-secret-revealed ? root.mask : "";
+                                    show-tooltip: EditorState.t.show;
+                                    hide-tooltip: EditorState.t.hide;
+                                    focus-gained(y, h) => {
+                                        root.reveal(y, h);
+                                    }
+                                    reveal-toggled => {
+                                        EditorState.totp-toggle-secret();
+                                    }
+                                }
+                            }
+                            HorizontalLayout {
+                                spacing: Skin.space-m;
+                                VerticalLayout {
+                                    alignment: center;
+                                    SectionHeader {
+                                        text: EditorState.t.totp-algorithm;
+                                    }
+                                }
+                                ComboBox {
+                                    width: 140px;
+                                    model: ["SHA-1", "SHA-256", "SHA-512"];
+                                    current-index: EditorState.totp-algorithm;
+                                    selected(i) => {
+                                        EditorState.totp-algorithm-picked(i);
+                                    }
+                                }
+                            }
+                            HorizontalLayout {
+                                spacing: Skin.space-m;
+                                alignment: start;
+                                VerticalLayout {
+                                    alignment: center;
+                                    SectionHeader {
+                                        text: EditorState.t.totp-digits;
+                                    }
+                                }
+                                NumberField {
+                                    width: 76px;
+                                    enabled: !EditorState.totp-steam;
+                                    minimum: EditorState.totp-digits-min;
+                                    maximum: EditorState.totp-digits-max;
+                                    value <=> EditorState.totp-digits;
+                                    focus-gained(y, h) => {
+                                        root.reveal(y, h);
+                                    }
+                                    changed focused => {
+                                        EditorState.box-focus(15, 0, self.focused);
+                                    }
+                                    edited(v) => {
+                                        EditorState.totp-digits-edited(v);
+                                    }
+                                }
+                                Rectangle {
+                                    width: Skin.space-m;
+                                }
+                                VerticalLayout {
+                                    alignment: center;
+                                    SectionHeader {
+                                        text: EditorState.t.totp-period;
+                                    }
+                                }
+                                NumberField {
+                                    width: 96px;
+                                    minimum: EditorState.totp-period-min;
+                                    maximum: EditorState.totp-period-max;
+                                    value <=> EditorState.totp-period;
+                                    focus-gained(y, h) => {
+                                        root.reveal(y, h);
+                                    }
+                                    changed focused => {
+                                        EditorState.box-focus(16, 0, self.focused);
+                                    }
+                                    edited(v) => {
+                                        EditorState.totp-period-edited(v);
+                                    }
+                                }
+                            }
+                            CheckBox {
+                                text: EditorState.t.totp-steam;
+                                checked <=> EditorState.totp-steam;
+                                changed has-focus => {
+                                    if self.has-focus {
+                                        root.reveal(self.absolute-position.y, self.height);
+                                    }
+                                }
+                                toggled(on) => {
+                                    EditorState.totp-steam-toggled(on);
+                                }
+                            }
+                        }
+                        if EditorState.err-totp != "": Text {
+                            text: EditorState.err-totp;
+                            color: Skin.danger;
+                            font-size: Skin.font-size-small;
+                            wrap: word-wrap;
                         }
                     }
 

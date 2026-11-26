@@ -11,7 +11,13 @@
 //!
 //! Options: `--editor` (opens the editor on the first entry at the start), `--new` (opens it on a
 //! new entry), `--light`, `--italian`, `--select <n>` (selects the n-th entry of the list),
-//! `--generator` (opens the password generator in the editor). The first entry has attachments
+//! `--generator` (opens the password generator in the editor), `--code` (shows the one-time
+//! code from the start), `--left <n>` (the one-time codes
+//! show `n` seconds left, whatever the clock says, to photograph the last seconds). The first
+//! entry has a one-time password (4.5): the detail pane shows its code after a click on the eye and
+//! the editor has its section; the second has an unusable one, the fifth is SHA-256 with 8 digits
+//! and a 60 s period. A fake clock ticks once a second while a code is shown, as the app does,
+//! and stops when it is hidden. The first entry has attachments
 //! and a history (4.4b); the demo changes the made-up data and writes nothing. The eye button of a
 //! history version shows it over the editor, as the app does.
 //! The icons the demo adds are little coloured discs drawn by this file as PNG images, so that the
@@ -28,8 +34,8 @@ use aegis_ui_api::{
     EntryId, EntryList, EntryRow, FieldError, FieldId, FieldRow, GroupId, GroupNode, GroupTree,
     IconRef, IconTable, Language, Lifecycle, MainAction, MainWindow, Notice, NoticeKind, Pane,
     RevealTarget, Revision, RowOrder, RowTable, RowView, SecretState, SecretText, Snapshot,
-    StateUpdate, Strength, StrengthLevel, TextKey, Theme, TotpEditor, TotpStatus, Transient,
-    UiUpdate, UpdateSink,
+    StateUpdate, Strength, StrengthLevel, TextKey, Theme, TotpAlgorithm, TotpCode, TotpEditor,
+    TotpOwner, TotpParams, TotpStatus, Transient, UiUpdate, UpdateSink,
 };
 use aegis_ui_api::{
     AttachmentId, AttachmentRow, GeneratorAction, GeneratorOptions, GeneratorPanel, HistoryRow,
@@ -127,6 +133,18 @@ fn text_of(key: TextKey, italian: bool) -> String {
         TextKey::StrengthStrong => ("Strong", "Forte"),
         TextKey::StrengthVeryStrong => ("Very strong", "Molto forte"),
         TextKey::TotpInvalid => ("Invalid one-time password", "Password monouso non valida"),
+        TextKey::TotpSetUp => ("Set up", "Configura"),
+        TextKey::TotpUriOrSecret => (
+            "otpauth:// address or secret",
+            "Indirizzo otpauth:// o segreto",
+        ),
+        TextKey::TotpSecret => ("Secret", "Segreto"),
+        TextKey::TotpAlgorithm => ("Algorithm", "Algoritmo"),
+        TextKey::TotpDigits => ("Digits", "Cifre"),
+        TextKey::TotpPeriod => ("Period (seconds)", "Periodo (secondi)"),
+        TextKey::TotpSteam => ("Steam Guard", "Steam Guard"),
+        TextKey::TotpSecondsLeft => ("seconds left", "secondi rimasti"),
+        TextKey::TotpShowCode => ("Show code", "Mostra il codice"),
         _ => return key.id().to_owned(),
     };
     if italian { it } else { en }.to_owned()
@@ -261,7 +279,42 @@ struct Entry {
     attachments: Vec<(u64, String, u64)>,
     /// When it was replaced, and its title (oldest first).
     history: Vec<(String, String)>,
+    /// The secret (base32) and the settings of the one-time password.
+    totp: Option<(String, TotpParams)>,
+    /// A field that cannot be used.
+    totp_invalid: bool,
     group: usize,
+}
+
+fn sha1_30() -> TotpParams {
+    TotpParams {
+        algorithm: TotpAlgorithm::Sha1,
+        digits: 6,
+        period: 30,
+        steam: false,
+    }
+}
+
+/// The code of a made-up secret at a time: not a real HMAC (the demo has no crypto), only a
+/// number that changes once per period and looks like one.
+fn fake_code(secret: &str, params: &TotpParams, now: u64) -> String {
+    let counter = now / u64::from(params.period.max(1));
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325 ^ counter.wrapping_mul(0x9e37_79b9_7f4a_7c15);
+    for byte in secret.bytes() {
+        h = (h ^ u64::from(byte)).wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    if params.steam {
+        let alphabet = b"23456789BCDFGHJKMNPQRTVWXY";
+        (0..5)
+            .map(|n| {
+                let at = (h >> (n * 8)) as usize % alphabet.len();
+                char::from(alphabet[at])
+            })
+            .collect()
+    } else {
+        let digits = u32::from(params.digits.clamp(6, 8));
+        format!("{:0width$}", h % 10u64.pow(digits), width = digits as usize)
+    }
 }
 
 struct Proposal {
@@ -312,6 +365,10 @@ struct Demo {
     /// The history version the detail pane shows.
     viewing: Option<usize>,
     counter: u64,
+    /// The code the window shows, which the fake clock sends once a second.
+    watch: Option<TotpOwner>,
+    /// Seconds left of every period, whatever the clock says (`--left`).
+    left: Option<u32>,
 }
 
 fn expiry(year: i32, month: u8, day: u8) -> CivilDateTime {
@@ -350,6 +407,8 @@ impl Demo {
             ],
             attachments: Vec::new(),
             history: Vec::new(),
+            totp: None,
+            totp_invalid: false,
             group,
         };
         let mut entries = vec![
@@ -360,6 +419,17 @@ impl Demo {
             site("Spotify", 1, Some(IconRef::Standard(37))),
         ];
         entries[2].expiry = Some(expiry(2026, 3, 31));
+        entries[0].totp = Some(("JBSWY3DPEHPK3PXP".to_owned(), sha1_30()));
+        entries[1].totp_invalid = true;
+        entries[4].totp = Some((
+            "GEZDGNBVGY3TQOJQ".to_owned(),
+            TotpParams {
+                algorithm: TotpAlgorithm::Sha256,
+                digits: 8,
+                period: 60,
+                steam: false,
+            },
+        ));
         entries[0].attachments = vec![
             (1, "recovery-codes.txt".to_owned(), 1_843),
             (2, "contract.pdf".to_owned(), 482_113),
@@ -387,6 +457,8 @@ impl Demo {
             unsaved: false,
             viewing: None,
             counter: 0,
+            watch: None,
+            left: None,
         }
     }
 
@@ -533,7 +605,13 @@ impl Demo {
                 })
                 .collect(),
             attachments: attachment_rows(&e.attachments),
-            totp: TotpStatus::None,
+            totp: match (&e.totp, e.totp_invalid) {
+                (Some((_, params)), _) => TotpStatus::Configured {
+                    period: params.period,
+                },
+                (None, true) => TotpStatus::Invalid,
+                (None, false) => TotpStatus::None,
+            },
             history: history_rows(&e.history),
             passkeys: Vec::new(),
             in_recycle_bin: false,
@@ -600,9 +678,18 @@ impl Demo {
             attachments: attachment_rows(&e.attachments),
             history: history_rows(&e.history),
             totp: TotpEditor {
-                status: TotpStatus::None,
-                params: None,
-                secret: SecretState::default(),
+                status: match (&e.totp, e.totp_invalid) {
+                    (Some((_, params)), _) => TotpStatus::Configured {
+                        period: params.period,
+                    },
+                    (None, true) => TotpStatus::Invalid,
+                    (None, false) => TotpStatus::None,
+                },
+                params: e.totp.as_ref().map(|(_, params)| *params),
+                secret: SecretState {
+                    has_value: e.totp.is_some(),
+                    changed: e.totp != draft.original.totp,
+                },
                 digits: Bounds { min: 6, max: 8 },
                 period: Bounds {
                     min: 1,
@@ -645,6 +732,8 @@ impl Demo {
                 fields: Vec::new(),
                 attachments: Vec::new(),
                 history: Vec::new(),
+                totp: None,
+                totp_invalid: false,
                 group,
             },
         };
@@ -705,6 +794,8 @@ struct Start {
     editor: bool,
     new: bool,
     select: Option<usize>,
+    /// Shows the one-time code from the start (the demo cannot click for you in a photograph).
+    code: bool,
 }
 
 impl FakeApp {
@@ -738,7 +829,67 @@ impl FakeApp {
         self.state(StateUpdate::Header(demo.header()));
     }
 
+    /// The code the window asked for, now; `None` when there is nothing to show.
+    fn code_of(demo: &Demo, owner: TotpOwner) -> Option<TotpCode> {
+        let (secret, params) = match owner {
+            TotpOwner::Entry(id) => {
+                let i = (0..demo.entries.len()).find(|i| eid(*i) == id)?;
+                if demo.viewing.is_some() || demo.selected != Some(i) {
+                    return None;
+                }
+                demo.entries[i].totp.clone()?
+            }
+            TotpOwner::Editor => demo.draft.as_ref()?.entry.totp.clone()?,
+        };
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs());
+        let period = u64::from(params.period.max(1));
+        let left = demo
+            .left
+            .map_or(period - now % period, |n| u64::from(n).min(period));
+        Some(TotpCode {
+            owner,
+            code: SecretText::copy_of(&fake_code(&secret, &params, now)),
+            seconds_remaining: left as u32,
+            period: params.period,
+        })
+    }
+
+    /// Sends the code of what the window watches (every second, and when it asks).
+    fn send_code(&self, demo: &mut Demo) {
+        let Some(owner) = demo.watch else {
+            return;
+        };
+        match Self::code_of(demo, owner) {
+            Some(code) => self
+                .gui
+                .send(UiUpdate::Transient(Transient::TotpCode(code))),
+            None => {
+                demo.watch = None;
+                self.gui
+                    .send(UiUpdate::Transient(Transient::TotpHidden(owner)));
+            }
+        }
+    }
+
+    /// Stops sending the code of `owner`s that `matches`.
+    fn stop_watch(&self, demo: &mut Demo, matches: impl Fn(TotpOwner) -> bool) {
+        if let Some(owner) = demo.watch.filter(|o| matches(*o)) {
+            demo.watch = None;
+            self.gui
+                .send(UiUpdate::Transient(Transient::TotpHidden(owner)));
+        }
+    }
+
+    /// The fake clock: one second has passed.
+    fn tick(&self) {
+        let mut demo = self.lock();
+        self.send_code(&mut demo);
+    }
+
     fn close_editor(&self, demo: &mut Demo) {
+        self.stop_watch(demo, |o| o == TotpOwner::Editor);
         demo.draft = None;
         self.gui.send(UiUpdate::Transient(Transient::ConcealAll));
         self.state(StateUpdate::Editor(None));
@@ -746,6 +897,17 @@ impl FakeApp {
 
     fn main(&self, action: MainAction) {
         let mut demo = self.lock();
+        // another entry, group or editor: the code of the pane is not shown any more
+        if matches!(
+            action,
+            MainAction::SelectGroup(_)
+                | MainAction::SelectEntry(_)
+                | MainAction::NewEntry { .. }
+                | MainAction::EditEntry(_)
+                | MainAction::ShowVersion(_)
+        ) {
+            self.stop_watch(&mut demo, |o| matches!(o, TotpOwner::Entry(_)));
+        }
         match action {
             MainAction::SelectGroup(id) => {
                 if let Some(group) = (0..GROUPS.len()).find(|g| gid(*g) == id) {
@@ -989,6 +1151,10 @@ impl FakeApp {
                     draft.errors.clear();
                     apply(draft, other);
                 }
+                // a code the editor shows follows what was changed (or stops, when it is gone)
+                if demo.watch == Some(TotpOwner::Editor) {
+                    self.send_code(&mut demo);
+                }
                 self.push_editor(&demo);
             }
         }
@@ -1003,6 +1169,7 @@ impl FakeApp {
                 Some(draft.entry.fields[at].value.clone())
             }
             RevealTarget::GeneratorPreview => draft.generator.as_ref()?.password.clone(),
+            RevealTarget::EditorTotpSecret => draft.entry.totp.as_ref().map(|(s, _)| s.clone()),
             _ => None,
         }
     }
@@ -1123,6 +1290,40 @@ fn apply(draft: &mut Draft, action: EditorAction) {
         }
         EditorAction::SetExpiry(at) => draft.entry.expiry = at,
         EditorAction::SetIcon(icon) => draft.entry.icon = icon,
+        EditorAction::SetTotpFromText(text) => {
+            draft.errors.retain(|e| e.part != EditorPart::Totp);
+            // an address or a base32 secret; the demo reads the secret and nothing else
+            let text = text.as_str().trim();
+            let secret = text
+                .split_once("secret=")
+                .map_or(text, |(_, rest)| rest.split('&').next().unwrap_or(rest));
+            let secret: String = secret
+                .chars()
+                .filter(|c| !c.is_whitespace())
+                .map(|c| c.to_ascii_uppercase())
+                .collect();
+            if secret.len() >= 8 && secret.chars().all(|c| matches!(c, 'A'..='Z' | '2'..='7')) {
+                draft.entry.totp = Some((secret, sha1_30()));
+                draft.entry.totp_invalid = false;
+            } else {
+                draft.errors.push(FieldError {
+                    part: EditorPart::Totp,
+                    message:
+                        "This is not a valid one-time password setup: the secret must be base32"
+                            .to_owned(),
+                });
+            }
+        }
+        EditorAction::SetTotpParams(params) => {
+            if let Some((_, old)) = draft.entry.totp.as_mut() {
+                *old = params;
+            }
+        }
+        EditorAction::RemoveTotp => {
+            draft.entry.totp = None;
+            draft.entry.totp_invalid = false;
+            draft.errors.retain(|e| e.part != EditorPart::Totp);
+        }
         EditorAction::AddField { name, protected } => {
             if draft.entry.fields.iter().any(|f| f.name == name) {
                 draft.errors.push(FieldError {
@@ -1194,6 +1395,15 @@ impl ActionSink for FakeApp {
                 let snapshot = demo.snapshot(editor_open);
                 drop(demo);
                 self.gui.send(UiUpdate::Snapshot(Box::new(snapshot)));
+                if self.start.code {
+                    let mut demo = self.lock();
+                    demo.watch = Some(if editor_open {
+                        TotpOwner::Editor
+                    } else {
+                        TotpOwner::Entry(eid(demo.selected.unwrap_or(0)))
+                    });
+                    self.send_code(&mut demo);
+                }
                 if self.start.generator && editor_open {
                     self.editor_action(EditorAction::Generator(GeneratorAction::Open));
                 }
@@ -1248,6 +1458,22 @@ impl ActionSink for FakeApp {
                 self.gui
                     .send(UiUpdate::Transient(Transient::Conceal(target)));
             }
+            Action::WatchTotp(Some(owner)) => {
+                let mut demo = self.lock();
+                demo.watch = Some(owner);
+                self.send_code(&mut demo);
+                if demo.watch.is_none() {
+                    drop(demo);
+                    self.say(
+                        NoticeKind::Warning,
+                        "This entry has no usable one-time password.",
+                    );
+                }
+            }
+            Action::WatchTotp(None) => {
+                let mut demo = self.lock();
+                self.stop_watch(&mut demo, |_| true);
+            }
             other => {
                 self.say(
                     NoticeKind::Info,
@@ -1265,10 +1491,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             .find(|pair| pair[0] == name)
             .map(|pair| pair[1].clone())
     };
-    let demo = Demo::new(
+    let mut demo = Demo::new(
         args.iter().any(|a| a == "--italian"),
         !args.iter().any(|a| a == "--light"),
     );
+    demo.left = value_of("--left").and_then(|n| n.parse().ok());
     let gui = Gui::new()?;
     let app = Arc::new(FakeApp {
         state: Mutex::new(demo),
@@ -1278,7 +1505,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             editor: args.iter().any(|a| a == "--editor"),
             new: args.iter().any(|a| a == "--new"),
             select: value_of("--select").and_then(|n| n.parse().ok()),
+            code: args.iter().any(|a| a == "--code"),
         },
+    });
+    // the fake clock of the app: a second at a time, and it does nothing while nothing is shown
+    let clock = Arc::clone(&app);
+    std::thread::spawn(move || {
+        loop {
+            std::thread::sleep(std::time::Duration::from_secs(1));
+            clock.tick();
+        }
     });
     gui.run(app)?;
     Ok(())

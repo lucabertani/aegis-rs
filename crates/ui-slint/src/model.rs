@@ -12,11 +12,11 @@
 use std::collections::HashMap;
 
 use aegis_ui_api::{
-    Mirror, RevealTarget, SecretText, Snapshot, StateUpdate, Surface, TextKey, Theme, Transient,
-    UiUpdate,
+    Mirror, RevealTarget, SecretText, Snapshot, StateUpdate, Surface, TextKey, Theme, TotpCode,
+    TotpOwner, Transient, UiUpdate,
 };
 
-use crate::views::{self, Revealed};
+use crate::views::{self, Revealed, TotpShown};
 
 /// What the window shows.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -88,6 +88,9 @@ pub(crate) struct Dirty {
     pub editor: bool,
     /// The custom icon images (the table of the state changed).
     pub icons: bool,
+    /// A TOTP code shown now, or one that is gone (step 4.5). Only the code and its countdown are
+    /// redrawn, in the detail pane and in the editor.
+    pub totp: bool,
 }
 
 impl Dirty {
@@ -107,6 +110,7 @@ impl Dirty {
             commands: true,
             editor: true,
             icons: true,
+            totp: true,
         }
     }
 
@@ -124,6 +128,7 @@ impl Dirty {
         self.commands |= other.commands;
         self.editor |= other.editor;
         self.icons |= other.icons;
+        self.totp |= other.totp;
     }
 
     /// What `update` changes. An update of a surface the window does not draw changes nothing.
@@ -232,14 +237,14 @@ fn is_editor_target(target: RevealTarget) -> bool {
     )
 }
 
-/// True for the secrets of the editor that the editor draws now: the password, the protected
-/// custom fields and the password the generator proposes. The TOTP secret belongs to step 4.5: a
-/// value the app sends for it is not kept.
+/// True for the secrets of the editor that the editor draws: the password, the protected custom
+/// fields, the TOTP secret and the password the generator proposes.
 fn is_drawn_in_editor(target: RevealTarget) -> bool {
     matches!(
         target,
         RevealTarget::EditorPassword
             | RevealTarget::EditorField(_)
+            | RevealTarget::EditorTotpSecret
             | RevealTarget::GeneratorPreview
     )
 }
@@ -264,11 +269,23 @@ pub(crate) struct Core {
     mirror: Mirror,
     /// The secrets the app sent on request, until it conceals them. Wiped when dropped.
     reveals: HashMap<RevealTarget, SecretText>,
+    /// The TOTP codes the app sends once per second while the window shows them, until it says it
+    /// stops. The window has no timer of its own: when the app stops (nothing shown, window in the
+    /// tray, locked) nothing runs here. Wiped when dropped.
+    totp: HashMap<TotpOwner, TotpCode>,
 }
 
 impl Revealed for Core {
     fn revealed(&self, target: RevealTarget) -> Option<&str> {
         self.reveals.get(&target).map(SecretText::as_str)
+    }
+
+    fn totp(&self, owner: TotpOwner) -> Option<TotpShown<'_>> {
+        self.totp.get(&owner).map(|code| TotpShown {
+            code: code.code.as_str(),
+            seconds_remaining: code.seconds_remaining,
+            period: code.period,
+        })
     }
 }
 
@@ -284,7 +301,8 @@ impl Core {
     ///   release leaves nothing, revealed values included (D59);
     /// - a partial update with no snapshot is refused by the mirror and changes nothing;
     /// - a revealed value is kept until the app conceals it, and dropped on arrival when there is
-    ///   no main window to show it in; a TOTP code is always dropped (step 4.5 draws it); a raise
+    ///   no main window to show it in; a TOTP code is kept until the app hides it (the one of an
+    ///   entry only with a main window, the one of the editor only with the editor open); a raise
     ///   of the window that exists has an effect.
     pub(crate) fn apply(&mut self, update: UiUpdate) -> Outcome {
         let mut dirty = Dirty::of(&update);
@@ -295,6 +313,7 @@ impl Core {
         let transient = self.mirror.apply(update);
         if releasing {
             self.reveals.clear();
+            self.totp.clear();
         }
         let had_main = self
             .mirror
@@ -335,16 +354,34 @@ impl Core {
                 }
                 Transient::ConcealAll => {
                     self.reveals.clear();
+                    self.totp.clear();
                     dirty.detail = true;
                     dirty.editor = true;
+                    dirty.totp = true;
                 }
                 Transient::ClearSecretInputs => clear_secrets = true,
-                Transient::Raise(_) | Transient::TotpCode(_) | Transient::TotpHidden(_) => {}
+                Transient::TotpCode(code) => {
+                    let shown = match code.owner {
+                        TotpOwner::Entry(_) => had_main,
+                        TotpOwner::Editor => had_editor,
+                    };
+                    if shown {
+                        self.totp.insert(code.owner, code);
+                        dirty.totp = true;
+                    }
+                }
+                Transient::TotpHidden(owner) => {
+                    if self.totp.remove(&owner).is_some() {
+                        dirty.totp = true;
+                    }
+                }
+                Transient::Raise(_) => {}
             }
         }
         // nothing to show a secret in any more (locked, or no window)
         if !had_main {
             self.reveals.clear();
+            self.totp.clear();
         }
         // the editor closed (or the app locked): what it had revealed goes with it
         let has_editor = self
@@ -353,6 +390,7 @@ impl Core {
             .is_some_and(|state| state.editor.is_some());
         if !has_editor {
             self.reveals.retain(|target, _| !is_editor_target(*target));
+            self.totp.remove(&TotpOwner::Editor);
         }
         // the generator closed: the password it proposed goes with it
         if generator_was_open && !self.generator_open() {
@@ -736,8 +774,15 @@ mod tests {
         let mut core = Core::new();
         core.apply(snapshot_update(unlocked("Db")));
         open_editor(&mut core);
-        // the one-time password (4.5) is not drawn yet
+        // the secret of the one-time password is (4.5)
         core.apply(reveal(RevealTarget::EditorTotpSecret, "JBSWY3DPEHPK3PXP"));
+        assert_eq!(
+            core.revealed(RevealTarget::EditorTotpSecret),
+            Some("JBSWY3DPEHPK3PXP")
+        );
+        core.apply(UiUpdate::Transient(Transient::Conceal(
+            RevealTarget::EditorTotpSecret,
+        )));
         assert_eq!(core.revealed_count(), 0);
         // the generator's password is drawn (4.4b); the app sends it only when asked (D90/305)
         core.apply(reveal(RevealTarget::GeneratorPreview, "proposal"));
@@ -907,19 +952,108 @@ mod tests {
         assert_eq!(core.revealed_count(), 0);
     }
 
+    fn code_for(owner: TotpOwner, text: &str, left: u32) -> UiUpdate {
+        UiUpdate::Transient(Transient::TotpCode(TotpCode {
+            owner,
+            code: SecretText::copy_of(text),
+            seconds_remaining: left,
+            period: 30,
+        }))
+    }
+
+    fn entry_owner() -> TotpOwner {
+        TotpOwner::Entry(EntryId::from_bytes([1; 16]))
+    }
+
     #[test]
-    fn a_totp_code_is_never_kept() {
+    fn a_totp_code_is_kept_until_the_app_hides_it_and_redraws_only_the_code() {
         let mut core = Core::new();
         core.apply(snapshot_update(unlocked("x")));
-        let code = UiUpdate::Transient(Transient::TotpCode(TotpCode {
-            owner: TotpOwner::Entry(EntryId::from_bytes([1; 16])),
-            code: SecretText::copy_of("123456"),
-            seconds_remaining: 5,
-            period: 30,
-        }));
-        let out = core.apply(code);
-        assert_eq!(out.dirty, Dirty::default());
+        let out = core.apply(code_for(entry_owner(), "123456", 5));
+        assert_eq!(
+            out.dirty,
+            Dirty {
+                totp: true,
+                ..Dirty::default()
+            },
+            "no list, no pane, no editor is rebuilt for a second of countdown"
+        );
+        assert_eq!(core.totp(entry_owner()).map(|t| t.code), Some("123456"));
+        // the next second replaces it
+        core.apply(code_for(entry_owner(), "654321", 4));
+        let shown = core.totp(entry_owner()).expect("shown");
+        assert_eq!((shown.code, shown.seconds_remaining), ("654321", 4));
+        // other updates and a resync keep it (D59)
+        core.apply(state(StateUpdate::Notice(None)));
+        core.apply(snapshot_update(unlocked("x")));
+        assert!(core.totp(entry_owner()).is_some());
+        // revealed values are another thing
         assert_eq!(core.revealed_count(), 0);
+        let out = core.apply(UiUpdate::Transient(Transient::TotpHidden(entry_owner())));
+        assert!(out.dirty.totp);
+        assert!(core.totp(entry_owner()).is_none());
+        // hiding what is not shown redraws nothing
+        let out = core.apply(UiUpdate::Transient(Transient::TotpHidden(entry_owner())));
+        assert_eq!(out.dirty, Dirty::default());
+    }
+
+    #[test]
+    fn a_totp_code_goes_with_the_window_the_lock_and_the_conceal_all() {
+        let mut core = Core::new();
+        core.apply(snapshot_update(unlocked("x")));
+        core.apply(code_for(entry_owner(), "123456", 5));
+        core.apply(UiUpdate::Release);
+        assert!(core.totp(entry_owner()).is_none(), "released window");
+        // a code that arrives with no window is dropped, and does not ask for a redraw
+        let out = core.apply(code_for(entry_owner(), "123456", 5));
+        assert!(!out.dirty.totp);
+        assert!(core.totp(entry_owner()).is_none());
+        core.apply(snapshot_update(unlocked("x")));
+        core.apply(code_for(entry_owner(), "123456", 5));
+        let out = core.apply(UiUpdate::Transient(Transient::ConcealAll));
+        assert!(out.dirty.totp && out.dirty.detail && out.dirty.editor);
+        assert!(core.totp(entry_owner()).is_none());
+        core.apply(code_for(entry_owner(), "123456", 5));
+        core.apply(snapshot_update(locked(Theme::Dark, "x.kdbx")));
+        assert!(
+            core.totp(entry_owner()).is_none(),
+            "locked: nothing to show it in"
+        );
+    }
+
+    #[test]
+    fn the_code_of_the_editor_lives_only_while_the_editor_is_open() {
+        let mut core = Core::new();
+        core.apply(snapshot_update(unlocked("x")));
+        // no editor yet: dropped
+        let out = core.apply(code_for(TotpOwner::Editor, "123456", 5));
+        assert!(!out.dirty.totp);
+        assert!(core.totp(TotpOwner::Editor).is_none());
+        open_editor(&mut core);
+        core.apply(code_for(TotpOwner::Editor, "123456", 5));
+        core.apply(code_for(entry_owner(), "111111", 5));
+        assert!(core.totp(TotpOwner::Editor).is_some());
+        // the editor closes: its code goes, the pane's stays
+        core.apply(state(StateUpdate::Editor(None)));
+        assert!(core.totp(TotpOwner::Editor).is_none());
+        assert!(core.totp(entry_owner()).is_some());
+    }
+
+    #[test]
+    fn nothing_here_keeps_a_timer_for_the_countdown() {
+        // The window has no clock of its own: the countdown is redrawn only when the app sends
+        // the next second, so when the app stops sending (nothing shown, tray, lock) nothing
+        // runs. This is the whole mechanism: a code stays as it was until the next message.
+        let mut core = Core::new();
+        core.apply(snapshot_update(unlocked("x")));
+        core.apply(code_for(entry_owner(), "123456", 5));
+        let before = core.totp(entry_owner()).map(|t| t.seconds_remaining);
+        let out = core.apply(state(StateUpdate::Notice(None)));
+        assert!(!out.dirty.totp);
+        assert_eq!(
+            core.totp(entry_owner()).map(|t| t.seconds_remaining),
+            before
+        );
     }
 
     #[test]
