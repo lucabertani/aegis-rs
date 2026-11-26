@@ -97,6 +97,63 @@ impl SiteUrl {
         }
     }
 
+    /// The WebAuthn origin of the page (`scheme://host[:port]`, default port left out, the form
+    /// `clientDataJSON` carries), or `None` when the page cannot use WebAuthn here: an IP address
+    /// (never a valid relying party ID), or plain `http` anywhere but `localhost` (not a secure
+    /// context).
+    pub fn webauthn_origin(&self) -> Option<String> {
+        let Host::Domain(host) = &self.0.host else {
+            return None;
+        };
+        let secure = match self.0.scheme {
+            Scheme::Https => true,
+            Scheme::Http => host == "localhost" || host.ends_with(".localhost"),
+        };
+        if !secure {
+            return None;
+        }
+        let scheme = match self.0.scheme {
+            Scheme::Https => "https",
+            Scheme::Http => "http",
+        };
+        Some(if self.0.port == self.0.scheme.default_port() {
+            format!("{scheme}://{host}")
+        } else {
+            format!("{scheme}://{host}:{}", self.0.port)
+        })
+    }
+
+    /// The relying party ID a page gets when it names none: its host (`None` for an IP address).
+    pub fn default_rp_id(&self) -> Option<String> {
+        match &self.0.host {
+            Host::Domain(host) => Some(host.clone()),
+            Host::Ip(_) => None,
+        }
+    }
+
+    /// Whether this page may use `rp_id` as relying party ID (WebAuthn: the ID is the page's
+    /// host or a registrable domain suffix of it, so `login.example.com` may use `example.com`
+    /// but never `com`, a public suffix like `github.io`, or another site). `rp_id` must be in
+    /// canonical form: lowercase ASCII (Punycode for IDN), no trailing dot. A page whose host has
+    /// no registrable domain (`localhost`, a public suffix) may only use its own host.
+    pub fn allows_rp_id(&self, rp_id: &str) -> bool {
+        let Host::Domain(host) = &self.0.host else {
+            return false;
+        };
+        if rp_id.is_empty() {
+            return false;
+        }
+        if rp_id == host {
+            return true;
+        }
+        let Some(registrable) = suffix::registrable_domain(host) else {
+            return false;
+        };
+        host.strip_suffix(rp_id)
+            .is_some_and(|before| before.ends_with('.'))
+            && rp_id.len() >= registrable.len()
+    }
+
     /// The best quality over several entry URLs (one entry can have many), or `None`.
     pub fn best_match<'a>(&self, entry_urls: impl IntoIterator<Item = &'a str>) -> Option<Quality> {
         entry_urls

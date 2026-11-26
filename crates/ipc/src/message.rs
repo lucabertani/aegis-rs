@@ -14,6 +14,7 @@ use std::fmt;
 use zeroize::Zeroizing;
 
 use crate::json::{MAX_SAFE_INTEGER, Value};
+use crate::passkey::{PasskeyAsserted, PasskeyCreate, PasskeyCreated, PasskeyGet};
 use crate::{Error, ErrorCode, Result};
 
 /// Longest URL accepted, in bytes.
@@ -175,10 +176,11 @@ pub enum Request {
         /// New password.
         password: Secret,
     },
-    /// `passkey_create`: reserved for Phase 7 (D21, D25); answered `not_implemented`.
-    PasskeyCreate,
-    /// `passkey_get`: reserved for Phase 7 (D25); answered `not_implemented`.
-    PasskeyGet,
+    /// `passkey_create`: register a new passkey for the page (step 7.2; the app asks the user
+    /// first, step 7.4).
+    PasskeyCreate(Box<PasskeyCreate>),
+    /// `passkey_get`: sign an assertion with a passkey of the page's relying party.
+    PasskeyGet(Box<PasskeyGet>),
 }
 
 /// A response from the app.
@@ -216,6 +218,10 @@ pub enum Response {
         /// The entry.
         entry: EntryId,
     },
+    /// `passkey_created`: the registration's result.
+    PasskeyCreated(Box<PasskeyCreated>),
+    /// `passkey_asserted`: the assertion.
+    PasskeyAsserted(Box<PasskeyAsserted>),
     /// `error`
     Error(ErrorCode),
 }
@@ -252,7 +258,7 @@ pub enum Inbound {
     Event(Event),
 }
 
-fn text(root: &mut Value, key: &'static str, max: usize) -> Result<String> {
+pub(crate) fn text(root: &mut Value, key: &'static str, max: usize) -> Result<String> {
     let s = root
         .get_mut(key)
         .and_then(Value::take_str)
@@ -276,7 +282,7 @@ fn secret(root: &mut Value, key: &'static str) -> Result<Secret> {
     Ok(s)
 }
 
-fn url(root: &mut Value) -> Result<String> {
+pub(crate) fn url(root: &mut Value) -> Result<String> {
     let s = text(root, "url", MAX_URL_LEN)?;
     if s.is_empty() || s.chars().any(char::is_control) {
         return Err(Error::malformed("url"));
@@ -313,8 +319,8 @@ impl Request {
             Self::GetTotp { .. } => "get_totp",
             Self::SaveLogin { .. } => "save_login",
             Self::UpdatePassword { .. } => "update_password",
-            Self::PasskeyCreate => "passkey_create",
-            Self::PasskeyGet => "passkey_get",
+            Self::PasskeyCreate(_) => "passkey_create",
+            Self::PasskeyGet(_) => "passkey_get",
         }
     }
 
@@ -326,7 +332,9 @@ impl Request {
         ];
         let mut add = |k: &str, v: Value| fields.push((k.to_owned(), v));
         match self {
-            Self::Status | Self::Unlock | Self::PasskeyCreate | Self::PasskeyGet => {}
+            Self::Status | Self::Unlock => {}
+            Self::PasskeyCreate(req) => req.encode_into(&mut fields),
+            Self::PasskeyGet(req) => req.encode_into(&mut fields),
             Self::GetLogins { url } => add("url", Value::str(url)),
             Self::GetCredentials { url, entry } | Self::GetTotp { url, entry } => {
                 add("url", Value::str(url));
@@ -407,8 +415,8 @@ impl Request {
                     password,
                 }
             }
-            "passkey_create" => Self::PasskeyCreate,
-            "passkey_get" => Self::PasskeyGet,
+            "passkey_create" => Self::PasskeyCreate(Box::new(PasskeyCreate::decode(root)?)),
+            "passkey_get" => Self::PasskeyGet(Box::new(PasskeyGet::decode(root)?)),
             _ => {
                 return Err(Error::Protocol(
                     ErrorCode::UnknownType,
@@ -429,6 +437,8 @@ impl Response {
             Self::Credentials { .. } => "credentials",
             Self::Totp { .. } => "totp",
             Self::Saved { .. } => "saved",
+            Self::PasskeyCreated(_) => "passkey_created",
+            Self::PasskeyAsserted(_) => "passkey_asserted",
             Self::Error(_) => "error",
         }
     }
@@ -478,6 +488,8 @@ impl Response {
                 add("expires_in", Value::Int(u64::from(*expires_in)));
             }
             Self::Saved { entry } => add("entry", Value::Str(entry.to_text())),
+            Self::PasskeyCreated(r) => r.encode_into(&mut fields),
+            Self::PasskeyAsserted(r) => r.encode_into(&mut fields),
             Self::Error(code) => add("code", Value::str(code.as_str())),
         }
         Value::Object(fields).to_bytes()
@@ -568,6 +580,12 @@ impl Inbound {
             "saved" => Response::Saved {
                 entry: entry(&root, "entry")?,
             },
+            "passkey_created" => {
+                Response::PasskeyCreated(Box::new(PasskeyCreated::decode(&mut root)?))
+            }
+            "passkey_asserted" => {
+                Response::PasskeyAsserted(Box::new(PasskeyAsserted::decode(&mut root)?))
+            }
             "error" => Response::Error(
                 root.get("code")
                     .and_then(Value::as_str)

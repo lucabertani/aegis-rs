@@ -11,7 +11,13 @@ path = "src/lib.rs"
 [lints]
 workspace = true
 
+[features]
+# The function that answers the passkey messages with the vault (module `authenticator`). Off by
+# default so that `nm-host`, which only relays frames, does not link the vault code.
+authenticator = ["dep:aegis-core"]
+
 [dependencies]
+aegis-core = { path = "../core", optional = true }
 # Session encryption uses only primitives that the browser's WebCrypto also has (AES-CTR,
 # HMAC-SHA-256, HKDF-SHA-256), so the extension needs no crypto code of its own. Same versions
 # as vendor/keepass and crates/core: nothing new in Cargo.lock.
@@ -20,3 +26,8 @@ getrandom = "=0.4.3"
 hmac = { version = "=0.13.0", features = ["zeroize"] }
 sha2 = { version = "=0.11.1", default-features = false, features = ["zeroize"] }
 zeroize = "=1.9.1"
+
+[dev-dependencies]
+# Tests of `authenticator` (always compiled in tests) and the relying party that verifies it.
+aegis-core = { path = "../core" }
+p256 = { version = "=0.14.0", default-features = false, features = ["ecdsa"] }

@@ -546,9 +546,19 @@ fn all_requests() -> Vec<Request> {
             entry: ENTRY,
             password: Secret::from("new"),
         },
-        Request::PasskeyCreate,
-        Request::PasskeyGet,
     ]
+    .into_iter()
+    .chain(
+        crate::passkey_tests::sample_creates()
+            .into_iter()
+            .map(|r| Request::PasskeyCreate(Box::new(r))),
+    )
+    .chain(
+        crate::passkey_tests::sample_gets()
+            .into_iter()
+            .map(|r| Request::PasskeyGet(Box::new(r))),
+    )
+    .collect()
 }
 
 fn all_responses() -> Vec<Response> {
@@ -597,6 +607,7 @@ fn all_responses() -> Vec<Response> {
             expires_in: 17,
         },
         Response::Saved { entry: ENTRY },
+        Response::PasskeyCreated(Box::new(crate::passkey_tests::sample_created())),
         Response::Error(ErrorCode::Locked),
     ]
 }
@@ -766,8 +777,8 @@ fn full_session() {
         };
         assert_eq!((got_id, &request), (id, &req));
         let response = match request {
-            Request::PasskeyCreate | Request::PasskeyGet => {
-                Response::Error(ErrorCode::NotImplemented)
+            Request::PasskeyCreate(_) | Request::PasskeyGet(_) => {
+                Response::Error(ErrorCode::NoCredentials)
             }
             _ => Response::Status { locked: false },
         };
@@ -1220,4 +1231,54 @@ fn closure_store_works() {
         .on_opened(&send(server.handle(&open, &store)))
         .unwrap();
     assert!(server.is_open());
+}
+
+#[test]
+fn passkeys_over_an_encrypted_session() {
+    use crate::authenticator::{Approval, respond};
+    use crate::passkey_tests::{sample_creates, sample_gets};
+
+    let mut store = Store::default();
+    let (mut client, mut server, _) = associate(&mut store);
+    let mut vault = aegis_core::vault::Vault::create(
+        "session",
+        aegis_core::vault::Credentials::new().with_password("pw"),
+        &aegis_core::vault::CryptoSettings {
+            kdf: aegis_core::vault::Kdf::AesKdf { rounds: 1_000 },
+            ..aegis_core::vault::CryptoSettings::default()
+        },
+        &aegis_core::vault::CreateOptions::default(),
+    )
+    .unwrap();
+    let approval = Approval {
+        user_verified: true,
+        entry: None,
+    };
+    let mut answer = |request: Request| {
+        let (id, frame) = client.request(&request).unwrap();
+        let ServerAction::Request { id: got, request } = server.handle(&frame, &store) else {
+            panic!("expected Request")
+        };
+        assert_eq!(got, id);
+        let response = respond(&mut vault, &request, &approval);
+        let reply = server.respond(id, &response).unwrap();
+        match client.receive(&reply).unwrap() {
+            Inbound::Response { id: back, response } => {
+                assert_eq!(back, id);
+                response
+            }
+            other => panic!("{other:?}"),
+        }
+    };
+    let create = sample_creates().remove(0);
+    let Response::PasskeyCreated(created) = answer(Request::PasskeyCreate(Box::new(create))) else {
+        panic!("not created")
+    };
+    let get = sample_gets().remove(0);
+    let Response::PasskeyAsserted(asserted) = answer(Request::PasskeyGet(Box::new(get))) else {
+        panic!("not asserted")
+    };
+    assert_eq!(asserted.credential_id, created.credential_id);
+    // the answer never contains the private key
+    assert!(!String::from_utf8_lossy(&asserted.client_data_json).contains("PRIVATE"));
 }

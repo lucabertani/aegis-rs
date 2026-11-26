@@ -1,6 +1,6 @@
 # Protocollo app ↔ estensione (`aegis-ipc`, versione 1)
 
-Stato: step 5.1. Implementazione di riferimento: `crates/ipc` (Rust). Il server named pipe (step 5.2), `nm-host` (step 5.3) e l'estensione TypeScript (D32) seguono questo documento. I nomi dei campi e dei tipi qui sotto sono quelli sul filo; i test `envelope_wire_form_is_stable` e `*_round_trip` li fissano.
+Stato: step 5.1, con i messaggi passkey dello step 7.2 (§5.2). Implementazione di riferimento: `crates/ipc` (Rust). Il server named pipe (step 5.2), `nm-host` (step 5.3) e l'estensione TypeScript (D32) seguono questo documento. I nomi dei campi e dei tipi qui sotto sono quelli sul filo; i test `envelope_wire_form_is_stable` e `*_round_trip` li fissano.
 
 ## 1. Percorso dei messaggi
 
@@ -120,7 +120,8 @@ Richiesta: `{"id": n, "type": "...", ...}`, `n` da 1 crescente. Risposta: stesso
 | `get_totp` | `url`, `entry` | `totp {code, expires_in}` | D22, seconda pagina di accesso; `no_totp` se manca |
 | `save_login` | `url`, `title?`, `username`, `password` | `saved {entry}` | D22: solo dopo che l'utente ha scelto "salva" nell'estensione |
 | `update_password` | `url`, `entry`, `password` | `saved {entry}` | D22; la vecchia password va nella cronologia della voce |
-| `passkey_create`, `passkey_get` | (Fase 7) | `error not_implemented` | Riservati per D21/D25 (step 7.2); i campi li definisce la Fase 7, come nuove richieste nella stessa versione 1 |
+| `passkey_create` | vedi §5.2 | `passkey_created` | Step 7.2: registra una passkey nuova |
+| `passkey_get` | vedi §5.2 | `passkey_asserted` | Step 7.2: firma un'asserzione con una passkey esistente |
 
 | Evento | Quando |
 |---|---|
@@ -133,9 +134,81 @@ Errori di una richiesta ben formata (la sessione resta aperta): risposta `{"id":
 
 ### 5.1 Codici di errore
 
-`malformed`, `too_large`, `unsupported_version`, `unknown_type`, `unexpected_message`, `not_associated`, `auth_failed`, `bad_sequence`, `denied`, `locked`, `not_found`, `url_mismatch`, `no_totp`, `not_implemented`, `busy`, `internal`. Un codice sconosciuto ricevuto si legge come `internal`.
+`malformed`, `too_large`, `unsupported_version`, `unknown_type`, `unexpected_message`, `not_associated`, `auth_failed`, `bad_sequence`, `denied`, `locked`, `not_found`, `url_mismatch`, `no_totp`, `not_implemented`, `busy`, `internal`, e per le passkey `not_allowed`, `no_credentials`, `not_supported`, `excluded` (§5.2). Un codice sconosciuto ricevuto si legge come `internal`.
 
 Fine della sessione (busta `error`, poi chiusura): qualsiasi frame non valido, troppo grande, fuori sequenza, con tag errato, con `v` diverso da quello concordato, inatteso nello stato corrente, o un testo cifrato senza `id` utilizzabile. Dopo un errore la connessione non si riusa: l'estensione si riconnette da `hello`.
+
+### 5.2 Passkey (step 7.2)
+
+Modellate su `navigator.credentials.create()` / `get()`, ridotte a ciò che serve a un autenticatore. Sono nuove richieste nella versione 1 (§6): un'app vecchia risponde `unknown_type`.
+
+**Chi costruisce cosa.** L'estensione manda l'URL della pagina (quello del browser, §1) e le opzioni che la pagina ha passato. L'**app** ricava l'origine dall'URL, la confronta con l'rp id e costruisce lei `clientDataJSON`, che rimanda nella risposta perché la pagina ne ha bisogno byte per byte. Motivo: ciò che l'app firma o attesta è ciò che l'app ha verificato, e coincide con l'origine mostrata nella conferma (step 7.4); un background script compromesso non può far firmare un'origine diversa dall'URL che ha inviato. Alternativa scartata: costruirlo nell'estensione e mandare l'hash (l'app firmerebbe un hash che non può controllare) — domanda 400.
+
+Codifica: binari in base64 standard (§2.1; l'estensione converte da/verso il base64url di WebAuthn); gli identificatori COSE degli algoritmi sono numeri negativi, che il JSON del protocollo non ha, quindi viaggiano come **stringhe decimali** canoniche (`"-7"`; `"-07"`, `"+7"`, `"-7.0"` rifiutati).
+
+`passkey_create`:
+
+| Campo | Tipo | Note |
+|---|---|---|
+| `url` | testo | Come sopra (≤ 8 KiB). Da qui l'origine: `https`, oppure `http` solo su `localhost`; mai un indirizzo IP |
+| `rp_id` | testo, facoltativo | `rp.id`; assente = host della pagina. ≤ 253 byte, minuscolo ASCII (Punycode), senza punto finale |
+| `rp_name` | testo | `rp.name`; titolo della voce "`<nome> (Passkey)`"; se vuoto si usa l'rp id |
+| `user_id` | binario, 1–64 byte | `user.id` (user handle) |
+| `user_name` | testo | `user.name` |
+| `challenge` | binario, 1–1024 byte | |
+| `algorithms` | array di stringhe, ≤ 32, facoltativo | `pubKeyCredParams[].alg`. Vuoto/assente = predefinito WebAuthn (ES256, RS256) |
+| `exclude` | array di binari (≤ 1023 byte), ≤ 64, facoltativo | `excludeCredentials[].id` |
+| `user_verification` | `required` / `preferred` / `discouraged`, facoltativo | Predefinito `preferred` |
+| `cross_origin` | booleano, facoltativo | Richiesta da un frame di origine diversa dalla pagina in cima: finisce in `clientDataJSON` come `"crossOrigin":true`. `topOrigin` non è scritto (facoltativo in WebAuthn) |
+
+`passkey_created`: `credential_id`, `client_data_json`, `authenticator_data`, `attestation_object` (formato `none`, quindi la pagina non riceve attestazione), `public_key` (SubjectPublicKeyInfo DER, per `getPublicKey()`), `algorithm` (stringa, sempre `"-7"` oggi).
+
+`passkey_get`: `url`, `rp_id`, `challenge`, `user_verification`, `cross_origin` come sopra; `allow` = `allowCredentials[].id` (vuoto/assente = qualsiasi passkey dell'rp id, credenziali individuabili).
+
+`passkey_asserted`: `credential_id`, `client_data_json`, `authenticator_data`, `signature` (ES256, DER), `user_handle` (facoltativo: assente se la passkey non lo ha).
+
+Errori (sempre risposta `error`, la sessione resta aperta):
+
+| Codice | Quando | `DOMException` che l'estensione solleva |
+|---|---|---|
+| `url_mismatch` | URL non valido o non sicuro (http fuori da localhost, IP), o rp id non compatibile con l'origine | `SecurityError` |
+| `not_supported` | `algorithms` non vuoto e senza ES256 (-7). RS256 e gli altri: D-351 in attesa | `NotSupportedError` |
+| `excluded` | una credenziale di `exclude` esiste già per quell'rp id | `InvalidStateError` |
+| `no_credentials` | `passkey_get` senza passkey per l'rp id (o nessuna in `allow`) | `NotAllowedError` (WebAuthn non distingue) o ripiego sull'autenticatore di sistema (step 7.3) |
+| `denied` | l'utente ha rifiutato (step 7.4) | `NotAllowedError` |
+| `not_allowed` | `user_verification: required` e l'utente non è stato verificato; scelta non valida | `NotAllowedError` |
+| `locked` | db bloccato (§5) | l'estensione può mandare `unlock` |
+| `malformed`, `too_large` | campo non valido (testo che il file non può contenere compreso) | `TypeError` / `NotAllowedError` |
+| `internal` | altro | `UnknownError` |
+
+**Sequenza di una registrazione** (l'asserzione è uguale, con `passkey_get`):
+
+```text
+pagina: navigator.credentials.create({publicKey})
+  content script ──▶ background: (opzioni, il browser conosce l'URL del frame)
+  background ──▶ app:  passkey_create {url, rp_id, rp_name, user_id, user_name, challenge, algorithms, exclude, …}
+                       app: controlla origine e rp id, algoritmi, exclude
+                       app: (step 7.4) chiede conferma all'utente, Windows Hello  → UV
+                       app: genera la chiave, crea la voce, SALVA il db
+  background ◀── app:  passkey_created {credential_id, client_data_json, authenticator_data, attestation_object, public_key, algorithm}
+  background: costruisce PublicKeyCredential con questi byte; la pagina li invia al sito
+```
+
+L'app salva il database **prima** di rispondere: se il salvataggio fallisce risponde `internal` e il sito non conosce una passkey che l'utente non ha.
+
+Funzione lato app: `aegis_ipc::authenticator` (funzionalità cargo `authenticator`, spenta di serie perché `nm-host` non linki il codice del db): `respond(vault, request, approval)` risponde ai due messaggi usando l'autenticatore dello step 7.1, **senza chiedere nulla all'utente**: la conferma è dello step 7.4 e arriva nel parametro `Approval { user_verified, entry }`. `user_verified` finisce nel bit UV dei dati dell'autenticatore (senza conferma resta falso, nessuna verifica millantata) e soddisfa `required`; `entry` è la passkey scelta dall'utente tra `candidates(...)` quando ce n'è più d'una (assente = la prima nell'ordine del db). `check_create` e `candidates` si possono chiamare prima di chiedere conferma, così non si chiede all'utente qualcosa che fallirebbe. Limiti: ogni registrazione crea una voce nuova nella cartella radice (non sostituisce una passkey dello stesso account); contatore sempre 0 (come KeePassXC).
+
+Minacce:
+
+| Minaccia | Difesa |
+|---|---|
+| Un sito chiede l'rp id di un altro dominio (`evil.com` con `rp_id: "example.com"`, `example.com.evil.com`, `com`, un suffisso pubblico come `github.io`) | L'app confronta l'rp id con l'host dell'URL del browser: ammessi solo l'host stesso o un suffisso di dominio registrabile (lista dei suffissi pubblici, come per D20); altrimenti `url_mismatch`. Il controllo avviene anche in `passkey_get`, prima di cercare le passkey. Se l'rp id non c'è, vale l'host. Inoltre i dati dell'autenticatore contengono SHA-256 dell'rp id, che il sito vero ricontrolla |
+| Origine falsa nei dati del client | `clientDataJSON` lo scrive l'app dall'URL ricevuto; l'estensione non lo fornisce |
+| Pagina non sicura / IP | `http` solo su `localhost`; IP rifiutati |
+| Replay della challenge | La challenge entra nell'hash firmato insieme all'origine: un'asserzione vecchia non vale per una challenge nuova (il sito la rifiuta), e l'app non può sapere se una challenge è fresca, è compito del sito. Replay dei frame verso l'app: `seq` e tag (§4.4) |
+| Il sito scopre che l'utente ha una passkey | `excluded` e `no_credentials` lo rivelano, ma solo alla pagina dell'rp id giusto, che lo saprebbe comunque (WebAuthn lo ammette) |
+| Passkey usata senza che l'utente se ne accorga | Step 7.4 (D25): conferma a ogni uso. Finché non c'è, il chiamante non deve collegare `respond` a un'app che risponde da sola |
+| Sessione dell'estensione compromessa | Come `get_credentials`: chi ha la chiave di associazione può chiedere; la conferma dell'utente in 7.4 è la difesa |
 
 ## 6. Versioni
 

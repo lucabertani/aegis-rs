@@ -16,6 +16,9 @@
 //! 4. [`message`]: the decrypted plaintext is again a JSON object: a [`message::Request`], a
 //!    [`message::Response`] or an [`message::Event`].
 //!
+//! 5. [`passkey`]: the passkey messages, and with the `authenticator` feature
+//!    [`authenticator`], the function that answers them with the vault (step 7.2).
+//!
 //! [`session`] ties them together in two state machines, [`session::ServerSession`] for the app
 //! and [`session::ClientSession`], the reference client used by the tests (the real client is the
 //! TypeScript extension).
@@ -26,10 +29,16 @@ mod error;
 pub mod frame;
 pub mod json;
 pub mod message;
+pub mod passkey;
 pub mod pipe;
 pub mod session;
 pub mod wire;
 
+#[cfg(any(feature = "authenticator", test))]
+pub mod authenticator;
+
+#[cfg(test)]
+mod passkey_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
