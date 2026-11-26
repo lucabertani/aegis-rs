@@ -16,6 +16,7 @@ import { ChoiceDialog } from "dialogs.slint";
 import { GroupsPane, EntriesPane, DetailPane } from "panes.slint";
 import { UnlockScreen, NewDatabaseScreen } from "unlock.slint";
 import { EditorScreen, EditorState } from "editor.slint";
+import { QuickPopup, QuickLabels, QuickHintData } from "quick.slint";
 import {
     Labels, CommandFlags, Cmd, GroupRowData, EntryRowData, FieldData, AttachmentData, HistoryData,
     PasskeyData, DetailData, DialogChoiceData, UnlockLabels, CryptoLabels, CryptoData, IntRange,
@@ -28,7 +29,7 @@ export {
     Skin, Labels, CommandFlags, Cmd, GroupRowData, EntryRowData, FieldData, AttachmentData,
     HistoryData, PasskeyData, DetailData, DialogChoiceData, UnlockLabels, CryptoLabels, CryptoData,
     IntRange, CryptoLimitsData, EditorLabels, EditorFieldData, EditorAttachmentData,
-    EditorVersionData, EditorState,
+    EditorVersionData, EditorState, QuickPopup, QuickLabels, QuickHintData,
 }
 
 export component MainWindow inherits ThemedWindow {
