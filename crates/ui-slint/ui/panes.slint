@@ -169,6 +169,7 @@ export component GroupsPane inherits Rectangle {
                             selected: row.selected;
                             list-focused: scope.has-focus;
                             glyph: row.glyph;
+                            image: row.image;
                             clicked => {
                                 scope.focus();
                                 root.row-clicked(index);
@@ -199,6 +200,8 @@ export component EntriesPane inherits Rectangle {
     out property <int> page-rows: floor(list.visible-height / Skin.row-height);
     callback key(string, bool, bool, bool, int) -> bool;
     callback row-clicked(int);
+    // a double click on a row: the entry is edited
+    callback row-activated(int);
     callback command(Cmd, int);
     callback focus-gained();
 
@@ -243,6 +246,22 @@ export component EntriesPane inherits Rectangle {
                 padding: Skin.focus-width;
                 PaneHeader {
                     title: root.t.entries;
+                    SmallButton {
+                        icon: IconName.add;
+                        tooltip: root.t.new-entry;
+                        enabled: root.can.new-entry;
+                        clicked => {
+                            root.command(Cmd.new-entry, 0);
+                        }
+                    }
+                    SmallButton {
+                        icon: IconName.edit;
+                        tooltip: root.t.edit-entry;
+                        enabled: root.can.edit-entry;
+                        clicked => {
+                            root.command(Cmd.edit-entry, 0);
+                        }
+                    }
                     if root.can.restore-entry: SmallButton {
                         icon: IconName.restore;
                         tooltip: root.t.restore;
@@ -302,9 +321,14 @@ export component EntriesPane inherits Rectangle {
                             selected: index == root.selected;
                             list-focused: scope.has-focus;
                             glyph: row.glyph;
+                            image: row.image;
                             clicked => {
                                 scope.focus();
                                 root.row-clicked(index);
+                            }
+                            double-clicked => {
+                                scope.focus();
+                                root.row-activated(index);
                             }
                             Label {
                                 preferred-width: 0px;
@@ -484,6 +508,7 @@ export component DetailPane inherits Rectangle {
                                     alignment: start;
                                     Icon {
                                         glyph: root.detail.glyph;
+                                        image: root.detail.image;
                                         size: 24px;
                                         icon-color: Skin.text-secondary;
                                     }

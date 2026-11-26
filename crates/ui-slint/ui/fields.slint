@@ -14,6 +14,14 @@ component FieldFrame inherits Rectangle {
     in property <bool> focused: false;
     in property <bool> error: false;
     in property <bool> enabled: true;
+    // the box took the keyboard: its place in the window and its height, so that a form that
+    // scrolls can bring it into view
+    callback focus-gained(length, length);
+    changed focused => {
+        if root.focused {
+            root.focus-gained(root.absolute-position.y, root.height);
+        }
+    }
     background: root.enabled ? Skin.input-bg : Skin.disabled-bg;
     border-width: (root.focused || root.error) ? Skin.focus-width : Skin.border-width;
     border-color: root.error ? Skin.danger : root.focused ? Skin.focus-ring : Skin.field-border;
@@ -107,8 +115,12 @@ export component PasswordField inherits FieldFrame {
     in property <string> show-tooltip;
     in property <string> hide-tooltip;
     in property <bool> read-only: false;
+    // true: the button does not show or hide the text by itself, it only says it was pressed
+    // (`reveal-toggled`) and the owner sets `revealed` (the text is the app's to give, D58/139)
+    in property <bool> managed: false;
     callback edited(string);
     callback accepted(string);
+    callback reveal-toggled();
 
     // Empties the box and masks it again.
     public function clear() {
@@ -166,7 +178,11 @@ export component PasswordField inherits FieldFrame {
                 tooltip: root.revealed ? root.hide-tooltip : root.show-tooltip;
                 enabled: root.enabled;
                 clicked => {
-                    root.revealed = !root.revealed;
+                    if root.managed {
+                        root.reveal-toggled();
+                    } else {
+                        root.revealed = !root.revealed;
+                    }
                 }
             }
         }

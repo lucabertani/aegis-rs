@@ -9,15 +9,16 @@
 
 use std::any::Any;
 use std::cell::{Cell, RefCell};
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use aegis_ui_api::{
-    Action, ActionSink, AppAction, Catalog, EntryId, Frontend, MainAction, RowView, Snapshot,
-    Surface, TextKey, UiUpdate, UnlockScreen, UpdateSink, VersionId,
+    Action, ActionSink, AppAction, Catalog, CustomIconId, EditorTarget, EntryEditor, EntryId,
+    FieldId, Frontend, IconTable, MainAction, RowView, Snapshot, Surface, TextKey, UiUpdate,
+    UnlockScreen, UpdateSink, VersionId,
 };
 use slint::winit_030::winit::event::WindowEvent;
 use slint::winit_030::winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
@@ -28,6 +29,7 @@ use slint::{
 };
 
 use crate::WindowIcon;
+use crate::editor::{self, EditBox, Event as EditorEvent, RowState};
 use crate::icons;
 use crate::model::{Core, Dirty, Outcome, View};
 use crate::nav::{self, Command, Effect, NameFor};
@@ -41,8 +43,9 @@ mod generated {
 }
 use generated::{
     AttachmentData, Cmd, CommandFlags, CryptoData, CryptoLabels, CryptoLimitsData, DetailData,
-    DialogChoiceData, EntryRowData, FieldData, GroupRowData, HistoryData, IntRange, Labels,
-    MainWindow as WindowUi, PasskeyData, Skin, UnlockLabels,
+    DialogChoiceData, EditorFieldData, EditorLabels, EditorState, EntryRowData, FieldData,
+    GroupRowData, HistoryData, IntRange, Labels, MainWindow as WindowUi, PasskeyData, Skin,
+    UnlockLabels,
 };
 
 thread_local! {
@@ -187,6 +190,50 @@ struct Inner {
     /// The text box of the unlock screen that has the keyboard: the app's copy of its text is not
     /// written over it while the user types.
     typing_in: Cell<Option<Field>>,
+    /// The box of the editor that has the keyboard (same rule).
+    editing: Cell<Option<EditBox>>,
+    /// The custom fields of the editor, in the order of its rows.
+    field_ids: RefCell<Vec<FieldId>>,
+    /// The custom icons of the database, decoded when something draws them.
+    images: Rc<RefCell<Images>>,
+}
+
+/// The custom icons of the open database. A PNG is decoded the first time something draws it and
+/// kept until the table changes (a rebuilt window starts with none).
+#[derive(Default)]
+struct Images {
+    table: IconTable,
+    decoded: HashMap<CustomIconId, Option<slint::Image>>,
+}
+
+impl Images {
+    /// Takes a new table; `true` when it is not the one it had.
+    fn set_table(&mut self, table: IconTable) -> bool {
+        if self.table == table {
+            return false;
+        }
+        self.table = table;
+        self.decoded.clear();
+        true
+    }
+
+    /// The image of a custom icon; an empty image (the markup then draws the glyph) when the table
+    /// has none or the PNG cannot be decoded.
+    fn image(&mut self, id: CustomIconId) -> slint::Image {
+        let table = &self.table;
+        self.decoded
+            .entry(id)
+            .or_insert_with(|| {
+                let icon = table.get(id)?;
+                slint::Image::load_from_data(&icon.png, Some("png")).ok()
+            })
+            .clone()
+            .unwrap_or_default()
+    }
+
+    fn of(&mut self, id: Option<CustomIconId>) -> slint::Image {
+        id.map(|id| self.image(id)).unwrap_or_default()
+    }
 }
 
 /// The window of this GUI and what it needs to answer the app.
@@ -205,6 +252,12 @@ struct WindowState {
     detail_token: Cell<i32>,
     /// The face the window shows now; `None` for a window that has shown nothing yet.
     face: Cell<Option<Face>>,
+    /// What the editor edits now, to tell a new editor from a refresh of the same one.
+    editor_of: Cell<Option<EditorTarget>>,
+    /// The rows of the editor's custom fields, the tags and the custom icon images.
+    fields: Rc<VecModel<EditorFieldData>>,
+    tags: Rc<VecModel<SharedString>>,
+    custom_images: Rc<VecModel<slint::Image>>,
     /// Counts the times the unlock screen is asked to take the keyboard.
     focus_token: Cell<i32>,
 }
@@ -226,6 +279,9 @@ impl SlintFrontend {
                 actions,
                 asking: Cell::new(None),
                 typing_in: Cell::new(None),
+                editing: Cell::new(None),
+                field_ids: RefCell::new(Vec::new()),
+                images: Rc::new(RefCell::new(Images::default())),
             }),
             window: None,
             shared,
@@ -254,6 +310,7 @@ impl SlintFrontend {
             && let Some(window) = &self.window
         {
             window.ui.invoke_clear_secrets();
+            clear_editor_secrets(window);
         }
         if outcome.raise
             && let Some(window) = &self.window
@@ -270,8 +327,29 @@ impl SlintFrontend {
         ui.global::<Skin>().set_icon_font(icons::icon_font().into());
         show_in(&ui, &view);
         let surface = Rc::new(Cell::new(view.surface));
-        let entries = Rc::new(EntryModel::default());
+        let entries = Rc::new(EntryModel::new(Rc::clone(&self.inner.images)));
         ui.set_entries(ModelRc::from(Rc::clone(&entries) as Rc<dyn Model<Data = _>>));
+        self.inner.editing.set(None);
+        let fields = Rc::new(VecModel::<EditorFieldData>::default());
+        let tags = Rc::new(VecModel::<SharedString>::default());
+        let custom_images = Rc::new(VecModel::<slint::Image>::default());
+        {
+            let es = ui.global::<EditorState>();
+            es.set_fields(ModelRc::from(Rc::clone(&fields) as Rc<dyn Model<Data = _>>));
+            es.set_tags(ModelRc::from(Rc::clone(&tags) as Rc<dyn Model<Data = _>>));
+            es.set_custom_images(ModelRc::from(
+                Rc::clone(&custom_images) as Rc<dyn Model<Data = _>>
+            ));
+            es.set_std_glyphs(ModelRc::new(VecModel::from(
+                (0..icons::STANDARD_ICON_COUNT)
+                    .map(|number| {
+                        let glyph = u8::try_from(number)
+                            .map_or(icons::FALLBACK_GLYPH, icons::standard_glyph);
+                        SharedString::from(glyph.to_string())
+                    })
+                    .collect::<Vec<_>>(),
+            )));
+        }
         let state = WindowState {
             ui,
             shown: view,
@@ -282,6 +360,10 @@ impl SlintFrontend {
             detail_token: Cell::new(0),
             face: Cell::new(None),
             focus_token: Cell::new(0),
+            editor_of: Cell::new(None),
+            fields,
+            tags,
+            custom_images,
         };
         {
             let core = self.inner.core.borrow();
@@ -313,7 +395,17 @@ impl SlintFrontend {
             .state()
             .and_then(|s| s.main.as_deref())
             .map(|main| nav::pane_code(main.focus));
-        if let Some(code) = focus {
+        let editor_open = self
+            .inner
+            .core
+            .borrow()
+            .state()
+            .is_some_and(|s| s.main.is_some() && s.editor.is_some());
+        if editor_open {
+            // the window was rebuilt with the editor open: the keyboard goes to its first box
+            let es = state.ui.global::<EditorState>();
+            es.set_refocus(es.get_refocus().wrapping_add(1));
+        } else if let Some(code) = focus {
             state.ui.invoke_focus_pane(code);
         } else {
             // the unlock screen: the keyboard goes to its first box
@@ -394,6 +486,39 @@ fn labels(catalog: &Catalog) -> Labels {
         name: label(catalog, TextKey::DbName),
         ok: label(catalog, TextKey::Ok),
         cancel: label(catalog, TextKey::Cancel),
+        new_entry: label(catalog, TextKey::MainNewEntry),
+        edit_entry: label(catalog, TextKey::MainEditEntry),
+    }
+}
+
+/// The labels of the editor, from the catalogue.
+fn editor_labels(catalog: &Catalog) -> EditorLabels {
+    EditorLabels {
+        heading_new: label(catalog, TextKey::EditorTitleNew),
+        heading_edit: label(catalog, TextKey::EditorTitleEdit),
+        title: label(catalog, TextKey::FieldTitle),
+        username: label(catalog, TextKey::FieldUsername),
+        password: label(catalog, TextKey::FieldPassword),
+        url: label(catalog, TextKey::FieldUrl),
+        notes: label(catalog, TextKey::FieldNotes),
+        tags: label(catalog, TextKey::FieldTags),
+        expires: label(catalog, TextKey::FieldExpiry),
+        icon: label(catalog, TextKey::FieldIcon),
+        custom_fields: label(catalog, TextKey::FieldCustomFields),
+        protected: label(catalog, TextKey::FieldProtected),
+        add_field: label(catalog, TextKey::EditorAddField),
+        field_name: label(catalog, TextKey::EditorFieldName),
+        field_value: label(catalog, TextKey::EditorFieldValue),
+        add: label(catalog, TextKey::Add),
+        remove: label(catalog, TextKey::Remove),
+        save: label(catalog, TextKey::Save),
+        cancel: label(catalog, TextKey::Cancel),
+        show: label(catalog, TextKey::Reveal),
+        hide: label(catalog, TextKey::Conceal),
+        standard_icons: label(catalog, TextKey::EditorStandardIcons),
+        custom_icons: label(catalog, TextKey::EditorCustomIcons),
+        add_custom_icon: label(catalog, TextKey::EditorAddCustomIcon),
+        delete: label(catalog, TextKey::Delete),
     }
 }
 
@@ -450,13 +575,27 @@ fn crypto_labels(catalog: &Catalog) -> CryptoLabels {
 
 /// The rows of the entry list, built when the list asks for row `i`: only the rows in view exist
 /// as Slint rows, and nothing is done per entry when the list changes.
-#[derive(Default)]
 struct EntryModel {
     rows: RefCell<(Option<RowView>, bool)>,
     notify: ModelNotify,
+    /// The custom icons the rows draw.
+    images: Rc<RefCell<Images>>,
 }
 
 impl EntryModel {
+    fn new(images: Rc<RefCell<Images>>) -> Self {
+        Self {
+            rows: RefCell::new((None, false)),
+            notify: ModelNotify::default(),
+            images,
+        }
+    }
+
+    /// The rows are drawn again (the custom icons changed).
+    fn redraw(&self) {
+        self.notify.reset();
+    }
+
     /// Shows these rows (`searching`: a search lists the whole database).
     fn replace(&self, rows: Option<RowView>, searching: bool) {
         *self.rows.borrow_mut() = (rows, searching);
@@ -469,12 +608,13 @@ impl EntryModel {
     }
 }
 
-fn entry_row_data(row: EntryRowView) -> EntryRowData {
+fn entry_row_data(row: EntryRowView, images: &mut Images) -> EntryRowData {
     EntryRowData {
         title: row.title.into(),
         username: row.username.into(),
         third: row.third.into(),
         glyph: row.glyph.to_string().into(),
+        image: images.of(row.custom),
         expired: row.expired,
         in_bin: row.in_bin,
     }
@@ -491,7 +631,10 @@ impl Model for EntryModel {
         let rows = self.rows.borrow();
         let (view, searching) = &*rows;
         let entry = view.as_ref()?.row(row)?;
-        Some(entry_row_data(views::entry_row_view(entry, *searching)))
+        Some(entry_row_data(
+            views::entry_row_view(entry, *searching),
+            &mut self.images.borrow_mut(),
+        ))
     }
 
     fn model_tracker(&self) -> &dyn ModelTracker {
@@ -512,7 +655,7 @@ fn strings(values: &[String]) -> ModelRc<SharedString> {
     ))
 }
 
-fn detail_data(view: &DetailView) -> DetailData {
+fn detail_data(view: &DetailView, images: &mut Images) -> DetailData {
     let (has_password, password_text, password_revealed) = match &view.password {
         PasswordView::Absent => (false, String::new(), false),
         PasswordView::Masked => (true, views::MASK.to_owned(), false),
@@ -521,6 +664,7 @@ fn detail_data(view: &DetailView) -> DetailData {
     DetailData {
         title: view.title.as_str().into(),
         glyph: view.glyph.to_string().into(),
+        image: images.of(view.custom),
         username: view.username.as_str().into(),
         url: view.url.as_str().into(),
         notes: view.notes.as_str().into(),
@@ -595,6 +739,10 @@ fn sync_parts(window: &WindowState, inner: &Inner, core: &Core, dirty: Dirty, fr
     let Some(state) = core.state() else {
         return;
     };
+    // the custom icons first: the parts below draw them
+    if dirty.icons && inner.images.borrow_mut().set_table(state.icons.clone()) {
+        window.entries.redraw();
+    }
     if dirty.labels {
         ui.set_t(labels(&state.catalog));
         ui.set_ut(unlock_labels(&state.catalog));
@@ -607,9 +755,11 @@ fn sync_parts(window: &WindowState, inner: &Inner, core: &Core, dirty: Dirty, fr
     if face_changed {
         inner.typing_in.set(None);
         ui.invoke_clear_secrets();
+        clear_editor_secrets(window);
     }
     let Some(main) = state.main.as_deref() else {
         // the unlock face; the dialog may be open on it too
+        close_editor(window, inner);
         ui.set_main_face(false);
         if let Some(screen) = state.unlock.as_deref()
             && (dirty.unlock || face_changed)
@@ -651,6 +801,7 @@ fn sync_parts(window: &WindowState, inner: &Inner, core: &Core, dirty: Dirty, fr
                 expanded: row.expanded,
                 selected: row.selected,
                 glyph: row.glyph.to_string().into(),
+                image: inner.images.borrow_mut().of(row.custom),
                 count: row.count.into(),
             })
             .collect::<Vec<_>>();
@@ -691,11 +842,10 @@ fn sync_parts(window: &WindowState, inner: &Inner, core: &Core, dirty: Dirty, fr
                         .set(window.detail_token.get().wrapping_add(1));
                     ui.set_detail_token(window.detail_token.get());
                 }
-                ui.set_detail(detail_data(&views::detail_view(
-                    detail,
-                    core,
-                    &state.catalog,
-                )));
+                ui.set_detail(detail_data(
+                    &views::detail_view(detail, core, &state.catalog),
+                    &mut inner.images.borrow_mut(),
+                ));
                 ui.set_has_detail(true);
             }
             None => {
@@ -708,6 +858,8 @@ fn sync_parts(window: &WindowState, inner: &Inner, core: &Core, dirty: Dirty, fr
         let can = views::commands(main);
         ui.set_can(CommandFlags {
             save: can.save,
+            new_entry: can.new_entry,
+            edit_entry: can.edit_entry,
             new_group: can.new_group,
             rename_group: can.rename_group,
             delete_group: can.delete_group,
@@ -726,8 +878,225 @@ fn sync_parts(window: &WindowState, inner: &Inner, core: &Core, dirty: Dirty, fr
             None => ui.set_notice_text(SharedString::new()),
         }
     }
+    if dirty.editor || dirty.labels || dirty.icons {
+        sync_editor(window, inner, core, state, dirty);
+    }
     if dirty.dialog {
         sync_dialog(ui, state);
+    }
+}
+
+/// Puts `rows` in a model, row by row: a row that is the same is left alone, so that the boxes of
+/// the rows keep the keyboard; rows are added or taken off at the end.
+fn sync_model<T: Clone + PartialEq + 'static>(model: &VecModel<T>, rows: Vec<T>) {
+    let keep = model.row_count().min(rows.len());
+    for (position, row) in rows.iter().take(keep).enumerate() {
+        if model.row_data(position).as_ref() != Some(row) {
+            model.set_row_data(position, row.clone());
+        }
+    }
+    while model.row_count() > rows.len() {
+        model.remove(model.row_count() - 1);
+    }
+    for row in rows.into_iter().skip(keep) {
+        model.push(row);
+    }
+}
+
+fn field_data(row: &RowState) -> EditorFieldData {
+    EditorFieldData {
+        name: row.name.as_str().into(),
+        value: row.value.as_str().into(),
+        protected: row.protected,
+        has_value: row.has_value,
+        revealed: row.revealed,
+        error: row.error.as_str().into(),
+    }
+}
+
+/// What the rows of the custom fields hold now, with the fields they stand for.
+fn field_rows(window: &WindowState, inner: &Inner) -> Vec<RowState> {
+    let ids = inner.field_ids.borrow();
+    (0..window.fields.row_count())
+        .filter_map(|position| {
+            let data = window.fields.row_data(position)?;
+            Some(RowState {
+                id: *ids.get(position)?,
+                name: data.name.to_string(),
+                value: data.value.to_string(),
+                protected: data.protected,
+                has_value: data.has_value,
+                revealed: data.revealed,
+                error: data.error.to_string(),
+            })
+        })
+        .collect()
+}
+
+/// Copies the editor of the state into the window.
+///
+/// The boxes the user is typing in keep their text (the app's copy may be a keystroke behind), and
+/// so does every secret box (the app never sends a secret back unasked); see `editor.rs`.
+fn sync_editor(window: &WindowState, inner: &Inner, core: &Core, state: &Snapshot, dirty: Dirty) {
+    let es = window.ui.global::<EditorState>();
+    if dirty.labels {
+        es.set_t(editor_labels(&state.catalog));
+    }
+    let Some(editor) = state.editor.as_deref() else {
+        close_editor(window, inner);
+        return;
+    };
+    let database = state
+        .main
+        .as_deref()
+        .map_or("", |main| main.header.name.as_str());
+    let view = editor::editor_view(editor, database, &state.icons, core, &state.catalog);
+    let fresh = window.editor_of.replace(Some(editor.target)) != Some(editor.target);
+    let typing = inner.editing.get();
+    let write = |shown: SharedString, app: &str, own: EditBox| -> Option<SharedString> {
+        editor::text_to_write(&shown, app, typing == Some(own), fresh).map(SharedString::from)
+    };
+    es.set_is_new(view.is_new);
+    es.set_place(view.place.as_str().into());
+    if let Some(text) = write(es.get_title(), &view.title, EditBox::Title) {
+        es.set_title(text);
+    }
+    if let Some(text) = write(es.get_username(), &view.username, EditBox::Username) {
+        es.set_username(text);
+    }
+    if let Some(text) = write(es.get_url(), &view.url, EditBox::Url) {
+        es.set_url(text);
+    }
+    if let Some(text) = write(es.get_notes(), &view.notes, EditBox::Notes) {
+        es.set_notes(text);
+    }
+    // the password: a box of its own that holds what the user typed, or what the app revealed
+    if fresh {
+        es.set_password(SharedString::new());
+    }
+    let shown = view.password.revealed.as_deref();
+    if let Some(text) = editor::secret_to_write(es.get_password_revealed() && !fresh, shown) {
+        es.set_password(text.into());
+    }
+    es.set_password_revealed(shown.is_some());
+    es.set_password_has_value(view.password.has_value);
+    es.set_strength_level(view.strength.as_ref().map_or(-1, |strength| strength.level));
+    es.set_strength_label(
+        view.strength
+            .as_ref()
+            .map_or_else(SharedString::new, |strength| strength.label.as_str().into()),
+    );
+    // tags
+    sync_model(
+        &window.tags,
+        view.tags
+            .iter()
+            .map(|tag| SharedString::from(tag.as_str()))
+            .collect(),
+    );
+    if fresh {
+        es.set_tag_input(SharedString::new());
+    }
+    set_suggestions(&es, editor);
+    // expiry: not while one of its boxes has the keyboard (a number half typed is not a date)
+    match view.expiry {
+        Some(parts) => {
+            if !matches!(typing, Some(EditBox::Expiry(_))) {
+                es.set_exp_year(parts[0]);
+                es.set_exp_month(parts[1]);
+                es.set_exp_day(parts[2]);
+                es.set_exp_hour(parts[3]);
+                es.set_exp_minute(parts[4]);
+            }
+            es.set_expires(true);
+        }
+        None => es.set_expires(false),
+    }
+    // icon
+    {
+        let mut images = inner.images.borrow_mut();
+        es.set_icon_glyph(view.icon.glyph.to_string().into());
+        es.set_icon_image(images.of(view.icon.custom));
+        es.set_icon_current(view.icon.current);
+        if fresh || dirty.icons {
+            let pictures = state
+                .icons
+                .icons
+                .iter()
+                .map(|icon| images.image(icon.id))
+                .collect::<Vec<_>>();
+            window.custom_images.set_vec(pictures);
+        }
+    }
+    // custom fields
+    {
+        if fresh {
+            window.fields.set_vec(Vec::new());
+            inner.field_ids.borrow_mut().clear();
+        }
+        let old = field_rows(window, inner);
+        let ids = view.fields.iter().map(|row| row.id).collect::<Vec<_>>();
+        let rows = editor::merge_rows(&old, view.fields, typing);
+        sync_model(&window.fields, rows.iter().map(field_data).collect());
+        *inner.field_ids.borrow_mut() = ids;
+    }
+    if fresh {
+        es.set_new_field_name(SharedString::new());
+        es.set_new_field_protected(false);
+    }
+    es.set_err_title(view.errors.title.as_str().into());
+    es.set_err_username(view.errors.username.as_str().into());
+    es.set_err_password(view.errors.password.as_str().into());
+    es.set_err_url(view.errors.url.as_str().into());
+    es.set_err_notes(view.errors.notes.as_str().into());
+    es.set_err_tags(view.errors.tags.as_str().into());
+    es.set_err_expiry(view.errors.expiry.as_str().into());
+    es.set_err_icon(view.errors.icon.as_str().into());
+    es.set_err_general(view.errors.general.as_str().into());
+    es.set_open(true);
+}
+
+/// The suggestions under the tag box, for what is typed in it.
+fn set_suggestions(es: &EditorState<'_>, editor: &EntryEditor) {
+    let suggestions = editor::tag_suggestions(editor, es.get_tag_input().as_str());
+    es.set_tag_suggestions(strings(&suggestions));
+}
+
+/// Closes the editor in the window and forgets everything it held, secrets included.
+fn close_editor(window: &WindowState, inner: &Inner) {
+    let es = window.ui.global::<EditorState>();
+    if !es.get_open() && window.editor_of.get().is_none() {
+        return;
+    }
+    es.set_open(false);
+    window.editor_of.set(None);
+    inner.editing.set(None);
+    es.set_title(SharedString::new());
+    es.set_username(SharedString::new());
+    es.set_url(SharedString::new());
+    es.set_notes(SharedString::new());
+    es.set_tag_input(SharedString::new());
+    es.set_new_field_name(SharedString::new());
+    window.fields.set_vec(Vec::new());
+    window.tags.set_vec(Vec::new());
+    window.custom_images.set_vec(Vec::new());
+    inner.field_ids.borrow_mut().clear();
+    clear_editor_secrets(window);
+}
+
+/// Empties every box of the editor that holds a secret and masks it again.
+fn clear_editor_secrets(window: &WindowState) {
+    let es = window.ui.global::<EditorState>();
+    es.set_password(SharedString::new());
+    es.set_password_revealed(false);
+    for position in 0..window.fields.row_count() {
+        if let Some(mut row) = window.fields.row_data(position)
+            && row.protected
+        {
+            row.value = SharedString::new();
+            row.revealed = false;
+            window.fields.set_row_data(position, row);
+        }
     }
 }
 
@@ -874,6 +1243,8 @@ fn command_of(cmd: Cmd, index: i32) -> Option<Command> {
     Some(match cmd {
         Cmd::Save => Command::Save,
         Cmd::Lock => Command::Lock,
+        Cmd::NewEntry => Command::NewEntry,
+        Cmd::EditEntry => Command::EditEntry,
         Cmd::NewGroup => Command::NewGroup,
         Cmd::RenameGroup => Command::RenameGroup,
         Cmd::DeleteGroup => Command::DeleteGroup,
@@ -940,6 +1311,7 @@ fn ask_name(inner: &Inner, ui: &WindowUi, what: NameFor, title: TextKey, current
 /// Connects what the user does in the window to `nav` and the app.
 fn connect(ui: &WindowUi, inner: &Rc<Inner>) {
     connect_unlock(ui, inner);
+    connect_editor(ui, inner);
     {
         let inner = Rc::clone(inner);
         let weak = ui.as_weak();
@@ -971,6 +1343,16 @@ fn connect(ui: &WindowUi, inner: &Rc<Inner>) {
         ui.on_entry_clicked(move |position| {
             if let (Some(ui), Ok(position)) = (weak.upgrade(), usize::try_from(position)) {
                 let effects = nav_state(&inner, |state| nav::click_entry(state, position));
+                run_effects(&inner, &ui, effects);
+            }
+        });
+    }
+    {
+        let inner = Rc::clone(inner);
+        let weak = ui.as_weak();
+        ui.on_entry_activated(move |position| {
+            if let (Some(ui), Ok(position)) = (weak.upgrade(), usize::try_from(position)) {
+                let effects = nav_state(&inner, |state| nav::open_entry(state, position));
                 run_effects(&inner, &ui, effects);
             }
         });
@@ -1051,6 +1433,278 @@ fn connect(ui: &WindowUi, inner: &Rc<Inner>) {
                 inner.actions.send(nav::name_answer(what, text.to_string()));
             }
         });
+    }
+}
+
+/// The editor of the state, read by `read`; `None` when there is none.
+fn with_editor<T>(inner: &Inner, read: impl FnOnce(&Snapshot, &EntryEditor) -> T) -> Option<T> {
+    let core = inner.core.borrow();
+    let state = core.state()?;
+    let editor = state.editor.as_deref()?;
+    Some(read(state, editor))
+}
+
+/// Sends the actions that something the user did in the editor asks for.
+fn editor_event(inner: &Inner, event: EditorEvent<'_>) {
+    let actions = {
+        let core = inner.core.borrow();
+        let Some(state) = core.state() else {
+            return;
+        };
+        let Some(editor) = state.editor.as_deref() else {
+            return;
+        };
+        editor::actions(editor, &state.icons, &*core, event)
+    };
+    for action in actions {
+        inner.actions.send(action);
+    }
+}
+
+/// Connects the editor to the app.
+fn connect_editor(ui: &WindowUi, inner: &Rc<Inner>) {
+    let es = ui.global::<EditorState>();
+    {
+        let inner = Rc::clone(inner);
+        es.on_key(move |text, ctrl, shift, alt| {
+            let Some(input) = nav::parse_key(&text, ctrl, shift, alt) else {
+                return false;
+            };
+            let actions = editor::on_key(input);
+            let took = !actions.is_empty();
+            for action in actions {
+                inner.actions.send(action);
+            }
+            took
+        });
+    }
+    {
+        let inner = Rc::clone(inner);
+        es.on_edited(move |kind, text| {
+            let event = match kind {
+                0 => EditorEvent::Title(&text),
+                1 => EditorEvent::Username(&text),
+                2 => EditorEvent::Url(&text),
+                3 => EditorEvent::Notes(&text),
+                4 => EditorEvent::Password(&text),
+                _ => return,
+            };
+            editor_event(&inner, event);
+        });
+    }
+    {
+        let inner = Rc::clone(inner);
+        es.on_box_focus(move |code, index, focused| {
+            let edit_box = EditBox::from_code(code, index, &inner.field_ids.borrow());
+            let Some(edit_box) = edit_box else {
+                return;
+            };
+            if focused {
+                inner.editing.set(Some(edit_box));
+            } else if inner.editing.get() == Some(edit_box) {
+                inner.editing.set(None);
+            }
+        });
+    }
+    {
+        let inner = Rc::clone(inner);
+        es.on_toggle_password(move || editor_event(&inner, EditorEvent::TogglePassword));
+    }
+    {
+        let inner = Rc::clone(inner);
+        let weak = ui.as_weak();
+        es.on_tag_input_edited(move |text| {
+            let Some(ui) = weak.upgrade() else {
+                return;
+            };
+            let suggestions =
+                with_editor(&inner, |_, editor| editor::tag_suggestions(editor, &text))
+                    .unwrap_or_default();
+            ui.global::<EditorState>()
+                .set_tag_suggestions(strings(&suggestions));
+        });
+    }
+    {
+        let inner = Rc::clone(inner);
+        let weak = ui.as_weak();
+        es.on_tag_add(move |text| {
+            editor_event(&inner, EditorEvent::AddTag(&text));
+            if let Some(ui) = weak.upgrade() {
+                let es = ui.global::<EditorState>();
+                es.set_tag_input(SharedString::new());
+                es.set_tag_suggestions(strings(&[]));
+            }
+        });
+    }
+    {
+        let inner = Rc::clone(inner);
+        es.on_tag_remove(move |at| {
+            if let Ok(at) = usize::try_from(at) {
+                editor_event(&inner, EditorEvent::RemoveTag(at));
+            }
+        });
+    }
+    {
+        let inner = Rc::clone(inner);
+        let weak = ui.as_weak();
+        es.on_tag_suggested(move |at| {
+            let Some(ui) = weak.upgrade() else {
+                return;
+            };
+            let es = ui.global::<EditorState>();
+            let typed = es.get_tag_input();
+            let tag = usize::try_from(at).ok().and_then(|at| {
+                with_editor(&inner, |_, editor| {
+                    editor::tag_suggestions(editor, &typed).get(at).cloned()
+                })
+                .flatten()
+            });
+            if let Some(tag) = tag {
+                editor_event(&inner, EditorEvent::AddSuggestedTag(&tag));
+            }
+            es.set_tag_input(SharedString::new());
+            es.set_tag_suggestions(strings(&[]));
+        });
+    }
+    {
+        let inner = Rc::clone(inner);
+        let weak = ui.as_weak();
+        es.on_expiry_changed(move |enabled, year, month, day, hour, minute| {
+            let Some(ui) = weak.upgrade() else {
+                return;
+            };
+            let es = ui.global::<EditorState>();
+            // turned on for an entry that did not expire: the boxes start from a date of their own
+            let had_none =
+                with_editor(&inner, |_, editor| editor.expiry.is_none()).unwrap_or(false);
+            let typed = [year, month, day, hour, minute];
+            let parts = if enabled && had_none {
+                editor::default_expiry()
+            } else {
+                editor::expiry_parts(editor::expiry_from_parts(typed))
+            };
+            if enabled && parts != typed {
+                es.set_exp_year(parts[0]);
+                es.set_exp_month(parts[1]);
+                es.set_exp_day(parts[2]);
+                es.set_exp_hour(parts[3]);
+                es.set_exp_minute(parts[4]);
+            }
+            editor_event(&inner, EditorEvent::Expiry { enabled, parts });
+        });
+    }
+    {
+        let inner = Rc::clone(inner);
+        es.on_icon_picked(move |at| {
+            if let Ok(at) = usize::try_from(at) {
+                editor_event(&inner, EditorEvent::PickIcon(at));
+            }
+        });
+    }
+    {
+        let inner = Rc::clone(inner);
+        es.on_icon_add(move || editor_event(&inner, EditorEvent::AddCustomIcon));
+    }
+    {
+        let inner = Rc::clone(inner);
+        es.on_icon_delete(move |at| {
+            if let Ok(at) = usize::try_from(at) {
+                editor_event(&inner, EditorEvent::DeleteCustomIcon(at));
+            }
+        });
+    }
+    {
+        let inner = Rc::clone(inner);
+        es.on_picker_move(move |text, cursor| {
+            let Some(input) = nav::parse_key(&text, false, false, false) else {
+                return -1;
+            };
+            let custom = inner
+                .core
+                .borrow()
+                .state()
+                .map_or(0, |state| state.icons.icons.len());
+            usize::try_from(cursor)
+                .ok()
+                .and_then(|cursor| editor::picker_move(input.key, cursor, custom))
+                .and_then(|moved| i32::try_from(moved).ok())
+                .unwrap_or(-1)
+        });
+    }
+    {
+        let inner = Rc::clone(inner);
+        let weak = ui.as_weak();
+        es.on_field_add(move |name, protected| {
+            editor_event(
+                &inner,
+                EditorEvent::AddField {
+                    name: &name,
+                    protected,
+                },
+            );
+            if !name.trim().is_empty()
+                && let Some(ui) = weak.upgrade()
+            {
+                ui.global::<EditorState>()
+                    .set_new_field_name(SharedString::new());
+            }
+        });
+    }
+    {
+        let inner = Rc::clone(inner);
+        es.on_field_rename(move |at, name| {
+            if let Ok(at) = usize::try_from(at) {
+                editor_event(&inner, EditorEvent::RenameField(at, &name));
+            }
+        });
+    }
+    {
+        let inner = Rc::clone(inner);
+        es.on_field_value(move |at, value| {
+            if let Ok(at) = usize::try_from(at) {
+                editor_event(&inner, EditorEvent::FieldValue(at, &value));
+            }
+        });
+    }
+    {
+        let inner = Rc::clone(inner);
+        es.on_field_secret(move |at, value| {
+            if let Ok(at) = usize::try_from(at) {
+                editor_event(&inner, EditorEvent::FieldSecret(at, &value));
+            }
+        });
+    }
+    {
+        let inner = Rc::clone(inner);
+        es.on_field_protect(move |at, protected| {
+            if let Ok(at) = usize::try_from(at) {
+                editor_event(&inner, EditorEvent::FieldProtected(at, protected));
+            }
+        });
+    }
+    {
+        let inner = Rc::clone(inner);
+        es.on_field_toggle(move |at| {
+            if let Ok(at) = usize::try_from(at) {
+                editor_event(&inner, EditorEvent::ToggleField(at));
+            }
+        });
+    }
+    {
+        let inner = Rc::clone(inner);
+        es.on_field_remove(move |at| {
+            if let Ok(at) = usize::try_from(at) {
+                editor_event(&inner, EditorEvent::RemoveField(at));
+            }
+        });
+    }
+    {
+        let inner = Rc::clone(inner);
+        es.on_save(move || editor_event(&inner, EditorEvent::Save));
+    }
+    {
+        let inner = Rc::clone(inner);
+        es.on_cancel(move || editor_event(&inner, EditorEvent::Cancel));
     }
 }
 

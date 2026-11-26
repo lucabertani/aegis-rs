@@ -27,6 +27,7 @@
 //! |                 | `Insert`, `F2`, `Delete`    | new subgroup, rename, delete the group        |
 //! | entry list      | `Up` `Down` `Home` `End` `PageUp` `PageDown` | select an entry              |
 //! |                 | `Left`, `Right`             | go to the groups / to the details             |
+//! |                 | `Enter`                     | edit the selected entry (also a double click) |
 //! |                 | `Delete`                    | delete the selected entry                     |
 //! | details         | `Up` `Down` `PageUp` `PageDown` `Home` `End` | scroll (in the markup)       |
 //! | a dialog        | `Tab`, `Shift+Tab`, `Left`, `Right` | move between its buttons (the focus stays inside it) |
@@ -193,8 +194,9 @@ pub(crate) fn on_key(
     let Some(main) = state.main.as_deref() else {
         return Vec::new();
     };
-    // a dialog has its own keys, in the markup, and takes every key while it is open
-    if !state.dialogs.is_empty() {
+    // a dialog has its own keys, in the markup, and takes every key while it is open; the editor
+    // has its own too (`editor.rs`) and covers the panes
+    if !state.dialogs.is_empty() || state.editor.is_some() {
         return Vec::new();
     }
     let KeyInput {
@@ -290,6 +292,10 @@ fn entries_key(main: &MainWindow, key: Key, page_rows: usize) -> Vec<Effect> {
         }
         Key::Left => vec![Effect::Focus(Pane::Groups)],
         Key::Right if main.detail.is_some() => vec![Effect::Focus(Pane::Detail)],
+        Key::Enter => match main.detail.as_deref() {
+            Some(detail) => vec![main_action(MainAction::EditEntry(detail.id))],
+            None => Vec::new(),
+        },
         Key::Delete => match main.detail.as_deref() {
             Some(detail) => vec![main_action(MainAction::DeleteEntry(detail.id))],
             None => Vec::new(),
@@ -389,6 +395,8 @@ fn global_key(main: &MainWindow, key: Key, ctrl: bool, shift: bool) -> Vec<Effec
 pub(crate) enum Command {
     Save,
     Lock,
+    NewEntry,
+    EditEntry,
     NewGroup,
     RenameGroup,
     DeleteGroup,
@@ -420,7 +428,7 @@ pub(crate) fn command(state: &Snapshot, revealed: &impl Revealed, command: Comma
     let Some(main) = state.main.as_deref() else {
         return Vec::new();
     };
-    if !state.dialogs.is_empty() {
+    if !state.dialogs.is_empty() || state.editor.is_some() {
         return Vec::new();
     }
     match command {
@@ -467,6 +475,16 @@ fn command_in(main: &MainWindow, command: Command) -> Vec<Effect> {
     let effect = match command {
         Command::Save => app(AppAction::Save),
         Command::Lock => app(AppAction::Lock),
+        Command::NewEntry => match group {
+            Some(group) if available.new_entry => {
+                main_action(MainAction::NewEntry { group: group.id })
+            }
+            _ => return Vec::new(),
+        },
+        Command::EditEntry => match detail {
+            Some(detail) => main_action(MainAction::EditEntry(detail.id)),
+            None => return Vec::new(),
+        },
         Command::NewGroup => match group {
             Some(group) if available.new_group => Effect::PromptNewGroup(group.id),
             _ => return Vec::new(),
@@ -539,12 +557,27 @@ fn command_in(main: &MainWindow, command: Command) -> Vec<Effect> {
     vec![effect]
 }
 
+/// A double click on the entry list row at `position`: the editor opens on that entry. (The first
+/// click of the double click has selected it already.)
+pub(crate) fn open_entry(state: &Snapshot, position: usize) -> Vec<Effect> {
+    let Some(main) = state.main.as_deref() else {
+        return Vec::new();
+    };
+    if !state.dialogs.is_empty() || state.editor.is_some() {
+        return Vec::new();
+    }
+    match main.list.rows.row(position) {
+        Some(row) => vec![main_action(MainAction::EditEntry(row.id))],
+        None => Vec::new(),
+    }
+}
+
 /// A click on the entry list row at `position`.
 pub(crate) fn click_entry(state: &Snapshot, position: usize) -> Vec<Effect> {
     let Some(main) = state.main.as_deref() else {
         return Vec::new();
     };
-    if !state.dialogs.is_empty() {
+    if !state.dialogs.is_empty() || state.editor.is_some() {
         return Vec::new();
     }
     match main.list.rows.row(position) {
@@ -560,7 +593,7 @@ pub(crate) fn click_group(state: &Snapshot, position: usize) -> Vec<Effect> {
     let Some(main) = state.main.as_deref() else {
         return Vec::new();
     };
-    if !state.dialogs.is_empty() {
+    if !state.dialogs.is_empty() || state.editor.is_some() {
         return Vec::new();
     }
     match main.groups.nodes.get(position) {
@@ -576,7 +609,7 @@ pub(crate) fn toggle_group(state: &Snapshot, position: usize) -> Vec<Effect> {
     let Some(main) = state.main.as_deref() else {
         return Vec::new();
     };
-    if !state.dialogs.is_empty() {
+    if !state.dialogs.is_empty() || state.editor.is_some() {
         return Vec::new();
     }
     match main.groups.nodes.get(position) {

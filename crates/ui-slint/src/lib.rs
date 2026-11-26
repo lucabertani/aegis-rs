@@ -17,7 +17,7 @@
 //! gui.run(actions)?;                      // returns when `quit.quit()` is called
 //! ```
 //!
-//! # What is drawn (steps 4.0 to 4.3)
+//! # What is drawn (steps 4.0 to 4.4a)
 //!
 //! One window. While no database is unlocked it shows the **unlock screen** or, after "New
 //! database", the **new database form** (step 4.3); while one is unlocked it is the **main window**
@@ -28,18 +28,29 @@
 //! can be reached and used with the keyboard; the keys are listed in `nav.rs`. The unlock screen
 //! and the form (`unlock.slint`) are keyboard-driven too (keys in `unlock.rs`); the encryption
 //! settings of the form are a component of their own (`crypto.slint`, `CryptoForm`) that the
-//! database settings window (step 4.10) draws again. The editor, the settings, the About screen and the quick-search
-//! popup are accepted in the state and not drawn yet (steps 4.4 to 4.7).
+//! database settings window (step 4.10) draws again.
+//!
+//! The **entry editor** (step 4.4a, `editor.slint` and `editor.rs`) is a screen of the same window,
+//! drawn over the panes while the app holds a draft: title, user name, password (a mask until it is
+//! revealed; typing replaces it), URL, notes, tags, expiry, icon (the picker shows the 69 standard
+//! icons and the custom ones of the database, which are PNG images drawn by Slint's own decoder),
+//! and custom fields (add, rename, edit, protect, remove). Every change is an action for the app's
+//! draft; the GUI keeps no draft of its own, and a box the user is typing in is not overwritten by
+//! the app's copy. Attachments, history and the password generator (4.4b), the one-time password
+//! (4.5) and passkeys are in the contract but not drawn yet. The settings, the About screen and the
+//! quick-search popup are accepted in the state and not drawn yet (steps 4.6 and 4.7).
 //!
 //! The look (palette, metrics, fonts), the icons and the base components are in `ui/` (see the
 //! gallery: `cargo run --release -p aegis-ui-slint --example gallery`). The main window can be
 //! tried with made-up data, with the real GUI and a small fake app:
 //! `cargo run --release -p aegis-ui-slint --example main_window_demo`; the unlock screen and the
-//! new database form likewise: `cargo run --release -p aegis-ui-slint --example unlock_demo`.
+//! new database form likewise: `cargo run --release -p aegis-ui-slint --example unlock_demo`; and
+//! the entry editor, with custom icons drawn as PNG: `cargo run --release -p aegis-ui-slint --example
+//! editor_demo -- --editor` (options in the file).
 //!
 //! Where things are: `model.rs` folds the updates of the app and says what changed, `views.rs`
 //! turns the state into what the markup draws, `nav.rs` turns keys and clicks into actions,
-//! `unlock.rs` does both for the unlock screen and the form,
+//! `unlock.rs` does both for the unlock screen and the form, `editor.rs` for the editor,
 //! `signals.rs` is what the window tells the app by itself, `shell.rs` is the only file that
 //! touches the Slint window. All but the last are plain Rust and are tested without a window.
 //!
@@ -64,6 +75,7 @@
 
 #[cfg(test)]
 mod contrast;
+mod editor;
 pub mod icons;
 mod model;
 mod nav;

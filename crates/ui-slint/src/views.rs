@@ -7,8 +7,8 @@
 //! text comes from the app inside the state.
 
 use aegis_ui_api::{
-    Catalog, ChoiceRole, Dialog, DialogKind, EntryDetail, EntryRow, GroupNode, IconRef, MainWindow,
-    NoticeKind, RevealTarget, TextKey, TotpStatus,
+    Catalog, ChoiceRole, CustomIconId, Dialog, DialogKind, EntryDetail, EntryRow, GroupNode,
+    IconRef, MainWindow, NoticeKind, RevealTarget, TextKey, TotpStatus,
 };
 
 use crate::icons;
@@ -23,10 +23,17 @@ const ICON_BIN: u8 = 43;
 /// The icon of an entry that names none: the key.
 const ICON_ENTRY: u8 = 0;
 
-/// The glyph (a character of the icon font) of a group.
-///
-/// A custom image is not drawn yet: decoding a PNG needs a Slint feature that is not built in
-/// (`image-default-formats`, D78), so such a group shows its folder.
+/// The custom image an icon asks for, if it is one. The glyph functions below give what is drawn
+/// while the image is not available (not in the table, or not a PNG that can be decoded).
+pub(crate) fn custom_of(icon: Option<IconRef>) -> Option<CustomIconId> {
+    match icon {
+        Some(IconRef::Custom(id)) => Some(id),
+        Some(IconRef::Standard(_)) | None => None,
+    }
+}
+
+/// The glyph (a character of the icon font) of a group, or the one that stands in for its custom
+/// image.
 pub(crate) fn group_glyph(node: &GroupNode) -> char {
     if node.is_recycle_bin {
         return icons::standard_glyph(ICON_BIN);
@@ -40,7 +47,8 @@ pub(crate) fn group_glyph(node: &GroupNode) -> char {
     }
 }
 
-/// The glyph of an entry (a custom image shows the key, see [`group_glyph`]).
+/// The glyph of an entry (a custom image that cannot be drawn shows the key, see
+/// [`group_glyph`]).
 pub(crate) fn entry_glyph(icon: Option<IconRef>) -> char {
     match icon {
         Some(IconRef::Standard(number)) => icons::standard_glyph(number),
@@ -57,8 +65,27 @@ pub(crate) struct GroupRowView {
     pub expanded: bool,
     pub selected: bool,
     pub glyph: char,
+    /// The custom image of the group, drawn in place of the glyph when it is available.
+    pub custom: Option<CustomIconId>,
     /// Number of entries directly in the group; empty when there are none.
     pub count: String,
+}
+
+/// The name shown for a group. The root of a database may have no name: it then shows the name
+/// of the database and, when that is empty too, the name of the file (D86/296).
+pub(crate) fn group_name(main: &MainWindow, node: &GroupNode) -> String {
+    if node.depth > 0 || !node.name.is_empty() {
+        return node.name.clone();
+    }
+    if !main.header.name.is_empty() {
+        return main.header.name.clone();
+    }
+    main.header
+        .path
+        .rsplit(['\\', '/'])
+        .next()
+        .unwrap_or_default()
+        .to_owned()
 }
 
 /// The rows of the group tree, in display order.
@@ -67,12 +94,13 @@ pub(crate) fn group_rows(main: &MainWindow) -> Vec<GroupRowView> {
         .nodes
         .iter()
         .map(|node| GroupRowView {
-            name: node.name.clone(),
+            name: group_name(main, node),
             depth: i32::from(node.depth),
             has_children: node.has_children,
             expanded: node.expanded,
             selected: main.selected_group == Some(node.id),
             glyph: group_glyph(node),
+            custom: custom_of(node.icon),
             count: if node.entry_count == 0 {
                 String::new()
             } else {
@@ -99,6 +127,7 @@ pub(crate) struct EntryRowView {
     /// The URL, or the path of the group while a search lists the whole database.
     pub third: String,
     pub glyph: char,
+    pub custom: Option<CustomIconId>,
     pub expired: bool,
     /// The entry is in the recycle bin.
     pub in_bin: bool,
@@ -115,6 +144,7 @@ pub(crate) fn entry_row_view(row: &EntryRow, searching: bool) -> EntryRowView {
             row.url.clone()
         },
         glyph: entry_glyph(row.icon),
+        custom: custom_of(row.icon),
         expired: row.expired,
         in_bin: row.in_recycle_bin,
     }
@@ -175,6 +205,7 @@ pub(crate) enum TotpView {
 pub(crate) struct DetailView {
     pub title: String,
     pub glyph: char,
+    pub custom: Option<CustomIconId>,
     pub username: String,
     pub url: String,
     pub notes: String,
@@ -260,6 +291,7 @@ pub(crate) fn detail_view(
     DetailView {
         title: detail.title.clone(),
         glyph: entry_glyph(detail.icon),
+        custom: custom_of(detail.icon),
         username: detail.username.clone(),
         url: detail.url.clone(),
         notes: detail.notes.clone(),
@@ -404,6 +436,8 @@ pub(crate) fn dialog_view(dialog: &Dialog) -> DialogView {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub(crate) struct Commands {
     pub save: bool,
+    pub new_entry: bool,
+    pub edit_entry: bool,
     pub new_group: bool,
     pub rename_group: bool,
     pub delete_group: bool,
@@ -422,6 +456,10 @@ pub(crate) fn commands(main: &MainWindow) -> Commands {
     let entry = main.detail.as_deref();
     Commands {
         save: main.header.unsaved,
+        // an entry is created in the group that is shown: not while a search lists the whole
+        // database, and not in the recycle bin
+        new_entry: group.is_some_and(|g| !g.is_recycle_bin && !g.in_recycle_bin),
+        edit_entry: entry.is_some(),
         new_group: group.is_some_and(|g| !g.is_recycle_bin && !g.in_recycle_bin),
         rename_group: group.is_some_and(|g| !g.is_recycle_bin && !g.in_recycle_bin),
         // the root cannot be deleted
@@ -831,6 +869,100 @@ mod tests {
         assert!(!commands(&main).save);
         main.header.unsaved = true;
         assert!(commands(&main).save);
+    }
+
+    #[test]
+    fn an_entry_can_be_created_where_a_group_is_shown_and_edited_when_one_is_selected() {
+        let mut bin = node(2, 1, "Bin");
+        bin.is_recycle_bin = true;
+        let mut old = node(3, 2, "Old");
+        old.in_recycle_bin = true;
+        let nodes = vec![node(1, 0, "Root"), bin, old, node(4, 1, "Mail")];
+        // a search lists the whole database: no group to create in
+        assert!(!commands(&main_with(nodes.clone(), None)).new_entry);
+        assert!(commands(&main_with(nodes.clone(), Some(1))).new_entry);
+        assert!(commands(&main_with(nodes.clone(), Some(4))).new_entry);
+        // not in the recycle bin, nor in a group inside it
+        assert!(!commands(&main_with(nodes.clone(), Some(2))).new_entry);
+        assert!(!commands(&main_with(nodes.clone(), Some(3))).new_entry);
+        let mut main = main_with(nodes, Some(4));
+        assert!(!commands(&main).edit_entry);
+        main.detail = Some(Box::new(detail()));
+        assert!(commands(&main).edit_entry);
+    }
+
+    #[test]
+    fn the_root_without_a_name_shows_the_database_or_the_file() {
+        let mut root = node(1, 0, "");
+        root.has_children = true;
+        let nodes = vec![root, node(2, 1, "Mail"), node(3, 1, "")];
+        let mut main = main_with(nodes, Some(1));
+        // the database's name first
+        let names: Vec<String> = group_rows(&main).into_iter().map(|row| row.name).collect();
+        assert_eq!(
+            names,
+            ["Family", "Mail", ""],
+            "only the root is named for its database"
+        );
+        // then the name of the file, in either kind of path
+        main.header.name.clear();
+        main.header.path = "C:\\Users\\me\\Passwords.kdbx".to_owned();
+        assert_eq!(group_rows(&main)[0].name, "Passwords.kdbx");
+        main.header.path = "/home/me/work.kdbx".to_owned();
+        assert_eq!(group_rows(&main)[0].name, "work.kdbx");
+        main.header.path = "bare.kdbx".to_owned();
+        assert_eq!(group_rows(&main)[0].name, "bare.kdbx");
+        main.header.path.clear();
+        assert_eq!(group_rows(&main)[0].name, "");
+        // a root that has a name keeps it
+        main.groups = GroupTree {
+            nodes: Arc::from(vec![node(1, 0, "Everything")]),
+        };
+        assert_eq!(group_rows(&main)[0].name, "Everything");
+    }
+
+    #[test]
+    fn a_custom_icon_is_asked_for_by_its_id_and_has_a_glyph_to_stand_in() {
+        let id = CustomIconId::from_bytes([5; 16]);
+        assert_eq!(custom_of(Some(IconRef::Custom(id))), Some(id));
+        assert_eq!(custom_of(Some(IconRef::Standard(3))), None);
+        assert_eq!(custom_of(None), None);
+
+        let mut group = node(1, 1, "G");
+        group.icon = Some(IconRef::Custom(id));
+        let main = main_with(vec![group], Some(1));
+        let row = &group_rows(&main)[0];
+        assert_eq!(row.custom, Some(id));
+        assert_eq!(
+            row.glyph,
+            icons::standard_glyph(48),
+            "the folder, until the image is there"
+        );
+
+        let entry = EntryRow {
+            id: EntryId::from_bytes([1; 16]),
+            title: String::new(),
+            username: String::new(),
+            url: String::new(),
+            group_path: String::new(),
+            icon: Some(IconRef::Custom(id)),
+            expired: false,
+            has_totp: false,
+            has_attachments: false,
+            in_recycle_bin: false,
+        };
+        let view = entry_row_view(&entry, false);
+        assert_eq!(view.custom, Some(id));
+        assert_eq!(
+            view.glyph,
+            icons::standard_glyph(0),
+            "the key, until the image is there"
+        );
+
+        let mut shown = detail();
+        shown.icon = Some(IconRef::Custom(id));
+        let view = detail_view(&shown, &Reveals(Vec::new()), &catalog());
+        assert_eq!(view.custom, Some(id));
     }
 
     #[test]

@@ -1,0 +1,1049 @@
+// The entry editor (step 4.4a): a screen of the main window, drawn over the panes while the app
+// holds a draft. Every box edits the app's draft (an action per change) and shows what the app
+// sends back; nothing is decided here. All of its state lives in the global `EditorState`, which
+// Rust (`src/shell.rs`) fills and listens to, so the screen has no property to wire one by one.
+// No visible string is written here: every label comes from `EditorState.t` (the app's
+// catalogue) or from the data.
+//
+// What is not here yet: attachments, history and the password generator (4.4b), the one-time
+// password (4.5).
+
+import { Skin } from "skin.slint";
+import { Icon, IconName } from "icon.slint";
+import { Button, ButtonKind, IconButton } from "button.slint";
+import { TextField, PasswordField, MultilineField, NumberField } from "fields.slint";
+import { CheckBox } from "choices.slint";
+import { Label, SectionHeader, Separator } from "text.slint";
+import { TagChip } from "feedback.slint";
+import { ScrollView } from "std-widgets.slint";
+import { EditorLabels, EditorFieldData } from "data.slint";
+
+export global EditorState {
+    in-out property <bool> open: false;
+    in property <EditorLabels> t;
+    in property <bool> is-new: true;
+    // the group of the entry, or the database
+    in property <string> place;
+
+    // the boxes (the typed text is the box's own while the user types; see `editor.rs`)
+    in-out property <string> title;
+    in-out property <string> username;
+    in-out property <string> url;
+    in-out property <string> notes;
+    in-out property <string> password;
+    in-out property <bool> password-revealed: false;
+    in property <bool> password-has-value: false;
+    // 0 very weak to 4 very strong, -1: no meter
+    in property <int> strength-level: -1;
+    in property <string> strength-label;
+
+    in property <[string]> tags;
+    in-out property <string> tag-input;
+    in property <[string]> tag-suggestions;
+
+    in-out property <bool> expires: false;
+    in-out property <int> exp-year: 2030;
+    in-out property <int> exp-month: 1;
+    in-out property <int> exp-day: 1;
+    in-out property <int> exp-hour: 0;
+    in-out property <int> exp-minute: 0;
+
+    in property <string> icon-glyph;
+    in property <image> icon-image;
+    // the position of the icon in the picker, -1: the default icon
+    in property <int> icon-current: -1;
+    in property <[string]> std-glyphs;
+    in property <[image]> custom-images;
+
+    in-out property <[EditorFieldData]> fields;
+    in-out property <string> new-field-name;
+    in-out property <bool> new-field-protected: false;
+
+    in property <string> err-title;
+    in property <string> err-username;
+    in property <string> err-password;
+    in property <string> err-url;
+    in property <string> err-notes;
+    in property <string> err-tags;
+    in property <string> err-expiry;
+    in property <string> err-icon;
+    in property <string> err-general;
+
+    // changes when the keyboard must go back into the editor (a dialog closed)
+    in-out property <int> refocus: 0;
+
+    // every key the boxes do not take: Rust says whether it took it
+    callback key(string, bool, bool, bool) -> bool;
+    // a plain box was edited: 0 title, 1 user name, 2 URL, 3 notes, 4 password
+    callback edited(int, string);
+    // a box took or lost the keyboard: 0..5 as above and 5 the tag box, 6 the name and 7 the value
+    // of a custom field (the row number is the second argument)
+    callback box-focus(int, int, bool);
+    callback toggle-password();
+    callback tag-input-edited(string);
+    callback tag-add(string);
+    callback tag-remove(int);
+    callback tag-suggested(int);
+    callback expiry-changed(bool, int, int, int, int, int);
+    callback icon-picked(int);
+    callback icon-add();
+    callback icon-delete(int);
+    // an arrow key in the picker: the new cursor, or -1 when it is not a movement
+    callback picker-move(string, int) -> int;
+    callback field-add(string, bool);
+    callback field-rename(int, string);
+    callback field-value(int, string);
+    callback field-secret(int, string);
+    callback field-protect(int, bool);
+    callback field-toggle(int);
+    callback field-remove(int);
+    callback save();
+    callback cancel();
+}
+
+// A label over a box, with the message of the app under it.
+component FormRow inherits VerticalLayout {
+    in property <string> label;
+    in property <string> error;
+
+    spacing: Skin.space-s;
+    if root.label != "": SectionHeader {
+        text: root.label;
+    }
+    @children
+    if root.error != "": Text {
+        text: root.error;
+        color: Skin.danger;
+        font-size: Skin.font-size-small;
+        wrap: word-wrap;
+    }
+}
+
+// The button that shows the icon of the entry and opens the picker.
+component IconChoice inherits Rectangle {
+    in property <string> glyph;
+    in property <image> image;
+    in property <bool> active: false;
+    out property <bool> has-focus: fs.has-focus;
+    callback clicked;
+
+    public function take-focus() {
+        fs.focus();
+    }
+
+    forward-focus: fs;
+    width: 48px;
+    height: Skin.control-height;
+    background: root.active ? Skin.hover : ta.pressed ? Skin.pressed : ta.has-hover ? Skin.hover : Skin.input-bg;
+    border-width: fs.has-focus ? Skin.focus-width : Skin.border-width;
+    border-color: fs.has-focus ? Skin.focus-ring : Skin.field-border;
+    border-radius: Skin.radius;
+
+    Icon {
+        x: (root.width - self.width) / 2 - 6px;
+        y: (root.height - self.height) / 2;
+        glyph: root.glyph;
+        image: root.image;
+        size: 18px;
+        icon-color: Skin.text;
+    }
+    Icon {
+        x: root.width - self.width - 6px;
+        y: (root.height - self.height) / 2;
+        name: IconName.chevron-down;
+        size: 10px;
+        icon-color: Skin.text-secondary;
+    }
+    ta := TouchArea {
+        clicked => {
+            fs.focus();
+            root.clicked();
+        }
+    }
+    fs := FocusScope {
+        key-pressed(event) => {
+            if event.text == " " || event.text == Key.Return {
+                root.clicked();
+                return accept;
+            }
+            reject
+        }
+    }
+}
+
+// One icon of the picker.
+component IconCell inherits Rectangle {
+    in property <string> glyph;
+    // drawn when there is neither a glyph nor an image (a custom icon that cannot be decoded)
+    in property <IconName> name: IconName.none;
+    in property <image> image;
+    // the icon the entry has now
+    in property <bool> current: false;
+    // the cursor of the keyboard is here
+    in property <bool> cursor: false;
+    callback clicked;
+
+    width: 32px;
+    height: 32px;
+    border-radius: Skin.radius;
+    background: root.current ? Skin.selection-bg : ta.has-hover ? Skin.hover : transparent;
+    border-width: root.cursor ? Skin.focus-width : 0px;
+    border-color: Skin.focus-ring;
+
+    Icon {
+        x: (root.width - self.width) / 2;
+        y: (root.height - self.height) / 2;
+        name: root.name;
+        glyph: root.glyph;
+        image: root.image;
+        size: 20px;
+        icon-color: root.current ? Skin.selection-text : Skin.text;
+    }
+    ta := TouchArea {
+        clicked => {
+            root.clicked();
+        }
+    }
+}
+
+// The picker of the icon: the 69 standard icons, then the custom ones of the database, with the
+// buttons to add one and to delete the one under the cursor. It is one focus scope: arrows move
+// the cursor (Rust knows the grid, `picker-move`), Enter or Space chooses, Delete deletes a custom
+// icon, Escape closes.
+component IconPicker inherits Rectangle {
+    in property <EditorLabels> t;
+    in property <[string]> std-glyphs;
+    in property <[image]> custom-images;
+    in property <int> current: -1;
+    in-out property <int> cursor: 0;
+    callback picked(int);
+    callback add-custom();
+    callback delete-custom(int);
+    callback move(string, int) -> int;
+    callback closed();
+
+    property <length> cell: 34px;
+    property <int> columns: 12;
+    property <int> standard: root.std-glyphs.length;
+
+    height: body.preferred-height;
+    background: Skin.panel;
+    border-width: scope.has-focus ? Skin.focus-width : Skin.border-width;
+    border-color: scope.has-focus ? Skin.focus-ring : Skin.border-strong;
+    border-radius: Skin.radius;
+    init => {
+        root.cursor = root.current >= 0 ? root.current : 0;
+        scope.focus();
+    }
+
+    scope := FocusScope {
+        key-pressed(event) => {
+            if event.text == Key.Escape {
+                root.closed();
+                return accept;
+            }
+            if event.text == Key.Return || event.text == " " {
+                root.picked(root.cursor);
+                return accept;
+            }
+            if event.text == Key.Delete {
+                if root.cursor >= root.standard {
+                    root.delete-custom(root.cursor - root.standard);
+                }
+                return accept;
+            }
+            let next = root.move(event.text, root.cursor);
+            if next >= 0 {
+                root.cursor = next;
+                return accept;
+            }
+            reject
+        }
+
+        body := VerticalLayout {
+            padding: Skin.space-l;
+            spacing: Skin.space-m;
+            SectionHeader {
+                text: root.t.standard-icons;
+            }
+            Rectangle {
+                height: ceil(root.standard / root.columns) * root.cell;
+                for glyph[i] in root.std-glyphs: IconCell {
+                    x: mod(i, root.columns) * root.cell;
+                    y: floor(i / root.columns) * root.cell;
+                    glyph: glyph;
+                    current: i == root.current;
+                    cursor: scope.has-focus && i == root.cursor;
+                    clicked => {
+                        root.cursor = i;
+                        root.picked(i);
+                    }
+                }
+            }
+            SectionHeader {
+                text: root.t.custom-icons;
+            }
+            if root.custom-images.length > 0: Rectangle {
+                height: ceil(root.custom-images.length / root.columns) * root.cell;
+                for image[i] in root.custom-images: IconCell {
+                    x: mod(i, root.columns) * root.cell;
+                    y: floor(i / root.columns) * root.cell;
+                    name: IconName.note;
+                    image: image;
+                    current: root.standard + i == root.current;
+                    cursor: scope.has-focus && root.standard + i == root.cursor;
+                    clicked => {
+                        root.cursor = root.standard + i;
+                        root.picked(root.standard + i);
+                    }
+                }
+            }
+            HorizontalLayout {
+                spacing: Skin.space-m;
+                alignment: start;
+                Button {
+                    text: root.t.add-custom-icon;
+                    icon: IconName.add;
+                    focusable: false;
+                    clicked => {
+                        scope.focus();
+                        root.add-custom();
+                    }
+                }
+                if root.cursor >= root.standard: Button {
+                    text: root.t.delete;
+                    icon: IconName.delete;
+                    kind: ButtonKind.danger;
+                    focusable: false;
+                    clicked => {
+                        scope.focus();
+                        root.delete-custom(root.cursor - root.standard);
+                    }
+                }
+            }
+        }
+    }
+}
+
+// The five segments that show how strong the password is.
+component StrengthBar inherits HorizontalLayout {
+    in property <int> level: 0;
+    in property <string> label;
+
+    spacing: Skin.space-m;
+    alignment: start;
+    VerticalLayout {
+        alignment: center;
+        HorizontalLayout {
+            spacing: Skin.space-s;
+            for segment in 5: Rectangle {
+                width: 24px;
+                height: 4px;
+                border-radius: 2px;
+                background: segment <= root.level
+                    ? (root.level <= 1 ? Skin.danger : root.level == 2 ? Skin.warning : Skin.success)
+                    : Skin.border-strong;
+            }
+        }
+    }
+    Text {
+        text: root.label;
+        color: Skin.text-secondary;
+        font-size: Skin.font-size-small;
+        vertical-alignment: center;
+    }
+}
+
+// A tag of the database offered while a tag is typed.
+component Suggestion inherits Rectangle {
+    in property <string> text;
+    callback clicked;
+
+    height: 22px;
+    preferred-width: label.preferred-width + 2 * Skin.space-m;
+    border-radius: Skin.radius;
+    border-width: Skin.border-width;
+    border-color: Skin.border-strong;
+    background: ta.pressed ? Skin.pressed : ta.has-hover ? Skin.hover : transparent;
+    label := Text {
+        x: Skin.space-m;
+        text: root.text;
+        color: Skin.text;
+        font-size: Skin.font-size-small;
+        vertical-alignment: center;
+    }
+    ta := TouchArea {
+        clicked => {
+            root.clicked();
+        }
+    }
+}
+
+export component EditorScreen inherits Rectangle {
+    property <bool> picker-open: false;
+    property <string> mask: "••••••••";
+    // A row or a tag that held the keyboard can go away (removed), and the keyboard would be
+    // nowhere: after the user adds or removes one, it goes to the box of its list. (Adding a field
+    // from a form that is scrolled also loses it, so it is given back the same way.)
+    property <bool> fields-touched: false;
+    property <int> field-count: EditorState.fields.length;
+    property <bool> tags-touched: false;
+    property <int> tag-count: EditorState.tags.length;
+    // (the keyboard is lost while the form lays itself out again, so it is given back a moment
+    // later, not in the handler)
+    changed field-count => {
+        if root.fields-touched {
+            root.fields-touched = false;
+            fields-timer.running = true;
+        }
+    }
+    changed tag-count => {
+        if root.tags-touched {
+            root.tags-touched = false;
+            tags-timer.running = true;
+        }
+    }
+    fields-timer := Timer {
+        interval: 50ms;
+        running: false;
+        triggered => {
+            self.running = false;
+            new-field-box.focus();
+        }
+    }
+    tags-timer := Timer {
+        interval: 50ms;
+        running: false;
+        triggered => {
+            self.running = false;
+            tag-box.focus();
+        }
+    }
+
+    // scrolls the form so that a box that took the keyboard is in view
+    function reveal(y: length, h: length) {
+        let top = y - content.absolute-position.y;
+        if top + sv.content-y < 0px {
+            sv.content-y = -top;
+        } else if top + h + sv.content-y > sv.visible-height {
+            sv.content-y = sv.visible-height - top - h;
+        }
+    }
+
+    property <int> refocus: EditorState.refocus;
+
+    background: Skin.bg;
+    init => {
+        title-box.focus();
+    }
+    changed refocus => {
+        title-box.focus();
+    }
+
+    TouchArea { }
+    FocusScope {
+        key-pressed(event) => {
+            if EditorState.key(event.text, event.modifiers.control, event.modifiers.shift,
+                    event.modifiers.alt) {
+                return accept;
+            }
+            reject
+        }
+
+        VerticalLayout {
+            // the header
+            Rectangle {
+                height: 52px;
+                background: Skin.panel;
+                HorizontalLayout {
+                    padding-left: Skin.space-xl;
+                    padding-right: Skin.space-xl;
+                    spacing: Skin.space-l;
+                    VerticalLayout {
+                        alignment: center;
+                        Text {
+                            text: EditorState.is-new ? EditorState.t.heading-new : EditorState.t.heading-edit;
+                            color: Skin.text;
+                            font-size: Skin.font-size-large;
+                            font-weight: 600;
+                        }
+                    }
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        alignment: center;
+                        Text {
+                            text: EditorState.place;
+                            color: Skin.text-secondary;
+                            font-size: Skin.font-size;
+                            overflow: elide;
+                        }
+                    }
+                }
+            }
+            Separator { }
+
+            sv := ScrollView {
+                vertical-stretch: 1;
+                content := VerticalLayout {
+                    padding-top: Skin.space-xl;
+                    padding-bottom: Skin.space-xl;
+                    padding-left: max(Skin.space-xl, (root.width - 720px) / 2);
+                    padding-right: max(Skin.space-xl, (root.width - 720px) / 2);
+                    spacing: Skin.space-l;
+
+                    // icon and title
+                    HorizontalLayout {
+                        spacing: Skin.space-m;
+                        FormRow {
+                            width: 48px;
+                            label: EditorState.t.icon;
+                            error: "";
+                            icon-button := IconChoice {
+                                changed has-focus => {
+                                    if self.has-focus {
+                                        root.reveal(self.absolute-position.y, self.height);
+                                    }
+                                }
+                                glyph: EditorState.icon-glyph;
+                                image: EditorState.icon-image;
+                                active: root.picker-open;
+                                clicked => {
+                                    root.picker-open = !root.picker-open;
+                                }
+                            }
+                        }
+                        FormRow {
+                            horizontal-stretch: 1;
+                            label: EditorState.t.title;
+                            error: EditorState.err-title;
+                            title-box := TextField {
+                                text <=> EditorState.title;
+                                clearable: false;
+                                focus-gained(y, h) => {
+                                    root.reveal(y, h);
+                                }
+                                edited(text) => {
+                                    EditorState.edited(0, text);
+                                }
+                                accepted(text) => {
+                                    EditorState.save();
+                                }
+                                changed focused => {
+                                    EditorState.box-focus(0, 0, self.focused);
+                                }
+                            }
+                        }
+                    }
+                    if root.picker-open: IconPicker {
+                        t: EditorState.t;
+                        std-glyphs: EditorState.std-glyphs;
+                        custom-images: EditorState.custom-images;
+                        current: EditorState.icon-current;
+                        picked(index) => {
+                            root.picker-open = false;
+                            icon-button.take-focus();
+                            EditorState.icon-picked(index);
+                        }
+                        add-custom => {
+                            EditorState.icon-add();
+                        }
+                        delete-custom(index) => {
+                            EditorState.icon-delete(index);
+                        }
+                        move(key, cursor) => {
+                            return EditorState.picker-move(key, cursor);
+                        }
+                        closed => {
+                            root.picker-open = false;
+                            icon-button.take-focus();
+                        }
+                    }
+                    if EditorState.err-icon != "": Text {
+                        text: EditorState.err-icon;
+                        color: Skin.danger;
+                        font-size: Skin.font-size-small;
+                        wrap: word-wrap;
+                    }
+
+                    FormRow {
+                        label: EditorState.t.username;
+                        error: EditorState.err-username;
+                        TextField {
+                            text <=> EditorState.username;
+                            clearable: false;
+                            focus-gained(y, h) => {
+                                root.reveal(y, h);
+                            }
+                            edited(text) => {
+                                EditorState.edited(1, text);
+                            }
+                            accepted(text) => {
+                                EditorState.save();
+                            }
+                            changed focused => {
+                                EditorState.box-focus(1, 0, self.focused);
+                            }
+                        }
+                    }
+
+                    FormRow {
+                        label: EditorState.t.password;
+                        error: EditorState.err-password;
+                        PasswordField {
+                            managed: true;
+                            text <=> EditorState.password;
+                            revealed: EditorState.password-revealed;
+                            placeholder: EditorState.password-has-value && !EditorState.password-revealed ? root.mask : "";
+                            show-tooltip: EditorState.t.show;
+                            hide-tooltip: EditorState.t.hide;
+                            focus-gained(y, h) => {
+                                root.reveal(y, h);
+                            }
+                            edited(text) => {
+                                EditorState.edited(4, text);
+                            }
+                            reveal-toggled => {
+                                EditorState.toggle-password();
+                            }
+                            changed focused => {
+                                EditorState.box-focus(4, 0, self.focused);
+                            }
+                        }
+                        if EditorState.strength-level >= 0: StrengthBar {
+                            level: EditorState.strength-level;
+                            label: EditorState.strength-label;
+                        }
+                    }
+
+                    FormRow {
+                        label: EditorState.t.url;
+                        error: EditorState.err-url;
+                        TextField {
+                            text <=> EditorState.url;
+                            clearable: false;
+                            focus-gained(y, h) => {
+                                root.reveal(y, h);
+                            }
+                            edited(text) => {
+                                EditorState.edited(2, text);
+                            }
+                            accepted(text) => {
+                                EditorState.save();
+                            }
+                            changed focused => {
+                                EditorState.box-focus(2, 0, self.focused);
+                            }
+                        }
+                    }
+
+                    FormRow {
+                        label: EditorState.t.notes;
+                        error: EditorState.err-notes;
+                        MultilineField {
+                            text <=> EditorState.notes;
+                            preferred-height: 120px;
+                            focus-gained(y, h) => {
+                                root.reveal(y, h);
+                            }
+                            edited(text) => {
+                                EditorState.edited(3, text);
+                            }
+                            changed focused => {
+                                EditorState.box-focus(3, 0, self.focused);
+                            }
+                        }
+                    }
+
+                    FormRow {
+                        label: EditorState.t.tags;
+                        error: EditorState.err-tags;
+                        if EditorState.tags.length > 0: HorizontalLayout {
+                            spacing: Skin.space-s;
+                            alignment: start;
+                            for tag[index] in EditorState.tags: TagChip {
+                                text: tag;
+                                remove-tooltip: EditorState.t.remove;
+                                removed => {
+                                    root.tags-touched = true;
+                                    EditorState.tag-remove(index);
+                                }
+                            }
+                        }
+                        HorizontalLayout {
+                            spacing: Skin.space-m;
+                            tag-box := TextField {
+                                horizontal-stretch: 1;
+                                text <=> EditorState.tag-input;
+                                placeholder: EditorState.t.tags;
+                                icon: IconName.tag;
+                                clearable: false;
+                                focus-gained(y, h) => {
+                                    root.reveal(y, h);
+                                }
+                                edited(text) => {
+                                    EditorState.tag-input-edited(text);
+                                }
+                                accepted(text) => {
+                                    EditorState.tag-add(text);
+                                }
+                                changed focused => {
+                                    EditorState.box-focus(5, 0, self.focused);
+                                }
+                            }
+                            Button {
+                                text: EditorState.t.add;
+                                enabled: EditorState.tag-input != "";
+                                changed has-focus => {
+                                    if self.has-focus {
+                                        root.reveal(self.absolute-position.y, self.height);
+                                    }
+                                }
+                                clicked => {
+                                    EditorState.tag-add(EditorState.tag-input);
+                                }
+                            }
+                        }
+                        if EditorState.tag-suggestions.length > 0: HorizontalLayout {
+                            spacing: Skin.space-s;
+                            alignment: start;
+                            for suggestion[index] in EditorState.tag-suggestions: Suggestion {
+                                text: suggestion;
+                                clicked => {
+                                    EditorState.tag-suggested(index);
+                                }
+                            }
+                        }
+                    }
+
+                    FormRow {
+                        error: EditorState.err-expiry;
+                        HorizontalLayout {
+                            spacing: Skin.space-m;
+                            alignment: start;
+                            VerticalLayout {
+                                alignment: center;
+                                CheckBox {
+                                    text: EditorState.t.expires;
+                                    checked <=> EditorState.expires;
+                                    changed has-focus => {
+                                        if self.has-focus {
+                                            root.reveal(self.absolute-position.y, self.height);
+                                        }
+                                    }
+                                    toggled(on) => {
+                                        EditorState.expiry-changed(on, EditorState.exp-year,
+                                            EditorState.exp-month, EditorState.exp-day,
+                                            EditorState.exp-hour, EditorState.exp-minute);
+                                    }
+                                }
+                            }
+                            if EditorState.expires: HorizontalLayout {
+                                spacing: Skin.space-s;
+                                NumberField {
+                                    width: 96px;
+                                    minimum: 1;
+                                    maximum: 9999;
+                                    value <=> EditorState.exp-year;
+                                    focus-gained(y, h) => {
+                                        root.reveal(y, h);
+                                    }
+                                    changed focused => {
+                                        EditorState.box-focus(8, 0, self.focused);
+                                    }
+                                    edited(v) => {
+                                        EditorState.expiry-changed(true, EditorState.exp-year,
+                                            EditorState.exp-month, EditorState.exp-day,
+                                            EditorState.exp-hour, EditorState.exp-minute);
+                                    }
+                                }
+                                VerticalLayout {
+                                    alignment: center;
+                                    Text {
+                                        text: "-";
+                                        color: Skin.text-secondary;
+                                    }
+                                }
+                                NumberField {
+                                    width: 76px;
+                                    minimum: 1;
+                                    maximum: 12;
+                                    value <=> EditorState.exp-month;
+                                    focus-gained(y, h) => {
+                                        root.reveal(y, h);
+                                    }
+                                    changed focused => {
+                                        EditorState.box-focus(9, 0, self.focused);
+                                    }
+                                    edited(v) => {
+                                        EditorState.expiry-changed(true, EditorState.exp-year,
+                                            EditorState.exp-month, EditorState.exp-day,
+                                            EditorState.exp-hour, EditorState.exp-minute);
+                                    }
+                                }
+                                VerticalLayout {
+                                    alignment: center;
+                                    Text {
+                                        text: "-";
+                                        color: Skin.text-secondary;
+                                    }
+                                }
+                                NumberField {
+                                    width: 76px;
+                                    minimum: 1;
+                                    maximum: 31;
+                                    value <=> EditorState.exp-day;
+                                    focus-gained(y, h) => {
+                                        root.reveal(y, h);
+                                    }
+                                    changed focused => {
+                                        EditorState.box-focus(10, 0, self.focused);
+                                    }
+                                    edited(v) => {
+                                        EditorState.expiry-changed(true, EditorState.exp-year,
+                                            EditorState.exp-month, EditorState.exp-day,
+                                            EditorState.exp-hour, EditorState.exp-minute);
+                                    }
+                                }
+                                Rectangle {
+                                    width: Skin.space-m;
+                                }
+                                NumberField {
+                                    width: 76px;
+                                    minimum: 0;
+                                    maximum: 23;
+                                    value <=> EditorState.exp-hour;
+                                    focus-gained(y, h) => {
+                                        root.reveal(y, h);
+                                    }
+                                    changed focused => {
+                                        EditorState.box-focus(11, 0, self.focused);
+                                    }
+                                    edited(v) => {
+                                        EditorState.expiry-changed(true, EditorState.exp-year,
+                                            EditorState.exp-month, EditorState.exp-day,
+                                            EditorState.exp-hour, EditorState.exp-minute);
+                                    }
+                                }
+                                VerticalLayout {
+                                    alignment: center;
+                                    Text {
+                                        text: ":";
+                                        color: Skin.text-secondary;
+                                    }
+                                }
+                                NumberField {
+                                    width: 76px;
+                                    minimum: 0;
+                                    maximum: 59;
+                                    value <=> EditorState.exp-minute;
+                                    focus-gained(y, h) => {
+                                        root.reveal(y, h);
+                                    }
+                                    changed focused => {
+                                        EditorState.box-focus(12, 0, self.focused);
+                                    }
+                                    edited(v) => {
+                                        EditorState.expiry-changed(true, EditorState.exp-year,
+                                            EditorState.exp-month, EditorState.exp-day,
+                                            EditorState.exp-hour, EditorState.exp-minute);
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // custom fields
+                    VerticalLayout {
+                        spacing: Skin.space-m;
+                        SectionHeader {
+                            text: EditorState.t.custom-fields;
+                        }
+                        Separator { }
+                        for row[index] in EditorState.fields: VerticalLayout {
+                            spacing: Skin.space-xs;
+                            HorizontalLayout {
+                                spacing: Skin.space-m;
+                                TextField {
+                                    width: 170px;
+                                    text <=> row.name;
+                                    placeholder: EditorState.t.field-name;
+                                    clearable: false;
+                                    focus-gained(y, h) => {
+                                        root.reveal(y, h);
+                                    }
+                                    accepted(text) => {
+                                        EditorState.field-rename(index, text);
+                                    }
+                                    changed focused => {
+                                        EditorState.box-focus(6, index, self.focused);
+                                        if !self.focused {
+                                            EditorState.field-rename(index, self.text);
+                                        }
+                                    }
+                                }
+                                if !row.protected: TextField {
+                                    horizontal-stretch: 1;
+                                    text <=> row.value;
+                                    placeholder: EditorState.t.field-value;
+                                    clearable: false;
+                                    focus-gained(y, h) => {
+                                        root.reveal(y, h);
+                                    }
+                                    edited(text) => {
+                                        EditorState.field-value(index, text);
+                                    }
+                                    changed focused => {
+                                        EditorState.box-focus(7, index, self.focused);
+                                    }
+                                }
+                                if row.protected: PasswordField {
+                                    horizontal-stretch: 1;
+                                    managed: true;
+                                    text <=> row.value;
+                                    revealed: row.revealed;
+                                    placeholder: row.has-value && !row.revealed ? root.mask : EditorState.t.field-value;
+                                    show-tooltip: EditorState.t.show;
+                                    hide-tooltip: EditorState.t.hide;
+                                    focus-gained(y, h) => {
+                                        root.reveal(y, h);
+                                    }
+                                    edited(text) => {
+                                        EditorState.field-secret(index, text);
+                                    }
+                                    reveal-toggled => {
+                                        EditorState.field-toggle(index);
+                                    }
+                                    changed focused => {
+                                        EditorState.box-focus(7, index, self.focused);
+                                    }
+                                }
+                                VerticalLayout {
+                                    alignment: center;
+                                    CheckBox {
+                                        text: EditorState.t.protected;
+                                        checked <=> row.protected;
+                                        changed has-focus => {
+                                            if self.has-focus {
+                                                root.reveal(self.absolute-position.y, self.height);
+                                            }
+                                        }
+                                        toggled(on) => {
+                                            EditorState.field-protect(index, on);
+                                        }
+                                    }
+                                }
+                                VerticalLayout {
+                                    alignment: center;
+                                    IconButton {
+                                        icon: IconName.delete;
+                                        kind: ButtonKind.danger;
+                                        tooltip: EditorState.t.remove;
+                                        changed has-focus => {
+                                            if self.has-focus {
+                                                root.reveal(self.absolute-position.y, self.height);
+                                            }
+                                        }
+                                        clicked => {
+                                            root.fields-touched = true;
+                                            EditorState.field-remove(index);
+                                        }
+                                    }
+                                }
+                            }
+                            if row.error != "": Text {
+                                text: row.error;
+                                color: Skin.danger;
+                                font-size: Skin.font-size-small;
+                                wrap: word-wrap;
+                            }
+                        }
+                        HorizontalLayout {
+                            spacing: Skin.space-m;
+                            alignment: start;
+                            new-field-box := TextField {
+                                width: 170px;
+                                text <=> EditorState.new-field-name;
+                                placeholder: EditorState.t.field-name;
+                                clearable: false;
+                                focus-gained(y, h) => {
+                                    root.reveal(y, h);
+                                }
+                                accepted(text) => {
+                                    root.fields-touched = true;
+                                    EditorState.field-add(text, EditorState.new-field-protected);
+                                }
+                            }
+                            VerticalLayout {
+                                alignment: center;
+                                CheckBox {
+                                    text: EditorState.t.protected;
+                                    checked <=> EditorState.new-field-protected;
+                                    changed has-focus => {
+                                        if self.has-focus {
+                                            root.reveal(self.absolute-position.y, self.height);
+                                        }
+                                    }
+                                }
+                            }
+                            Button {
+                                text: EditorState.t.add-field;
+                                icon: IconName.add;
+                                enabled: EditorState.new-field-name != "";
+                                changed has-focus => {
+                                    if self.has-focus {
+                                        root.reveal(self.absolute-position.y, self.height);
+                                    }
+                                }
+                                clicked => {
+                                    root.fields-touched = true;
+                                    EditorState.field-add(EditorState.new-field-name,
+                                        EditorState.new-field-protected);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            Separator { }
+            Rectangle {
+                height: 52px;
+                background: Skin.panel;
+                HorizontalLayout {
+                    padding-left: Skin.space-xl;
+                    padding-right: Skin.space-xl;
+                    spacing: Skin.space-m;
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        alignment: center;
+                        Text {
+                            text: EditorState.err-general;
+                            color: Skin.danger;
+                            font-size: Skin.font-size;
+                            wrap: word-wrap;
+                        }
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        Button {
+                            text: EditorState.t.cancel;
+                            clicked => {
+                                EditorState.cancel();
+                            }
+                        }
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        Button {
+                            text: EditorState.t.save;
+                            kind: ButtonKind.primary;
+                            clicked => {
+                                EditorState.save();
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

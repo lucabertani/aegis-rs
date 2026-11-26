@@ -8,6 +8,7 @@ export component CheckBox inherits Rectangle {
     in-out property <bool> checked: false;
     in property <string> text;
     in property <bool> enabled: true;
+    out property <bool> has-focus: fs.has-focus;
     callback toggled(bool);
 
     function flip() {
@@ -159,17 +160,26 @@ export component Switch inherits Rectangle {
     }
 }
 
-// A choice among a few values. Click, Space or Enter opens the list; with the list closed,
-// Up and Down change the value. The list is drawn inside the window (no native popup).
+// A choice among a few values. Click, Space, Enter or Alt+Down opens the list; with the list closed,
+// Up and Down change the value. The list is drawn inside the window (no native popup) and, while
+// it is open, has the keyboard: Up, Down, Home and End move the highlight, Enter or Space chooses
+// it, Escape (or Tab) closes the list without choosing.
 export component ComboBox inherits Rectangle {
     in property <[string]> model;
     in-out property <int> current-index: 0;
     in property <bool> enabled: true;
     callback selected(int);
 
+    // the row the keyboard is on while the list is open
+    property <int> highlight: 0;
+
     function choose(index: int) {
         root.current-index = index;
         root.selected(index);
+    }
+    function open-list() {
+        root.highlight = max(0, min(root.current-index, root.model.length - 1));
+        list.show();
     }
 
     forward-focus: fs;
@@ -195,7 +205,7 @@ export component ComboBox inherits Rectangle {
         VerticalLayout {
             alignment: center;
             Icon {
-                name: IconName.chevron-down;
+                name: list.is-open ? IconName.chevron-up : IconName.chevron-down;
                 size: 12px;
                 icon-color: root.enabled ? Skin.text-secondary : Skin.text-disabled;
             }
@@ -205,14 +215,15 @@ export component ComboBox inherits Rectangle {
         enabled: root.enabled;
         clicked => {
             fs.focus();
-            list.show();
+            root.open-list();
         }
     }
     fs := FocusScope {
         enabled: root.enabled;
         key-pressed(event) => {
-            if event.text == " " || event.text == Key.Return {
-                list.show();
+            if event.text == " " || event.text == Key.Return
+                    || (event.text == Key.DownArrow && event.modifiers.alt) {
+                root.open-list();
                 return accept;
             }
             if event.text == Key.DownArrow && root.current-index < root.model.length - 1 {
@@ -230,30 +241,74 @@ export component ComboBox inherits Rectangle {
         x: 0px;
         y: root.height + 2px;
         width: root.width;
-        Rectangle {
-            background: Skin.panel;
-            border-width: Skin.border-width;
-            border-color: Skin.border-strong;
-            border-radius: Skin.radius;
-            VerticalLayout {
-                padding: Skin.space-xs;
-                for item[index] in root.model: Rectangle {
-                    height: Skin.row-height;
-                    border-radius: Skin.radius;
-                    background: index == root.current-index ? Skin.selection-bg
-                        : item-area.has-hover ? Skin.hover : transparent;
-                    Text {
-                        x: Skin.space-m;
-                        width: parent.width - 2 * Skin.space-m;
-                        text: item;
-                        color: index == root.current-index ? Skin.selection-text : Skin.text;
-                        font-size: Skin.font-size;
-                        vertical-alignment: center;
-                        overflow: elide;
-                    }
-                    item-area := TouchArea {
-                        clicked => {
-                            root.choose(index);
+        close-policy: close-on-click-outside;
+        // the list takes the keyboard while it is open
+        forward-focus: pfs;
+        pfs := FocusScope {
+            key-pressed(event) => {
+                if event.text == Key.DownArrow {
+                    root.highlight = min(root.highlight + 1, root.model.length - 1);
+                    return accept;
+                }
+                if event.text == Key.UpArrow {
+                    root.highlight = max(root.highlight - 1, 0);
+                    return accept;
+                }
+                if event.text == Key.Home {
+                    root.highlight = 0;
+                    return accept;
+                }
+                if event.text == Key.End {
+                    root.highlight = root.model.length - 1;
+                    return accept;
+                }
+                if event.text == Key.Return || event.text == " " {
+                    root.choose(root.highlight);
+                    list.close();
+                    fs.focus();
+                    return accept;
+                }
+                if event.text == Key.Escape {
+                    list.close();
+                    fs.focus();
+                    return accept;
+                }
+                if event.text == Key.Tab || event.text == Key.Backtab {
+                    list.close();
+                    fs.focus();
+                    return reject;
+                }
+                accept
+            }
+
+            Rectangle {
+                background: Skin.panel;
+                border-width: Skin.border-width;
+                border-color: Skin.border-strong;
+                border-radius: Skin.radius;
+                VerticalLayout {
+                    padding: Skin.space-xs;
+                    for item[index] in root.model: Rectangle {
+                        height: Skin.row-height;
+                        border-radius: Skin.radius;
+                        background: index == root.highlight ? Skin.selection-bg
+                            : item-area.has-hover ? Skin.hover : transparent;
+                        Text {
+                            x: Skin.space-m;
+                            width: parent.width - 2 * Skin.space-m;
+                            text: item;
+                            color: index == root.highlight ? Skin.selection-text : Skin.text;
+                            font-size: Skin.font-size;
+                            font-weight: index == root.current-index ? 700 : 400;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+                        item-area := TouchArea {
+                            clicked => {
+                                root.choose(index);
+                                list.close();
+                                fs.focus();
+                            }
                         }
                     }
                 }

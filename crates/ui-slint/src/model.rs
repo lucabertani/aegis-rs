@@ -84,6 +84,10 @@ pub(crate) struct Dirty {
     pub unlock: bool,
     /// Which commands are available.
     pub commands: bool,
+    /// The entry editor.
+    pub editor: bool,
+    /// The custom icon images (the table of the state changed).
+    pub icons: bool,
 }
 
 impl Dirty {
@@ -101,6 +105,8 @@ impl Dirty {
             search: true,
             unlock: true,
             commands: true,
+            editor: true,
+            icons: true,
         }
     }
 
@@ -116,6 +122,8 @@ impl Dirty {
         self.search |= other.search;
         self.unlock |= other.unlock;
         self.commands |= other.commands;
+        self.editor |= other.editor;
+        self.icons |= other.icons;
     }
 
     /// What `update` changes. An update of a surface the window does not draw changes nothing.
@@ -189,10 +197,21 @@ impl Dirty {
                 notice: true,
                 ..Self::default()
             },
+            // every part that draws an icon, and the editor's picker
+            StateUpdate::Icons(_) => Self {
+                icons: true,
+                list: true,
+                groups: true,
+                detail: true,
+                editor: true,
+                ..Self::default()
+            },
+            StateUpdate::Editor(_) => Self {
+                editor: true,
+                ..Self::default()
+            },
             // the keyboard focus is the GUI's to move; the app only remembers it
             StateUpdate::Focus(_)
-            | StateUpdate::Icons(_)
-            | StateUpdate::Editor(_)
             | StateUpdate::QuickSearch(_)
             | StateUpdate::QuickSearchResults { .. }
             | StateUpdate::Settings(_)
@@ -200,6 +219,26 @@ impl Dirty {
             | StateUpdate::About(_) => Self::default(),
         }
     }
+}
+
+/// True for the secrets of the entry editor's draft.
+fn is_editor_target(target: RevealTarget) -> bool {
+    matches!(
+        target,
+        RevealTarget::EditorPassword
+            | RevealTarget::EditorField(_)
+            | RevealTarget::EditorTotpSecret
+            | RevealTarget::GeneratorPreview
+    )
+}
+
+/// True for the secrets of the editor that the editor draws now. The TOTP secret and the
+/// generator's password belong to steps 4.5 and 4.4b: a value the app sends for them is not kept.
+fn is_drawn_in_editor(target: RevealTarget) -> bool {
+    matches!(
+        target,
+        RevealTarget::EditorPassword | RevealTarget::EditorField(_)
+    )
 }
 
 /// What the window must do after an update.
@@ -257,10 +296,25 @@ impl Core {
             .mirror
             .state()
             .is_some_and(|state| state.main.is_some());
+        let had_editor = self
+            .mirror
+            .state()
+            .is_some_and(|state| state.editor.is_some());
         if let Some(transient) = transient {
             let had_window = self.view().is_some();
             match transient {
-                Transient::Raise(Surface::Main | Surface::Unlock) => raise = had_window,
+                // the editor is a screen of the window: raising it raises the window
+                Transient::Raise(Surface::Main | Surface::Unlock | Surface::Editor) => {
+                    raise = had_window;
+                }
+                // a secret of the editor is shown only while the editor is open, and only the
+                // ones this GUI draws (the password and the protected custom fields)
+                Transient::Reveal { target, value } if is_editor_target(target) => {
+                    if had_editor && is_drawn_in_editor(target) {
+                        self.reveals.insert(target, value);
+                        dirty.editor = true;
+                    }
+                }
                 Transient::Reveal { target, value } => {
                     if had_main {
                         self.reveals.insert(target, value);
@@ -269,11 +323,16 @@ impl Core {
                 }
                 Transient::Conceal(target) => {
                     self.reveals.remove(&target);
-                    dirty.detail = true;
+                    if is_editor_target(target) {
+                        dirty.editor = true;
+                    } else {
+                        dirty.detail = true;
+                    }
                 }
                 Transient::ConcealAll => {
                     self.reveals.clear();
                     dirty.detail = true;
+                    dirty.editor = true;
                 }
                 Transient::ClearSecretInputs => clear_secrets = true,
                 Transient::Raise(_) | Transient::TotpCode(_) | Transient::TotpHidden(_) => {}
@@ -282,6 +341,14 @@ impl Core {
         // nothing to show a secret in any more (locked, or no window)
         if !had_main {
             self.reveals.clear();
+        }
+        // the editor closed (or the app locked): what it had revealed goes with it
+        let has_editor = self
+            .mirror
+            .state()
+            .is_some_and(|state| state.editor.is_some());
+        if !has_editor {
+            self.reveals.retain(|target, _| !is_editor_target(*target));
         }
         Outcome {
             view: self.view(),
@@ -320,8 +387,9 @@ mod tests {
 
     use aegis_ui_api::{
         Appearance, Catalog, DatabaseHeader, Dialog, DialogChoice, DialogId, DialogKind, EntryId,
-        EntryList, GroupId, GroupTree, Language, Lifecycle, MainWindow, Notice, NoticeKind, Pane,
-        Revision, RowOrder, RowView, SecretText, StateUpdate, TotpCode, TotpOwner, UnlockScreen,
+        EntryList, FieldId, GroupId, GroupTree, IconTable, Language, Lifecycle, MainWindow, Notice,
+        NoticeKind, Pane, Revision, RowOrder, RowView, SecretText, StateUpdate, TotpCode,
+        TotpOwner, UnlockScreen,
     };
 
     use super::*;
@@ -577,15 +645,95 @@ mod tests {
         );
         assert!(header.window && header.commands);
 
-        // surfaces this window does not draw change nothing
+        // the editor and the icons it draws
         assert_eq!(
             dirty(&mut core, StateUpdate::Editor(None)),
-            Dirty::default()
+            Dirty {
+                editor: true,
+                ..Dirty::default()
+            }
         );
+        let icons = dirty(&mut core, StateUpdate::Icons(IconTable::default()));
+        assert!(icons.icons && icons.list && icons.groups && icons.detail && icons.editor);
+        assert!(!icons.window && !icons.dialog && !icons.notice);
+
+        // surfaces this window does not draw change nothing
         assert_eq!(
             dirty(&mut core, StateUpdate::Settings(None)),
             Dirty::default()
         );
+    }
+
+    fn open_editor(core: &mut Core) {
+        let editor = Box::new(crate::editor::tests::editor());
+        core.apply(state(StateUpdate::Editor(Some(editor))));
+    }
+
+    #[test]
+    fn what_the_editor_reveals_is_kept_until_it_is_concealed_or_closed() {
+        let mut core = Core::new();
+        core.apply(snapshot_update(unlocked("Db")));
+        open_editor(&mut core);
+        let field = RevealTarget::EditorField(FieldId::new(10));
+        let out = core.apply(reveal(RevealTarget::EditorPassword, "hunter2"));
+        assert!(
+            out.dirty.editor && !out.dirty.detail,
+            "the editor is redrawn, not the pane"
+        );
+        core.apply(reveal(field, "1234"));
+        assert_eq!(core.revealed(RevealTarget::EditorPassword), Some("hunter2"));
+        assert_eq!(core.revealed(field), Some("1234"));
+        // other updates leave it alone, and so does a resync
+        core.apply(state(StateUpdate::Notice(None)));
+        assert_eq!(core.revealed(RevealTarget::EditorPassword), Some("hunter2"));
+        // one value concealed, the other stays
+        let out = core.apply(UiUpdate::Transient(Transient::Conceal(
+            RevealTarget::EditorPassword,
+        )));
+        assert!(out.dirty.editor && !out.dirty.detail);
+        assert_eq!(core.revealed(RevealTarget::EditorPassword), None);
+        assert_eq!(core.revealed(field), Some("1234"));
+        // everything concealed redraws both
+        let out = core.apply(UiUpdate::Transient(Transient::ConcealAll));
+        assert!(out.dirty.editor && out.dirty.detail);
+        assert_eq!(core.revealed_count(), 0);
+        // the editor closing takes what it revealed with it, and not what the pane revealed
+        core.apply(reveal(RevealTarget::EditorPassword, "again"));
+        core.apply(reveal(password_of(1), "pane"));
+        let out = core.apply(state(StateUpdate::Editor(None)));
+        assert!(out.dirty.editor);
+        assert_eq!(core.revealed(RevealTarget::EditorPassword), None);
+        assert_eq!(core.revealed(password_of(1)), Some("pane"));
+    }
+
+    #[test]
+    fn a_secret_for_an_editor_that_is_not_open_is_dropped() {
+        let mut core = Core::new();
+        core.apply(snapshot_update(unlocked("Db")));
+        let out = core.apply(reveal(RevealTarget::EditorPassword, "late"));
+        assert_eq!(core.revealed_count(), 0);
+        assert!(!out.dirty.editor && !out.dirty.detail);
+    }
+
+    #[test]
+    fn the_editor_keeps_only_the_secrets_it_draws() {
+        let mut core = Core::new();
+        core.apply(snapshot_update(unlocked("Db")));
+        open_editor(&mut core);
+        // the one-time password (4.5) and the generator (4.4b) are not drawn yet
+        core.apply(reveal(RevealTarget::EditorTotpSecret, "JBSWY3DPEHPK3PXP"));
+        core.apply(reveal(RevealTarget::GeneratorPreview, "proposal"));
+        assert_eq!(core.revealed_count(), 0);
+    }
+
+    #[test]
+    fn a_lock_drops_what_the_editor_revealed() {
+        let mut core = Core::new();
+        core.apply(snapshot_update(unlocked("Db")));
+        open_editor(&mut core);
+        core.apply(reveal(RevealTarget::EditorPassword, "hunter2"));
+        core.apply(snapshot_update(locked(Theme::Dark, "x.kdbx")));
+        assert_eq!(core.revealed_count(), 0);
     }
 
     #[test]
@@ -765,6 +913,9 @@ mod tests {
         let out = core.apply(UiUpdate::Transient(Transient::Raise(Surface::Main)));
         assert!(out.raise);
         assert!(out.view.is_some());
+        // the editor is in this window too
+        let out = core.apply(UiUpdate::Transient(Transient::Raise(Surface::Editor)));
+        assert!(out.raise);
         // a surface that is not drawn has nothing to raise
         let out = core.apply(UiUpdate::Transient(Transient::Raise(Surface::Settings)));
         assert!(!out.raise);

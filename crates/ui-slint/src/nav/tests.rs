@@ -357,9 +357,58 @@ fn left_and_right_in_the_list_move_between_panes() {
 }
 
 #[test]
-fn enter_in_the_list_does_nothing_yet() {
+fn enter_in_the_list_edits_the_selected_entry() {
     let state = state_with(3, Some(2), Some(1));
+    let effects = key(&state, Some(Pane::Entries), KeyInput::plain(Key::Enter));
+    assert_eq!(only_main(&effects), MainAction::EditEntry(eid(2)));
+    // nothing selected: nothing to edit
+    let state = state_with(3, None, Some(1));
     assert!(key(&state, Some(Pane::Entries), KeyInput::plain(Key::Enter)).is_empty());
+}
+
+#[test]
+fn a_double_click_edits_the_entry_under_the_mouse() {
+    let state = state_with(3, Some(1), Some(1));
+    let effects = open_entry(&state, 2);
+    assert_eq!(only_main(&effects), MainAction::EditEntry(eid(3)));
+    assert!(open_entry(&state, 3).is_empty(), "no row there");
+}
+
+#[test]
+fn the_buttons_create_and_edit_entries() {
+    let state = state_with(3, Some(2), Some(2));
+    let effects = command(&state, NONE, Command::NewEntry);
+    assert_eq!(only_main(&effects), MainAction::NewEntry { group: gid(2) });
+    let effects = command(&state, NONE, Command::EditEntry);
+    assert_eq!(only_main(&effects), MainAction::EditEntry(eid(2)));
+    // no entry selected: nothing to edit; no group shown (a search): nowhere to create
+    let state = state_with(3, None, None);
+    assert!(command(&state, NONE, Command::EditEntry).is_empty());
+    assert!(command(&state, NONE, Command::NewEntry).is_empty());
+}
+
+#[test]
+fn while_the_editor_is_open_the_panes_take_nothing() {
+    let mut state = state_with(3, Some(2), Some(2));
+    state.editor = Some(Box::new(crate::editor::tests::editor()));
+    for pane in [Pane::Search, Pane::Groups, Pane::Entries, Pane::Detail] {
+        assert!(key(&state, Some(pane), KeyInput::plain(Key::Enter)).is_empty());
+        assert!(key(&state, Some(pane), KeyInput::plain(Key::Down)).is_empty());
+    }
+    assert!(
+        key(&state, None, KeyInput::ctrl('s')).is_empty(),
+        "Ctrl+S is the editor's"
+    );
+    assert!(key(&state, None, KeyInput::ctrl('l')).is_empty());
+    assert!(command(&state, NONE, Command::NewEntry).is_empty());
+    assert!(command(&state, NONE, Command::Lock).is_empty());
+    assert!(open_entry(&state, 0).is_empty());
+    assert!(click_entry(&state, 0).is_empty());
+    assert!(click_group(&state, 0).is_empty());
+    assert!(toggle_group(&state, 0).is_empty());
+    // and they work again when it is closed
+    state.editor = None;
+    assert!(!key(&state, Some(Pane::Entries), KeyInput::plain(Key::Enter)).is_empty());
 }
 
 // ---- the group tree ----------------------------------------------------------------------------

@@ -15,10 +15,11 @@ import { NoticeBar, Badge, Tone } from "feedback.slint";
 import { ChoiceDialog } from "dialogs.slint";
 import { GroupsPane, EntriesPane, DetailPane } from "panes.slint";
 import { UnlockScreen, NewDatabaseScreen } from "unlock.slint";
+import { EditorScreen, EditorState } from "editor.slint";
 import {
     Labels, CommandFlags, Cmd, GroupRowData, EntryRowData, FieldData, AttachmentData, HistoryData,
     PasskeyData, DetailData, DialogChoiceData, UnlockLabels, CryptoLabels, CryptoData, IntRange,
-    CryptoLimitsData,
+    CryptoLimitsData, EditorLabels, EditorFieldData,
 } from "data.slint";
 
 // Rust reads and writes the look through this global (`dark`, `icon-font`), and fills these
@@ -26,7 +27,7 @@ import {
 export {
     Skin, Labels, CommandFlags, Cmd, GroupRowData, EntryRowData, FieldData, AttachmentData,
     HistoryData, PasskeyData, DetailData, DialogChoiceData, UnlockLabels, CryptoLabels, CryptoData,
-    IntRange, CryptoLimitsData,
+    IntRange, CryptoLimitsData, EditorLabels, EditorFieldData, EditorState,
 }
 
 export component MainWindow inherits ThemedWindow {
@@ -104,6 +105,7 @@ export component MainWindow inherits ThemedWindow {
     // it took it
     callback key(int, string, bool, bool, bool, int) -> bool;
     callback entry-clicked(int);
+    callback entry-activated(int);
     callback group-clicked(int);
     callback group-toggled(int);
     callback command(Cmd, int);
@@ -164,14 +166,27 @@ export component MainWindow inherits ThemedWindow {
     min-height: 440px;
 
     // when a dialog or the name box closes the keyboard goes back where it was
-    changed dialog-open => {
+    function give-back-the-keyboard() {
         if !root.dialog-open && !root.prompt-open && root.main-face {
-            root.focus-pane(root.last-pane);
+            if EditorState.open {
+                // the editor was under the dialog
+                EditorState.refocus += 1;
+            } else {
+                root.focus-pane(root.last-pane);
+            }
         }
     }
+    changed dialog-open => {
+        root.give-back-the-keyboard();
+    }
     changed prompt-open => {
-        if !root.dialog-open && !root.prompt-open && root.main-face {
-            root.focus-pane(root.last-pane);
+        root.give-back-the-keyboard();
+    }
+    // the editor closed: the keyboard goes back to the pane that had it
+    property <bool> editor-open: EditorState.open;
+    changed editor-open => {
+        if !root.editor-open {
+            root.give-back-the-keyboard();
         }
     }
 
@@ -268,7 +283,8 @@ export component MainWindow inherits ThemedWindow {
     // The keys no pane takes arrive here (shortcuts of the whole window). This scope is not a
     // stop of the Tab key and does not take the focus by a click: it only listens.
     FocusScope {
-        visible: root.main-face;
+        // the editor covers the panes; they stay (with their scroll positions) but cannot be reached
+        visible: root.main-face && !EditorState.open;
         x: 0px;
         y: 0px;
         width: root.width;
@@ -416,6 +432,9 @@ export component MainWindow inherits ThemedWindow {
                     row-clicked(index) => {
                         root.entry-clicked(index);
                     }
+                    row-activated(index) => {
+                        root.entry-activated(index);
+                    }
                     command(cmd, index) => {
                         root.command(cmd, index);
                     }
@@ -451,6 +470,14 @@ export component MainWindow inherits ThemedWindow {
                 text: root.notice-text;
             }
         }
+    }
+
+    // the entry editor, over the panes
+    if root.main-face && EditorState.open: EditorScreen {
+        x: 0px;
+        y: 0px;
+        width: root.width;
+        height: root.height;
     }
 
     // over everything: the dialog of the app, and the box that asks for a name

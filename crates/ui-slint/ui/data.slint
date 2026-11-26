@@ -48,11 +48,15 @@ export struct Labels {
     name: string,
     ok: string,
     cancel: string,
+    new-entry: string,
+    edit-entry: string,
 }
 
 // Which commands the panes offer now.
 export struct CommandFlags {
     save: bool,
+    new-entry: bool,
+    edit-entry: bool,
     new-group: bool,
     rename-group: bool,
     delete-group: bool,
@@ -66,6 +70,8 @@ export struct CommandFlags {
 export enum Cmd {
     save,
     lock,
+    new-entry,
+    edit-entry,
     new-group,
     rename-group,
     delete-group,
@@ -93,6 +99,8 @@ export struct GroupRowData {
     expanded: bool,
     selected: bool,
     glyph: string,
+    // the custom image of the group; empty (width 0): the glyph is drawn
+    image: image,
     count: string,
 }
 
@@ -101,6 +109,7 @@ export struct EntryRowData {
     username: string,
     third: string,
     glyph: string,
+    image: image,
     expired: bool,
     in-bin: bool,
 }
@@ -130,6 +139,7 @@ export struct PasskeyData {
 export struct DetailData {
     title: string,
     glyph: string,
+    image: image,
     username: string,
     url: string,
     notes: string,
@@ -155,6 +165,49 @@ export struct DialogChoiceData {
     label: string,
     // 0 primary, 1 neutral, 2 destructive, 3 cancel
     role: int,
+}
+
+// ---- the entry editor (step 4.4a) ------------------------------------------------------------
+
+// The labels of the editor, from the app's catalogue.
+export struct EditorLabels {
+    heading-new: string,
+    heading-edit: string,
+    title: string,
+    username: string,
+    password: string,
+    url: string,
+    notes: string,
+    tags: string,
+    expires: string,
+    icon: string,
+    custom-fields: string,
+    protected: string,
+    add-field: string,
+    field-name: string,
+    field-value: string,
+    add: string,
+    remove: string,
+    save: string,
+    cancel: string,
+    show: string,
+    hide: string,
+    standard-icons: string,
+    custom-icons: string,
+    add-custom-icon: string,
+    delete: string,
+}
+
+// A custom field of the entry in the editor. `value` is the text the user types (or, for a
+// protected field, the secret the app revealed); a protected field shows its mask while `value`
+// is empty and `has-value` is set.
+export struct EditorFieldData {
+    name: string,
+    value: string,
+    protected: bool,
+    has-value: bool,
+    revealed: bool,
+    error: string,
 }
 
 // ---- unlock screen and "new database" form (step 4.3) ----------------------------------------
