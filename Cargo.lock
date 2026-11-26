@@ -63,6 +63,13 @@ dependencies = [
 [[package]]
 name = "aegis-ipc"
 version = "0.1.0"
+dependencies = [
+ "aes",
+ "getrandom 0.4.3",
+ "hmac",
+ "sha2",
+ "zeroize",
+]
 
 [[package]]
 name = "aegis-nm-host"
