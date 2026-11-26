@@ -1,0 +1,39 @@
+// Builds extension/dist/<browser>/ (background.js + manifest.json) for each browser.
+// Usage: node build.mjs [firefox|chrome|edge ...]   (no argument: all three)
+
+import { build } from "esbuild";
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const root = dirname(fileURLToPath(import.meta.url));
+const ALL = ["firefox", "chrome", "edge"];
+const requested = process.argv.slice(2);
+const browsers = requested.length > 0 ? requested : ALL;
+for (const b of browsers) {
+  if (!ALL.includes(b)) throw new Error(`unknown browser ${b}; expected one of ${ALL.join(", ")}`);
+}
+
+const readJson = async (path) => JSON.parse(await readFile(join(root, path), "utf8"));
+const { version } = await readJson("package.json");
+const base = await readJson("manifest/base.json");
+
+for (const browser of browsers) {
+  const out = join(root, "dist", browser);
+  await rm(out, { recursive: true, force: true });
+  await mkdir(out, { recursive: true });
+  await build({
+    entryPoints: [join(root, "src/background.ts")],
+    outfile: join(out, "background.js"),
+    bundle: true,
+    format: "iife",
+    target: "es2022",
+    platform: "browser",
+    legalComments: "none",
+    define: { __AEGIS_BROWSER__: JSON.stringify(browser), __AEGIS_VERSION__: JSON.stringify(version) },
+    logLevel: "warning",
+  });
+  const manifest = { ...base, ...(await readJson(`manifest/${browser}.json`)), version };
+  await writeFile(join(out, "manifest.json"), JSON.stringify(manifest, null, 2) + "\n");
+  console.log(`built dist/${browser}`);
+}
