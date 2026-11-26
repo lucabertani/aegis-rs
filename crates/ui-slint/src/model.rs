@@ -86,6 +86,8 @@ pub(crate) struct Dirty {
     pub commands: bool,
     /// The entry editor.
     pub editor: bool,
+    /// The database settings window.
+    pub dbsettings: bool,
     /// The custom icon images (the table of the state changed).
     pub icons: bool,
     /// A TOTP code shown now, or one that is gone (step 4.5). Only the code and its countdown are
@@ -109,6 +111,7 @@ impl Dirty {
             unlock: true,
             commands: true,
             editor: true,
+            dbsettings: true,
             icons: true,
             totp: true,
         }
@@ -127,6 +130,7 @@ impl Dirty {
         self.unlock |= other.unlock;
         self.commands |= other.commands;
         self.editor |= other.editor;
+        self.dbsettings |= other.dbsettings;
         self.icons |= other.icons;
         self.totp |= other.totp;
     }
@@ -215,12 +219,15 @@ impl Dirty {
                 editor: true,
                 ..Self::default()
             },
+            StateUpdate::DatabaseSettings(_) => Self {
+                dbsettings: true,
+                ..Self::default()
+            },
             // the keyboard focus is the GUI's to move; the app only remembers it
             StateUpdate::Focus(_)
             | StateUpdate::QuickSearch(_)
             | StateUpdate::QuickSearchResults { .. }
             | StateUpdate::Settings(_)
-            | StateUpdate::DatabaseSettings(_)
             | StateUpdate::About(_) => Self::default(),
         }
     }

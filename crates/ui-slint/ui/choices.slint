@@ -168,6 +168,7 @@ export component ComboBox inherits Rectangle {
     in property <[string]> model;
     in-out property <int> current-index: 0;
     in property <bool> enabled: true;
+    out property <bool> has-focus: fs.has-focus;
     callback selected(int);
 
     // the row the keyboard is on while the list is open

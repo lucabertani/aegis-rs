@@ -16,6 +16,7 @@ import { ChoiceDialog } from "dialogs.slint";
 import { GroupsPane, EntriesPane, DetailPane } from "panes.slint";
 import { UnlockScreen, NewDatabaseScreen } from "unlock.slint";
 import { EditorScreen, EditorState } from "editor.slint";
+import { DbSettingsScreen, DbSettingsState, DbLabels } from "dbsettings.slint";
 import {
     Labels, CommandFlags, Cmd, GroupRowData, EntryRowData, FieldData, AttachmentData, HistoryData,
     PasskeyData, DetailData, TotpData, DialogChoiceData, UnlockLabels, CryptoLabels, CryptoData,
@@ -29,7 +30,7 @@ export {
     Skin, Labels, CommandFlags, Cmd, GroupRowData, EntryRowData, FieldData, AttachmentData,
     HistoryData, PasskeyData, DetailData, TotpData, DialogChoiceData, UnlockLabels, CryptoLabels,
     CryptoData, IntRange, CryptoLimitsData, EditorLabels, EditorFieldData, EditorAttachmentData,
-    EditorVersionData, EditorState,
+    EditorVersionData, EditorState, DbSettingsState, DbLabels,
 }
 
 export component MainWindow inherits ThemedWindow {
@@ -175,6 +176,9 @@ export component MainWindow inherits ThemedWindow {
             if EditorState.open {
                 // the editor was under the dialog
                 EditorState.refocus += 1;
+            } else if DbSettingsState.open {
+                // so was the database settings window
+                DbSettingsState.refocus += 1;
             } else {
                 root.focus-pane(root.last-pane);
             }
@@ -191,6 +195,13 @@ export component MainWindow inherits ThemedWindow {
     changed editor-open => {
         if !root.editor-open {
             EditorState.version-open = false;
+            root.give-back-the-keyboard();
+        }
+    }
+    // the database settings window closed: the keyboard goes back to the pane that had it
+    property <bool> db-settings-open: DbSettingsState.open;
+    changed db-settings-open => {
+        if !root.db-settings-open {
             root.give-back-the-keyboard();
         }
     }
@@ -304,7 +315,7 @@ export component MainWindow inherits ThemedWindow {
     // stop of the Tab key and does not take the focus by a click: it only listens.
     FocusScope {
         // the editor covers the panes; they stay (with their scroll positions) but cannot be reached
-        visible: root.main-face && !EditorState.open;
+        visible: root.main-face && !EditorState.open && !DbSettingsState.open;
         x: 0px;
         y: 0px;
         width: root.width;
@@ -403,6 +414,13 @@ export component MainWindow inherits ThemedWindow {
                     }
                 }
                 IconButton {
+                    icon: IconName.key;
+                    tooltip: root.t.db-settings;
+                    clicked => {
+                        root.command(Cmd.db-settings, 0);
+                    }
+                }
+                IconButton {
                     icon: IconName.lock;
                     tooltip: root.t.lock;
                     clicked => {
@@ -495,6 +513,14 @@ export component MainWindow inherits ThemedWindow {
 
     // the entry editor, over the panes
     if root.main-face && EditorState.open: EditorScreen {
+        x: 0px;
+        y: 0px;
+        width: root.width;
+        height: root.height;
+    }
+
+    // the database settings window, over the panes
+    if root.main-face && DbSettingsState.open: DbSettingsScreen {
         x: 0px;
         y: 0px;
         width: root.width;
