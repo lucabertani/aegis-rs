@@ -276,4 +276,49 @@ mod tests {
         let icon = WindowIcon::from_rgba(256, 256, vec![0; 256 * 256 * 4]).expect("largest");
         assert_eq!((icon.width(), icon.height()), (256, 256));
     }
+
+    /// The `.slint` sources have no runtime test harness (no new crate, D26), so the rules of D90
+    /// that live only in them are checked on the text.
+    fn component<'a>(source: &'a str, name: &str) -> &'a str {
+        let start = source
+            .find(&format!("component {name} "))
+            .unwrap_or_else(|| panic!("component {name}"));
+        let rest = &source[start..];
+        let end = rest[1..]
+            .find("\ncomponent ")
+            .or_else(|| rest[1..].find("\nexport component "))
+            .map_or(rest.len(), |n| n + 1);
+        &rest[..end]
+    }
+
+    #[test]
+    fn the_arrows_of_a_number_box_are_out_of_the_tab_order_and_the_keys_still_work() {
+        let fields = include_str!("../ui/fields.slint");
+        let number = component(fields, "NumberField");
+        let buttons = number.matches("IconButton {").count();
+        assert_eq!(buttons, 2, "two arrows");
+        assert_eq!(number.matches("focusable: false;").count(), buttons);
+        // the keys in the box change the value by the step, as the arrows do
+        assert!(number.contains("event.text == Key.UpArrow"));
+        assert!(number.contains("event.text == Key.DownArrow"));
+        // the focus scope of an icon button honours `focusable`
+        let button = include_str!("../ui/button.slint");
+        let icon_button = component(button, "IconButton");
+        assert!(icon_button.contains("enabled: root.enabled && root.focusable;"));
+    }
+
+    #[test]
+    fn the_unlock_loader_runs_only_while_busy() {
+        let unlock = include_str!("../ui/unlock.slint");
+        // every use of the loader and of the button's spinner is under `if root.busy`
+        assert_eq!(unlock.matches("BusyLine { }").count(), 2);
+        assert_eq!(unlock.matches("if root.busy: BusyLine { }").count(), 2);
+        let button = component(include_str!("../ui/button.slint"), "Button");
+        assert!(button.contains("if root.busy: VerticalLayout"));
+        // the main buttons say what is going on while it lasts
+        assert!(unlock.contains("text: root.busy ? root.t.busy : root.t.submit;"));
+        assert!(unlock.contains("text: root.busy ? root.t.create-busy : root.t.create-submit;"));
+        // the only timers of the screens are in the loader (the spinner has its own, in the button)
+        assert_eq!(unlock.matches("Timer {").count(), 1);
+    }
 }

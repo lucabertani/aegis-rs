@@ -6,6 +6,34 @@ import { Icon, IconName } from "icon.slint";
 
 export enum ButtonKind { normal, primary, danger }
 
+// A ring of eight dots with a bright head that goes round: "this is working". Plain rectangles
+// stepped by a timer (about 10 a second), nothing the software renderer finds costly. The timer
+// belongs to the component: put it under an `if` that is true only while the work lasts, and
+// nothing ticks afterwards.
+export component Spinner inherits Rectangle {
+    in property <color> dot-color: Skin.text;
+    in property <length> size: 16px;
+    property <int> phase: 0;
+
+    width: root.size;
+    height: root.size;
+    for i in 8: Rectangle {
+        width: root.size * 0.22;
+        height: self.width;
+        border-radius: self.width / 2;
+        x: (root.size - self.width) / 2 * (1 + Math.sin(i * 45deg));
+        y: (root.size - self.width) / 2 * (1 - Math.cos(i * 45deg));
+        background: root.dot-color.with-alpha(1.0 - Math.mod(root.phase - i + 8, 8) * 0.12);
+    }
+    Timer {
+        interval: 100ms;
+        running: true;
+        triggered => {
+            root.phase = Math.mod(root.phase + 1, 8);
+        }
+    }
+}
+
 // A small text bubble. The parent places it (usually just below itself).
 export component Tooltip inherits Rectangle {
     in property <string> text;
@@ -30,6 +58,9 @@ export component Button inherits Rectangle {
     in property <ButtonKind> kind: ButtonKind.normal;
     in property <IconName> icon: IconName.none;
     in property <bool> enabled: true;
+    // the work this button started is going on: a spinner replaces the icon, the colours stay
+    // those of an enabled button, and nothing can be pressed (the caller sets `enabled` to false too)
+    in property <bool> busy: false;
     // false: Tab does not stop here (a dialog that moves its own focus between its buttons)
     in property <bool> focusable: true;
     // draws the focus ring although the button has no focus of its own (see `focusable`)
@@ -37,11 +68,12 @@ export component Button inherits Rectangle {
     out property <bool> has-focus: fs.has-focus;
     callback clicked;
 
-    property <color> fill: !root.enabled ? Skin.disabled-bg
+    property <bool> looks-enabled: root.enabled || root.busy;
+    property <color> fill: !root.looks-enabled ? Skin.disabled-bg
         : root.kind == ButtonKind.primary ? (ta.pressed ? Skin.accent-pressed : ta.has-hover ? Skin.accent-hover : Skin.accent-strong)
         : root.kind == ButtonKind.danger ? (ta.pressed ? Skin.danger-fill-pressed : ta.has-hover ? Skin.danger-fill-hover : Skin.danger-fill)
         : (ta.pressed ? Skin.pressed : ta.has-hover ? Skin.hover : Skin.raised);
-    property <color> ink: !root.enabled ? Skin.text-disabled
+    property <color> ink: !root.looks-enabled ? Skin.text-disabled
         : root.kind == ButtonKind.normal ? Skin.text : Skin.text-on-accent;
 
     forward-focus: fs;
@@ -58,7 +90,13 @@ export component Button inherits Rectangle {
         padding-right: Skin.space-l;
         spacing: Skin.space-m;
         alignment: center;
-        if root.icon != IconName.none: VerticalLayout {
+        if root.busy: VerticalLayout {
+            alignment: center;
+            Spinner {
+                dot-color: root.ink;
+            }
+        }
+        if root.icon != IconName.none && !root.busy: VerticalLayout {
             alignment: center;
             Icon {
                 name: root.icon;
@@ -74,14 +112,14 @@ export component Button inherits Rectangle {
         }
     }
     ta := TouchArea {
-        enabled: root.enabled;
+        enabled: root.enabled && !root.busy;
         clicked => {
             fs.focus();
             root.clicked();
         }
     }
     fs := FocusScope {
-        enabled: root.enabled && root.focusable;
+        enabled: root.enabled && !root.busy && root.focusable;
         key-pressed(event) => {
             if event.text == " " || event.text == Key.Return {
                 root.clicked();
@@ -110,6 +148,8 @@ export component IconButton inherits Rectangle {
     in property <string> glyph;
     in property <string> tooltip;
     in property <bool> enabled: true;
+    // false: Tab does not stop here (the arrows of a number box: the box has the keyboard)
+    in property <bool> focusable: true;
     in property <length> size: Skin.control-height;
     in property <length> icon-size: Skin.icon-size;
     // keeps the button drawn as pressed, for toggles
@@ -160,7 +200,7 @@ export component IconButton inherits Rectangle {
         }
     }
     fs := FocusScope {
-        enabled: root.enabled;
+        enabled: root.enabled && root.focusable;
         key-pressed(event) => {
             if event.text == " " || event.text == Key.Return {
                 root.clicked();

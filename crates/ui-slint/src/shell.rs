@@ -1954,8 +1954,6 @@ fn connect_generator(ui: &WindowUi, inner: &Rc<Inner>) {
     {
         let inner = Rc::clone(inner);
         es.on_gen_toggle_preview(move || {
-            // pressing "show" is the user asking for the password: the window keeps it from now on
-            inner.core.borrow_mut().want_preview();
             editor_event(&inner, EditorEvent::GeneratorTogglePreview);
         });
     }
