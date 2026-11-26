@@ -28,6 +28,26 @@ component SettingRow inherits HorizontalLayout {
     @children
 }
 
+// The controls tell where they are when they take the keyboard, so that a form that scrolls (the
+// database settings window) can bring them into view.
+component CryptoCombo inherits ComboBox {
+    callback focus-gained(length, length);
+    changed has-focus => {
+        if self.has-focus {
+            root.focus-gained(self.absolute-position.y, self.height);
+        }
+    }
+}
+
+component CryptoCheck inherits CheckBox {
+    callback focus-gained(length, length);
+    changed has-focus => {
+        if self.has-focus {
+            root.focus-gained(self.absolute-position.y, self.height);
+        }
+    }
+}
+
 // A bounded number and its range.
 component NumberRow inherits SettingRow {
     in-out property <int> value;
@@ -35,9 +55,13 @@ component NumberRow inherits SettingRow {
     in property <int> step: 1;
     in property <bool> enabled: true;
     callback edited(int);
+    callback focus-gained(length, length);
 
     NumberField {
         width: 140px;
+        focus-gained(y, h) => {
+            root.focus-gained(y, h);
+        }
         minimum: root.range.min;
         maximum: root.range.max;
         step: root.step;
@@ -62,6 +86,8 @@ export component CryptoForm inherits VerticalLayout {
     in property <bool> enabled: true;
     // the settings after the user changed one
     callback edited(CryptoData);
+    // a control took the keyboard: its place in the window and its height
+    callback focus-gained(length, length);
 
     // what the controls show; `value` is copied into them when it changes
     property <int> l-cipher;
@@ -105,8 +131,11 @@ export component CryptoForm inherits VerticalLayout {
 
     SettingRow {
         label: root.t.cipher;
-        ComboBox {
+        CryptoCombo {
             horizontal-stretch: 1;
+            focus-gained(y, h) => {
+                root.focus-gained(y, h);
+            }
             enabled: root.enabled;
             model: [root.t.aes256, root.t.twofish, root.t.chacha20];
             current-index <=> root.l-cipher;
@@ -117,8 +146,11 @@ export component CryptoForm inherits VerticalLayout {
     }
     SettingRow {
         label: root.t.kdf;
-        ComboBox {
+        CryptoCombo {
             horizontal-stretch: 1;
+            focus-gained(y, h) => {
+                root.focus-gained(y, h);
+            }
             enabled: root.enabled;
             model: [root.t.kdf-aes, root.t.kdf-argon2d, root.t.kdf-argon2id];
             current-index <=> root.l-kdf;
@@ -133,6 +165,9 @@ export component CryptoForm inherits VerticalLayout {
         step: 10000;
         enabled: root.enabled;
         value <=> root.l-rounds;
+        focus-gained(y, h) => {
+            root.focus-gained(y, h);
+        }
         edited(v) => {
             root.push();
         }
@@ -142,6 +177,9 @@ export component CryptoForm inherits VerticalLayout {
         range: root.limits.iterations;
         enabled: root.enabled;
         value <=> root.l-iterations;
+        focus-gained(y, h) => {
+            root.focus-gained(y, h);
+        }
         edited(v) => {
             root.push();
         }
@@ -152,6 +190,9 @@ export component CryptoForm inherits VerticalLayout {
         step: 16;
         enabled: root.enabled;
         value <=> root.l-memory;
+        focus-gained(y, h) => {
+            root.focus-gained(y, h);
+        }
         edited(v) => {
             root.push();
         }
@@ -161,13 +202,19 @@ export component CryptoForm inherits VerticalLayout {
         range: root.limits.parallelism;
         enabled: root.enabled;
         value <=> root.l-parallelism;
+        focus-gained(y, h) => {
+            root.focus-gained(y, h);
+        }
         edited(v) => {
             root.push();
         }
     }
-    CheckBox {
+    CryptoCheck {
         text: root.t.compression;
         enabled: root.enabled;
+        focus-gained(y, h) => {
+            root.focus-gained(y, h);
+        }
         checked <=> root.l-compression;
         toggled(on) => {
             root.push();

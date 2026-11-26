@@ -12,6 +12,7 @@
 //! | anywhere        | `Ctrl+F`                    | go to the search box and select its text      |
 //! |                 | `Ctrl+L`                    | lock the database                             |
 //! |                 | `Ctrl+S`                    | save the database                             |
+//! |                 | `Ctrl+Shift+D`              | open the database settings                    |
 //! |                 | `Ctrl+B`                    | copy the user name of the selected entry      |
 //! |                 | `Ctrl+P`                    | copy its password                             |
 //! |                 | `Ctrl+T`                    | copy its one-time code                        |
@@ -196,7 +197,7 @@ pub(crate) fn on_key(
     };
     // a dialog has its own keys, in the markup, and takes every key while it is open; the editor
     // has its own too (`editor.rs`) and covers the panes
-    if !state.dialogs.is_empty() || state.editor.is_some() {
+    if !state.dialogs.is_empty() || covered(state) {
         return Vec::new();
     }
     let KeyInput {
@@ -364,6 +365,12 @@ fn groups_key(main: &MainWindow, key: Key, page_rows: usize) -> Vec<Effect> {
     }
 }
 
+/// True while a screen of the window covers the panes (the entry editor, the database settings):
+/// the keys and commands of the panes do nothing then, the screen has its own.
+fn covered(state: &Snapshot) -> bool {
+    state.editor.is_some() || state.database_settings.is_some()
+}
+
 /// The keys that work in the whole window.
 fn global_key(main: &MainWindow, key: Key, ctrl: bool, shift: bool) -> Vec<Effect> {
     if !ctrl {
@@ -375,7 +382,10 @@ fn global_key(main: &MainWindow, key: Key, ctrl: bool, shift: bool) -> Vec<Effec
         };
     }
     if shift {
-        return Vec::new();
+        return match key {
+            Key::Char('d') => command_in(main, Command::DatabaseSettings),
+            _ => Vec::new(),
+        };
     }
     let command = match key {
         Key::Char('f') => return vec![Effect::FocusSearch],
@@ -421,6 +431,8 @@ pub(crate) enum Command {
     ShowVersion(usize),
     /// Back from a history version to the entry.
     BackToEntry,
+    /// Open the database settings window.
+    DatabaseSettings,
 }
 
 /// What a command does in the state, for the buttons and for the keys that stand for them.
@@ -433,7 +445,7 @@ pub(crate) fn command(state: &Snapshot, revealed: &impl Revealed, command: Comma
     }
     // the editor covers the panes; the only commands that still work are those of a history version
     // the window draws over it (its "back" button, and showing its password and fields)
-    if state.editor.is_some()
+    if covered(state)
         && !matches!(
             command,
             Command::BackToEntry | Command::TogglePassword | Command::ToggleField(_)
@@ -485,6 +497,7 @@ fn command_in(main: &MainWindow, command: Command) -> Vec<Effect> {
     let effect = match command {
         Command::Save => app(AppAction::Save),
         Command::Lock => app(AppAction::Lock),
+        Command::DatabaseSettings => app(AppAction::OpenDatabaseSettings),
         Command::NewEntry => match group {
             Some(group) if available.new_entry => {
                 main_action(MainAction::NewEntry { group: group.id })
@@ -573,7 +586,7 @@ pub(crate) fn open_entry(state: &Snapshot, position: usize) -> Vec<Effect> {
     let Some(main) = state.main.as_deref() else {
         return Vec::new();
     };
-    if !state.dialogs.is_empty() || state.editor.is_some() {
+    if !state.dialogs.is_empty() || covered(state) {
         return Vec::new();
     }
     match main.list.rows.row(position) {
@@ -587,7 +600,7 @@ pub(crate) fn click_entry(state: &Snapshot, position: usize) -> Vec<Effect> {
     let Some(main) = state.main.as_deref() else {
         return Vec::new();
     };
-    if !state.dialogs.is_empty() || state.editor.is_some() {
+    if !state.dialogs.is_empty() || covered(state) {
         return Vec::new();
     }
     match main.list.rows.row(position) {
@@ -603,7 +616,7 @@ pub(crate) fn click_group(state: &Snapshot, position: usize) -> Vec<Effect> {
     let Some(main) = state.main.as_deref() else {
         return Vec::new();
     };
-    if !state.dialogs.is_empty() || state.editor.is_some() {
+    if !state.dialogs.is_empty() || covered(state) {
         return Vec::new();
     }
     match main.groups.nodes.get(position) {
@@ -619,7 +632,7 @@ pub(crate) fn toggle_group(state: &Snapshot, position: usize) -> Vec<Effect> {
     let Some(main) = state.main.as_deref() else {
         return Vec::new();
     };
-    if !state.dialogs.is_empty() || state.editor.is_some() {
+    if !state.dialogs.is_empty() || covered(state) {
         return Vec::new();
     }
     match main.groups.nodes.get(position) {

@@ -207,6 +207,11 @@ pub(super) fn label(key: TextKey) -> &'static str {
         DbRemoveKeyFile => "Remove key file",
         DbEncryption => "Encryption",
         DbFormat => "Format",
+        DbPasswordSet => "A password is set",
+        DbPasswordNone => "No password",
+        DbKeyFileSet => "A key file is set",
+        DbPasswordPending => "The new password is used after \"Apply\"",
+        DbKeyFilePending => "The new key file is used after \"Apply\"",
         // Passkeys
         PasskeyListTitle => "Passkeys",
         PasskeyRelyingParty => "Site",

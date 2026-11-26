@@ -75,6 +75,7 @@
 
 #[cfg(test)]
 mod contrast;
+mod dbsettings;
 mod editor;
 pub mod icons;
 mod model;

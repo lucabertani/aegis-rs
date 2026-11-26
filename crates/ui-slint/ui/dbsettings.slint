@@ -1,0 +1,588 @@
+// The database settings window (step 4.10): a screen of the main window, drawn over the panes
+// while the app holds a draft of the settings. Like the entry editor, every box edits the app's
+// draft (an action per change) and shows what the app sends back; nothing is decided here. All of
+// its state lives in the global `DbSettingsState`, which Rust (`src/shell/dbsettings.rs`) fills
+// and listens to. No visible string is written here: every label comes from
+// `DbSettingsState.t` (the app's catalogue).
+//
+// What it shows: the name, the description and the default user name; whether the recycle bin is
+// used and how much history an entry keeps; the master key (the password and the key file: what
+// it is made of now, and the boxes to change it); the encryption settings, with the component of
+// the "new database" form (`crypto.slint`, D85); the file format.
+//
+// The keyboard: Tab goes through the controls in the order they are drawn and the form scrolls to
+// the one that has it; Ctrl+S applies, Escape cancels (the keys no box takes reach Rust).
+
+import { Skin } from "skin.slint";
+import { Button, ButtonKind } from "button.slint";
+import { TextField, PasswordField, MultilineField, NumberField } from "fields.slint";
+import { CheckBox } from "choices.slint";
+import { Label, SecondaryLabel, SectionHeader, Separator } from "text.slint";
+import { ScrollView } from "std-widgets.slint";
+import { CryptoForm } from "crypto.slint";
+import { CryptoLabels, CryptoData, CryptoLimitsData } from "data.slint";
+
+export struct DbLabels {
+    title: string,
+    format: string,
+    name: string,
+    description: string,
+    default-username: string,
+    recycle-bin: string,
+    history-items: string,
+    history-size: string,
+    unlimited: string,
+    master-key: string,
+    password: string,
+    repeat-password: string,
+    change-password: string,
+    remove-password: string,
+    password-set: string,
+    password-none: string,
+    password-pending: string,
+    key-file: string,
+    no-key-file: string,
+    key-file-set: string,
+    key-file-pending: string,
+    browse: string,
+    change-key-file: string,
+    generate-key-file: string,
+    remove-key-file: string,
+    encryption: string,
+    apply: string,
+    cancel: string,
+    show: string,
+    hide: string,
+}
+
+export global DbSettingsState {
+    in-out property <bool> open: false;
+    in property <DbLabels> t;
+    in property <CryptoLabels> ct;
+    in property <CryptoLimitsData> limits;
+    // the settings are being applied: nothing can be changed
+    in property <bool> busy: false;
+    // the draft differs from the database
+    in property <bool> dirty: false;
+    in property <string> format;
+    in property <string> error;
+
+    // the boxes (the typed text is the box's own while the user types; see `dbsettings.rs`)
+    in-out property <string> name;
+    in-out property <string> description;
+    in-out property <string> username;
+    in-out property <bool> recycle-bin: true;
+    in-out property <bool> items-unlimited: false;
+    in-out property <int> items-value: 10;
+    in-out property <bool> size-unlimited: false;
+    in-out property <int> size-value: 6;
+    in-out property <CryptoData> crypto;
+
+    // the master key as the draft would leave it
+    in property <bool> has-password: false;
+    in property <bool> has-key-file: false;
+    // a change the app holds in the draft, until the window is applied or closed
+    in property <bool> password-staged: false;
+    in property <bool> key-file-staged: false;
+    in-out property <string> new-password;
+    in-out property <string> confirm-password;
+    in-out property <bool> password-revealed: false;
+    in-out property <bool> confirm-revealed: false;
+    in-out property <string> key-path;
+
+    // changes when the keyboard must go back into the window (a dialog closed)
+    in-out property <int> refocus: 0;
+
+    // every key the boxes do not take: Rust says whether it took it
+    callback key(string, bool, bool, bool) -> bool;
+    // a plain box was edited: 0 name, 1 description, 2 default user name
+    callback edited(int, string);
+    // a plain box took or lost the keyboard (numbers as above)
+    callback box-focus(int, bool);
+    callback recycle-toggled(bool);
+    // (unlimited, the number)
+    callback history-items(bool, int);
+    callback history-size(bool, int);
+    callback crypto-edited(CryptoData);
+    callback change-password(string, string);
+    callback remove-password();
+    callback browse-key-file();
+    callback change-key-file(string);
+    callback generate-key-file(string);
+    callback remove-key-file();
+    callback apply();
+    callback cancel();
+}
+
+// A label over a control (the children).
+component FormRow inherits VerticalLayout {
+    in property <string> label;
+
+    spacing: Skin.space-s;
+    alignment: start;
+    if root.label != "": SectionHeader {
+        text: root.label;
+    }
+    @children
+}
+
+component FormButton inherits Button {
+    callback focus-gained(length, length);
+    changed has-focus => {
+        if self.has-focus {
+            root.focus-gained(self.absolute-position.y, self.height);
+        }
+    }
+}
+
+component FormCheckBox inherits CheckBox {
+    callback focus-gained(length, length);
+    changed has-focus => {
+        if self.has-focus {
+            root.focus-gained(self.absolute-position.y, self.height);
+        }
+    }
+}
+
+export component DbSettingsScreen inherits Rectangle {
+    property <int> refocus: DbSettingsState.refocus;
+    property <bool> locked: DbSettingsState.busy;
+
+    // scrolls the form so that a control that took the keyboard is in view
+    function reveal(y: length, h: length) {
+        let top = y - content.absolute-position.y;
+        if top + sv.content-y < 0px {
+            sv.content-y = -top;
+        } else if top + h + sv.content-y > sv.visible-height {
+            sv.content-y = sv.visible-height - top - h;
+        }
+    }
+    function change-password() {
+        if !root.locked && DbSettingsState.new-password != "" {
+            DbSettingsState.change-password(DbSettingsState.new-password,
+                DbSettingsState.confirm-password);
+        }
+    }
+    function use-key-file() {
+        if !root.locked && DbSettingsState.key-path != "" {
+            DbSettingsState.change-key-file(DbSettingsState.key-path);
+        }
+    }
+
+    background: Skin.bg;
+    init => {
+        name-box.focus();
+    }
+    changed refocus => {
+        name-box.focus();
+    }
+
+    TouchArea { }
+    FocusScope {
+        key-pressed(event) => {
+            if DbSettingsState.key(event.text, event.modifiers.control, event.modifiers.shift,
+                    event.modifiers.alt) {
+                return accept;
+            }
+            reject
+        }
+
+        VerticalLayout {
+            // the header
+            Rectangle {
+                height: 52px;
+                background: Skin.panel;
+                HorizontalLayout {
+                    padding-left: Skin.space-xl;
+                    padding-right: Skin.space-xl;
+                    spacing: Skin.space-l;
+                    VerticalLayout {
+                        alignment: center;
+                        Text {
+                            text: DbSettingsState.t.title;
+                            color: Skin.text;
+                            font-size: Skin.font-size-large;
+                            font-weight: 600;
+                        }
+                    }
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        alignment: center;
+                        HorizontalLayout {
+                            alignment: end;
+                            spacing: Skin.space-s;
+                            SecondaryLabel {
+                                text: DbSettingsState.t.format;
+                            }
+                            Label {
+                                text: DbSettingsState.format;
+                            }
+                        }
+                    }
+                }
+            }
+            Separator { }
+
+            sv := ScrollView {
+                vertical-stretch: 1;
+                content := VerticalLayout {
+                    padding-top: Skin.space-xl;
+                    padding-bottom: Skin.space-xl;
+                    padding-left: max(Skin.space-xl, (root.width - 720px) / 2);
+                    padding-right: max(Skin.space-xl, (root.width - 720px) / 2);
+                    spacing: Skin.space-l;
+                    alignment: start;
+
+                    FormRow {
+                        label: DbSettingsState.t.name;
+                        name-box := TextField {
+                            text <=> DbSettingsState.name;
+                            clearable: false;
+                            enabled: !root.locked;
+                            focus-gained(y, h) => {
+                                root.reveal(y, h);
+                            }
+                            edited(text) => {
+                                DbSettingsState.edited(0, text);
+                            }
+                            changed focused => {
+                                DbSettingsState.box-focus(0, self.focused);
+                            }
+                        }
+                    }
+                    FormRow {
+                        label: DbSettingsState.t.description;
+                        MultilineField {
+                            text <=> DbSettingsState.description;
+                            preferred-height: 80px;
+                            enabled: !root.locked;
+                            focus-gained(y, h) => {
+                                root.reveal(y, h);
+                            }
+                            edited(text) => {
+                                DbSettingsState.edited(1, text);
+                            }
+                            changed focused => {
+                                DbSettingsState.box-focus(1, self.focused);
+                            }
+                        }
+                    }
+                    FormRow {
+                        label: DbSettingsState.t.default-username;
+                        TextField {
+                            text <=> DbSettingsState.username;
+                            clearable: false;
+                            enabled: !root.locked;
+                            focus-gained(y, h) => {
+                                root.reveal(y, h);
+                            }
+                            edited(text) => {
+                                DbSettingsState.edited(2, text);
+                            }
+                            changed focused => {
+                                DbSettingsState.box-focus(2, self.focused);
+                            }
+                        }
+                    }
+
+                    Separator { }
+
+                    FormCheckBox {
+                        text: DbSettingsState.t.recycle-bin;
+                        checked <=> DbSettingsState.recycle-bin;
+                        enabled: !root.locked;
+                        focus-gained(y, h) => {
+                            root.reveal(y, h);
+                        }
+                        toggled(on) => {
+                            DbSettingsState.recycle-toggled(on);
+                        }
+                    }
+                    FormRow {
+                        label: DbSettingsState.t.history-items;
+                        HorizontalLayout {
+                            spacing: Skin.space-l;
+                            NumberField {
+                                width: 140px;
+                                minimum: 0;
+                                maximum: 2147483647;
+                                step: 1;
+                                enabled: !root.locked && !DbSettingsState.items-unlimited;
+                                value <=> DbSettingsState.items-value;
+                                focus-gained(y, h) => {
+                                    root.reveal(y, h);
+                                }
+                                edited(v) => {
+                                    DbSettingsState.history-items(false, v);
+                                }
+                            }
+                            VerticalLayout {
+                                alignment: center;
+                                FormCheckBox {
+                                    text: DbSettingsState.t.unlimited;
+                                    checked <=> DbSettingsState.items-unlimited;
+                                    enabled: !root.locked;
+                                    focus-gained(y, h) => {
+                                        root.reveal(y, h);
+                                    }
+                                    toggled(on) => {
+                                        DbSettingsState.history-items(on, DbSettingsState.items-value);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    FormRow {
+                        label: DbSettingsState.t.history-size;
+                        HorizontalLayout {
+                            spacing: Skin.space-l;
+                            NumberField {
+                                width: 140px;
+                                minimum: 0;
+                                maximum: 2047;
+                                step: 1;
+                                enabled: !root.locked && !DbSettingsState.size-unlimited;
+                                value <=> DbSettingsState.size-value;
+                                focus-gained(y, h) => {
+                                    root.reveal(y, h);
+                                }
+                                edited(v) => {
+                                    DbSettingsState.history-size(false, v);
+                                }
+                            }
+                            VerticalLayout {
+                                alignment: center;
+                                FormCheckBox {
+                                    text: DbSettingsState.t.unlimited;
+                                    checked <=> DbSettingsState.size-unlimited;
+                                    enabled: !root.locked;
+                                    focus-gained(y, h) => {
+                                        root.reveal(y, h);
+                                    }
+                                    toggled(on) => {
+                                        DbSettingsState.history-size(on, DbSettingsState.size-value);
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    Separator { }
+
+                    // the master key
+                    SectionHeader {
+                        text: DbSettingsState.t.master-key;
+                    }
+                    FormRow {
+                        label: DbSettingsState.t.password;
+                        SecondaryLabel {
+                            text: DbSettingsState.has-password ? DbSettingsState.t.password-set
+                                : DbSettingsState.t.password-none;
+                        }
+                        PasswordField {
+                            text <=> DbSettingsState.new-password;
+                            revealed <=> DbSettingsState.password-revealed;
+                            show-tooltip: DbSettingsState.t.show;
+                            hide-tooltip: DbSettingsState.t.hide;
+                            enabled: !root.locked;
+                            focus-gained(y, h) => {
+                                root.reveal(y, h);
+                            }
+                            accepted(text) => {
+                                root.change-password();
+                            }
+                        }
+                        PasswordField {
+                            text <=> DbSettingsState.confirm-password;
+                            revealed <=> DbSettingsState.confirm-revealed;
+                            placeholder: DbSettingsState.t.repeat-password;
+                            show-tooltip: DbSettingsState.t.show;
+                            hide-tooltip: DbSettingsState.t.hide;
+                            enabled: !root.locked;
+                            focus-gained(y, h) => {
+                                root.reveal(y, h);
+                            }
+                            accepted(text) => {
+                                root.change-password();
+                            }
+                        }
+                        HorizontalLayout {
+                            spacing: Skin.space-m;
+                            alignment: start;
+                            FormButton {
+                                text: DbSettingsState.t.change-password;
+                                enabled: !root.locked && DbSettingsState.new-password != "";
+                                focus-gained(y, h) => {
+                                    root.reveal(y, h);
+                                }
+                                clicked => {
+                                    root.change-password();
+                                }
+                            }
+                            FormButton {
+                                text: DbSettingsState.t.remove-password;
+                                enabled: !root.locked && DbSettingsState.has-password
+                                    && DbSettingsState.has-key-file;
+                                focus-gained(y, h) => {
+                                    root.reveal(y, h);
+                                }
+                                clicked => {
+                                    DbSettingsState.remove-password();
+                                }
+                            }
+                        }
+                        if DbSettingsState.password-staged: Text {
+                            text: DbSettingsState.t.password-pending;
+                            color: Skin.text-secondary;
+                            font-size: Skin.font-size-small;
+                            wrap: word-wrap;
+                        }
+                    }
+                    FormRow {
+                        label: DbSettingsState.t.key-file;
+                        SecondaryLabel {
+                            text: DbSettingsState.has-key-file ? DbSettingsState.t.key-file-set
+                                : DbSettingsState.t.no-key-file;
+                        }
+                        HorizontalLayout {
+                            spacing: Skin.space-m;
+                            TextField {
+                                horizontal-stretch: 1;
+                                text <=> DbSettingsState.key-path;
+                                placeholder: DbSettingsState.t.key-file;
+                                clearable: false;
+                                enabled: !root.locked;
+                                focus-gained(y, h) => {
+                                    root.reveal(y, h);
+                                }
+                                accepted(text) => {
+                                    root.use-key-file();
+                                }
+                            }
+                            FormButton {
+                                text: DbSettingsState.t.browse;
+                                enabled: !root.locked;
+                                focus-gained(y, h) => {
+                                    root.reveal(y, h);
+                                }
+                                clicked => {
+                                    DbSettingsState.browse-key-file();
+                                }
+                            }
+                        }
+                        VerticalLayout {
+                            spacing: Skin.space-m;
+                            alignment: start;
+                            HorizontalLayout {
+                                alignment: start;
+                                FormButton {
+                                    text: DbSettingsState.t.change-key-file;
+                                    enabled: !root.locked && DbSettingsState.key-path != "";
+                                    focus-gained(y, h) => {
+                                        root.reveal(y, h);
+                                    }
+                                    clicked => {
+                                        root.use-key-file();
+                                    }
+                                }
+                            }
+                            HorizontalLayout {
+                                alignment: start;
+                                FormButton {
+                                    text: DbSettingsState.t.generate-key-file;
+                                    enabled: !root.locked && DbSettingsState.key-path != "";
+                                    focus-gained(y, h) => {
+                                        root.reveal(y, h);
+                                    }
+                                    clicked => {
+                                        DbSettingsState.generate-key-file(DbSettingsState.key-path);
+                                    }
+                                }
+                            }
+                            HorizontalLayout {
+                                alignment: start;
+                                FormButton {
+                                    text: DbSettingsState.t.remove-key-file;
+                                    enabled: !root.locked && DbSettingsState.has-key-file
+                                        && DbSettingsState.has-password;
+                                    focus-gained(y, h) => {
+                                        root.reveal(y, h);
+                                    }
+                                    clicked => {
+                                        DbSettingsState.remove-key-file();
+                                    }
+                                }
+                            }
+                        }
+                        if DbSettingsState.key-file-staged: Text {
+                            text: DbSettingsState.t.key-file-pending;
+                            color: Skin.text-secondary;
+                            font-size: Skin.font-size-small;
+                            wrap: word-wrap;
+                        }
+                    }
+
+                    Separator { }
+
+                    FormRow {
+                        label: DbSettingsState.t.encryption;
+                        CryptoForm {
+                            t: DbSettingsState.ct;
+                            value <=> DbSettingsState.crypto;
+                            limits: DbSettingsState.limits;
+                            enabled: !root.locked;
+                            focus-gained(y, h) => {
+                                root.reveal(y, h);
+                            }
+                            edited(value) => {
+                                DbSettingsState.crypto-edited(value);
+                            }
+                        }
+                    }
+                }
+            }
+
+            Separator { }
+            Rectangle {
+                height: 52px;
+                background: Skin.panel;
+                HorizontalLayout {
+                    padding-left: Skin.space-xl;
+                    padding-right: Skin.space-xl;
+                    spacing: Skin.space-m;
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        alignment: center;
+                        Text {
+                            text: DbSettingsState.error;
+                            color: Skin.danger;
+                            font-size: Skin.font-size;
+                            wrap: word-wrap;
+                        }
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        Button {
+                            text: DbSettingsState.t.cancel;
+                            enabled: !root.locked;
+                            clicked => {
+                                DbSettingsState.cancel();
+                            }
+                        }
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        Button {
+                            text: DbSettingsState.t.apply;
+                            kind: ButtonKind.primary;
+                            enabled: !root.locked && DbSettingsState.dirty;
+                            clicked => {
+                                DbSettingsState.apply();
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

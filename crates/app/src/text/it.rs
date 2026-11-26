@@ -207,6 +207,11 @@ pub(super) fn label(key: TextKey) -> &'static str {
         DbRemoveKeyFile => "Rimuovi il file chiave",
         DbEncryption => "Cifratura",
         DbFormat => "Formato",
+        DbPasswordSet => "La password è impostata",
+        DbPasswordNone => "Nessuna password",
+        DbKeyFileSet => "Il file chiave è impostato",
+        DbPasswordPending => "La nuova password sarà usata dopo \"Applica\"",
+        DbKeyFilePending => "Il nuovo file chiave sarà usato dopo \"Applica\"",
         // Passkeys
         PasskeyListTitle => "Passkey",
         PasskeyRelyingParty => "Sito",

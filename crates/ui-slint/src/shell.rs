@@ -29,6 +29,7 @@ use slint::{
 };
 
 use crate::WindowIcon;
+use crate::dbsettings;
 use crate::editor::{self, EditBox, Event as EditorEvent, RowState};
 use crate::icons;
 use crate::model::{Core, Dirty, Outcome, View};
@@ -37,15 +38,17 @@ use crate::signals::Signals;
 use crate::unlock::{self, Event as UnlockEvent, Face, Field};
 use crate::views::{self, DetailView, EntryRowView, PasswordView, Tone};
 
+mod dbwindow;
+
 #[allow(missing_docs)]
 mod generated {
     slint::include_modules!();
 }
 use generated::{
-    AttachmentData, Cmd, CommandFlags, CryptoData, CryptoLabels, CryptoLimitsData, DetailData,
-    DialogChoiceData, EditorAttachmentData, EditorFieldData, EditorLabels, EditorState,
-    EditorVersionData, EntryRowData, FieldData, GroupRowData, HistoryData, IntRange, Labels,
-    MainWindow as WindowUi, PasskeyData, Skin, UnlockLabels,
+    AttachmentData, Cmd, CommandFlags, CryptoData, CryptoLabels, CryptoLimitsData, DbLabels,
+    DbSettingsState, DetailData, DialogChoiceData, EditorAttachmentData, EditorFieldData,
+    EditorLabels, EditorState, EditorVersionData, EntryRowData, FieldData, GroupRowData,
+    HistoryData, IntRange, Labels, MainWindow as WindowUi, PasskeyData, Skin, UnlockLabels,
 };
 
 thread_local! {
@@ -192,6 +195,10 @@ struct Inner {
     typing_in: Cell<Option<Field>>,
     /// The box of the editor that has the keyboard (same rule).
     editing: Cell<Option<EditBox>>,
+    /// The box of the database settings window that has the keyboard (same rule).
+    db_typing: Cell<Option<dbsettings::TextBox>>,
+    /// The changes of the master key the database settings window believes the app holds.
+    db_staging: Cell<dbsettings::Staging>,
     /// The custom fields of the editor, in the order of its rows.
     field_ids: RefCell<Vec<FieldId>>,
     /// The attachments of the editor, in the order of its rows.
@@ -284,6 +291,8 @@ impl SlintFrontend {
                 asking: Cell::new(None),
                 typing_in: Cell::new(None),
                 editing: Cell::new(None),
+                db_typing: Cell::new(None),
+                db_staging: Cell::new(dbsettings::Staging::default()),
                 field_ids: RefCell::new(Vec::new()),
                 attachment_ids: RefCell::new(Vec::new()),
                 images: Rc::new(RefCell::new(Images::default())),
@@ -316,6 +325,7 @@ impl SlintFrontend {
         {
             window.ui.invoke_clear_secrets();
             clear_editor_secrets(window);
+            dbwindow::clear_secrets(window);
         }
         if outcome.raise
             && let Some(window) = &self.window
@@ -503,6 +513,7 @@ fn labels(catalog: &Catalog) -> Labels {
         cancel: label(catalog, TextKey::Cancel),
         new_entry: label(catalog, TextKey::MainNewEntry),
         edit_entry: label(catalog, TextKey::MainEditEntry),
+        db_settings: label(catalog, TextKey::AppDatabaseSettings),
     }
 }
 
@@ -792,10 +803,12 @@ fn sync_parts(window: &WindowState, inner: &Inner, core: &Core, dirty: Dirty, fr
         inner.typing_in.set(None);
         ui.invoke_clear_secrets();
         clear_editor_secrets(window);
+        dbwindow::clear_secrets(window);
     }
     let Some(main) = state.main.as_deref() else {
         // the unlock face; the dialog may be open on it too
         close_editor(window, inner);
+        dbwindow::close(window, inner);
         ui.set_main_face(false);
         if let Some(screen) = state.unlock.as_deref()
             && (dirty.unlock || face_changed)
@@ -916,6 +929,9 @@ fn sync_parts(window: &WindowState, inner: &Inner, core: &Core, dirty: Dirty, fr
     }
     if dirty.editor || dirty.labels || dirty.icons {
         sync_editor(window, inner, core, state, dirty);
+    }
+    if dirty.dbsettings || dirty.labels {
+        dbwindow::sync(window, inner, state, dirty);
     }
     if dirty.dialog {
         sync_dialog(ui, state);
@@ -1414,6 +1430,7 @@ fn command_of(cmd: Cmd, index: i32) -> Option<Command> {
         Cmd::SaveAttachment => Command::SaveAttachment(at?),
         Cmd::ShowVersion => Command::ShowVersion(at?),
         Cmd::BackToEntry => Command::BackToEntry,
+        Cmd::DbSettings => Command::DatabaseSettings,
     })
 }
 
@@ -1463,6 +1480,7 @@ fn ask_name(inner: &Inner, ui: &WindowUi, what: NameFor, title: TextKey, current
 fn connect(ui: &WindowUi, inner: &Rc<Inner>) {
     connect_unlock(ui, inner);
     connect_editor(ui, inner);
+    dbwindow::connect(ui, inner);
     {
         let inner = Rc::clone(inner);
         let weak = ui.as_weak();

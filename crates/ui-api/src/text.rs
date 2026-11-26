@@ -250,6 +250,11 @@ text_keys! {
     DbRemoveKeyFile = "db.remove_key_file",
     DbEncryption = "db.encryption",
     DbFormat = "db.format",
+    DbPasswordSet = "db.password_set",
+    DbPasswordNone = "db.password_none",
+    DbKeyFileSet = "db.key_file_set",
+    DbPasswordPending = "db.password_pending",
+    DbKeyFilePending = "db.key_file_pending",
     // Passkeys (Phase 7)
     PasskeyListTitle = "passkey.list_title",
     PasskeyRelyingParty = "passkey.relying_party",
