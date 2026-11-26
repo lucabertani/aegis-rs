@@ -183,6 +183,20 @@ pub(super) fn label(key: TextKey) -> &'static str {
         SettingsSaveAutomatically => "Save after every change",
         SettingsKeyCustody => "Start already unlocked",
         SettingsHelloUnlock => "Unlock with Windows Hello",
+        SettingsSectionStartup => "Startup and window",
+        SettingsSectionSecurity => "Locking and security",
+        SettingsSectionDatabase => "Database",
+        SettingsSectionAppearance => "Appearance",
+        SettingsRecording => "Press the new shortcut…",
+        SettingsShortcutKeyHint => {
+            "Use a letter, a digit or a named key such as Space, an arrow or F1, with Ctrl, Alt or the Windows key."
+        }
+        SettingsKeyCustodyHint => {
+            "Keeps the key of the database Aegis opens at start, protected by your Windows account, so that Aegis starts unlocked. Anyone using your Windows session can then open the database."
+        }
+        SettingsHelloUnlockHint => {
+            "After a lock, Windows Hello confirms the unlock. It works only if this PC has Windows Hello set up."
+        }
         ThemeDark => "Dark",
         ThemeLight => "Light",
         LanguageItalian => "Italiano",
@@ -191,6 +205,9 @@ pub(super) fn label(key: TextKey) -> &'static str {
         AboutTitle => "About Aegis",
         AboutVersion => "Version",
         AboutFramework => "Interface",
+        AboutSlintNotice => {
+            "The interface is built with Slint, used under the Slint Royalty-Free License."
+        }
         // Database settings
         DbTitle => "Database settings",
         DbName => "Name",

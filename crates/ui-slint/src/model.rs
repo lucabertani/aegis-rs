@@ -93,6 +93,8 @@ pub(crate) struct Dirty {
     /// A TOTP code shown now, or one that is gone (step 4.5). Only the code and its countdown are
     /// redrawn, in the detail pane and in the editor.
     pub totp: bool,
+    /// The settings window and the About screen.
+    pub settings: bool,
 }
 
 impl Dirty {
@@ -114,6 +116,7 @@ impl Dirty {
             dbsettings: true,
             icons: true,
             totp: true,
+            settings: true,
         }
     }
 
@@ -133,6 +136,7 @@ impl Dirty {
         self.dbsettings |= other.dbsettings;
         self.icons |= other.icons;
         self.totp |= other.totp;
+        self.settings |= other.settings;
     }
 
     /// What `update` changes. An update of a surface the window does not draw changes nothing.
@@ -226,9 +230,11 @@ impl Dirty {
             // the keyboard focus is the GUI's to move; the app only remembers it
             StateUpdate::Focus(_)
             | StateUpdate::QuickSearch(_)
-            | StateUpdate::QuickSearchResults { .. }
-            | StateUpdate::Settings(_)
-            | StateUpdate::About(_) => Self::default(),
+            | StateUpdate::QuickSearchResults { .. } => Self::default(),
+            StateUpdate::Settings(_) | StateUpdate::About(_) => Self {
+                settings: true,
+                ..Self::default()
+            },
         }
     }
 }
@@ -333,8 +339,15 @@ impl Core {
         if let Some(transient) = transient {
             let had_window = self.view().is_some();
             match transient {
-                // the editor is a screen of the window: raising it raises the window
-                Transient::Raise(Surface::Main | Surface::Unlock | Surface::Editor) => {
+                // the editor, the settings and the About screen are screens of the window: raising one
+                // raises the window
+                Transient::Raise(
+                    Surface::Main
+                    | Surface::Unlock
+                    | Surface::Editor
+                    | Surface::Settings
+                    | Surface::About,
+                ) => {
                     raise = had_window;
                 }
                 // a secret of the editor is shown only while the editor is open, and only the
@@ -718,10 +731,21 @@ mod tests {
         assert!(icons.icons && icons.list && icons.groups && icons.detail && icons.editor);
         assert!(!icons.window && !icons.dialog && !icons.notice);
 
-        // surfaces this window does not draw change nothing
+        // the settings and the About screen are drawn by the window
         assert_eq!(
             dirty(&mut core, StateUpdate::Settings(None)),
-            Dirty::default()
+            Dirty {
+                settings: true,
+                ..Dirty::default()
+            }
+        );
+        // the database settings window (step 4.10) is drawn by the window too
+        assert_eq!(
+            dirty(&mut core, StateUpdate::DatabaseSettings(None)),
+            Dirty {
+                dbsettings: true,
+                ..Dirty::default()
+            }
         );
     }
 
@@ -1087,8 +1111,13 @@ mod tests {
         // the editor is in this window too
         let out = core.apply(UiUpdate::Transient(Transient::Raise(Surface::Editor)));
         assert!(out.raise);
-        // a surface that is not drawn has nothing to raise
+        // the settings and the About screen are in this window too
         let out = core.apply(UiUpdate::Transient(Transient::Raise(Surface::Settings)));
+        assert!(out.raise);
+        let out = core.apply(UiUpdate::Transient(Transient::Raise(Surface::About)));
+        assert!(out.raise);
+        // a surface that is not drawn has nothing to raise
+        let out = core.apply(UiUpdate::Transient(Transient::Raise(Surface::QuickSearch)));
         assert!(!out.raise);
     }
 

@@ -1,0 +1,576 @@
+// The settings window and the About screen (step 4.6). Two screens of the main window, drawn over
+// everything but the dialogs: the settings are applied as they are changed (D58/142), there is no
+// OK or Cancel. All of the state lives in the global `SettingsState`, which Rust (`src/shell.rs`,
+// `src/settings.rs`) fills and listens to. No visible string is written here: every label comes
+// from `SettingsState.t` / `SettingsState.at` (the app's catalogue) or from the data.
+//
+// The About screen shows Slint's own `AboutSlint` panel, which the Slint Royalty-Free licence
+// requires (D34).
+
+import { ScrollView, AboutSlint } from "std-widgets.slint";
+import { Skin } from "skin.slint";
+import { Button, ButtonKind } from "button.slint";
+import { NumberField } from "fields.slint";
+import { Switch, ComboBox } from "choices.slint";
+import { Label, SecondaryLabel, SectionHeader, Separator } from "text.slint";
+
+export struct SettingsLabels {
+    title: string,
+    start-at-login: string,
+    start-minimized: string,
+    close-minimizes: string,
+    minimize-to-tray: string,
+    global-shortcut: string,
+    record-shortcut: string,
+    recording: string,
+    shortcut-key-hint: string,
+    auto-lock: string,
+    clipboard-clear: string,
+    language: string,
+    theme: string,
+    save-automatically: string,
+    key-custody: string,
+    key-custody-hint: string,
+    hello-unlock: string,
+    hello-unlock-hint: string,
+    theme-dark: string,
+    theme-light: string,
+    language-italian: string,
+    language-english: string,
+    section-startup: string,
+    section-security: string,
+    section-database: string,
+    section-appearance: string,
+    about: string,
+    close: string,
+    cancel: string,
+}
+
+export struct AboutLabels {
+    title: string,
+    framework: string,
+    slint-notice: string,
+    close: string,
+}
+
+export global SettingsState {
+    in-out property <bool> open: false;
+    in-out property <bool> about-open: false;
+    in property <SettingsLabels> t;
+    in property <AboutLabels> at;
+    // the About screen: "Version 0.1.0" and the lines of credits, already translated
+    in property <string> about-version;
+    in property <[string]> about-details;
+
+    // the switches and boxes (the box the user is typing in is not written over; see settings.rs)
+    in-out property <bool> start-at-login: false;
+    in-out property <bool> start-minimized: false;
+    in-out property <bool> close-minimizes: false;
+    in-out property <bool> minimize-to-tray: false;
+    in-out property <bool> save-automatically: false;
+    in-out property <bool> key-custody: false;
+    in-out property <bool> hello-unlock: false;
+    in-out property <int> auto-lock: 15;
+    in property <int> auto-lock-min: 1;
+    in property <int> auto-lock-max: 999;
+    in-out property <int> clipboard-clear: 15;
+    in property <int> clipboard-min: 5;
+    in property <int> clipboard-max: 999;
+    // the position in the lists below
+    in-out property <int> theme-index: 0;
+    in-out property <int> language-index: 0;
+    in property <[string]> themes;
+    in property <[string]> languages;
+
+    // the global shortcut as shown, and the recording of a new one
+    in property <string> shortcut-text;
+    in property <bool> capturing: false;
+    // the last key tried while recording had no fixed code and was ignored
+    in property <bool> key-rejected: false;
+    // why the last change was refused, translated
+    in property <string> error;
+    // changes when the keyboard must go back to the first box (the window opened)
+    in property <int> refocus: 0;
+    // changes when the keyboard must go back to the "About" button (the About screen closed)
+    in property <int> about-closed: 0;
+
+    // 0 start at login, 1 start minimized, 2 close minimizes, 3 minimize to tray, 4 save
+    // automatically, 5 key custody, 6 Hello
+    callback bool-changed(int, bool);
+    // 0 auto-lock minutes, 1 clipboard seconds
+    callback number-changed(int, int);
+    // 0 theme, 1 language
+    callback choice-changed(int, int);
+    // which number box has the keyboard (0 auto-lock, 1 clipboard), or lost it
+    callback box-focus(int, bool);
+    callback begin-capture();
+    callback cancel-capture();
+    // a key while a shortcut is being recorded: text, ctrl, shift, alt, logo
+    callback shortcut-key(string, bool, bool, bool, bool);
+    callback close();
+    callback open-about();
+    callback about-close();
+}
+
+// A line of the window: the label on the left, what it sets on the right.
+component SettingRow inherits Rectangle {
+    in property <string> label;
+    height: Skin.control-height;
+    HorizontalLayout {
+        spacing: Skin.space-l;
+        Label {
+            horizontal-stretch: 1;
+            text: root.label;
+            vertical-alignment: center;
+        }
+        @children
+    }
+}
+
+// An explanation under a setting.
+component Hint inherits Text {
+    color: Skin.text-secondary;
+    font-size: Skin.font-size-small;
+    wrap: word-wrap;
+}
+
+export component SettingsScreen inherits Rectangle {
+    // brings a box that took the keyboard into view
+    function reveal(y: length, h: length) {
+        let top = y - content.absolute-position.y;
+        if top + sv.content-y < 0px {
+            sv.content-y = -top;
+        } else if top + h + sv.content-y > sv.visible-height {
+            sv.content-y = sv.visible-height - top - h;
+        }
+    }
+
+    property <int> refocus: SettingsState.refocus;
+    property <int> about-closed: SettingsState.about-closed;
+
+    background: Skin.bg;
+    init => {
+        first-box.focus();
+    }
+    changed refocus => {
+        first-box.focus();
+    }
+    changed about-closed => {
+        about-button.focus();
+    }
+
+    TouchArea { }
+    FocusScope {
+        // while a shortcut is being recorded every key belongs to the recording
+        capture-key-pressed(event) => {
+            if SettingsState.capturing {
+                SettingsState.shortcut-key(event.text, event.modifiers.control,
+                    event.modifiers.shift, event.modifiers.alt, event.modifiers.meta);
+                return accept;
+            }
+            reject
+        }
+        key-pressed(event) => {
+            if event.text == Key.Escape && !event.modifiers.control && !event.modifiers.alt
+                    && !event.modifiers.shift {
+                SettingsState.close();
+                return accept;
+            }
+            reject
+        }
+
+        VerticalLayout {
+            Rectangle {
+                height: 52px;
+                background: Skin.panel;
+                HorizontalLayout {
+                    padding-left: Skin.space-xl;
+                    padding-right: Skin.space-xl;
+                    spacing: Skin.space-l;
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        alignment: center;
+                        Text {
+                            text: SettingsState.t.title;
+                            color: Skin.text;
+                            font-size: Skin.font-size-large;
+                            font-weight: 600;
+                            overflow: elide;
+                        }
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        Button {
+                            text: SettingsState.t.close;
+                            clicked => {
+                                SettingsState.close();
+                            }
+                        }
+                    }
+                }
+            }
+            Separator { }
+
+            sv := ScrollView {
+                vertical-stretch: 1;
+                content := VerticalLayout {
+                    padding-top: Skin.space-xl;
+                    padding-bottom: Skin.space-xl;
+                    padding-left: max(Skin.space-xl, (root.width - 640px) / 2);
+                    padding-right: max(Skin.space-xl, (root.width - 640px) / 2);
+                    spacing: Skin.space-m;
+
+                    if SettingsState.error != "": Text {
+                        text: SettingsState.error;
+                        color: Skin.danger;
+                        font-size: Skin.font-size;
+                        wrap: word-wrap;
+                    }
+
+                    SectionHeader {
+                        text: SettingsState.t.section-startup;
+                    }
+                    first-box := Switch {
+                        text: SettingsState.t.start-at-login;
+                        checked <=> SettingsState.start-at-login;
+                        toggled(on) => {
+                            SettingsState.bool-changed(0, on);
+                        }
+                        changed has-focus => {
+                            if self.has-focus {
+                                root.reveal(self.absolute-position.y, self.height);
+                            }
+                        }
+                    }
+                    Switch {
+                        text: SettingsState.t.start-minimized;
+                        checked <=> SettingsState.start-minimized;
+                        toggled(on) => {
+                            SettingsState.bool-changed(1, on);
+                        }
+                        changed has-focus => {
+                            if self.has-focus {
+                                root.reveal(self.absolute-position.y, self.height);
+                            }
+                        }
+                    }
+                    Switch {
+                        text: SettingsState.t.close-minimizes;
+                        checked <=> SettingsState.close-minimizes;
+                        toggled(on) => {
+                            SettingsState.bool-changed(2, on);
+                        }
+                        changed has-focus => {
+                            if self.has-focus {
+                                root.reveal(self.absolute-position.y, self.height);
+                            }
+                        }
+                    }
+                    Switch {
+                        text: SettingsState.t.minimize-to-tray;
+                        checked <=> SettingsState.minimize-to-tray;
+                        toggled(on) => {
+                            SettingsState.bool-changed(3, on);
+                        }
+                        changed has-focus => {
+                            if self.has-focus {
+                                root.reveal(self.absolute-position.y, self.height);
+                            }
+                        }
+                    }
+                    SettingRow {
+                        label: SettingsState.t.global-shortcut;
+                        Rectangle {
+                            width: 200px;
+                            height: Skin.control-height;
+                            background: Skin.input-bg;
+                            border-radius: Skin.radius;
+                            border-width: SettingsState.capturing ? Skin.focus-width : Skin.border-width;
+                            border-color: SettingsState.capturing ? Skin.focus-ring : Skin.field-border;
+                            Text {
+                                x: Skin.space-m;
+                                width: parent.width - 2 * Skin.space-m;
+                                height: parent.height;
+                                text: SettingsState.capturing ? SettingsState.t.recording
+                                    : SettingsState.shortcut-text;
+                                color: SettingsState.capturing ? Skin.text-secondary : Skin.text;
+                                font-size: Skin.font-size;
+                                vertical-alignment: center;
+                                overflow: elide;
+                            }
+                        }
+                        Button {
+                            min-width: 128px;
+                            text: SettingsState.capturing ? SettingsState.t.cancel
+                                : SettingsState.t.record-shortcut;
+                            clicked => {
+                                if SettingsState.capturing {
+                                    SettingsState.cancel-capture();
+                                } else {
+                                    SettingsState.begin-capture();
+                                }
+                            }
+                            changed has-focus => {
+                                if self.has-focus {
+                                    root.reveal(self.absolute-position.y, self.height);
+                                }
+                            }
+                        }
+                    }
+                    if SettingsState.capturing && SettingsState.key-rejected: Text {
+                        text: SettingsState.t.shortcut-key-hint;
+                        color: Skin.warning;
+                        font-size: Skin.font-size-small;
+                        wrap: word-wrap;
+                    }
+
+                    Rectangle {
+                        height: Skin.space-m;
+                    }
+                    SectionHeader {
+                        text: SettingsState.t.section-security;
+                    }
+                    SettingRow {
+                        label: SettingsState.t.auto-lock;
+                        NumberField {
+                            width: 110px;
+                            minimum: SettingsState.auto-lock-min;
+                            maximum: SettingsState.auto-lock-max;
+                            value <=> SettingsState.auto-lock;
+                            edited(value) => {
+                                SettingsState.number-changed(0, value);
+                            }
+                            focus-gained(y, h) => {
+                                root.reveal(y, h);
+                            }
+                            changed focused => {
+                                SettingsState.box-focus(0, self.focused);
+                            }
+                        }
+                    }
+                    SettingRow {
+                        label: SettingsState.t.clipboard-clear;
+                        NumberField {
+                            width: 110px;
+                            minimum: SettingsState.clipboard-min;
+                            maximum: SettingsState.clipboard-max;
+                            value <=> SettingsState.clipboard-clear;
+                            edited(value) => {
+                                SettingsState.number-changed(1, value);
+                            }
+                            focus-gained(y, h) => {
+                                root.reveal(y, h);
+                            }
+                            changed focused => {
+                                SettingsState.box-focus(1, self.focused);
+                            }
+                        }
+                    }
+                    Switch {
+                        text: SettingsState.t.key-custody;
+                        checked <=> SettingsState.key-custody;
+                        toggled(on) => {
+                            SettingsState.bool-changed(5, on);
+                        }
+                        changed has-focus => {
+                            if self.has-focus {
+                                root.reveal(self.absolute-position.y, self.height);
+                            }
+                        }
+                    }
+                    Hint {
+                        text: SettingsState.t.key-custody-hint;
+                    }
+                    Switch {
+                        text: SettingsState.t.hello-unlock;
+                        checked <=> SettingsState.hello-unlock;
+                        toggled(on) => {
+                            SettingsState.bool-changed(6, on);
+                        }
+                        changed has-focus => {
+                            if self.has-focus {
+                                root.reveal(self.absolute-position.y, self.height);
+                            }
+                        }
+                    }
+                    Hint {
+                        text: SettingsState.t.hello-unlock-hint;
+                    }
+
+                    Rectangle {
+                        height: Skin.space-m;
+                    }
+                    SectionHeader {
+                        text: SettingsState.t.section-database;
+                    }
+                    Switch {
+                        text: SettingsState.t.save-automatically;
+                        checked <=> SettingsState.save-automatically;
+                        toggled(on) => {
+                            SettingsState.bool-changed(4, on);
+                        }
+                        changed has-focus => {
+                            if self.has-focus {
+                                root.reveal(self.absolute-position.y, self.height);
+                            }
+                        }
+                    }
+
+                    Rectangle {
+                        height: Skin.space-m;
+                    }
+                    SectionHeader {
+                        text: SettingsState.t.section-appearance;
+                    }
+                    SettingRow {
+                        label: SettingsState.t.theme;
+                        ComboBox {
+                            width: 180px;
+                            model: SettingsState.themes;
+                            current-index <=> SettingsState.theme-index;
+                            selected(index) => {
+                                SettingsState.choice-changed(0, index);
+                            }
+                            changed has-focus => {
+                                if self.has-focus {
+                                    root.reveal(self.absolute-position.y, self.height);
+                                }
+                            }
+                        }
+                    }
+                    SettingRow {
+                        label: SettingsState.t.language;
+                        ComboBox {
+                            width: 180px;
+                            model: SettingsState.languages;
+                            current-index <=> SettingsState.language-index;
+                            selected(index) => {
+                                SettingsState.choice-changed(1, index);
+                            }
+                            changed has-focus => {
+                                if self.has-focus {
+                                    root.reveal(self.absolute-position.y, self.height);
+                                }
+                            }
+                        }
+                    }
+
+                    Rectangle {
+                        height: Skin.space-m;
+                    }
+                    Separator { }
+                    HorizontalLayout {
+                        alignment: start;
+                        about-button := Button {
+                            text: SettingsState.t.about;
+                            clicked => {
+                                SettingsState.open-about();
+                            }
+                            changed has-focus => {
+                                if self.has-focus {
+                                    root.reveal(self.absolute-position.y, self.height);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// The About screen: what the app tells about itself (the name, the version, lines of credits)
+// and, as Slint's licence asks, Slint's own "About Slint" panel.
+export component AboutScreen inherits Rectangle {
+    background: Skin.bg;
+    init => {
+        close-button.focus();
+    }
+    TouchArea { }
+    FocusScope {
+        key-pressed(event) => {
+            if event.text == Key.Escape {
+                SettingsState.about-close();
+                return accept;
+            }
+            reject
+        }
+
+        VerticalLayout {
+            Rectangle {
+                height: 52px;
+                background: Skin.panel;
+                HorizontalLayout {
+                    padding-left: Skin.space-xl;
+                    padding-right: Skin.space-xl;
+                    spacing: Skin.space-l;
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        alignment: center;
+                        Text {
+                            text: SettingsState.at.title;
+                            color: Skin.text;
+                            font-size: Skin.font-size-large;
+                            font-weight: 600;
+                            overflow: elide;
+                        }
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        close-button := Button {
+                            text: SettingsState.at.close;
+                            kind: ButtonKind.primary;
+                            clicked => {
+                                SettingsState.about-close();
+                            }
+                        }
+                    }
+                }
+            }
+            Separator { }
+            ScrollView {
+                vertical-stretch: 1;
+                VerticalLayout {
+                    padding: Skin.space-xl;
+                    spacing: Skin.space-m;
+                    alignment: start;
+                    Text {
+                        horizontal-alignment: center;
+                        text: SettingsState.about-version;
+                        color: Skin.text;
+                        font-size: Skin.font-size-large;
+                    }
+                    for line in SettingsState.about-details: Text {
+                        horizontal-alignment: center;
+                        text: line;
+                        color: Skin.text-secondary;
+                        font-size: Skin.font-size;
+                        wrap: word-wrap;
+                    }
+                    Rectangle {
+                        height: Skin.space-l;
+                    }
+                    Separator { }
+                    Rectangle {
+                        height: Skin.space-s;
+                    }
+                    Text {
+                        horizontal-alignment: center;
+                        text: SettingsState.at.framework;
+                        color: Skin.text-secondary;
+                        font-size: Skin.font-size-small;
+                        font-weight: 700;
+                    }
+                    Text {
+                        horizontal-alignment: center;
+                        text: SettingsState.at.slint-notice;
+                        color: Skin.text-secondary;
+                        font-size: Skin.font-size;
+                        wrap: word-wrap;
+                    }
+                    AboutSlint { }
+                }
+            }
+        }
+    }
+}

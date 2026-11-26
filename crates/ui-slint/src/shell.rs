@@ -44,6 +44,7 @@ mod dbwindow;
 mod generated {
     slint::include_modules!();
 }
+mod settings_window;
 use generated::{
     AttachmentData, Cmd, CommandFlags, CryptoData, CryptoLabels, CryptoLimitsData, DbLabels,
     DbSettingsState, DetailData, DialogChoiceData, EditorAttachmentData, EditorFieldData,
@@ -51,6 +52,7 @@ use generated::{
     HistoryData, IntRange, Labels, MainWindow as WindowUi, PasskeyData, Skin, TotpData,
     UnlockLabels,
 };
+// (the settings window has its own file; its types are used there)
 
 thread_local! {
     /// The frontend of this (GUI) thread.
@@ -206,6 +208,10 @@ struct Inner {
     attachment_ids: RefCell<Vec<AttachmentId>>,
     /// The custom icons of the database, decoded when something draws them.
     images: Rc<RefCell<Images>>,
+    /// The number box of the settings window that has the keyboard (same rule as `typing_in`).
+    settings_typing: Cell<Option<crate::settings::NumberBox>>,
+    /// The last key tried while recording the shortcut was refused (D68/216).
+    key_rejected: Cell<bool>,
 }
 
 /// The custom icons of the open database. A PNG is decoded the first time something draws it and
@@ -297,6 +303,8 @@ impl SlintFrontend {
                 field_ids: RefCell::new(Vec::new()),
                 attachment_ids: RefCell::new(Vec::new()),
                 images: Rc::new(RefCell::new(Images::default())),
+                settings_typing: Cell::new(None),
+                key_rejected: Cell::new(false),
             }),
             window: None,
             shared,
@@ -827,6 +835,10 @@ fn sync_parts(window: &WindowState, inner: &Inner, core: &Core, dirty: Dirty, fr
         ui.set_t(labels(&state.catalog));
         ui.set_ut(unlock_labels(&state.catalog));
         ui.set_ct(crypto_labels(&state.catalog));
+    }
+    // the settings window and the About screen are over either face
+    if dirty.settings || dirty.labels {
+        settings_window::sync(ui, inner, state, dirty);
     }
     // a face that comes or goes: no box of the old one has the keyboard any more, nothing typed in
     // a password box stays behind, and the new one takes the keyboard
@@ -1578,6 +1590,7 @@ fn connect(ui: &WindowUi, inner: &Rc<Inner>) {
     connect_unlock(ui, inner);
     connect_editor(ui, inner);
     dbwindow::connect(ui, inner);
+    settings_window::connect(ui, inner);
     {
         let inner = Rc::clone(inner);
         let weak = ui.as_weak();

@@ -85,6 +85,7 @@ export component Switch inherits Rectangle {
     in-out property <bool> checked: false;
     in property <string> text;
     in property <bool> enabled: true;
+    out property <bool> has-focus: fs.has-focus;
     callback toggled(bool);
 
     function flip() {
