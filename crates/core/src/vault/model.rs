@@ -13,7 +13,8 @@ use keepass::{
     db::{self as kp, fields},
 };
 
-use super::{SecretString, TotpCode, TotpError, otp};
+use super::{PasskeyError, PasskeyInfo, SecretString, TotpCode, TotpError, otp, passkey};
+use crate::passkey::PasskeyKey;
 use crate::totp::TotpConfig;
 
 macro_rules! uuid_id {
@@ -496,6 +497,32 @@ impl<'a> EntryView<'a> {
     /// [`totp::Error::Clock`](crate::totp::Error::Clock) for an instant before 1970.
     pub fn totp_code_at(&self, now: Timestamp) -> Result<TotpCode, TotpError> {
         otp::code_at(&self.totp()?, now)
+    }
+
+    /// True when the entry has a passkey, usable or not: a field whose name starts with
+    /// `KPEX_PASSKEY`, as KeePassXC decides it (see `vault/passkey.rs`).
+    pub fn has_passkey(&self) -> bool {
+        passkey::has(self.entry)
+    }
+
+    /// The entry's passkey without its private key, read as KeePassXC 2.8.0 reads it.
+    ///
+    /// # Errors
+    ///
+    /// [`PasskeyError::NotSet`]; [`PasskeyError::Missing`] when the relying party, the credential
+    /// ID or the private key is missing.
+    pub fn passkey(&self) -> Result<PasskeyInfo, PasskeyError> {
+        passkey::read(self.entry)
+    }
+
+    /// The private key of the entry's passkey (wiped when dropped), to sign an assertion.
+    ///
+    /// # Errors
+    ///
+    /// [`PasskeyError::NotSet`]; [`PasskeyError::Missing`]; [`PasskeyError::Invalid`] when the PEM
+    /// is not a P-256 PKCS#8 key.
+    pub fn passkey_key(&self) -> Result<PasskeyKey, PasskeyError> {
+        passkey::read_key(self.entry)
     }
 
     /// Number of history versions kept for the entry.

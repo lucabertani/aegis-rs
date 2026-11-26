@@ -74,7 +74,7 @@ fn check_field_name(name: &str) -> Result<(), EditError> {
 }
 
 /// A tag as KeePassXC stores it (trimmed), or why it cannot be one.
-fn clean_tag(tag: &str) -> Result<String, EditError> {
+pub(super) fn clean_tag(tag: &str) -> Result<String, EditError> {
     let tag = tag.trim();
     if tag.is_empty() {
         return Err(EditError::EmptyTag);
@@ -89,7 +89,7 @@ fn clean_tag(tag: &str) -> Result<String, EditError> {
 /// Sorts by UTF-16 code units, the order of `QString::operator<` that `QStringList::sort`
 /// uses (it differs from the order of Rust's `str` only for characters above U+FFFF against
 /// those from U+E000 to U+FFFF).
-fn utf16_cmp(a: &str, b: &str) -> Ordering {
+pub(super) fn utf16_cmp(a: &str, b: &str) -> Ordering {
     a.encode_utf16().cmp(b.encode_utf16())
 }
 
