@@ -66,9 +66,11 @@ dependencies = [
 name = "aegis-ipc"
 version = "0.1.0"
 dependencies = [
+ "aegis-core",
  "aes",
  "getrandom 0.4.3",
  "hmac",
+ "p256",
  "sha2",
  "zeroize",
 ]

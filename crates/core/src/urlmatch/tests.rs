@@ -636,3 +636,71 @@ fn http_entry_on_https_page_d50() {
         Some(Quality::SameHostAndPath)
     );
 }
+
+fn site(url: &str) -> SiteUrl {
+    SiteUrl::parse(url).unwrap()
+}
+
+#[test]
+fn webauthn_origin_is_the_secure_origin_of_the_page() {
+    let origin = |url: &str| site(url).webauthn_origin();
+    assert_eq!(
+        origin("https://Login.Example.com/a?b#c").as_deref(),
+        Some("https://login.example.com")
+    );
+    assert_eq!(
+        origin("https://example.com:443/").as_deref(),
+        Some("https://example.com")
+    );
+    assert_eq!(
+        origin("https://example.com:8443/").as_deref(),
+        Some("https://example.com:8443")
+    );
+    assert_eq!(
+        origin("http://localhost:3000/x").as_deref(),
+        Some("http://localhost:3000")
+    );
+    assert_eq!(
+        origin("https://user:pw@example.com@evil.com/").as_deref(),
+        Some("https://evil.com")
+    );
+    // not a secure context, or not a domain name
+    assert_eq!(origin("http://example.com/"), None);
+    assert_eq!(origin("http://localhost.evil.com/"), None);
+    assert_eq!(origin("https://192.168.1.1/"), None);
+    assert_eq!(origin("https://[::1]/"), None);
+}
+
+#[test]
+fn rp_id_must_be_the_host_or_a_registrable_suffix_of_it() {
+    let page = site("https://login.example.com/");
+    assert_eq!(page.default_rp_id().as_deref(), Some("login.example.com"));
+    for ok in ["login.example.com", "example.com"] {
+        assert!(page.allows_rp_id(ok), "{ok}");
+    }
+    for bad in [
+        "",
+        "com",
+        "evil.com",
+        "example.org",
+        "xample.com",
+        "ogin.example.com",
+        "other.login.example.com",
+        ".example.com",
+        "example.com.",
+        "Example.com",
+        "login.example.com.evil.com",
+    ] {
+        assert!(!page.allows_rp_id(bad), "{bad}");
+    }
+    // a suffix longer than the registrable domain is fine
+    assert!(site("https://a.b.example.co.uk/").allows_rp_id("b.example.co.uk"));
+    assert!(site("https://a.b.example.co.uk/").allows_rp_id("example.co.uk"));
+    assert!(!site("https://a.b.example.co.uk/").allows_rp_id("co.uk"));
+    // a public suffix page, a single-label host and an IP address: only the host itself (never IP)
+    assert!(site("https://foo.github.io/").allows_rp_id("foo.github.io"));
+    assert!(!site("https://foo.github.io/").allows_rp_id("github.io"));
+    assert!(site("http://localhost:8080/").allows_rp_id("localhost"));
+    assert!(!site("https://192.168.1.1/").allows_rp_id("192.168.1.1"));
+    assert_eq!(site("https://192.168.1.1/").default_rp_id(), None);
+}

@@ -22,28 +22,39 @@ pub enum ErrorCode {
     AuthFailed,
     /// A sealed message arrived out of order or twice.
     BadSequence,
-    /// The user refused the association.
+    /// The user refused: the association, or a passkey registration or use.
     Denied,
     /// The database is locked; the extension may send `unlock` (D23).
     Locked,
     /// The entry does not exist (or is in the recycle bin).
     NotFound,
     /// The entry exists but does not match the page URL (D20): the app never hands out
-    /// credentials for another site.
+    /// credentials for another site. For a passkey: the page's origin cannot use this relying
+    /// party ID (or is not a secure origin).
     UrlMismatch,
     /// The entry has no TOTP.
     NoTotp,
-    /// Known but not implemented in this version (the passkey messages before Phase 7).
+    /// Known but not implemented in this version.
     NotImplemented,
     /// The app cannot answer now (another association dialog is open, for example).
     Busy,
     /// Anything else on the app side.
     Internal,
+    /// Passkey: the operation is not allowed (WebAuthn `NotAllowedError`), for example user
+    /// verification is required and was not performed.
+    NotAllowed,
+    /// Passkey: the app has no passkey for this relying party that the page accepts.
+    NoCredentials,
+    /// Passkey: none of the algorithms the page accepts is supported (only ES256 is).
+    NotSupported,
+    /// Passkey: the account already has a passkey listed in `exclude` (WebAuthn
+    /// `InvalidStateError`).
+    Excluded,
 }
 
 impl ErrorCode {
     /// Every code, for tests and documentation.
-    pub const ALL: [ErrorCode; 16] = [
+    pub const ALL: [ErrorCode; 20] = [
         Self::Malformed,
         Self::TooLarge,
         Self::UnsupportedVersion,
@@ -60,6 +71,10 @@ impl ErrorCode {
         Self::NotImplemented,
         Self::Busy,
         Self::Internal,
+        Self::NotAllowed,
+        Self::NoCredentials,
+        Self::NotSupported,
+        Self::Excluded,
     ];
 
     /// The name on the wire.
@@ -81,6 +96,10 @@ impl ErrorCode {
             Self::NotImplemented => "not_implemented",
             Self::Busy => "busy",
             Self::Internal => "internal",
+            Self::NotAllowed => "not_allowed",
+            Self::NoCredentials => "no_credentials",
+            Self::NotSupported => "not_supported",
+            Self::Excluded => "excluded",
         }
     }
 
