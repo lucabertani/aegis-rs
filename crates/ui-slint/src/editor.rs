@@ -22,15 +22,21 @@
 //! |                   | `Enter`, `Space`        | choose the icon                                   |
 //! |                   | `Delete`                | delete the custom icon under the cursor           |
 //! |                   | `Esc`                   | close the picker                                  |
+//! | the generator     | `Esc`                   | close it (the password box gets the keyboard)     |
+//! | attachment name   | `Enter`                 | rename the attachment                             |
+//! | a history version | `Enter` on its buttons  | show, restore or delete it (the app asks first)   |
 //!
-//! What this step leaves out (the place is there, nothing is drawn): attachments, history and the
-//! password generator (4.4b), the one-time password (4.5), passkeys (Phase 7).
+//! Attachments, history and the password generator are drawn here (4.4b). A history version is
+//! shown by the app in the detail pane of the main window (its `ViewVersion` does that), which the
+//! editor covers: the window draws that pane over the editor while a version is shown. What this
+//! leaves out: the one-time password (4.5), passkeys (Phase 7).
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use aegis_ui_api::{
-    Action, Catalog, CivilDateTime, CustomIconId, EditorAction, EditorPart, EditorTarget,
-    EntryEditor, FieldId, IconRef, IconTable, RevealTarget, SecretText, StrengthLevel, TextKey,
+    Action, AttachmentId, Catalog, CivilDateTime, CustomIconId, EditorAction, EditorPart,
+    EditorTarget, EntryEditor, FieldId, GeneratorAction, GeneratorOptions, IconRef, IconTable,
+    RevealTarget, SecretText, Strength, StrengthLevel, TextKey,
 };
 
 use crate::icons;
@@ -48,6 +54,9 @@ const MAX_SUGGESTIONS: usize = 6;
 pub(crate) struct SecretView {
     /// The draft holds a value (shown as a mask until the user reveals it or types over it).
     pub has_value: bool,
+    /// The value was changed in this editing session. A secret box that holds text while the app
+    /// says it was not changed is out of date (a version was restored), see [`stale_secret`].
+    pub changed: bool,
     /// The secret the app revealed on request; `None` while it is masked.
     pub revealed: Option<String>,
 }
@@ -81,7 +90,42 @@ pub(crate) struct RowView {
     pub value: String,
     pub protected: bool,
     pub has_value: bool,
+    pub changed: bool,
     pub revealed: bool,
+    pub error: String,
+}
+
+/// An attachment of the editor.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct AttachmentView {
+    pub id: AttachmentId,
+    pub name: String,
+    /// The size, formatted by the app.
+    pub size: String,
+    pub error: String,
+}
+
+/// A history version of the entry, in the order of the state (the oldest first).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct VersionView {
+    pub modified: String,
+    pub title: String,
+    pub error: String,
+}
+
+/// The password generator, as the markup draws it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct GeneratorView {
+    pub options: GeneratorOptions,
+    /// The accepted lengths.
+    pub length_min: i32,
+    pub length_max: i32,
+    pub strength: Option<StrengthView>,
+    /// A password is proposed (shown as a mask until it is revealed).
+    pub has_preview: bool,
+    /// The password the app revealed on request; `None` while it is masked.
+    pub preview: Option<String>,
+    /// Why nothing can be proposed with these options; empty when it can.
     pub error: String,
 }
 
@@ -117,6 +161,9 @@ pub(crate) struct EditorView {
     pub expiry: Option<[i32; 5]>,
     pub icon: IconView,
     pub fields: Vec<RowView>,
+    pub attachments: Vec<AttachmentView>,
+    pub history: Vec<VersionView>,
+    pub generator: Option<GeneratorView>,
     pub errors: Errors,
 }
 
@@ -137,6 +184,25 @@ pub(crate) fn editor_view(
     catalog: &Catalog,
 ) -> EditorView {
     let mut errors = Errors::default();
+    let mut attachments: Vec<AttachmentView> = editor
+        .attachments
+        .iter()
+        .map(|attachment| AttachmentView {
+            id: attachment.id,
+            name: attachment.name.clone(),
+            size: attachment.size_text.clone(),
+            error: String::new(),
+        })
+        .collect();
+    let mut history: Vec<VersionView> = editor
+        .history
+        .iter()
+        .map(|version| VersionView {
+            modified: version.modified.clone(),
+            title: version.title.clone(),
+            error: String::new(),
+        })
+        .collect();
     let mut fields: Vec<RowView> = editor
         .fields
         .iter()
@@ -160,6 +226,7 @@ pub(crate) fn editor_view(
                 } else {
                     false
                 },
+                changed: field.protected && field.secret.changed,
                 revealed: shown.is_some(),
                 error: String::new(),
             }
@@ -179,11 +246,18 @@ pub(crate) fn editor_view(
                 Some(row) => &mut row.error,
                 None => &mut errors.general,
             },
-            // not drawn in this step (attachments, TOTP, history), or about the editor as a whole
-            EditorPart::Attachment(_)
-            | EditorPart::Totp
-            | EditorPart::Version(_)
-            | EditorPart::General => &mut errors.general,
+            EditorPart::Attachment(id) => match attachments.iter_mut().find(|row| row.id == id) {
+                Some(row) => &mut row.error,
+                None => &mut errors.general,
+            },
+            EditorPart::Version(id) => {
+                match editor.history.iter().position(|version| version.id == id) {
+                    Some(at) => &mut history[at].error,
+                    None => &mut errors.general,
+                }
+            }
+            // not drawn yet (the one-time password, 4.5), or about the editor as a whole
+            EditorPart::Totp | EditorPart::General => &mut errors.general,
         };
         join(slot, &error.message);
     }
@@ -202,17 +276,39 @@ pub(crate) fn editor_view(
         notes: editor.notes.clone(),
         password: SecretView {
             has_value: editor.password.has_value,
+            changed: editor.password.changed,
             revealed: password_shown.map(str::to_owned),
         },
-        strength: editor.password_strength.map(|strength| StrengthView {
-            level: strength_code(strength.level),
-            label: catalog.get(strength_key(strength.level)).to_owned(),
-        }),
+        strength: editor
+            .password_strength
+            .map(|strength| strength_view(strength, catalog)),
         tags: editor.tags.clone(),
         expiry: editor.expiry.map(expiry_parts),
         icon: icon_view(editor.icon, table),
         fields,
+        attachments,
+        history,
+        generator: editor.generator.as_ref().map(|panel| GeneratorView {
+            options: panel.options,
+            length_min: i32::try_from(panel.length.min).unwrap_or(i32::MAX),
+            length_max: i32::try_from(panel.length.max).unwrap_or(i32::MAX),
+            strength: panel
+                .strength
+                .map(|strength| strength_view(strength, catalog)),
+            has_preview: panel.has_preview,
+            preview: revealed
+                .revealed(RevealTarget::GeneratorPreview)
+                .map(str::to_owned),
+            error: panel.error.clone().unwrap_or_default(),
+        }),
         errors,
+    }
+}
+
+fn strength_view(strength: Strength, catalog: &Catalog) -> StrengthView {
+    StrengthView {
+        level: strength_code(strength.level),
+        label: catalog.get(strength_key(strength.level)).to_owned(),
     }
 }
 
@@ -396,8 +492,66 @@ pub(crate) enum Event<'a> {
     FieldProtected(usize, bool),
     ToggleField(usize),
     RemoveField(usize),
+    AddAttachment,
+    /// The attachment at this position (they are by position, like the rows of the fields).
+    SaveAttachment(usize),
+    ReplaceAttachment(usize),
+    RenameAttachment(usize, &'a str),
+    RemoveAttachment(usize),
+    /// The history version at this position, oldest first as in the state.
+    ViewVersion(usize),
+    RestoreVersion(usize),
+    DeleteVersion(usize),
+    ClearHistory,
+    /// The button next to the password: opens the generator, or closes it.
+    GeneratorToggle,
+    GeneratorClose,
+    /// The length box of the generator.
+    GeneratorLength(i32),
+    GeneratorOption(GeneratorOption, bool),
+    GeneratorRegenerate,
+    /// Use the proposed password as the password of the entry.
+    GeneratorUse,
+    /// Show or hide the proposed password.
+    GeneratorTogglePreview,
     Save,
     Cancel,
+}
+
+/// A box of the generator that is checked or not, as the markup numbers them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum GeneratorOption {
+    Lowercase,
+    Uppercase,
+    Digits,
+    Symbols,
+    ExcludeAmbiguous,
+    RequireEachClass,
+}
+
+impl GeneratorOption {
+    pub(crate) fn from_code(code: i32) -> Option<Self> {
+        match code {
+            0 => Some(Self::Lowercase),
+            1 => Some(Self::Uppercase),
+            2 => Some(Self::Digits),
+            3 => Some(Self::Symbols),
+            4 => Some(Self::ExcludeAmbiguous),
+            5 => Some(Self::RequireEachClass),
+            _ => None,
+        }
+    }
+
+    fn set(self, options: &mut GeneratorOptions, on: bool) {
+        match self {
+            Self::Lowercase => options.lowercase = on,
+            Self::Uppercase => options.uppercase = on,
+            Self::Digits => options.digits = on,
+            Self::Symbols => options.symbols = on,
+            Self::ExcludeAmbiguous => options.exclude_ambiguous = on,
+            Self::RequireEachClass => options.require_each_class = on,
+        }
+    }
 }
 
 fn editor_action(action: EditorAction) -> Action {
@@ -421,6 +575,8 @@ pub(crate) fn actions(
     event: Event<'_>,
 ) -> Vec<Action> {
     let field = |at: usize| editor.fields.get(at);
+    let attachment = |at: usize| editor.attachments.get(at);
+    let version = |at: usize| editor.history.get(at);
     let one = |action: EditorAction| vec![editor_action(action)];
     match event {
         Event::Title(text) => one(EditorAction::SetTitle(text.to_owned())),
@@ -516,6 +672,101 @@ pub(crate) fn actions(
             Some(field) => one(EditorAction::RemoveField(field.id)),
             None => Vec::new(),
         },
+        Event::AddAttachment => one(EditorAction::AddAttachment),
+        Event::SaveAttachment(at) => match attachment(at) {
+            Some(row) => one(EditorAction::SaveAttachment(row.id)),
+            None => Vec::new(),
+        },
+        Event::ReplaceAttachment(at) => match attachment(at) {
+            Some(row) => one(EditorAction::ReplaceAttachment(row.id)),
+            None => Vec::new(),
+        },
+        Event::RenameAttachment(at, name) => match attachment(at) {
+            // a name left as it was asks nothing (the box also reports when it loses the focus)
+            Some(row) if row.name != name && !name.trim().is_empty() => {
+                one(EditorAction::RenameAttachment {
+                    attachment: row.id,
+                    name: name.trim().to_owned(),
+                })
+            }
+            _ => Vec::new(),
+        },
+        Event::RemoveAttachment(at) => match attachment(at) {
+            Some(row) => one(EditorAction::RemoveAttachment(row.id)),
+            None => Vec::new(),
+        },
+        Event::ViewVersion(at) => match version(at) {
+            Some(row) => one(EditorAction::ViewVersion(row.id)),
+            None => Vec::new(),
+        },
+        Event::RestoreVersion(at) => match version(at) {
+            Some(row) => one(EditorAction::RestoreVersion(row.id)),
+            None => Vec::new(),
+        },
+        Event::DeleteVersion(at) => match version(at) {
+            Some(row) => one(EditorAction::DeleteVersion(row.id)),
+            None => Vec::new(),
+        },
+        Event::ClearHistory if editor.history.is_empty() => Vec::new(),
+        Event::ClearHistory => one(EditorAction::ClearHistory),
+        Event::GeneratorToggle => one(EditorAction::Generator(if editor.generator.is_some() {
+            GeneratorAction::Close
+        } else {
+            GeneratorAction::Open
+        })),
+        Event::GeneratorClose => one(EditorAction::Generator(GeneratorAction::Close)),
+        Event::GeneratorLength(length) => match editor.generator.as_ref() {
+            Some(panel) => {
+                let bounds = panel.length;
+                let length = u32::try_from(bounds.clamp(u64::try_from(length).unwrap_or(0)))
+                    .unwrap_or(panel.options.length);
+                // the box also reports a length it was only given: no new password for that
+                if length == panel.options.length {
+                    return Vec::new();
+                }
+                let mut options = panel.options;
+                options.length = length;
+                one(EditorAction::Generator(GeneratorAction::SetOptions(
+                    options,
+                )))
+            }
+            None => Vec::new(),
+        },
+        Event::GeneratorOption(option, on) => match editor.generator.as_ref() {
+            Some(panel) => {
+                let mut options = panel.options;
+                option.set(&mut options, on);
+                if options == panel.options {
+                    return Vec::new();
+                }
+                one(EditorAction::Generator(GeneratorAction::SetOptions(
+                    options,
+                )))
+            }
+            None => Vec::new(),
+        },
+        Event::GeneratorRegenerate if editor.generator.is_some() => {
+            one(EditorAction::Generator(GeneratorAction::Regenerate))
+        }
+        Event::GeneratorUse => match editor.generator.as_ref() {
+            Some(panel) if panel.has_preview => {
+                let mut actions =
+                    vec![editor_action(EditorAction::Generator(GeneratorAction::Use))];
+                // the password the box shows (typed or revealed) is not the entry's any more
+                if revealed.revealed(RevealTarget::EditorPassword).is_some() {
+                    actions.push(Action::Conceal(RevealTarget::EditorPassword));
+                }
+                actions
+            }
+            _ => Vec::new(),
+        },
+        Event::GeneratorTogglePreview => match editor.generator.as_ref() {
+            Some(panel) if panel.has_preview => {
+                vec![reveal_or_conceal(revealed, RevealTarget::GeneratorPreview)]
+            }
+            _ => Vec::new(),
+        },
+        Event::GeneratorRegenerate => Vec::new(),
         Event::Save => one(EditorAction::Save),
         Event::Cancel => one(EditorAction::Cancel),
     }
@@ -625,18 +876,22 @@ pub(crate) enum EditBox {
     FieldValue(FieldId),
     /// One of the five boxes of the expiry date (the number is the markup's code, 8 to 12).
     Expiry(u8),
+    AttachmentName(AttachmentId),
+    GeneratorLength,
 }
 
 impl EditBox {
     /// The box of a code of the markup; `index` is the position of the row for the boxes of a
-    /// custom field, and `ids` the fields in the order of the rows.
-    pub(crate) fn from_code(code: i32, index: i32, ids: &[FieldId]) -> Option<Self> {
-        let row = || {
-            usize::try_from(index)
-                .ok()
-                .and_then(|at| ids.get(at))
-                .copied()
-        };
+    /// custom field or of an attachment, and `ids` and `attachments` the fields and the
+    /// attachments in the order of the rows.
+    pub(crate) fn from_code(
+        code: i32,
+        index: i32,
+        ids: &[FieldId],
+        attachments: &[AttachmentId],
+    ) -> Option<Self> {
+        let at = usize::try_from(index).ok();
+        let row = || at.and_then(|at| ids.get(at)).copied();
         match code {
             0 => Some(Self::Title),
             1 => Some(Self::Username),
@@ -647,6 +902,11 @@ impl EditBox {
             6 => row().map(Self::FieldName),
             7 => row().map(Self::FieldValue),
             8..=12 => u8::try_from(code).ok().map(Self::Expiry),
+            13 => at
+                .and_then(|at| attachments.get(at))
+                .copied()
+                .map(Self::AttachmentName),
+            14 => Some(Self::GeneratorLength),
             _ => None,
         }
     }
@@ -671,6 +931,14 @@ pub(crate) fn secret_to_write(was_revealed: bool, now: Option<&str>) -> Option<S
         (true, None) => Some(String::new()),
         _ => None,
     }
+}
+
+/// True when a secret box holds text the app does not know of: the app says the secret was not
+/// changed in this editing session, the box is not showing a revealed value and the user is not
+/// typing in it. It happens when a history version is restored over the draft: the box must not
+/// keep what was typed before.
+pub(crate) fn stale_secret(changed: bool, revealed: bool, typing: bool) -> bool {
+    !changed && !revealed && !typing
 }
 
 /// What a row of custom fields holds in the markup.
@@ -711,7 +979,14 @@ pub(crate) fn merge_rows(
                 // a field that has just been protected: what it showed is not a secret's text
                 Some(before) if row.protected && before.protected => {
                     let now = row.revealed.then_some(row.value.as_str());
-                    secret_to_write(before.revealed, now).unwrap_or_else(|| before.value.clone())
+                    let typing_here = typing == Some(EditBox::FieldValue(row.id));
+                    match secret_to_write(before.revealed, now) {
+                        Some(text) => text,
+                        None if stale_secret(row.changed, row.revealed, typing_here) => {
+                            String::new()
+                        }
+                        None => before.value.clone(),
+                    }
                 }
                 _ => row.value.clone(),
             };
@@ -724,6 +999,25 @@ pub(crate) fn merge_rows(
                 revealed: row.revealed,
                 error: row.error,
             }
+        })
+        .collect()
+}
+
+/// The attachments to put in the markup: the new ones from the state, with the name the user is
+/// typing kept (matched by attachment, like the rows of the fields).
+pub(crate) fn merge_attachments(
+    old: &[AttachmentView],
+    new: Vec<AttachmentView>,
+    typing: Option<EditBox>,
+) -> Vec<AttachmentView> {
+    new.into_iter()
+        .map(|mut row| {
+            if typing == Some(EditBox::AttachmentName(row.id))
+                && let Some(before) = old.iter().find(|candidate| candidate.id == row.id)
+            {
+                row.name.clone_from(&before.name);
+            }
+            row
         })
         .collect()
 }
@@ -900,6 +1194,7 @@ pub(crate) mod tests {
             view.password,
             SecretView {
                 has_value: true,
+                changed: false,
                 revealed: None
             }
         );
@@ -1338,7 +1633,14 @@ pub(crate) mod tests {
     #[test]
     fn boxes_have_numbers() {
         let ids = [FieldId::new(10), FieldId::new(11)];
-        let of = |code, index| EditBox::from_code(code, index, &ids);
+        let attachments = [AttachmentId::new(5)];
+        let of = |code, index| EditBox::from_code(code, index, &ids, &attachments);
+        assert_eq!(
+            of(13, 0),
+            Some(EditBox::AttachmentName(AttachmentId::new(5)))
+        );
+        assert_eq!(of(13, 1), None, "a row that is not there");
+        assert_eq!(of(14, 0), Some(EditBox::GeneratorLength));
         assert_eq!(of(0, 0), Some(EditBox::Title));
         assert_eq!(of(3, 0), Some(EditBox::Notes));
         assert_eq!(of(4, 0), Some(EditBox::Password));
@@ -1348,7 +1650,7 @@ pub(crate) mod tests {
         assert_eq!(of(7, 2), None, "a row that is not there");
         assert_eq!(of(7, -1), None);
         assert_eq!(of(9, 0), Some(EditBox::Expiry(9)));
-        assert_eq!(of(13, 0), None);
+        assert_eq!(of(15, 0), None);
         assert_eq!(of(-1, 0), None);
     }
 
@@ -1382,6 +1684,7 @@ pub(crate) mod tests {
             value: value.to_owned(),
             protected,
             has_value: protected,
+            changed: protected,
             revealed,
             error: String::new(),
         }
@@ -1482,5 +1785,386 @@ pub(crate) mod tests {
         let flipped = vec![state(1, "F", "secret", false, false)];
         let merged = merge_rows(&flipped, vec![row(1, "F", "secret", false, false)], None);
         assert_eq!(merged[0].value, "secret");
+    }
+
+    // ---- attachments, history, generator (4.4b) ----------------------------------------------------
+
+    use aegis_ui_api::{AttachmentRow, Bounds as ApiBounds, GeneratorPanel, HistoryRow, VersionId};
+
+    fn with_attachments(mut state: EntryEditor) -> EntryEditor {
+        state.attachments = vec![
+            AttachmentRow {
+                id: AttachmentId::new(7),
+                name: "a.txt".to_owned(),
+                size_bytes: 12,
+                size_text: "12 B".to_owned(),
+            },
+            AttachmentRow {
+                id: AttachmentId::new(8),
+                name: "b.bin".to_owned(),
+                size_bytes: 2048,
+                size_text: "2 KB".to_owned(),
+            },
+        ];
+        state.history = vec![
+            HistoryRow {
+                id: VersionId::new(0),
+                modified: "2026-01-01".to_owned(),
+                title: "Old".to_owned(),
+            },
+            HistoryRow {
+                id: VersionId::new(1),
+                modified: "2026-02-01".to_owned(),
+                title: "Newer".to_owned(),
+            },
+        ];
+        state
+    }
+
+    fn options() -> GeneratorOptions {
+        GeneratorOptions {
+            length: 20,
+            lowercase: true,
+            uppercase: true,
+            digits: true,
+            symbols: false,
+            exclude_ambiguous: false,
+            require_each_class: true,
+        }
+    }
+
+    fn with_generator(mut state: EntryEditor, has_preview: bool) -> EntryEditor {
+        state.generator = Some(GeneratorPanel {
+            options: options(),
+            length: ApiBounds { min: 1, max: 256 },
+            strength: Some(Strength {
+                level: StrengthLevel::VeryStrong,
+                entropy_bits: 119,
+            }),
+            has_preview,
+            error: None,
+        });
+        state
+    }
+
+    #[test]
+    fn attachments_and_history_are_drawn_from_the_state() {
+        let mut state = with_attachments(editor());
+        state.errors = vec![
+            FieldError {
+                part: EditorPart::Attachment(AttachmentId::new(8)),
+                message: "duplicate".to_owned(),
+            },
+            FieldError {
+                part: EditorPart::Version(VersionId::new(1)),
+                message: "gone".to_owned(),
+            },
+            FieldError {
+                part: EditorPart::Attachment(AttachmentId::new(99)),
+                message: "elsewhere".to_owned(),
+            },
+        ];
+        let view = view_of(&state, &NoReveals);
+        assert_eq!(view.attachments.len(), 2);
+        assert_eq!(view.attachments[0].name, "a.txt");
+        assert_eq!(view.attachments[1].size, "2 KB");
+        assert_eq!(view.attachments[1].error, "duplicate");
+        assert_eq!(view.attachments[0].error, "");
+        assert_eq!(view.history[1].title, "Newer");
+        assert_eq!(view.history[1].error, "gone");
+        assert_eq!(
+            view.errors.general, "elsewhere",
+            "an attachment that is not there"
+        );
+        assert!(view.generator.is_none());
+    }
+
+    #[test]
+    fn attachment_events_go_to_the_attachment_at_the_position() {
+        let state = with_attachments(editor());
+        assert!(matches!(
+            only_editor(send(&state, Event::AddAttachment)),
+            EditorAction::AddAttachment
+        ));
+        assert!(matches!(
+            only_editor(send(&state, Event::SaveAttachment(1))),
+            EditorAction::SaveAttachment(id) if id == AttachmentId::new(8)
+        ));
+        assert!(matches!(
+            only_editor(send(&state, Event::ReplaceAttachment(0))),
+            EditorAction::ReplaceAttachment(id) if id == AttachmentId::new(7)
+        ));
+        assert!(matches!(
+            only_editor(send(&state, Event::RemoveAttachment(0))),
+            EditorAction::RemoveAttachment(id) if id == AttachmentId::new(7)
+        ));
+        match only_editor(send(&state, Event::RenameAttachment(1, "  c.bin "))) {
+            EditorAction::RenameAttachment { attachment, name } => {
+                assert_eq!(attachment, AttachmentId::new(8));
+                assert_eq!(name, "c.bin");
+            }
+            other => panic!("{other:?}"),
+        }
+        // the same name, an empty one, a position that is not there: nothing to ask
+        assert!(send(&state, Event::RenameAttachment(1, "b.bin")).is_empty());
+        assert!(send(&state, Event::RenameAttachment(1, " ")).is_empty());
+        assert!(send(&state, Event::SaveAttachment(2)).is_empty());
+        assert!(send(&state, Event::ReplaceAttachment(2)).is_empty());
+        assert!(send(&state, Event::RemoveAttachment(2)).is_empty());
+    }
+
+    #[test]
+    fn history_events_go_to_the_version_at_the_position() {
+        let state = with_attachments(editor());
+        assert!(matches!(
+            only_editor(send(&state, Event::ViewVersion(1))),
+            EditorAction::ViewVersion(id) if id == VersionId::new(1)
+        ));
+        assert!(matches!(
+            only_editor(send(&state, Event::RestoreVersion(0))),
+            EditorAction::RestoreVersion(id) if id == VersionId::new(0)
+        ));
+        assert!(matches!(
+            only_editor(send(&state, Event::DeleteVersion(0))),
+            EditorAction::DeleteVersion(id) if id == VersionId::new(0)
+        ));
+        assert!(matches!(
+            only_editor(send(&state, Event::ClearHistory)),
+            EditorAction::ClearHistory
+        ));
+        assert!(send(&state, Event::ViewVersion(2)).is_empty());
+        assert!(send(&state, Event::RestoreVersion(2)).is_empty());
+        assert!(send(&state, Event::DeleteVersion(2)).is_empty());
+        // nothing to clear
+        assert!(send(&editor(), Event::ClearHistory).is_empty());
+    }
+
+    #[test]
+    fn the_generator_is_drawn_from_the_state_and_its_password_only_when_revealed() {
+        let state = with_generator(editor(), true);
+        let view = view_of(&state, &NoReveals);
+        let generator = view.generator.expect("generator");
+        assert_eq!(generator.options, options());
+        assert_eq!((generator.length_min, generator.length_max), (1, 256));
+        assert_eq!(generator.strength.expect("strength").level, 4);
+        assert!(generator.has_preview);
+        assert_eq!(generator.preview, None, "masked: the text is never made up");
+        assert_eq!(generator.error, "");
+        let shown = Shown(vec![(RevealTarget::GeneratorPreview, "Xk9-proposal")]);
+        let view = view_of(&state, &shown);
+        assert_eq!(
+            view.generator.expect("generator").preview.as_deref(),
+            Some("Xk9-proposal")
+        );
+        // the proposal is not the entry's password
+        assert_eq!(view.password.revealed, None);
+        // an error of the generator
+        let mut state = with_generator(editor(), false);
+        state.generator.as_mut().expect("panel").error = Some("no class".to_owned());
+        state.generator.as_mut().expect("panel").strength = None;
+        let generator = view_of(&state, &NoReveals).generator.expect("generator");
+        assert_eq!(generator.error, "no class");
+        assert!(generator.strength.is_none() && !generator.has_preview);
+    }
+
+    #[test]
+    fn the_generator_button_opens_and_closes_it() {
+        assert!(matches!(
+            only_editor(send(&editor(), Event::GeneratorToggle)),
+            EditorAction::Generator(GeneratorAction::Open)
+        ));
+        let open = with_generator(editor(), true);
+        assert!(matches!(
+            only_editor(send(&open, Event::GeneratorToggle)),
+            EditorAction::Generator(GeneratorAction::Close)
+        ));
+        assert!(matches!(
+            only_editor(send(&open, Event::GeneratorClose)),
+            EditorAction::Generator(GeneratorAction::Close)
+        ));
+        assert!(matches!(
+            only_editor(send(&open, Event::GeneratorRegenerate)),
+            EditorAction::Generator(GeneratorAction::Regenerate)
+        ));
+        // no panel: nothing to regenerate, use or show
+        assert!(send(&editor(), Event::GeneratorRegenerate).is_empty());
+        assert!(send(&editor(), Event::GeneratorUse).is_empty());
+        assert!(send(&editor(), Event::GeneratorTogglePreview).is_empty());
+        assert!(send(&editor(), Event::GeneratorLength(10)).is_empty());
+        assert!(
+            send(
+                &editor(),
+                Event::GeneratorOption(GeneratorOption::Digits, false)
+            )
+            .is_empty()
+        );
+    }
+
+    #[test]
+    fn generator_options_change_one_thing_at_a_time() {
+        let state = with_generator(editor(), true);
+        match only_editor(send(&state, Event::GeneratorLength(32))) {
+            EditorAction::Generator(GeneratorAction::SetOptions(o)) => {
+                assert_eq!(
+                    o,
+                    GeneratorOptions {
+                        length: 32,
+                        ..options()
+                    }
+                );
+            }
+            other => panic!("{other:?}"),
+        }
+        // within the bounds the app gave
+        match only_editor(send(&state, Event::GeneratorLength(9999))) {
+            EditorAction::Generator(GeneratorAction::SetOptions(o)) => assert_eq!(o.length, 256),
+            other => panic!("{other:?}"),
+        }
+        match only_editor(send(&state, Event::GeneratorLength(-4))) {
+            EditorAction::Generator(GeneratorAction::SetOptions(o)) => assert_eq!(o.length, 1),
+            other => panic!("{other:?}"),
+        }
+        // the length it has already: no new password
+        assert!(send(&state, Event::GeneratorLength(20)).is_empty());
+        for (option, check) in [
+            (GeneratorOption::Lowercase, 0),
+            (GeneratorOption::Uppercase, 1),
+            (GeneratorOption::Digits, 2),
+            (GeneratorOption::Symbols, 3),
+            (GeneratorOption::ExcludeAmbiguous, 4),
+            (GeneratorOption::RequireEachClass, 5),
+        ] {
+            assert_eq!(GeneratorOption::from_code(check), Some(option));
+            let now = match option {
+                GeneratorOption::Lowercase => options().lowercase,
+                GeneratorOption::Uppercase => options().uppercase,
+                GeneratorOption::Digits => options().digits,
+                GeneratorOption::Symbols => options().symbols,
+                GeneratorOption::ExcludeAmbiguous => options().exclude_ambiguous,
+                GeneratorOption::RequireEachClass => options().require_each_class,
+            };
+            match only_editor(send(&state, Event::GeneratorOption(option, !now))) {
+                EditorAction::Generator(GeneratorAction::SetOptions(o)) => {
+                    assert_ne!(o, options(), "{option:?}");
+                    assert_eq!(o.length, 20);
+                }
+                other => panic!("{other:?}"),
+            }
+            // the same value again asks nothing
+            assert!(send(&state, Event::GeneratorOption(option, now)).is_empty());
+        }
+        assert_eq!(GeneratorOption::from_code(6), None);
+    }
+
+    #[test]
+    fn using_the_password_masks_the_one_the_box_showed() {
+        let state = with_generator(editor(), true);
+        // the box does not show the password: only "use"
+        assert!(matches!(
+            only_editor(send(&state, Event::GeneratorUse)),
+            EditorAction::Generator(GeneratorAction::Use)
+        ));
+        // the box shows it: it is concealed too, or the window would show the old one
+        let shown = Shown(vec![(RevealTarget::EditorPassword, "old")]);
+        let actions = actions(&state, &table(2), &shown, Event::GeneratorUse);
+        assert_eq!(actions.len(), 2, "{actions:?}");
+        assert!(matches!(
+            actions[0],
+            Action::Editor(EditorAction::Generator(GeneratorAction::Use))
+        ));
+        assert!(matches!(
+            actions[1],
+            Action::Conceal(RevealTarget::EditorPassword)
+        ));
+        // no password proposed (an error): nothing to use
+        let none = with_generator(editor(), false);
+        assert!(send(&none, Event::GeneratorUse).is_empty());
+        assert!(send(&none, Event::GeneratorTogglePreview).is_empty());
+    }
+
+    #[test]
+    fn the_proposed_password_is_revealed_and_concealed_like_the_password() {
+        let state = with_generator(editor(), true);
+        assert!(matches!(
+            only(send(&state, Event::GeneratorTogglePreview)),
+            Action::Reveal(RevealTarget::GeneratorPreview)
+        ));
+        let shown = Shown(vec![(RevealTarget::GeneratorPreview, "x")]);
+        assert!(matches!(
+            only(actions(
+                &state,
+                &table(2),
+                &shown,
+                Event::GeneratorTogglePreview
+            )),
+            Action::Conceal(RevealTarget::GeneratorPreview)
+        ));
+    }
+
+    #[test]
+    fn a_secret_box_is_out_of_date_only_when_nothing_explains_its_text() {
+        assert!(stale_secret(false, false, false));
+        assert!(!stale_secret(true, false, false), "typed this session");
+        assert!(
+            !stale_secret(false, true, false),
+            "showing the revealed value"
+        );
+        assert!(!stale_secret(false, false, true), "the user is typing");
+    }
+
+    #[test]
+    fn a_restored_version_empties_the_boxes_of_secrets_typed_before() {
+        // the app says the secret was not changed: the typed text is gone
+        let typed = vec![state(1, "PIN", "4815", true, false)];
+        let mut restored = row(1, "PIN", "", true, false);
+        restored.changed = false;
+        assert_eq!(
+            merge_rows(&typed, vec![restored.clone()], None)[0].value,
+            ""
+        );
+        // unless the user is typing in it right now
+        assert_eq!(
+            merge_rows(
+                &typed,
+                vec![restored],
+                Some(EditBox::FieldValue(FieldId::new(1)))
+            )[0]
+            .value,
+            "4815"
+        );
+    }
+
+    #[test]
+    fn an_attachment_keeps_the_name_being_typed() {
+        let view = |name: &str| AttachmentView {
+            id: AttachmentId::new(7),
+            name: name.to_owned(),
+            size: "1 B".to_owned(),
+            error: String::new(),
+        };
+        let old = vec![view("na")];
+        let new = vec![view("name.txt")];
+        assert_eq!(
+            merge_attachments(&old, new.clone(), None)[0].name,
+            "name.txt"
+        );
+        assert_eq!(
+            merge_attachments(
+                &old,
+                new.clone(),
+                Some(EditBox::AttachmentName(AttachmentId::new(7)))
+            )[0]
+            .name,
+            "na"
+        );
+        assert_eq!(
+            merge_attachments(
+                &old,
+                new,
+                Some(EditBox::AttachmentName(AttachmentId::new(8)))
+            )[0]
+            .name,
+            "name.txt"
+        );
     }
 }

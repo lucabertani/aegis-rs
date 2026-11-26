@@ -5,18 +5,18 @@
 // No visible string is written here: every label comes from `EditorState.t` (the app's
 // catalogue) or from the data.
 //
-// What is not here yet: attachments, history and the password generator (4.4b), the one-time
-// password (4.5).
+// Attachments, history and the password generator (4.4b) are drawn here too. What is not here yet:
+// the one-time password (4.5).
 
 import { Skin } from "skin.slint";
 import { Icon, IconName } from "icon.slint";
 import { Button, ButtonKind, IconButton } from "button.slint";
 import { TextField, PasswordField, MultilineField, NumberField } from "fields.slint";
 import { CheckBox } from "choices.slint";
-import { Label, SectionHeader, Separator } from "text.slint";
+import { Label, SecondaryLabel, SectionHeader, Separator } from "text.slint";
 import { TagChip } from "feedback.slint";
 import { ScrollView } from "std-widgets.slint";
-import { EditorLabels, EditorFieldData } from "data.slint";
+import { EditorLabels, EditorFieldData, EditorAttachmentData, EditorVersionData } from "data.slint";
 
 export global EditorState {
     in-out property <bool> open: false;
@@ -59,6 +59,32 @@ export global EditorState {
     in-out property <string> new-field-name;
     in-out property <bool> new-field-protected: false;
 
+    // attachments and history
+    in-out property <[EditorAttachmentData]> attachments;
+    in property <[EditorVersionData]> versions;
+    // true from the moment the user asks to see a version until the window shows it and the user
+    // goes back: only then the window draws the version over the editor
+    in-out property <bool> version-open: false;
+
+    // the password generator: open when the app has a panel; the proposed password is only here
+    // while the app revealed it (it is masked and empty otherwise)
+    in property <bool> gen-open: false;
+    in-out property <int> gen-length: 20;
+    in property <int> gen-min: 1;
+    in property <int> gen-max: 256;
+    in-out property <bool> gen-lowercase: true;
+    in-out property <bool> gen-uppercase: true;
+    in-out property <bool> gen-digits: true;
+    in-out property <bool> gen-symbols: false;
+    in-out property <bool> gen-exclude-ambiguous: false;
+    in-out property <bool> gen-each-class: true;
+    in property <bool> gen-has-preview: false;
+    in property <bool> gen-revealed: false;
+    in property <string> gen-preview;
+    in property <string> gen-error;
+    in property <int> gen-strength-level: -1;
+    in property <string> gen-strength-label;
+
     in property <string> err-title;
     in property <string> err-username;
     in property <string> err-password;
@@ -77,7 +103,8 @@ export global EditorState {
     // a plain box was edited: 0 title, 1 user name, 2 URL, 3 notes, 4 password
     callback edited(int, string);
     // a box took or lost the keyboard: 0..5 as above and 5 the tag box, 6 the name and 7 the value
-    // of a custom field (the row number is the second argument)
+    // of a custom field (the row number is the second argument), 8..12 the expiry, 13 the name of
+    // an attachment (the row number again) and 14 the length of the generator
     callback box-focus(int, int, bool);
     callback toggle-password();
     callback tag-input-edited(string);
@@ -97,6 +124,23 @@ export global EditorState {
     callback field-protect(int, bool);
     callback field-toggle(int);
     callback field-remove(int);
+    callback attachment-add();
+    callback attachment-save(int);
+    callback attachment-replace(int);
+    callback attachment-rename(int, string);
+    callback attachment-remove(int);
+    callback version-view(int);
+    callback version-restore(int);
+    callback version-delete(int);
+    callback history-clear();
+    callback gen-toggle();
+    callback gen-close();
+    callback gen-length-edited(int);
+    // 0 lowercase, 1 uppercase, 2 digits, 3 symbols, 4 ambiguous, 5 each class
+    callback gen-option(int, bool);
+    callback gen-regenerate();
+    callback gen-use();
+    callback gen-toggle-preview();
     callback save();
     callback cancel();
 }
@@ -379,6 +423,238 @@ component Suggestion inherits Rectangle {
     }
 }
 
+// Buttons of the form that scroll it to themselves when they take the keyboard.
+component FormIconButton inherits IconButton {
+    callback focus-gained(length, length);
+    changed has-focus => {
+        if self.has-focus {
+            root.focus-gained(self.absolute-position.y, self.height);
+        }
+    }
+}
+
+component FormButton inherits Button {
+    callback focus-gained(length, length);
+    changed has-focus => {
+        if self.has-focus {
+            root.focus-gained(self.absolute-position.y, self.height);
+        }
+    }
+}
+
+component FormCheckBox inherits CheckBox {
+    callback focus-gained(length, length);
+    changed has-focus => {
+        if self.has-focus {
+            root.focus-gained(self.absolute-position.y, self.height);
+        }
+    }
+}
+
+// The password generator, under the password box: the proposed password (masked until it is shown,
+// and the app, not this panel, has it), how strong the options make it, the options, and the
+// buttons. It is one focus scope: Escape closes it. The app generates a new password at every
+// change of an option, so there is nothing to confirm; "Use" hands the proposal to the draft.
+component GeneratorPanel inherits Rectangle {
+    in property <string> mask: "••••••••";
+    callback focus-gained(length, length);
+
+    height: body.preferred-height;
+    background: Skin.panel;
+    border-width: Skin.border-width;
+    border-color: Skin.border-strong;
+    border-radius: Skin.radius;
+    init => {
+        length-box.focus();
+    }
+
+    scope := FocusScope {
+        key-pressed(event) => {
+            if event.text == Key.Escape {
+                EditorState.gen-close();
+                return accept;
+            }
+            reject
+        }
+
+        body := VerticalLayout {
+            padding: Skin.space-l;
+            spacing: Skin.space-m;
+            SectionHeader {
+                text: EditorState.t.gen-title;
+            }
+            HorizontalLayout {
+                spacing: Skin.space-m;
+                PasswordField {
+                    horizontal-stretch: 1;
+                    managed: true;
+                    read-only: true;
+                    text: EditorState.gen-preview;
+                    revealed: EditorState.gen-revealed;
+                    placeholder: EditorState.gen-has-preview && !EditorState.gen-revealed ? root.mask : "";
+                    show-tooltip: EditorState.t.show;
+                    hide-tooltip: EditorState.t.hide;
+                    focus-gained(y, h) => {
+                        root.focus-gained(y, h);
+                    }
+                    reveal-toggled => {
+                        EditorState.gen-toggle-preview();
+                    }
+                }
+                FormIconButton {
+                    icon: IconName.refresh;
+                    tooltip: EditorState.t.gen-regenerate;
+                    enabled: EditorState.gen-error == "";
+                    focus-gained(y, h) => {
+                        root.focus-gained(y, h);
+                    }
+                    clicked => {
+                        EditorState.gen-regenerate();
+                    }
+                }
+            }
+            if EditorState.gen-strength-level >= 0: HorizontalLayout {
+                spacing: Skin.space-m;
+                alignment: start;
+                VerticalLayout {
+                    alignment: center;
+                    SecondaryLabel {
+                        text: EditorState.t.gen-strength;
+                        font-size: Skin.font-size-small;
+                    }
+                }
+                StrengthBar {
+                    level: EditorState.gen-strength-level;
+                    label: EditorState.gen-strength-label;
+                }
+            }
+            HorizontalLayout {
+                spacing: Skin.space-m;
+                alignment: start;
+                VerticalLayout {
+                    alignment: center;
+                    Label {
+                        text: EditorState.t.gen-length;
+                    }
+                }
+                length-box := NumberField {
+                    width: 96px;
+                    minimum: EditorState.gen-min;
+                    maximum: EditorState.gen-max;
+                    value <=> EditorState.gen-length;
+                    focus-gained(y, h) => {
+                        root.focus-gained(y, h);
+                    }
+                    changed focused => {
+                        EditorState.box-focus(14, 0, self.focused);
+                    }
+                    edited(v) => {
+                        EditorState.gen-length-edited(v);
+                    }
+                }
+            }
+            HorizontalLayout {
+                spacing: Skin.space-xl;
+                alignment: start;
+                FormCheckBox {
+                    text: EditorState.t.gen-lowercase;
+                    checked <=> EditorState.gen-lowercase;
+                    focus-gained(y, h) => {
+                        root.focus-gained(y, h);
+                    }
+                    toggled(on) => {
+                        EditorState.gen-option(0, on);
+                    }
+                }
+                FormCheckBox {
+                    text: EditorState.t.gen-uppercase;
+                    checked <=> EditorState.gen-uppercase;
+                    focus-gained(y, h) => {
+                        root.focus-gained(y, h);
+                    }
+                    toggled(on) => {
+                        EditorState.gen-option(1, on);
+                    }
+                }
+                FormCheckBox {
+                    text: EditorState.t.gen-digits;
+                    checked <=> EditorState.gen-digits;
+                    focus-gained(y, h) => {
+                        root.focus-gained(y, h);
+                    }
+                    toggled(on) => {
+                        EditorState.gen-option(2, on);
+                    }
+                }
+                FormCheckBox {
+                    text: EditorState.t.gen-symbols;
+                    checked <=> EditorState.gen-symbols;
+                    focus-gained(y, h) => {
+                        root.focus-gained(y, h);
+                    }
+                    toggled(on) => {
+                        EditorState.gen-option(3, on);
+                    }
+                }
+            }
+            HorizontalLayout {
+                spacing: Skin.space-xl;
+                alignment: start;
+                FormCheckBox {
+                    text: EditorState.t.gen-exclude-ambiguous;
+                    checked <=> EditorState.gen-exclude-ambiguous;
+                    focus-gained(y, h) => {
+                        root.focus-gained(y, h);
+                    }
+                    toggled(on) => {
+                        EditorState.gen-option(4, on);
+                    }
+                }
+                FormCheckBox {
+                    text: EditorState.t.gen-each-class;
+                    checked <=> EditorState.gen-each-class;
+                    focus-gained(y, h) => {
+                        root.focus-gained(y, h);
+                    }
+                    toggled(on) => {
+                        EditorState.gen-option(5, on);
+                    }
+                }
+            }
+            if EditorState.gen-error != "": Text {
+                text: EditorState.gen-error;
+                color: Skin.danger;
+                font-size: Skin.font-size-small;
+                wrap: word-wrap;
+            }
+            HorizontalLayout {
+                spacing: Skin.space-m;
+                alignment: end;
+                FormButton {
+                    text: EditorState.t.close;
+                    focus-gained(y, h) => {
+                        root.focus-gained(y, h);
+                    }
+                    clicked => {
+                        EditorState.gen-close();
+                    }
+                }
+                FormButton {
+                    text: EditorState.t.gen-use;
+                    kind: ButtonKind.primary;
+                    enabled: EditorState.gen-has-preview;
+                    focus-gained(y, h) => {
+                        root.focus-gained(y, h);
+                    }
+                    clicked => {
+                        EditorState.gen-use();
+                    }
+                }
+            }
+        }
+    }
+}
+
 export component EditorScreen inherits Rectangle {
     property <bool> picker-open: false;
     property <string> mask: "••••••••";
@@ -431,6 +707,31 @@ export component EditorScreen inherits Rectangle {
     }
 
     property <int> refocus: EditorState.refocus;
+    // the generator went away (closed, or its password was used): the keyboard goes back to the
+    // password box
+    property <bool> gen-open: EditorState.gen-open;
+    changed gen-open => {
+        if !root.gen-open {
+            password-box.focus();
+        }
+    }
+    // an attachment that held the keyboard can go away (removed): it goes to the "add" button
+    property <bool> attachments-touched: false;
+    property <int> attachment-count: EditorState.attachments.length;
+    changed attachment-count => {
+        if root.attachments-touched {
+            root.attachments-touched = false;
+            attachments-timer.running = true;
+        }
+    }
+    attachments-timer := Timer {
+        interval: 50ms;
+        running: false;
+        triggered => {
+            self.running = false;
+            add-attachment-button.focus();
+        }
+    }
 
     background: Skin.bg;
     init => {
@@ -589,29 +890,49 @@ export component EditorScreen inherits Rectangle {
                     FormRow {
                         label: EditorState.t.password;
                         error: EditorState.err-password;
-                        PasswordField {
-                            managed: true;
-                            text <=> EditorState.password;
-                            revealed: EditorState.password-revealed;
-                            placeholder: EditorState.password-has-value && !EditorState.password-revealed ? root.mask : "";
-                            show-tooltip: EditorState.t.show;
-                            hide-tooltip: EditorState.t.hide;
-                            focus-gained(y, h) => {
-                                root.reveal(y, h);
+                        HorizontalLayout {
+                            spacing: Skin.space-m;
+                            password-box := PasswordField {
+                                horizontal-stretch: 1;
+                                managed: true;
+                                text <=> EditorState.password;
+                                revealed: EditorState.password-revealed;
+                                placeholder: EditorState.password-has-value && !EditorState.password-revealed ? root.mask : "";
+                                show-tooltip: EditorState.t.show;
+                                hide-tooltip: EditorState.t.hide;
+                                focus-gained(y, h) => {
+                                    root.reveal(y, h);
+                                }
+                                edited(text) => {
+                                    EditorState.edited(4, text);
+                                }
+                                reveal-toggled => {
+                                    EditorState.toggle-password();
+                                }
+                                changed focused => {
+                                    EditorState.box-focus(4, 0, self.focused);
+                                }
                             }
-                            edited(text) => {
-                                EditorState.edited(4, text);
-                            }
-                            reveal-toggled => {
-                                EditorState.toggle-password();
-                            }
-                            changed focused => {
-                                EditorState.box-focus(4, 0, self.focused);
+                            FormIconButton {
+                                icon: IconName.generate;
+                                tooltip: EditorState.t.gen-title;
+                                active: EditorState.gen-open;
+                                focus-gained(y, h) => {
+                                    root.reveal(y, h);
+                                }
+                                clicked => {
+                                    EditorState.gen-toggle();
+                                }
                             }
                         }
                         if EditorState.strength-level >= 0: StrengthBar {
                             level: EditorState.strength-level;
                             label: EditorState.strength-label;
+                        }
+                        if EditorState.gen-open: GeneratorPanel {
+                            focus-gained(y, h) => {
+                                root.reveal(y, h);
+                            }
                         }
                     }
 
@@ -998,6 +1319,201 @@ export component EditorScreen inherits Rectangle {
                                     root.fields-touched = true;
                                     EditorState.field-add(EditorState.new-field-name,
                                         EditorState.new-field-protected);
+                                }
+                            }
+                        }
+                    }
+
+                    // attachments
+                    VerticalLayout {
+                        spacing: Skin.space-m;
+                        SectionHeader {
+                            text: EditorState.t.attachments;
+                        }
+                        Separator { }
+                        for row[index] in EditorState.attachments: VerticalLayout {
+                            spacing: Skin.space-xs;
+                            HorizontalLayout {
+                                spacing: Skin.space-m;
+                                VerticalLayout {
+                                    alignment: center;
+                                    Icon {
+                                        name: IconName.attachment;
+                                        icon-color: Skin.text-secondary;
+                                    }
+                                }
+                                TextField {
+                                    horizontal-stretch: 1;
+                                    text <=> row.name;
+                                    placeholder: row.name;
+                                    clearable: false;
+                                    error: row.error != "";
+                                    focus-gained(y, h) => {
+                                        root.reveal(y, h);
+                                    }
+                                    accepted(text) => {
+                                        EditorState.attachment-rename(index, text);
+                                    }
+                                    changed focused => {
+                                        EditorState.box-focus(13, index, self.focused);
+                                        if !self.focused {
+                                            EditorState.attachment-rename(index, self.text);
+                                        }
+                                    }
+                                }
+                                VerticalLayout {
+                                    alignment: center;
+                                    SecondaryLabel {
+                                        min-width: 64px;
+                                        text: row.size;
+                                        horizontal-alignment: right;
+                                    }
+                                }
+                                VerticalLayout {
+                                    alignment: center;
+                                    FormIconButton {
+                                        icon: IconName.save;
+                                        tooltip: EditorState.t.save-attachment;
+                                        focus-gained(y, h) => {
+                                            root.reveal(y, h);
+                                        }
+                                        clicked => {
+                                            EditorState.attachment-save(index);
+                                        }
+                                    }
+                                }
+                                VerticalLayout {
+                                    alignment: center;
+                                    FormIconButton {
+                                        icon: IconName.open-file;
+                                        tooltip: EditorState.t.replace-attachment;
+                                        focus-gained(y, h) => {
+                                            root.reveal(y, h);
+                                        }
+                                        clicked => {
+                                            EditorState.attachment-replace(index);
+                                        }
+                                    }
+                                }
+                                VerticalLayout {
+                                    alignment: center;
+                                    FormIconButton {
+                                        icon: IconName.delete;
+                                        kind: ButtonKind.danger;
+                                        tooltip: EditorState.t.remove;
+                                        focus-gained(y, h) => {
+                                            root.reveal(y, h);
+                                        }
+                                        clicked => {
+                                            root.attachments-touched = true;
+                                            EditorState.attachment-remove(index);
+                                        }
+                                    }
+                                }
+                            }
+                            if row.error != "": Text {
+                                text: row.error;
+                                color: Skin.danger;
+                                font-size: Skin.font-size-small;
+                                wrap: word-wrap;
+                            }
+                        }
+                        HorizontalLayout {
+                            alignment: start;
+                            add-attachment-button := FormButton {
+                                text: EditorState.t.add-attachment;
+                                icon: IconName.add;
+                                focus-gained(y, h) => {
+                                    root.reveal(y, h);
+                                }
+                                clicked => {
+                                    EditorState.attachment-add();
+                                }
+                            }
+                        }
+                    }
+
+                    // history: the versions the entry had, oldest first (the order of the state)
+                    if EditorState.versions.length > 0: VerticalLayout {
+                        spacing: Skin.space-m;
+                        SectionHeader {
+                            text: EditorState.t.history;
+                        }
+                        Separator { }
+                        for row[index] in EditorState.versions: VerticalLayout {
+                            spacing: Skin.space-xs;
+                            HorizontalLayout {
+                                spacing: Skin.space-m;
+                                VerticalLayout {
+                                    horizontal-stretch: 1;
+                                    alignment: center;
+                                    Label {
+                                        text: row.title;
+                                    }
+                                    SecondaryLabel {
+                                        text: row.modified;
+                                        font-size: Skin.font-size-small;
+                                    }
+                                }
+                                VerticalLayout {
+                                    alignment: center;
+                                    FormIconButton {
+                                        icon: IconName.show;
+                                        tooltip: EditorState.t.view-version;
+                                        focus-gained(y, h) => {
+                                            root.reveal(y, h);
+                                        }
+                                        clicked => {
+                                            EditorState.version-open = true;
+                                            EditorState.version-view(index);
+                                        }
+                                    }
+                                }
+                                VerticalLayout {
+                                    alignment: center;
+                                    FormIconButton {
+                                        icon: IconName.restore;
+                                        tooltip: EditorState.t.restore-version;
+                                        focus-gained(y, h) => {
+                                            root.reveal(y, h);
+                                        }
+                                        clicked => {
+                                            EditorState.version-restore(index);
+                                        }
+                                    }
+                                }
+                                VerticalLayout {
+                                    alignment: center;
+                                    FormIconButton {
+                                        icon: IconName.delete;
+                                        kind: ButtonKind.danger;
+                                        tooltip: EditorState.t.delete-version;
+                                        focus-gained(y, h) => {
+                                            root.reveal(y, h);
+                                        }
+                                        clicked => {
+                                            EditorState.version-delete(index);
+                                        }
+                                    }
+                                }
+                            }
+                            if row.error != "": Text {
+                                text: row.error;
+                                color: Skin.danger;
+                                font-size: Skin.font-size-small;
+                                wrap: word-wrap;
+                            }
+                        }
+                        HorizontalLayout {
+                            alignment: start;
+                            FormButton {
+                                text: EditorState.t.clear-history;
+                                kind: ButtonKind.danger;
+                                focus-gained(y, h) => {
+                                    root.reveal(y, h);
+                                }
+                                clicked => {
+                                    EditorState.history-clear();
                                 }
                             }
                         }

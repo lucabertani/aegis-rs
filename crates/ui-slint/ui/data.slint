@@ -196,6 +196,29 @@ export struct EditorLabels {
     custom-icons: string,
     add-custom-icon: string,
     delete: string,
+    // attachments and history (4.4b)
+    attachments: string,
+    history: string,
+    add-attachment: string,
+    save-attachment: string,
+    replace-attachment: string,
+    view-version: string,
+    restore-version: string,
+    delete-version: string,
+    clear-history: string,
+    // the password generator (4.4b)
+    gen-title: string,
+    gen-length: string,
+    gen-lowercase: string,
+    gen-uppercase: string,
+    gen-digits: string,
+    gen-symbols: string,
+    gen-exclude-ambiguous: string,
+    gen-each-class: string,
+    gen-regenerate: string,
+    gen-use: string,
+    gen-strength: string,
+    close: string,
 }
 
 // A custom field of the entry in the editor. `value` is the text the user types (or, for a
@@ -207,6 +230,20 @@ export struct EditorFieldData {
     protected: bool,
     has-value: bool,
     revealed: bool,
+    error: string,
+}
+
+// An attachment of the entry in the editor: the name is the box's (it can be renamed).
+export struct EditorAttachmentData {
+    name: string,
+    size: string,
+    error: string,
+}
+
+// A history version of the entry in the editor.
+export struct EditorVersionData {
+    modified: string,
+    title: string,
     error: string,
 }
 

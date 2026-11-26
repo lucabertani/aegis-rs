@@ -19,7 +19,7 @@ import { EditorScreen, EditorState } from "editor.slint";
 import {
     Labels, CommandFlags, Cmd, GroupRowData, EntryRowData, FieldData, AttachmentData, HistoryData,
     PasskeyData, DetailData, DialogChoiceData, UnlockLabels, CryptoLabels, CryptoData, IntRange,
-    CryptoLimitsData, EditorLabels, EditorFieldData,
+    CryptoLimitsData, EditorLabels, EditorFieldData, EditorAttachmentData, EditorVersionData,
 } from "data.slint";
 
 // Rust reads and writes the look through this global (`dark`, `icon-font`), and fills these
@@ -27,7 +27,8 @@ import {
 export {
     Skin, Labels, CommandFlags, Cmd, GroupRowData, EntryRowData, FieldData, AttachmentData,
     HistoryData, PasskeyData, DetailData, DialogChoiceData, UnlockLabels, CryptoLabels, CryptoData,
-    IntRange, CryptoLimitsData, EditorLabels, EditorFieldData, EditorState,
+    IntRange, CryptoLimitsData, EditorLabels, EditorFieldData, EditorAttachmentData,
+    EditorVersionData, EditorState,
 }
 
 export component MainWindow inherits ThemedWindow {
@@ -186,7 +187,23 @@ export component MainWindow inherits ThemedWindow {
     property <bool> editor-open: EditorState.open;
     changed editor-open => {
         if !root.editor-open {
+            EditorState.version-open = false;
             root.give-back-the-keyboard();
+        }
+    }
+    // a history version the user asked to see from the editor is drawn over it (the app shows it in
+    // the detail pane, which the editor covers); the keyboard goes back to the editor when the user
+    // is done with it
+    property <bool> version-over-editor: EditorState.open && EditorState.version-open && root.has-detail && root.detail.viewing-version;
+    property <bool> viewing-version: root.detail.viewing-version;
+    changed viewing-version => {
+        if !root.viewing-version {
+            EditorState.version-open = false;
+        }
+    }
+    changed version-over-editor => {
+        if !root.version-over-editor && EditorState.open {
+            EditorState.refocus += 1;
         }
     }
 
@@ -478,6 +495,40 @@ export component MainWindow inherits ThemedWindow {
         y: 0px;
         width: root.width;
         height: root.height;
+    }
+
+    // a history version, read only, over the editor
+    if root.main-face && root.version-over-editor: Rectangle {
+        x: 0px;
+        y: 0px;
+        width: root.width;
+        height: root.height;
+        background: Skin.scrim;
+        TouchArea { }
+        version-pane := DetailPane {
+            width: min(460px, root.width - 2 * Skin.space-xl);
+            height: root.height - 2 * Skin.space-xl;
+            x: (root.width - self.width) / 2;
+            y: Skin.space-xl;
+            t: root.t;
+            can: root.can;
+            has-detail: root.has-detail;
+            detail: root.detail;
+            scroll-token: root.detail-token;
+            init => {
+                self.take-focus();
+            }
+            key(text, ctrl, shift, alt, page) => {
+                if text == Key.Escape && !ctrl && !shift && !alt {
+                    root.command(Cmd.back-to-entry, 0);
+                    return true;
+                }
+                return false;
+            }
+            command(cmd, index) => {
+                root.command(cmd, index);
+            }
+        }
     }
 
     // over everything: the dialog of the app, and the box that asks for a name

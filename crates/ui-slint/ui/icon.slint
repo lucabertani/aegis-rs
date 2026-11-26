@@ -55,6 +55,7 @@ export enum IconName {
     drag-handle,
     external-link,
     clear,
+    refresh,
 }
 
 export global IconSet {
@@ -104,6 +105,7 @@ export global IconSet {
         if name == IconName.drag-handle { return "\u{E784}"; }    // GripperBarVertical
         if name == IconName.external-link { return "\u{E8A7}"; }  // OpenInNewWindow
         if name == IconName.clear { return "\u{E894}"; }          // Clear
+        if name == IconName.refresh { return "\u{E72C}"; }        // Refresh
         return "";
     }
 }

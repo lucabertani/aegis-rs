@@ -232,12 +232,15 @@ fn is_editor_target(target: RevealTarget) -> bool {
     )
 }
 
-/// True for the secrets of the editor that the editor draws now. The TOTP secret and the
-/// generator's password belong to steps 4.5 and 4.4b: a value the app sends for them is not kept.
+/// True for the secrets of the editor that the editor draws now: the password, the protected
+/// custom fields and the password the generator proposes. The TOTP secret belongs to step 4.5: a
+/// value the app sends for it is not kept.
 fn is_drawn_in_editor(target: RevealTarget) -> bool {
     matches!(
         target,
-        RevealTarget::EditorPassword | RevealTarget::EditorField(_)
+        RevealTarget::EditorPassword
+            | RevealTarget::EditorField(_)
+            | RevealTarget::GeneratorPreview
     )
 }
 
@@ -261,6 +264,10 @@ pub(crate) struct Core {
     mirror: Mirror,
     /// The secrets the app sent on request, until it conceals them. Wiped when dropped.
     reveals: HashMap<RevealTarget, SecretText>,
+    /// The user asked to see the password the generator proposes. The app reveals every password it
+    /// proposes at once; the window keeps it only after this (D58/139: masked until "show"), and
+    /// forgets the wish when the value is concealed or the generator closes.
+    preview_wanted: bool,
 }
 
 impl Revealed for Core {
@@ -288,6 +295,7 @@ impl Core {
         let releasing = matches!(update, UiUpdate::Release);
         let mut raise = false;
         let mut clear_secrets = false;
+        let generator_was_open = self.generator_open();
         let transient = self.mirror.apply(update);
         if releasing {
             self.reveals.clear();
@@ -310,7 +318,10 @@ impl Core {
                 // a secret of the editor is shown only while the editor is open, and only the
                 // ones this GUI draws (the password and the protected custom fields)
                 Transient::Reveal { target, value } if is_editor_target(target) => {
-                    if had_editor && is_drawn_in_editor(target) {
+                    // (the app sends the generator's first password before the state that opens the
+                    // generator, so it is kept although the generator is not open yet)
+                    let asked = target != RevealTarget::GeneratorPreview || self.preview_wanted;
+                    if had_editor && is_drawn_in_editor(target) && asked {
                         self.reveals.insert(target, value);
                         dirty.editor = true;
                     }
@@ -323,6 +334,9 @@ impl Core {
                 }
                 Transient::Conceal(target) => {
                     self.reveals.remove(&target);
+                    if target == RevealTarget::GeneratorPreview {
+                        self.preview_wanted = false;
+                    }
                     if is_editor_target(target) {
                         dirty.editor = true;
                     } else {
@@ -350,12 +364,30 @@ impl Core {
         if !has_editor {
             self.reveals.retain(|target, _| !is_editor_target(*target));
         }
+        // the generator closed: the password it proposed goes with it
+        if generator_was_open && !self.generator_open() {
+            self.reveals.remove(&RevealTarget::GeneratorPreview);
+            self.preview_wanted = false;
+        }
         Outcome {
             view: self.view(),
             raise,
             clear_secrets,
             dirty,
         }
+    }
+
+    /// The user pressed "show" on the proposed password: the next one the app reveals is kept.
+    pub(crate) fn want_preview(&mut self) {
+        self.preview_wanted = true;
+    }
+
+    /// True while the editor has its password generator open.
+    fn generator_open(&self) -> bool {
+        self.mirror
+            .state()
+            .and_then(|state| state.editor.as_deref())
+            .is_some_and(|editor| editor.generator.is_some())
     }
 
     /// The window now.
@@ -720,9 +752,28 @@ mod tests {
         let mut core = Core::new();
         core.apply(snapshot_update(unlocked("Db")));
         open_editor(&mut core);
-        // the one-time password (4.5) and the generator (4.4b) are not drawn yet
+        // the one-time password (4.5) is not drawn yet
         core.apply(reveal(RevealTarget::EditorTotpSecret, "JBSWY3DPEHPK3PXP"));
+        assert_eq!(core.revealed_count(), 0);
+        // the generator's password is drawn (4.4b) but only once the user asked to see it
         core.apply(reveal(RevealTarget::GeneratorPreview, "proposal"));
+        assert_eq!(core.revealed(RevealTarget::GeneratorPreview), None);
+        core.want_preview();
+        core.apply(reveal(RevealTarget::GeneratorPreview, "proposal"));
+        assert_eq!(
+            core.revealed(RevealTarget::GeneratorPreview),
+            Some("proposal")
+        );
+        // concealed (by the app or the user): masked again, and the next one stays masked
+        core.apply(UiUpdate::Transient(Transient::Conceal(
+            RevealTarget::GeneratorPreview,
+        )));
+        core.apply(reveal(RevealTarget::GeneratorPreview, "another"));
+        assert_eq!(core.revealed(RevealTarget::GeneratorPreview), None);
+        // it goes with the editor
+        core.want_preview();
+        core.apply(reveal(RevealTarget::GeneratorPreview, "third"));
+        core.apply(state(StateUpdate::Editor(None)));
         assert_eq!(core.revealed_count(), 0);
     }
 

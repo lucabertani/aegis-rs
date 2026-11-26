@@ -16,9 +16,9 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use aegis_ui_api::{
-    Action, ActionSink, AppAction, Catalog, CustomIconId, EditorTarget, EntryEditor, EntryId,
-    FieldId, Frontend, IconTable, MainAction, RowView, Snapshot, Surface, TextKey, UiUpdate,
-    UnlockScreen, UpdateSink, VersionId,
+    Action, ActionSink, AppAction, AttachmentId, Catalog, CustomIconId, EditorTarget, EntryEditor,
+    EntryId, FieldId, Frontend, IconTable, MainAction, RowView, Snapshot, Surface, TextKey,
+    UiUpdate, UnlockScreen, UpdateSink, VersionId,
 };
 use slint::winit_030::winit::event::WindowEvent;
 use slint::winit_030::winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
@@ -43,9 +43,9 @@ mod generated {
 }
 use generated::{
     AttachmentData, Cmd, CommandFlags, CryptoData, CryptoLabels, CryptoLimitsData, DetailData,
-    DialogChoiceData, EditorFieldData, EditorLabels, EditorState, EntryRowData, FieldData,
-    GroupRowData, HistoryData, IntRange, Labels, MainWindow as WindowUi, PasskeyData, Skin,
-    UnlockLabels,
+    DialogChoiceData, EditorAttachmentData, EditorFieldData, EditorLabels, EditorState,
+    EditorVersionData, EntryRowData, FieldData, GroupRowData, HistoryData, IntRange, Labels,
+    MainWindow as WindowUi, PasskeyData, Skin, UnlockLabels,
 };
 
 thread_local! {
@@ -194,6 +194,8 @@ struct Inner {
     editing: Cell<Option<EditBox>>,
     /// The custom fields of the editor, in the order of its rows.
     field_ids: RefCell<Vec<FieldId>>,
+    /// The attachments of the editor, in the order of its rows.
+    attachment_ids: RefCell<Vec<AttachmentId>>,
     /// The custom icons of the database, decoded when something draws them.
     images: Rc<RefCell<Images>>,
 }
@@ -256,6 +258,8 @@ struct WindowState {
     editor_of: Cell<Option<EditorTarget>>,
     /// The rows of the editor's custom fields, the tags and the custom icon images.
     fields: Rc<VecModel<EditorFieldData>>,
+    attachments: Rc<VecModel<EditorAttachmentData>>,
+    versions: Rc<VecModel<EditorVersionData>>,
     tags: Rc<VecModel<SharedString>>,
     custom_images: Rc<VecModel<slint::Image>>,
     /// Counts the times the unlock screen is asked to take the keyboard.
@@ -281,6 +285,7 @@ impl SlintFrontend {
                 typing_in: Cell::new(None),
                 editing: Cell::new(None),
                 field_ids: RefCell::new(Vec::new()),
+                attachment_ids: RefCell::new(Vec::new()),
                 images: Rc::new(RefCell::new(Images::default())),
             }),
             window: None,
@@ -331,11 +336,19 @@ impl SlintFrontend {
         ui.set_entries(ModelRc::from(Rc::clone(&entries) as Rc<dyn Model<Data = _>>));
         self.inner.editing.set(None);
         let fields = Rc::new(VecModel::<EditorFieldData>::default());
+        let attachments = Rc::new(VecModel::<EditorAttachmentData>::default());
+        let versions = Rc::new(VecModel::<EditorVersionData>::default());
         let tags = Rc::new(VecModel::<SharedString>::default());
         let custom_images = Rc::new(VecModel::<slint::Image>::default());
         {
             let es = ui.global::<EditorState>();
             es.set_fields(ModelRc::from(Rc::clone(&fields) as Rc<dyn Model<Data = _>>));
+            es.set_attachments(ModelRc::from(
+                Rc::clone(&attachments) as Rc<dyn Model<Data = _>>
+            ));
+            es.set_versions(ModelRc::from(
+                Rc::clone(&versions) as Rc<dyn Model<Data = _>>
+            ));
             es.set_tags(ModelRc::from(Rc::clone(&tags) as Rc<dyn Model<Data = _>>));
             es.set_custom_images(ModelRc::from(
                 Rc::clone(&custom_images) as Rc<dyn Model<Data = _>>
@@ -362,6 +375,8 @@ impl SlintFrontend {
             focus_token: Cell::new(0),
             editor_of: Cell::new(None),
             fields,
+            attachments,
+            versions,
             tags,
             custom_images,
         };
@@ -519,6 +534,27 @@ fn editor_labels(catalog: &Catalog) -> EditorLabels {
         custom_icons: label(catalog, TextKey::EditorCustomIcons),
         add_custom_icon: label(catalog, TextKey::EditorAddCustomIcon),
         delete: label(catalog, TextKey::Delete),
+        attachments: label(catalog, TextKey::FieldAttachments),
+        history: label(catalog, TextKey::FieldHistory),
+        add_attachment: label(catalog, TextKey::EditorAddAttachment),
+        save_attachment: label(catalog, TextKey::EditorSaveAttachment),
+        replace_attachment: label(catalog, TextKey::EditorReplaceAttachment),
+        view_version: label(catalog, TextKey::EditorHistoryView),
+        restore_version: label(catalog, TextKey::EditorHistoryRestore),
+        delete_version: label(catalog, TextKey::EditorHistoryDelete),
+        clear_history: label(catalog, TextKey::EditorHistoryClear),
+        gen_title: label(catalog, TextKey::GenTitle),
+        gen_length: label(catalog, TextKey::GenLength),
+        gen_lowercase: label(catalog, TextKey::GenLowercase),
+        gen_uppercase: label(catalog, TextKey::GenUppercase),
+        gen_digits: label(catalog, TextKey::GenDigits),
+        gen_symbols: label(catalog, TextKey::GenSymbols),
+        gen_exclude_ambiguous: label(catalog, TextKey::GenExcludeAmbiguous),
+        gen_each_class: label(catalog, TextKey::GenEachClass),
+        gen_regenerate: label(catalog, TextKey::GenRegenerate),
+        gen_use: label(catalog, TextKey::GenUse),
+        gen_strength: label(catalog, TextKey::GenStrength),
+        close: label(catalog, TextKey::Close),
     }
 }
 
@@ -914,6 +950,30 @@ fn field_data(row: &RowState) -> EditorFieldData {
     }
 }
 
+fn attachment_data(row: &editor::AttachmentView) -> EditorAttachmentData {
+    EditorAttachmentData {
+        name: row.name.as_str().into(),
+        size: row.size.as_str().into(),
+        error: row.error.as_str().into(),
+    }
+}
+
+/// What the rows of the attachments hold now, with the attachments they stand for.
+fn attachment_rows(window: &WindowState, inner: &Inner) -> Vec<editor::AttachmentView> {
+    let ids = inner.attachment_ids.borrow();
+    (0..window.attachments.row_count())
+        .filter_map(|position| {
+            let data = window.attachments.row_data(position)?;
+            Some(editor::AttachmentView {
+                id: *ids.get(position)?,
+                name: data.name.to_string(),
+                size: data.size.to_string(),
+                error: data.error.to_string(),
+            })
+        })
+        .collect()
+}
+
 /// What the rows of the custom fields hold now, with the fields they stand for.
 fn field_rows(window: &WindowState, inner: &Inner) -> Vec<RowState> {
     let ids = inner.field_ids.borrow();
@@ -977,6 +1037,15 @@ fn sync_editor(window: &WindowState, inner: &Inner, core: &Core, state: &Snapsho
     let shown = view.password.revealed.as_deref();
     if let Some(text) = editor::secret_to_write(es.get_password_revealed() && !fresh, shown) {
         es.set_password(text.into());
+    } else if !es.get_password().is_empty()
+        && editor::stale_secret(
+            view.password.changed,
+            shown.is_some(),
+            typing == Some(EditBox::Password),
+        )
+    {
+        // a version was restored over the draft: what was typed is not the password any more
+        es.set_password(SharedString::new());
     }
     es.set_password_revealed(shown.is_some());
     es.set_password_has_value(view.password.has_value);
@@ -1044,6 +1113,75 @@ fn sync_editor(window: &WindowState, inner: &Inner, core: &Core, state: &Snapsho
         es.set_new_field_name(SharedString::new());
         es.set_new_field_protected(false);
     }
+    // attachments and history
+    {
+        if fresh {
+            window.attachments.set_vec(Vec::new());
+            inner.attachment_ids.borrow_mut().clear();
+        }
+        let old = attachment_rows(window, inner);
+        let ids = view
+            .attachments
+            .iter()
+            .map(|row| row.id)
+            .collect::<Vec<_>>();
+        let rows = editor::merge_attachments(&old, view.attachments, typing);
+        sync_model(
+            &window.attachments,
+            rows.iter().map(attachment_data).collect(),
+        );
+        *inner.attachment_ids.borrow_mut() = ids;
+        sync_model(
+            &window.versions,
+            view.history
+                .iter()
+                .map(|version| EditorVersionData {
+                    modified: version.modified.as_str().into(),
+                    title: version.title.as_str().into(),
+                    error: version.error.as_str().into(),
+                })
+                .collect(),
+        );
+    }
+    // the generator: its numbers and boxes first, then it opens (the length box reads its value
+    // when it is built)
+    match view.generator.as_ref() {
+        Some(generator) => {
+            if typing != Some(EditBox::GeneratorLength) {
+                es.set_gen_length(i32::try_from(generator.options.length).unwrap_or(i32::MAX));
+            }
+            es.set_gen_min(generator.length_min);
+            es.set_gen_max(generator.length_max);
+            es.set_gen_lowercase(generator.options.lowercase);
+            es.set_gen_uppercase(generator.options.uppercase);
+            es.set_gen_digits(generator.options.digits);
+            es.set_gen_symbols(generator.options.symbols);
+            es.set_gen_exclude_ambiguous(generator.options.exclude_ambiguous);
+            es.set_gen_each_class(generator.options.require_each_class);
+            es.set_gen_has_preview(generator.has_preview);
+            // the proposed password is in the window only while the app has revealed it
+            es.set_gen_preview(generator.preview.as_deref().unwrap_or_default().into());
+            es.set_gen_revealed(generator.preview.is_some());
+            es.set_gen_error(generator.error.as_str().into());
+            es.set_gen_strength_level(
+                generator
+                    .strength
+                    .as_ref()
+                    .map_or(-1, |strength| strength.level),
+            );
+            es.set_gen_strength_label(
+                generator
+                    .strength
+                    .as_ref()
+                    .map_or_else(SharedString::new, |strength| strength.label.as_str().into()),
+            );
+            es.set_gen_open(true);
+        }
+        None => {
+            es.set_gen_open(false);
+            clear_generator_secret(&es);
+        }
+    }
     es.set_err_title(view.errors.title.as_str().into());
     es.set_err_username(view.errors.username.as_str().into());
     es.set_err_password(view.errors.password.as_str().into());
@@ -1078,10 +1216,22 @@ fn close_editor(window: &WindowState, inner: &Inner) {
     es.set_tag_input(SharedString::new());
     es.set_new_field_name(SharedString::new());
     window.fields.set_vec(Vec::new());
+    window.attachments.set_vec(Vec::new());
+    window.versions.set_vec(Vec::new());
     window.tags.set_vec(Vec::new());
     window.custom_images.set_vec(Vec::new());
     inner.field_ids.borrow_mut().clear();
+    inner.attachment_ids.borrow_mut().clear();
+    es.set_gen_open(false);
+    es.set_version_open(false);
     clear_editor_secrets(window);
+}
+
+/// Forgets the password the generator proposed (the window keeps no copy of it).
+fn clear_generator_secret(es: &EditorState<'_>) {
+    es.set_gen_preview(SharedString::new());
+    es.set_gen_revealed(false);
+    es.set_gen_has_preview(false);
 }
 
 /// Empties every box of the editor that holds a secret and masks it again.
@@ -1089,6 +1239,7 @@ fn clear_editor_secrets(window: &WindowState) {
     let es = window.ui.global::<EditorState>();
     es.set_password(SharedString::new());
     es.set_password_revealed(false);
+    clear_generator_secret(&es);
     for position in 0..window.fields.row_count() {
         if let Some(mut row) = window.fields.row_data(position)
             && row.protected
@@ -1495,7 +1646,12 @@ fn connect_editor(ui: &WindowUi, inner: &Rc<Inner>) {
     {
         let inner = Rc::clone(inner);
         es.on_box_focus(move |code, index, focused| {
-            let edit_box = EditBox::from_code(code, index, &inner.field_ids.borrow());
+            let edit_box = EditBox::from_code(
+                code,
+                index,
+                &inner.field_ids.borrow(),
+                &inner.attachment_ids.borrow(),
+            );
             let Some(edit_box) = edit_box else {
                 return;
             };
@@ -1698,6 +1854,8 @@ fn connect_editor(ui: &WindowUi, inner: &Rc<Inner>) {
             }
         });
     }
+    connect_attachments_and_history(ui, inner);
+    connect_generator(ui, inner);
     {
         let inner = Rc::clone(inner);
         es.on_save(move || editor_event(&inner, EditorEvent::Save));
@@ -1705,6 +1863,101 @@ fn connect_editor(ui: &WindowUi, inner: &Rc<Inner>) {
     {
         let inner = Rc::clone(inner);
         es.on_cancel(move || editor_event(&inner, EditorEvent::Cancel));
+    }
+}
+
+/// Connects the attachments and the history of the editor to the app.
+fn connect_attachments_and_history(ui: &WindowUi, inner: &Rc<Inner>) {
+    let es = ui.global::<EditorState>();
+    // a callback that takes a position of a row and sends the event for it
+    macro_rules! at {
+        ($on:ident, $event:expr) => {{
+            let inner = Rc::clone(inner);
+            es.$on(move |at| {
+                if let Ok(at) = usize::try_from(at) {
+                    editor_event(&inner, $event(at));
+                }
+            });
+        }};
+    }
+    {
+        let inner = Rc::clone(inner);
+        es.on_attachment_add(move || editor_event(&inner, EditorEvent::AddAttachment));
+    }
+    at!(on_attachment_save, EditorEvent::SaveAttachment);
+    at!(on_attachment_replace, EditorEvent::ReplaceAttachment);
+    at!(on_attachment_remove, EditorEvent::RemoveAttachment);
+    {
+        let inner = Rc::clone(inner);
+        es.on_attachment_rename(move |at, name| {
+            if let Ok(at) = usize::try_from(at) {
+                editor_event(&inner, EditorEvent::RenameAttachment(at, &name));
+            }
+        });
+    }
+    at!(on_version_view, EditorEvent::ViewVersion);
+    at!(on_version_restore, EditorEvent::RestoreVersion);
+    at!(on_version_delete, EditorEvent::DeleteVersion);
+    {
+        let inner = Rc::clone(inner);
+        es.on_history_clear(move || editor_event(&inner, EditorEvent::ClearHistory));
+    }
+}
+
+/// Connects the password generator of the editor to the app.
+fn connect_generator(ui: &WindowUi, inner: &Rc<Inner>) {
+    let es = ui.global::<EditorState>();
+    {
+        let inner = Rc::clone(inner);
+        es.on_gen_toggle(move || editor_event(&inner, EditorEvent::GeneratorToggle));
+    }
+    {
+        let inner = Rc::clone(inner);
+        es.on_gen_close(move || editor_event(&inner, EditorEvent::GeneratorClose));
+    }
+    {
+        let inner = Rc::clone(inner);
+        es.on_gen_length_edited(move |length| {
+            editor_event(&inner, EditorEvent::GeneratorLength(length));
+        });
+    }
+    {
+        let inner = Rc::clone(inner);
+        es.on_gen_option(move |code, on| {
+            if let Some(option) = editor::GeneratorOption::from_code(code) {
+                editor_event(&inner, EditorEvent::GeneratorOption(option, on));
+            }
+        });
+    }
+    {
+        let inner = Rc::clone(inner);
+        es.on_gen_regenerate(move || editor_event(&inner, EditorEvent::GeneratorRegenerate));
+    }
+    {
+        let inner = Rc::clone(inner);
+        let weak = ui.as_weak();
+        es.on_gen_use(move || {
+            let proposed = with_editor(&inner, |_, editor| {
+                editor
+                    .generator
+                    .as_ref()
+                    .is_some_and(|panel| panel.has_preview)
+            })
+            .unwrap_or(false);
+            editor_event(&inner, EditorEvent::GeneratorUse);
+            // the password box held what was typed or shown before: the entry has a new password
+            if proposed && let Some(ui) = weak.upgrade() {
+                ui.global::<EditorState>().set_password(SharedString::new());
+            }
+        });
+    }
+    {
+        let inner = Rc::clone(inner);
+        es.on_gen_toggle_preview(move || {
+            // pressing "show" is the user asking for the password: the window keeps it from now on
+            inner.core.borrow_mut().want_preview();
+            editor_event(&inner, EditorEvent::GeneratorTogglePreview);
+        });
     }
 }
 

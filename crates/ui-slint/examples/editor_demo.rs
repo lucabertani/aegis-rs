@@ -10,7 +10,10 @@
 //! ```
 //!
 //! Options: `--editor` (opens the editor on the first entry at the start), `--new` (opens it on a
-//! new entry), `--light`, `--italian`, `--select <n>` (selects the n-th entry of the list).
+//! new entry), `--light`, `--italian`, `--select <n>` (selects the n-th entry of the list),
+//! `--generator` (opens the password generator in the editor). The first entry has attachments
+//! and a history (4.4b); the demo changes the made-up data and writes nothing. The eye button of a
+//! history version shows it over the editor, as the app does.
 //! The icons the demo adds are little coloured discs drawn by this file as PNG images, so that the
 //! custom icons of the editor, of the list and of the tree can be seen.
 //!
@@ -27,6 +30,10 @@ use aegis_ui_api::{
     RevealTarget, Revision, RowOrder, RowTable, RowView, SecretState, SecretText, Snapshot,
     StateUpdate, Strength, StrengthLevel, TextKey, Theme, TotpEditor, TotpStatus, Transient,
     UiUpdate, UpdateSink,
+};
+use aegis_ui_api::{
+    AttachmentId, AttachmentRow, GeneratorAction, GeneratorOptions, GeneratorPanel, HistoryRow,
+    VersionId,
 };
 use aegis_ui_slint::Gui;
 
@@ -88,6 +95,32 @@ fn text_of(key: TextKey, italian: bool) -> String {
         TextKey::EditorStandardIcons => ("Standard icons", "Icone standard"),
         TextKey::EditorCustomIcons => ("Custom icons", "Icone personalizzate"),
         TextKey::EditorAddCustomIcon => ("Add custom icon", "Aggiungi icona personalizzata"),
+        TextKey::EditorAddAttachment => ("Add attachment", "Aggiungi allegato"),
+        TextKey::EditorSaveAttachment => ("Save to file…", "Salva su file…"),
+        TextKey::EditorReplaceAttachment => ("Replace…", "Sostituisci…"),
+        TextKey::EditorHistoryView => ("Show this version", "Mostra questa versione"),
+        TextKey::EditorHistoryRestore => ("Restore this version", "Ripristina questa versione"),
+        TextKey::EditorHistoryDelete => ("Delete this version", "Elimina questa versione"),
+        TextKey::EditorHistoryClear => ("Delete all versions", "Elimina tutte le versioni"),
+        TextKey::EditorViewingVersion => (
+            "Viewing an older version",
+            "Stai vedendo una versione precedente",
+        ),
+        TextKey::GenTitle => ("Password generator", "Generatore di password"),
+        TextKey::GenLength => ("Length", "Lunghezza"),
+        TextKey::GenLowercase => ("Lowercase (a-z)", "Minuscole (a-z)"),
+        TextKey::GenUppercase => ("Uppercase (A-Z)", "Maiuscole (A-Z)"),
+        TextKey::GenDigits => ("Digits (0-9)", "Cifre (0-9)"),
+        TextKey::GenSymbols => ("Symbols", "Simboli"),
+        TextKey::GenExcludeAmbiguous => (
+            "Leave out look-alike characters",
+            "Escludi caratteri simili",
+        ),
+        TextKey::GenEachClass => ("At least one of each type", "Almeno uno per tipo"),
+        TextKey::GenRegenerate => ("Generate another", "Genera un'altra"),
+        TextKey::GenUse => ("Use this password", "Usa questa password"),
+        TextKey::GenStrength => ("Strength", "Robustezza"),
+        TextKey::Close => ("Close", "Chiudi"),
         TextKey::StrengthVeryWeak => ("Very weak", "Molto debole"),
         TextKey::StrengthWeak => ("Weak", "Debole"),
         TextKey::StrengthFair => ("Fair", "Discreta"),
@@ -174,6 +207,32 @@ fn disc_png(size: u32, color: [u8; 3]) -> Vec<u8> {
     png
 }
 
+fn attachment_rows(list: &[(u64, String, u64)]) -> Vec<AttachmentRow> {
+    list.iter()
+        .map(|(id, name, size)| AttachmentRow {
+            id: AttachmentId::new(*id),
+            name: name.clone(),
+            size_bytes: *size,
+            size_text: if *size >= 1024 {
+                format!("{} KB", size / 1024)
+            } else {
+                format!("{size} B")
+            },
+        })
+        .collect()
+}
+
+fn history_rows(list: &[(String, String)]) -> Vec<HistoryRow> {
+    list.iter()
+        .enumerate()
+        .map(|(n, (modified, title))| HistoryRow {
+            id: VersionId::new(n as u64),
+            modified: modified.clone(),
+            title: title.clone(),
+        })
+        .collect()
+}
+
 fn icon_id(n: u8) -> CustomIconId {
     CustomIconId::from_bytes([n; 16])
 }
@@ -198,10 +257,22 @@ struct Entry {
     expiry: Option<CivilDateTime>,
     icon: Option<IconRef>,
     fields: Vec<Field>,
+    /// Id, name and size in bytes.
+    attachments: Vec<(u64, String, u64)>,
+    /// When it was replaced, and its title (oldest first).
+    history: Vec<(String, String)>,
     group: usize,
 }
 
+struct Proposal {
+    options: GeneratorOptions,
+    password: Option<String>,
+    error: Option<String>,
+}
+
 struct Draft {
+    generator: Option<Proposal>,
+    next_attachment: u64,
     /// The entry being edited; `None`: a new one.
     index: Option<usize>,
     entry: Entry,
@@ -238,6 +309,9 @@ struct Demo {
     italian: bool,
     dark: bool,
     unsaved: bool,
+    /// The history version the detail pane shows.
+    viewing: Option<usize>,
+    counter: u64,
 }
 
 fn expiry(year: i32, month: u8, day: u8) -> CivilDateTime {
@@ -274,6 +348,8 @@ impl Demo {
                     protected: true,
                 },
             ],
+            attachments: Vec::new(),
+            history: Vec::new(),
             group,
         };
         let mut entries = vec![
@@ -284,6 +360,15 @@ impl Demo {
             site("Spotify", 1, Some(IconRef::Standard(37))),
         ];
         entries[2].expiry = Some(expiry(2026, 3, 31));
+        entries[0].attachments = vec![
+            (1, "recovery-codes.txt".to_owned(), 1_843),
+            (2, "contract.pdf".to_owned(), 482_113),
+        ];
+        entries[0].history = vec![
+            ("2025-06-02 10:14".to_owned(), "GitHub (old)".to_owned()),
+            ("2026-01-19 08:40".to_owned(), "GitHub personal".to_owned()),
+            ("2026-09-30 21:05".to_owned(), "GitHub".to_owned()),
+        ];
         Self {
             entries,
             icons: vec![
@@ -300,6 +385,8 @@ impl Demo {
             italian,
             dark,
             unsaved: false,
+            viewing: None,
+            counter: 0,
         }
     }
 
@@ -414,10 +501,11 @@ impl Demo {
     fn detail(&self) -> Option<Box<EntryDetail>> {
         let i = self.selected?;
         let e = self.entries.get(i)?;
+        let viewing = self.viewing.filter(|v| *v < e.history.len());
         Some(Box::new(EntryDetail {
             id: eid(i),
-            version: None,
-            title: e.title.clone(),
+            version: viewing.map(|v| VersionId::new(v as u64)),
+            title: viewing.map_or_else(|| e.title.clone(), |v| e.history[v].1.clone()),
             username: e.username.clone(),
             url: e.url.clone(),
             notes: e.notes.clone(),
@@ -444,9 +532,9 @@ impl Demo {
                     value: (!f.protected).then(|| f.value.clone()),
                 })
                 .collect(),
-            attachments: Vec::new(),
+            attachments: attachment_rows(&e.attachments),
             totp: TotpStatus::None,
-            history: Vec::new(),
+            history: history_rows(&e.history),
             passkeys: Vec::new(),
             in_recycle_bin: false,
         }))
@@ -509,8 +597,8 @@ impl Demo {
                     },
                 })
                 .collect(),
-            attachments: Vec::new(),
-            history: Vec::new(),
+            attachments: attachment_rows(&e.attachments),
+            history: history_rows(&e.history),
             totp: TotpEditor {
                 status: TotpStatus::None,
                 params: None,
@@ -522,7 +610,21 @@ impl Demo {
                 },
             },
             passkeys: Vec::new(),
-            generator: None,
+            generator: draft.generator.as_ref().map(|g| GeneratorPanel {
+                options: g.options,
+                length: Bounds { min: 1, max: 256 },
+                strength: g.password.as_ref().map(|_| Strength {
+                    level: match g.options.length {
+                        0..=7 => StrengthLevel::Weak,
+                        8..=11 => StrengthLevel::Fair,
+                        12..=19 => StrengthLevel::Strong,
+                        _ => StrengthLevel::VeryStrong,
+                    },
+                    entropy_bits: (g.options.length * 6) as u16,
+                }),
+                has_preview: g.password.is_some(),
+                error: g.error.clone(),
+            }),
             errors: draft.errors.clone(),
             dirty: draft.entry != draft.original,
         }))
@@ -541,6 +643,8 @@ impl Demo {
                 expiry: None,
                 icon: None,
                 fields: Vec::new(),
+                attachments: Vec::new(),
+                history: Vec::new(),
                 group,
             },
         };
@@ -550,6 +654,8 @@ impl Demo {
             original: entry.clone(),
             entry,
             password_changed: false,
+            generator: None,
+            next_attachment: 100,
             next_id: ids.len() as u64 + 1,
             ids,
             errors: Vec::new(),
@@ -595,6 +701,7 @@ struct FakeApp {
 }
 
 struct Start {
+    generator: bool,
     editor: bool,
     new: bool,
     select: Option<usize>,
@@ -673,6 +780,11 @@ impl FakeApp {
                 }
             }
             MainAction::Focus(_) => {}
+            MainAction::ShowVersion(version) => {
+                demo.viewing = version.map(|v| v.get() as usize);
+                self.gui.send(UiUpdate::Transient(Transient::ConcealAll));
+                self.state(StateUpdate::Detail(demo.detail()));
+            }
             other => {
                 drop(demo);
                 self.say(
@@ -776,6 +888,101 @@ impl FakeApp {
                 }
                 self.push_editor(&demo);
             }
+            EditorAction::Generator(action) => {
+                self.generator(&mut demo, action);
+                self.push_editor(&demo);
+            }
+            EditorAction::ViewVersion(version) => {
+                // like the real app: the detail pane of the main window shows it
+                if let Some(i) = demo.draft.as_ref().and_then(|d| d.index) {
+                    demo.selected = Some(i);
+                    demo.viewing = Some(version.get() as usize);
+                    self.state(StateUpdate::SelectedEntry(Some(eid(i))));
+                    self.state(StateUpdate::Detail(demo.detail()));
+                    self.gui.send(UiUpdate::Transient(Transient::Raise(
+                        aegis_ui_api::Surface::Main,
+                    )));
+                }
+            }
+            EditorAction::RestoreVersion(version) => {
+                let at = version.get() as usize;
+                let draft = demo.draft.as_mut().expect("draft");
+                if let Some((_, title)) = draft.entry.history.get(at).cloned() {
+                    draft.entry.title = title;
+                    draft.entry.password = "restored-from-the-history-1".to_owned();
+                    draft.password_changed = false;
+                }
+                // the draft is the version now: what the boxes held is gone
+                self.gui
+                    .send(UiUpdate::Transient(Transient::ClearSecretInputs));
+                self.push_editor(&demo);
+            }
+            EditorAction::DeleteVersion(version) => {
+                let at = version.get() as usize;
+                let draft = demo.draft.as_mut().expect("draft");
+                if at < draft.entry.history.len() {
+                    draft.entry.history.remove(at);
+                }
+                self.push_editor(&demo);
+            }
+            EditorAction::ClearHistory => {
+                demo.draft.as_mut().expect("draft").entry.history.clear();
+                self.push_editor(&demo);
+            }
+            EditorAction::AddAttachment => {
+                let draft = demo.draft.as_mut().expect("draft");
+                let id = draft.next_attachment;
+                draft.next_attachment += 1;
+                let name = format!("scan-{id}.png");
+                if draft.entry.attachments.iter().any(|a| a.1 == name) {
+                    draft.errors.push(FieldError {
+                        part: EditorPart::General,
+                        message: "There is an attachment with this name already".to_owned(),
+                    });
+                } else {
+                    draft.entry.attachments.push((id, name, 90_000 + id * 37));
+                }
+                self.push_editor(&demo);
+            }
+            EditorAction::ReplaceAttachment(id) => {
+                let draft = demo.draft.as_mut().expect("draft");
+                if let Some(a) = draft.entry.attachments.iter_mut().find(|a| a.0 == id.get()) {
+                    a.2 += 4_096;
+                }
+                self.push_editor(&demo);
+            }
+            EditorAction::RenameAttachment { attachment, name } => {
+                let draft = demo.draft.as_mut().expect("draft");
+                draft.errors.clear();
+                let taken = draft
+                    .entry
+                    .attachments
+                    .iter()
+                    .any(|a| a.0 != attachment.get() && a.1 == name);
+                if taken {
+                    draft.errors.push(FieldError {
+                        part: EditorPart::Attachment(attachment),
+                        message: "There is an attachment with this name already".to_owned(),
+                    });
+                } else if let Some(a) = draft
+                    .entry
+                    .attachments
+                    .iter_mut()
+                    .find(|a| a.0 == attachment.get())
+                {
+                    a.1 = name;
+                }
+                self.push_editor(&demo);
+            }
+            EditorAction::RemoveAttachment(id) => {
+                let draft = demo.draft.as_mut().expect("draft");
+                draft.entry.attachments.retain(|a| a.0 != id.get());
+                self.push_editor(&demo);
+            }
+            EditorAction::SaveAttachment(_) => {
+                drop(demo);
+                self.say(NoticeKind::Info, "Demo: the real app asks where to save it");
+            }
             other => {
                 {
                     let draft = demo.draft.as_mut().expect("draft");
@@ -795,8 +1002,106 @@ impl FakeApp {
                 let at = draft.ids.iter().position(|n| *n == id.get())?;
                 Some(draft.entry.fields[at].value.clone())
             }
+            RevealTarget::GeneratorPreview => draft.generator.as_ref()?.password.clone(),
             _ => None,
         }
+    }
+
+    /// The generator, the way the real app answers: a password is made at once and revealed.
+    fn generator(&self, demo: &mut Demo, action: GeneratorAction) {
+        let preview = RevealTarget::GeneratorPreview;
+        match action {
+            GeneratorAction::Open => {
+                let draft = demo.draft.as_mut().expect("draft");
+                if draft.generator.is_none() {
+                    draft.generator = Some(Proposal {
+                        options: GeneratorOptions {
+                            length: 20,
+                            lowercase: true,
+                            uppercase: true,
+                            digits: true,
+                            symbols: false,
+                            exclude_ambiguous: false,
+                            require_each_class: true,
+                        },
+                        password: None,
+                        error: None,
+                    });
+                    self.generate(demo);
+                }
+            }
+            GeneratorAction::Close => {
+                demo.draft.as_mut().expect("draft").generator = None;
+                self.gui
+                    .send(UiUpdate::Transient(Transient::Conceal(preview)));
+            }
+            GeneratorAction::SetOptions(options) => {
+                if let Some(g) = demo.draft.as_mut().and_then(|d| d.generator.as_mut()) {
+                    g.options = options;
+                    g.options.length = options.length.clamp(1, 256);
+                }
+                self.generate(demo);
+            }
+            GeneratorAction::Regenerate => self.generate(demo),
+            GeneratorAction::Use => {
+                let draft = demo.draft.as_mut().expect("draft");
+                if let Some(password) = draft.generator.as_ref().and_then(|g| g.password.clone()) {
+                    draft.entry.password = password;
+                    draft.password_changed = true;
+                    draft.generator = None;
+                    self.gui
+                        .send(UiUpdate::Transient(Transient::Conceal(preview)));
+                }
+            }
+        }
+    }
+
+    fn generate(&self, demo: &mut Demo) {
+        demo.counter = demo
+            .counter
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407 + 17);
+        let mut seed = demo.counter;
+        let Some(g) = demo.draft.as_mut().and_then(|d| d.generator.as_mut()) else {
+            return;
+        };
+        let mut alphabet = String::new();
+        let o = g.options;
+        if o.lowercase {
+            alphabet.push_str("abcdefghijkmnopqrstuvwxyz");
+        }
+        if o.uppercase {
+            alphabet.push_str("ABCDEFGHJKLMNPQRSTUVWXYZ");
+        }
+        if o.digits {
+            alphabet.push_str("23456789");
+        }
+        if o.symbols {
+            alphabet.push_str("!#$%&*+-=?@");
+        }
+        let chars: Vec<char> = alphabet.chars().collect();
+        if chars.is_empty() {
+            g.password = None;
+            g.error = Some("Choose at least one kind of character.".to_owned());
+            self.gui.send(UiUpdate::Transient(Transient::Conceal(
+                RevealTarget::GeneratorPreview,
+            )));
+            return;
+        }
+        let password: String = (0..o.length)
+            .map(|_| {
+                seed = seed
+                    .wrapping_mul(6_364_136_223_846_793_005)
+                    .wrapping_add(1_442_695_040_888_963_407);
+                chars[(seed >> 33) as usize % chars.len()]
+            })
+            .collect();
+        g.error = None;
+        g.password = Some(password.clone());
+        self.gui.send(UiUpdate::Transient(Transient::Reveal {
+            target: RevealTarget::GeneratorPreview,
+            value: SecretText::copy_of(&password),
+        }));
     }
 }
 
@@ -885,9 +1190,13 @@ impl ActionSink for FakeApp {
                     demo.open(Some(0), 0);
                     demo.selected = Some(0);
                 }
-                let snapshot = demo.snapshot(self.start.editor || self.start.new);
+                let editor_open = self.start.editor || self.start.new;
+                let snapshot = demo.snapshot(editor_open);
                 drop(demo);
                 self.gui.send(UiUpdate::Snapshot(Box::new(snapshot)));
+                if self.start.generator && editor_open {
+                    self.editor_action(EditorAction::Generator(GeneratorAction::Open));
+                }
             }
             Action::App(AppAction::CloseRequested(_) | AppAction::Quit) => std::process::exit(0),
             Action::App(AppAction::Activity | AppAction::WindowActivated) => {}
@@ -965,6 +1274,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         state: Mutex::new(demo),
         gui: gui.update_sink(),
         start: Start {
+            generator: args.iter().any(|a| a == "--generator"),
             editor: args.iter().any(|a| a == "--editor"),
             new: args.iter().any(|a| a == "--new"),
             select: value_of("--select").and_then(|n| n.parse().ok()),

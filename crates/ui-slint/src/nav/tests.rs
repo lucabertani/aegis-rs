@@ -820,6 +820,31 @@ fn the_buttons_of_the_panes_send_the_matching_actions() {
 }
 
 #[test]
+fn a_history_version_over_the_editor_can_be_left_and_the_other_commands_still_wait() {
+    // the editor is open and the window draws a version of the entry over it: "back" (the button
+    // and Esc) must reach the app, or the user could not leave the version
+    let mut state = state_with(3, Some(2), Some(2));
+    state.editor = Some(Box::new(crate::editor::tests::editor()));
+    assert_eq!(
+        only_main(&command(&state, NONE, Command::BackToEntry)),
+        MainAction::ShowVersion(None)
+    );
+    // showing the version's password and fields is the version's too
+    assert!(!command(&state, NONE, Command::TogglePassword).is_empty());
+    // what belongs to the panes under the editor is not available
+    for other in [
+        Command::DeleteEntry,
+        Command::EditEntry,
+        Command::ShowVersion(0),
+        Command::SaveAttachment(0),
+        Command::CopyPassword,
+        Command::Lock,
+    ] {
+        assert!(command(&state, NONE, other).is_empty(), "{other:?}");
+    }
+}
+
+#[test]
 fn the_bin_commands_follow_the_selected_group_and_entry() {
     let mut state = state_with(3, Some(2), Some(2));
     {

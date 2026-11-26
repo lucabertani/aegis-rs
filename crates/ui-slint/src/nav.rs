@@ -428,7 +428,17 @@ pub(crate) fn command(state: &Snapshot, revealed: &impl Revealed, command: Comma
     let Some(main) = state.main.as_deref() else {
         return Vec::new();
     };
-    if !state.dialogs.is_empty() || state.editor.is_some() {
+    if !state.dialogs.is_empty() {
+        return Vec::new();
+    }
+    // the editor covers the panes; the only commands that still work are those of a history version
+    // the window draws over it (its "back" button, and showing its password and fields)
+    if state.editor.is_some()
+        && !matches!(
+            command,
+            Command::BackToEntry | Command::TogglePassword | Command::ToggleField(_)
+        )
+    {
         return Vec::new();
     }
     match command {

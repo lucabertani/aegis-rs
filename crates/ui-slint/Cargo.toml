@@ -25,9 +25,6 @@ slint = { version = "=1.18.1", default-features = false, features = [
     "compat-1-2",
     "renderer-software",
     "unstable-winit-030",
-    # Decoders for the formats of the `image` crate, beyond the PNG and JPEG that Slint has: asked
-    # for by D87/297 to draw the custom icons (a PNG each); its cost is measured in the step's report.
-    "image-default-formats",
 ] }
 
 [build-dependencies]
