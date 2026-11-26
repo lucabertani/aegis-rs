@@ -13,7 +13,7 @@ Password manager personale su archivio `.kdbx`: app desktop nativa in Rust + est
 ## Stato attuale
 
 - **Fase corrente:** Fase 4 (GUI). Fasi 0–3 complete. Chiusi in Fase 4: 4.0, 4.1, 4.9, 4.2, 4.3, 4.4a, 4.4b. Prossimo: **4.5** (TOTP), poi 4.6, 4.10, 4.7, 4.8.
-- **Ripreso il 2026-11-26.** Domande 301–307 chiuse (D88–D90). 4.4b chiuso. **Onda 1 in parallelo** (D90), ognuno in un worktree: 4.11, 4.5, 4.6, 4.10, 5.1, 7.1. Poi: unione, prove con la tastiera dell'orchestratore, onda 2 (4.7, 4.8).
+- **Ripreso il 2026-11-26.** Domande 301–307 chiuse (D88–D90). 4.4b chiuso. **Onda 1 in parallelo** (D90, D91), ognuno in un worktree: 4.11, 4.5, 4.6, 4.10, 5.1, 7.1, 4.7, 4.8. Poi: unione, prove con la tastiera dell'orchestratore una alla volta, onda successiva (5.2, 5.3, 7.2…).
 - **Scelte di fondo:** GUI Slint 1.18.1 con renderer software (D33), crate `ui-slint`; KDBX con la copia nostra di `keepass` 0.17.0 in `vendor/keepass` (D36); `platform` usa solo la crate `windows` (D66); toolchain Rust 1.100.0; codice nostro sempre formattato con `cargo fmt`, `vendor/keepass` escluso (D69).
 - **Problema noto:** con un database aperto la memoria in tray supera V2 (7,9 MB con 499 voci al 4.4b; 17,9 MB con 5.000 al 4.3). Si tratta nel 4.8 partendo da una misura (D86/294). Al 4.4b: senza database 8,3 MB aperta e 3,0 MB in tray; con 499 voci 13,0 MB aperta.
 - **Demo della GUI** (`cargo run --release -p aegis-ui-slint --example <nome>`): `gallery` (componenti, `docs/gui-4.1/`); `main_window_demo` (`-- --entries 5000 --light --italian --dialog --notice`, `docs/gui-4.2/`); `unlock_demo` (`-- --light --italian --create --busy --error --hello --key-file`, password `demo`, `docs/gui-4.3/`); `editor_demo` (`-- --editor --new --light --italian --select --generator`, `docs/gui-4.4a/`, `docs/gui-4.4b/`).
@@ -21,7 +21,7 @@ Password manager personale su archivio `.kdbx`: app desktop nativa in Rust + est
 - **memcheck:** `cargo run --release -p memcheck -- run target/release/aegis.exe --label <nome> --header -- --data-dir <tmp>`; per misurare la tray scrivere prima in `<tmp>/settings.conf` la riga `minimize_to_tray = true` (spenta in partenza). Per avere un db sbloccato all'avvio si usa la custodia della chiave (un primo avvio con la password la scrive). `... -- attach --name KeePassXC.exe --no-scroll --no-minimize` misura in sola lettura.
 - **Demo di `platform`** (`cargo run --release -p aegis-platform --example <nome>`): `tray_demo`, `hotkey_demo`, `clipboard_demo`, `autotype_demo`, `hello_demo`, `services_demo` (`-- pick-open`, `pick-save`, `url`). Tutte provate a mano dall'utente.
 - **Prove a mano ancora da fare:** secondo avvio che porta in primo piano la finestra del primo, anche dalla tray (3.12); date nell'altra stagione (3.12); file chiave vero, Hello e finestre "scegli file" dai pulsanti della GUI (4.3, 4.4a); avviso del font su un PC senza "Segoe Fluent Icons" (4.9).
-- **Da ricordare agli step futuri:** 4.6: la GUI rifiuta, mentre si registra la shortcut, i tasti senza codice fisso (D68/216). 4.10: su un database aperto dalla sola custodia o da Hello i cambi di master password, file chiave e cifratura sono rifiutati (D75/240): la GUI può disattivarli in anticipo. Gli step che toccano `crates/platform` vanno uno alla volta.
+- **Da ricordare agli step futuri:** 4.6: la GUI rifiuta, mentre si registra la shortcut, i tasti senza codice fisso (D68/216). 4.10: su un database aperto dalla sola custodia o da Hello i cambi di master password, file chiave e cifratura sono rifiutati (D75/240): la GUI può disattivarli in anticipo.
 - **Escluso:** variante `gpui-fast` (fork di un mese; ribaltabile dall'utente). Non più necessario il prototipo a due processi.
 
 ---
@@ -99,7 +99,7 @@ Native Messaging standard dei browser. Il browser avvia `nm-host`, che inoltra i
   - `haiku` — boilerplate, scaffolding, configurazioni
   - `sonnet` — default per implementazione e ricerca
   - `opus` — step dove un errore compromette segreti o integrità del db
-- **Parallelo (D90):** gli step senza dipendenze tra loro partono insieme, ognuno in un worktree git; ogni step ha un intervallo di numeri riservato per le sue domande; niente input simulato da tastiera nei subagent in parallelo (lo fa l'orchestratore dopo l'unione); gli step che toccano `crates/platform` restano uno alla volta.
+- **Parallelo (D90, D91):** lo sviluppo va sempre in parallelo quando gli step non dipendono uno dall'altro, ognuno in un worktree git, con un intervallo di numeri riservato alle sue domande. Solo le verifiche grafiche con input simulato (tastiera, primo piano) si fanno una alla volta, dall'orchestratore, dopo l'unione.
 - **Regole per ogni step:**
   1. Il subagent riceve: obiettivo, file toccabili, criteri di accettazione, vincoli V1–V8, decisioni pertinenti.
   2. Gate di chiusura: `cargo fmt` sulle crate nostre (D69; mai `--all`, che toccherebbe `vendor/keepass`), `cargo build --release`, `cargo clippy -- -D warnings`, `cargo test`, più `memcheck` per gli step con UI.
@@ -198,8 +198,8 @@ Obiettivo: trovare il framework con **la grafica migliore tra quelli che stanno 
 | 4.4b | Editor entry, seconda parte (D87/300): allegati, cronologia, generatore; tolta la feature `image-default-formats` di Slint, con le icone PNG personalizzate ancora visibili (D88/301) | sonnet | 4.4a | memcheck V1 | ✅ (8,3 MB aperta senza db, 3,0 MB in tray; 13,0 MB aperta con 499 voci; −47 crate; provato sull'eseguibile vero, due difetti trovati e corretti; domande 305–307) |
 | 4.5 | TOTP: codice con conto alla rovescia, aggiunta, rimozione | sonnet | 4.4b, 1.7 | — | 🔄 |
 | 4.6 | Finestra impostazioni e schermata Informazioni con "About Slint" (D34) | sonnet | 4.1, 2.4 | — | 🔄 |
-| 4.7 | **Popup di ricerca rapida**. `Invio` non fa nulla. `Ctrl+1` digita username, `Ctrl+Shift+1` lo copia; `Ctrl+2` / `Ctrl+Shift+2` password; `Ctrl+3` / `Ctrl+Shift+3` TOTP. Scorciatoie sempre visibili nel popup | sonnet | 4.1, 3.2, 3.3 | Popup entro il budget V4 | ⬜ |
-| 4.8 | Modalità tray a basso consumo: UI rilasciata, memoria restituita; **V2 anche con un database aperto** (7,7 MB in tray con 499 voci al 4.3: prima misurare dove va la memoria, D86/294) | opus | 4.2, 3.1 | memcheck V2 | ⬜ |
+| 4.7 | **Popup di ricerca rapida**. `Invio` non fa nulla. `Ctrl+1` digita username, `Ctrl+Shift+1` lo copia; `Ctrl+2` / `Ctrl+Shift+2` password; `Ctrl+3` / `Ctrl+Shift+3` TOTP. Scorciatoie sempre visibili nel popup | sonnet | 4.1, 3.2, 3.3 | Popup entro il budget V4 | 🔄 |
+| 4.8 | Modalità tray a basso consumo: UI rilasciata, memoria restituita; **V2 anche con un database aperto** (7,7 MB in tray con 499 voci al 4.3: prima misurare dove va la memoria, D86/294) | opus | 4.2, 3.1 | memcheck V2 | 🔄 |
 | 4.9 | Adeguamenti decisi con D81, da fare prima del 4.2: avviso all'avvio quando manca il font "Segoe Fluent Icons" (272); bordo dei campi di testo con contrasto di almeno 3 a 1 in entrambi i temi (275); un `--data-dir` esplicito è un'istanza a parte (D82/278) | sonnet | 4.1, 3.12 | Test per ogni punto; memcheck V1; galleria aggiornata | ✅ (7,3 MB aperta, 2,6 MB in tray; avviso del font mai visto dal vero: questo PC ha il font) |
 | 4.11 | Adeguamenti decisi con D90: il generatore riceve la password proposta solo quando viene chiesta (305); loader dello sblocco più evidente, indicatore che gira nel pulsante "Sblocca" e barra più spessa (306); freccette delle caselle numeriche fuori dal giro del Tab (307) | sonnet | 4.4b | Test per ogni punto; memcheck V1 | 🔄 |
 | 4.10 | Finestra "impostazioni del database": nome, descrizione, cestino, cronologia, master password, file chiave, cifratura (D13, D85/292), riusando il componente di cifratura del 4.3 | sonnet | 4.3 | memcheck V1 | 🔄 |
@@ -273,6 +273,6 @@ Le nuove domande vanno aggiunte qui, numerate da 304 in poi.
 
 Nessuna domanda aperta.
 
-Intervalli riservati agli step in parallelo (onda 1): 4.11 → 308–309; 4.5 → 310–319; 4.6 → 320–329; 4.10 → 330–339; 5.1 → 340–349; 7.1 → 350–359.
+Intervalli riservati agli step in parallelo (onda 1): 4.11 → 308–309; 4.5 → 310–319; 4.6 → 320–329; 4.10 → 330–339; 5.1 → 340–349; 7.1 → 350–359; 4.7 → 360–369; 4.8 → 370–379.
 
 ---
