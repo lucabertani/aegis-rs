@@ -88,6 +88,8 @@ pub(crate) struct Dirty {
     pub editor: bool,
     /// The custom icon images (the table of the state changed).
     pub icons: bool,
+    /// The settings window and the About screen.
+    pub settings: bool,
 }
 
 impl Dirty {
@@ -107,6 +109,7 @@ impl Dirty {
             commands: true,
             editor: true,
             icons: true,
+            settings: true,
         }
     }
 
@@ -124,6 +127,7 @@ impl Dirty {
         self.commands |= other.commands;
         self.editor |= other.editor;
         self.icons |= other.icons;
+        self.settings |= other.settings;
     }
 
     /// What `update` changes. An update of a surface the window does not draw changes nothing.
@@ -214,9 +218,11 @@ impl Dirty {
             StateUpdate::Focus(_)
             | StateUpdate::QuickSearch(_)
             | StateUpdate::QuickSearchResults { .. }
-            | StateUpdate::Settings(_)
-            | StateUpdate::DatabaseSettings(_)
-            | StateUpdate::About(_) => Self::default(),
+            | StateUpdate::DatabaseSettings(_) => Self::default(),
+            StateUpdate::Settings(_) | StateUpdate::About(_) => Self {
+                settings: true,
+                ..Self::default()
+            },
         }
     }
 }
@@ -311,8 +317,15 @@ impl Core {
         if let Some(transient) = transient {
             let had_window = self.view().is_some();
             match transient {
-                // the editor is a screen of the window: raising it raises the window
-                Transient::Raise(Surface::Main | Surface::Unlock | Surface::Editor) => {
+                // the editor, the settings and the About screen are screens of the window: raising one
+                // raises the window
+                Transient::Raise(
+                    Surface::Main
+                    | Surface::Unlock
+                    | Surface::Editor
+                    | Surface::Settings
+                    | Surface::About,
+                ) => {
                     raise = had_window;
                 }
                 // a secret of the editor is shown only while the editor is open, and only the
@@ -689,9 +702,17 @@ mod tests {
         assert!(icons.icons && icons.list && icons.groups && icons.detail && icons.editor);
         assert!(!icons.window && !icons.dialog && !icons.notice);
 
-        // surfaces this window does not draw change nothing
+        // the settings and the About screen are drawn by the window
         assert_eq!(
             dirty(&mut core, StateUpdate::Settings(None)),
+            Dirty {
+                settings: true,
+                ..Dirty::default()
+            }
+        );
+        // surfaces this window does not draw change nothing
+        assert_eq!(
+            dirty(&mut core, StateUpdate::DatabaseSettings(None)),
             Dirty::default()
         );
     }
@@ -967,8 +988,13 @@ mod tests {
         // the editor is in this window too
         let out = core.apply(UiUpdate::Transient(Transient::Raise(Surface::Editor)));
         assert!(out.raise);
-        // a surface that is not drawn has nothing to raise
+        // the settings and the About screen are in this window too
         let out = core.apply(UiUpdate::Transient(Transient::Raise(Surface::Settings)));
+        assert!(out.raise);
+        let out = core.apply(UiUpdate::Transient(Transient::Raise(Surface::About)));
+        assert!(out.raise);
+        // a surface that is not drawn has nothing to raise
+        let out = core.apply(UiUpdate::Transient(Transient::Raise(Surface::QuickSearch)));
         assert!(!out.raise);
     }
 

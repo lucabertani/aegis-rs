@@ -16,6 +16,7 @@
 //! |                 | `Ctrl+P`                    | copy its password                             |
 //! |                 | `Ctrl+T`                    | copy its one-time code                        |
 //! |                 | `Ctrl+U`                    | open its URL in the browser                   |
+//! |                 | `Ctrl+,`                    | open the settings (`settings.rs`)             |
 //! |                 | `F6`, `Shift+F6`            | next / previous pane (search, groups, list, details) |
 //! |                 | `Tab`, `Shift+Tab`          | next / previous control (Slint)               |
 //! | search box      | `Esc`                       | clear the search; empty: go to the list       |
@@ -196,7 +197,12 @@ pub(crate) fn on_key(
     };
     // a dialog has its own keys, in the markup, and takes every key while it is open; the editor
     // has its own too (`editor.rs`) and covers the panes
-    if !state.dialogs.is_empty() || state.editor.is_some() {
+    // (the settings window and the About screen cover the panes too, and have their own keys)
+    if !state.dialogs.is_empty()
+        || state.editor.is_some()
+        || state.settings.is_some()
+        || state.about.is_some()
+    {
         return Vec::new();
     }
     let KeyInput {
@@ -379,6 +385,7 @@ fn global_key(main: &MainWindow, key: Key, ctrl: bool, shift: bool) -> Vec<Effec
     }
     let command = match key {
         Key::Char('f') => return vec![Effect::FocusSearch],
+        Key::Char(',') => return vec![app(AppAction::OpenSettings)],
         Key::Char('l') => Command::Lock,
         Key::Char('s') => Command::Save,
         Key::Char('b') => Command::CopyUsername,
