@@ -26,6 +26,7 @@ mod error;
 pub mod frame;
 pub mod json;
 pub mod message;
+pub mod pipe;
 pub mod session;
 pub mod wire;
 
