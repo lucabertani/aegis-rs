@@ -22,7 +22,7 @@ const EXPIRY: i64 = 1_900_000_000;
 
 /// `keepassxc-cli <command> -q <db> <args...>` with the password on standard input; stdout with
 /// the line ends of Windows turned into `\n`. Panics with the output when it fails.
-fn run(cli: &Path, command: &str, db: &Path, args: &[&str]) -> String {
+pub(super) fn run(cli: &Path, command: &str, db: &Path, args: &[&str]) -> String {
     let mut all: Vec<&std::ffi::OsStr> = vec![command.as_ref(), "-q".as_ref(), db.as_os_str()];
     all.extend(args.iter().map(|a| std::ffi::OsStr::new(*a)));
     let (ok, out) = xc(cli, &all, &format!("{PW}\n"));
@@ -30,7 +30,7 @@ fn run(cli: &Path, command: &str, db: &Path, args: &[&str]) -> String {
     out.replace("\r\n", "\n")
 }
 
-fn export(cli: &Path, db: &Path) -> String {
+pub(super) fn export(cli: &Path, db: &Path) -> String {
     run(cli, "export", db, &["-f", "xml"])
 }
 
@@ -74,7 +74,7 @@ fn png(seed: u8) -> Vec<u8> {
 
 /// The part of the exported XML that belongs to the entry titled `title`: from its `<Entry>` to
 /// its history (or its end), where the strings, tags and times of the current version are.
-fn entry_xml<'a>(xml: &'a str, title: &str) -> &'a str {
+pub(super) fn entry_xml<'a>(xml: &'a str, title: &str) -> &'a str {
     let at = xml
         .find(&format!("<Value>{title}</Value>"))
         .unwrap_or_else(|| panic!("no entry {title} in the XML"));
@@ -98,7 +98,7 @@ fn group_xml<'a>(xml: &'a str, name: &str) -> &'a str {
 }
 
 /// True when the entry's XML holds the string `name` with this `value` and protection.
-fn has_field(entry: &str, name: &str, value: &str, protected: bool) -> bool {
+pub(super) fn has_field(entry: &str, name: &str, value: &str, protected: bool) -> bool {
     let attribute = if protected {
         " ProtectInMemory=\"True\""
     } else {

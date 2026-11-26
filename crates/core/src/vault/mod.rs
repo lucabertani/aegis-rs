@@ -113,6 +113,7 @@ mod icons;
 mod model;
 mod options;
 mod otp;
+mod passkey;
 mod secret;
 mod settings;
 
@@ -137,6 +138,9 @@ pub use model::{
 };
 pub use options::CreateOptions;
 pub use otp::{TotpCode, TotpError};
+pub use passkey::{
+    DEFAULT_PASSKEY_TAG, NewPasskey, PASSKEY_FIELD_PREFIX, PASSKEY_ICON, PasskeyError, PasskeyInfo,
+};
 pub use secret::{SecretBytes, SecretString};
 pub use settings::{
     Argon2Params, Cipher, Compression, CryptoSettings, InnerStream, Kdf, SettingError,
@@ -989,6 +993,12 @@ mod otp_tests;
 #[cfg(test)]
 #[path = "otp_interop_tests.rs"]
 mod otp_interop_tests;
+#[cfg(test)]
+#[path = "passkey_interop_tests.rs"]
+mod passkey_interop_tests;
+#[cfg(test)]
+#[path = "passkey_tests.rs"]
+mod passkey_tests;
 
 #[cfg(test)]
 #[path = "step12_tests.rs"]
