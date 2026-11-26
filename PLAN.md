@@ -13,7 +13,7 @@ Password manager personale su archivio `.kdbx`: app desktop nativa in Rust + est
 ## Stato attuale
 
 - **Fase corrente:** Fase 4 (GUI). Fasi 0–3 complete. Chiusi in Fase 4: 4.0, 4.1, 4.9, 4.2, 4.3, 4.4a, 4.4b. Prossimo: **4.5** (TOTP), poi 4.6, 4.10, 4.7, 4.8.
-- **Ripreso il 2026-11-26.** Domande 301–303 chiuse (D88), 304 chiusa (D89). 4.4b chiuso. In attesa delle domande 305–307.
+- **Ripreso il 2026-11-26.** Domande 301–307 chiuse (D88–D90). 4.4b chiuso. **Onda 1 in parallelo** (D90), ognuno in un worktree: 4.11, 4.5, 4.6, 4.10, 5.1, 7.1. Poi: unione, prove con la tastiera dell'orchestratore, onda 2 (4.7, 4.8).
 - **Scelte di fondo:** GUI Slint 1.18.1 con renderer software (D33), crate `ui-slint`; KDBX con la copia nostra di `keepass` 0.17.0 in `vendor/keepass` (D36); `platform` usa solo la crate `windows` (D66); toolchain Rust 1.100.0; codice nostro sempre formattato con `cargo fmt`, `vendor/keepass` escluso (D69).
 - **Problema noto:** con un database aperto la memoria in tray supera V2 (7,9 MB con 499 voci al 4.4b; 17,9 MB con 5.000 al 4.3). Si tratta nel 4.8 partendo da una misura (D86/294). Al 4.4b: senza database 8,3 MB aperta e 3,0 MB in tray; con 499 voci 13,0 MB aperta.
 - **Demo della GUI** (`cargo run --release -p aegis-ui-slint --example <nome>`): `gallery` (componenti, `docs/gui-4.1/`); `main_window_demo` (`-- --entries 5000 --light --italian --dialog --notice`, `docs/gui-4.2/`); `unlock_demo` (`-- --light --italian --create --busy --error --hello --key-file`, password `demo`, `docs/gui-4.3/`); `editor_demo` (`-- --editor --new --light --italian --select --generator`, `docs/gui-4.4a/`, `docs/gui-4.4b/`).
@@ -99,6 +99,7 @@ Native Messaging standard dei browser. Il browser avvia `nm-host`, che inoltra i
   - `haiku` — boilerplate, scaffolding, configurazioni
   - `sonnet` — default per implementazione e ricerca
   - `opus` — step dove un errore compromette segreti o integrità del db
+- **Parallelo (D90):** gli step senza dipendenze tra loro partono insieme, ognuno in un worktree git; ogni step ha un intervallo di numeri riservato per le sue domande; niente input simulato da tastiera nei subagent in parallelo (lo fa l'orchestratore dopo l'unione); gli step che toccano `crates/platform` restano uno alla volta.
 - **Regole per ogni step:**
   1. Il subagent riceve: obiettivo, file toccabili, criteri di accettazione, vincoli V1–V8, decisioni pertinenti.
   2. Gate di chiusura: `cargo fmt` sulle crate nostre (D69; mai `--all`, che toccherebbe `vendor/keepass`), `cargo build --release`, `cargo clippy -- -D warnings`, `cargo test`, più `memcheck` per gli step con UI.
@@ -195,18 +196,19 @@ Obiettivo: trovare il framework con **la grafica migliore tra quelli che stanno 
 | 4.3 | Schermata di sblocco, apertura e creazione db, impostazioni di cifratura (modulo "nuovo database" con cifratura sotto "Impostazioni avanzate", componente di cifratura riusabile: D85) | sonnet | 4.1, 1.3, 3.11 | memcheck V1 su un db vero sbloccato | ✅ (12,3 MB aperta senza db, 3,1 MB in tray; 17,0 MB aperta con 499 voci; V2 con db aperto rimandato al 4.8, D86/294) |
 | 4.4a | Editor entry, prima parte (D87/300): campi standard e personalizzati, note, tag, scadenza, icone standard e personalizzate (feature `image-default-formats` di Slint misurata, D87/297; PNG salvati come sono, D87/298); `Invio` su una entry apre l'editor (D84/287); tastiera dell'elenco a discesa (limite del 4.1); radice senza nome mostrata col nome del db o del file (D86/296) | sonnet | 4.2 | memcheck V1; costo della feature immagini dichiarato | ✅ (13,0 MB aperta senza db, 3,7 MB in tray; 17,3 MB aperta con 499 voci; feature immagini +0,1 MB di RAM, +1,2 MB di eseguibile, +47 crate: domanda 301) |
 | 4.4b | Editor entry, seconda parte (D87/300): allegati, cronologia, generatore; tolta la feature `image-default-formats` di Slint, con le icone PNG personalizzate ancora visibili (D88/301) | sonnet | 4.4a | memcheck V1 | ✅ (8,3 MB aperta senza db, 3,0 MB in tray; 13,0 MB aperta con 499 voci; −47 crate; provato sull'eseguibile vero, due difetti trovati e corretti; domande 305–307) |
-| 4.5 | TOTP: codice con conto alla rovescia, aggiunta, rimozione | sonnet | 4.4b, 1.7 | — | ⬜ |
-| 4.6 | Finestra impostazioni e schermata Informazioni con "About Slint" (D34) | sonnet | 4.1, 2.4 | — | ⬜ |
+| 4.5 | TOTP: codice con conto alla rovescia, aggiunta, rimozione | sonnet | 4.4b, 1.7 | — | 🔄 |
+| 4.6 | Finestra impostazioni e schermata Informazioni con "About Slint" (D34) | sonnet | 4.1, 2.4 | — | 🔄 |
 | 4.7 | **Popup di ricerca rapida**. `Invio` non fa nulla. `Ctrl+1` digita username, `Ctrl+Shift+1` lo copia; `Ctrl+2` / `Ctrl+Shift+2` password; `Ctrl+3` / `Ctrl+Shift+3` TOTP. Scorciatoie sempre visibili nel popup | sonnet | 4.1, 3.2, 3.3 | Popup entro il budget V4 | ⬜ |
 | 4.8 | Modalità tray a basso consumo: UI rilasciata, memoria restituita; **V2 anche con un database aperto** (7,7 MB in tray con 499 voci al 4.3: prima misurare dove va la memoria, D86/294) | opus | 4.2, 3.1 | memcheck V2 | ⬜ |
 | 4.9 | Adeguamenti decisi con D81, da fare prima del 4.2: avviso all'avvio quando manca il font "Segoe Fluent Icons" (272); bordo dei campi di testo con contrasto di almeno 3 a 1 in entrambi i temi (275); un `--data-dir` esplicito è un'istanza a parte (D82/278) | sonnet | 4.1, 3.12 | Test per ogni punto; memcheck V1; galleria aggiornata | ✅ (7,3 MB aperta, 2,6 MB in tray; avviso del font mai visto dal vero: questo PC ha il font) |
-| 4.10 | Finestra "impostazioni del database": nome, descrizione, cestino, cronologia, master password, file chiave, cifratura (D13, D85/292), riusando il componente di cifratura del 4.3 | sonnet | 4.3 | memcheck V1 | ⬜ |
+| 4.11 | Adeguamenti decisi con D90: il generatore riceve la password proposta solo quando viene chiesta (305); loader dello sblocco più evidente, indicatore che gira nel pulsante "Sblocca" e barra più spessa (306); freccette delle caselle numeriche fuori dal giro del Tab (307) | sonnet | 4.4b | Test per ogni punto; memcheck V1 | 🔄 |
+| 4.10 | Finestra "impostazioni del database": nome, descrizione, cestino, cronologia, master password, file chiave, cifratura (D13, D85/292), riusando il componente di cifratura del 4.3 | sonnet | 4.3 | memcheck V1 | 🔄 |
 
 ### Fase 5 — Ponte app ↔ browser
 
 | ID | Step | Modello | Dipende | Accettazione | Stato |
 |----|------|---------|---------|--------------|-------|
-| 5.1 | Protocollo `ipc`: messaggi, versioni, associazione del browser, cifratura della sessione | opus | 1.10 | `docs/protocol.md` + test | ⬜ |
+| 5.1 | Protocollo `ipc`: messaggi, versioni, associazione del browser, cifratura della sessione | opus | 1.10 | `docs/protocol.md` + test | 🔄 |
 | 5.2 | Server named pipe nell'app, attivo anche in tray | sonnet | 5.1, 2.2 | memcheck V2 con client connesso | ⬜ |
 | 5.3 | `nm-host`: ponte stdio ↔ pipe | sonnet | 5.1 | Eseguibile < 300 KB | ⬜ |
 | 5.4 | Registrazione native messaging per Firefox, Chrome, Edge + approvazione del browser nell'app | sonnet | 5.2, 5.3 | — | ⬜ |
@@ -229,7 +231,7 @@ Obiettivo: trovare il framework con **la grafica migliore tra quelli che stanno 
 
 | ID | Step | Modello | Dipende | Accettazione | Stato |
 |----|------|---------|---------|--------------|-------|
-| 7.1 | Autenticatore WebAuthn nel core: chiavi ES256, registrazione, asserzione; salvataggio negli stessi campi di KeePassXC | opus | 1.4 | Verificato contro una libreria relying-party; passkey leggibili da KeePassXC e viceversa | ⬜ |
+| 7.1 | Autenticatore WebAuthn nel core: chiavi ES256, registrazione, asserzione; salvataggio negli stessi campi di KeePassXC | opus | 1.4 | Verificato contro una libreria relying-party; passkey leggibili da KeePassXC e viceversa | 🔄 |
 | 7.2 | Messaggi `ipc` per creazione e uso passkey | sonnet | 7.1, 5.1 | — | ⬜ |
 | 7.3 | Estensione: intercetta `navigator.credentials.create/get`; quando un sito crea una passkey la salva nell'app; se l'utente rifiuta passa all'autenticatore di sistema | opus | 7.2, 6.1 | webauthn.io + siti reali, su Firefox e Chrome | ⬜ |
 | 7.4 | App: conferma a ogni creazione/uso (modalità da D25) | sonnet | 7.2, D25 | — | ⬜ |
@@ -269,10 +271,8 @@ Obiettivo: trovare il framework con **la grafica migliore tra quelli che stanno 
 
 Le nuove domande vanno aggiunte qui, numerate da 304 in poi.
 
-| # | Domanda | Raccomandazione | Blocca |
-|---|---------|-----------------|--------|
-| 305 | Il generatore: a ogni password proposta l'app manda da sola il testo alla GUI, che ora lo scarta finché non si preme "mostra" (corretto nel 4.4b). Per D58/139 sarebbe più pulito che l'app non lo mandasse affatto finché non viene chiesto. **A)** cambiare l'app (`generate_preview` in `crates/app/src/editor.rs`, piccolo ritocco con test). **B)** lasciare così | A | — |
-| 306 | Loader dello sblocco: c'è ("Sblocco in corso…" con una barra sottile di 4 px che scorre, pulsanti disattivati), ma è poco evidente e coi database veloci dura meno di un fotogramma. **A)** renderlo più evidente: indicatore che gira dentro il pulsante "Sblocca" (che diventa "Sblocco in corso…"), barra più spessa. **B)** lasciarlo com'è | A | — |
-| 307 | Caselle numeriche (lunghezza del generatore, scadenza): Tab passa anche dalle freccette su/giù prima del campo successivo. **A)** togliere le freccette dal giro del Tab (si usano le frecce della tastiera nel campo). **B)** lasciare così | A | — |
+Nessuna domanda aperta.
+
+Intervalli riservati agli step in parallelo (onda 1): 4.11 → 308–309; 4.5 → 310–319; 4.6 → 320–329; 4.10 → 330–339; 5.1 → 340–349; 7.1 → 350–359.
 
 ---
