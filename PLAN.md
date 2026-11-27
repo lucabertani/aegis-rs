@@ -12,9 +12,8 @@ Password manager personale su archivio `.kdbx`: app desktop nativa in Rust + est
 
 ## Stato attuale
 
-- **Fase corrente:** Fasi 4–7 in parallelo. Fasi 0–3 complete. Uniti a `main` il 2026-11-26: 4.11, 5.1, 4.5, 4.10, 4.6, 7.1, 5.3, 4.7, 6.1, 7.2 (rapporti dei subagent nel Log). Chiusi del tutto: 5.1, 5.3, 7.1, 7.2. Uniti ma da chiudere: 4.5, 4.6, 4.7, 4.10, 4.11 (memcheck a macchina scarica e prove con la tastiera dell'orchestratore), 6.1 (ping/pong da Firefox, dopo 5.2 e 5.4). Pronti: 4.8 (opzione B, D94/370), poi 4.13; 4.12, 5.5.
-- **Ripreso il 2026-11-27.** La sessione del 2026-11-26 si è interrotta per il limite d'uso senza aggiornare il piano: ricostruito dai commit e dai rapporti dei subagent. **5.2** e **7.5** completati e committati nei loro worktree ma **non ancora uniti a `main`** (il merge è stato bloccato dal controllo dei permessi): 5.2 in `.claude/worktrees/agent-ab8527df83df5c93b`, branch `worktree-agent-ab8527df83df5c93b`, commit `fac970a`; 7.5 in `.claude/worktrees/agent-a94e55d6accbe417a`, branch `worktree-agent-a94e55d6accbe417a`, commit `c974d57`. **Al massimo 2 subagent alla volta (D93).**
-- **In pausa dal 2026-11-27 su richiesta dell'utente** (passa a Claude Desktop). Nessun subagent in esecuzione. Ripresa: (1) unire 5.2 e 7.5 a `main` con i gate (fmt, build, clippy, test), poi togliere worktree e branch; (2) far partire 4.8 (opzione B, D94/370) e 4.12; poi 5.5, 4.13, 5.4; (3) le prove con la tastiera dell'orchestratore.
+- **Fase corrente:** Fasi 4–7 in parallelo. Fasi 0–3 complete. Uniti a `main` il 2026-11-26: 4.11, 5.1, 4.5, 4.10, 4.6, 7.1, 5.3, 4.7, 6.1, 7.2 (rapporti dei subagent nel Log). Chiusi del tutto: 5.1, 5.3, 7.1, 7.2. Uniti il 2026-11-28: 5.2 (chiuso), 7.5. Uniti ma da chiudere: 4.5, 4.6, 4.7, 4.10, 4.11 (memcheck a macchina scarica e prove con la tastiera dell'orchestratore), 6.1 (ping/pong da Firefox, dopo 5.4), 7.5 (prova sull'eseguibile vero). In corso: 4.8, 4.12. Pronti dopo: 5.5, 4.13 (dopo 4.8), 5.4.
+- **Ripreso il 2026-11-28.** 5.2 e 7.5 uniti a `main` (gate verdi; due correzioni d'integrazione col 7.2 e un conflitto di numerazione nel catalogo, vedi Log); worktree e branch tolti. **In corso (2 subagent, D93):** 4.8 (opzione B, D94/370; domande 430–439) e 4.12 (domande 440–449). Poi: 5.5, 4.13, 5.4; prove con la tastiera dell'orchestratore.
 - **Scelte di fondo:** GUI Slint 1.18.1 con renderer software (D33), crate `ui-slint`; KDBX con la copia nostra di `keepass` 0.17.0 in `vendor/keepass` (D36); `platform` usa solo la crate `windows` (D66); toolchain Rust 1.100.0; codice nostro sempre formattato con `cargo fmt`, `vendor/keepass` escluso (D69).
 - **Problema noto:** con un database aperto la memoria in tray supera V2 (7,6–7,8 MB con 499 voci, 17,3–18,4 MB con 5.000, misure del 4.8); con 5.000 voci anche V1 è superato (23,7–27,7 MB aperta). Il 4.8 ha misurato dove va la memoria (il solo modello del core: 3,6 MB con 499 voci, di cui 2,35 MB di allegati; 8,8 MB con 5.000): serve una scelta, domande 370–372. Dal 4.11 in poi i subagent misurano circa 12,5 MB aperta senza db contro gli 8,3 MB del 4.4b, con la macchina carica; rimisurato dall'orchestratore il 2026-11-27 a macchina scarica su `main` (`7d6eeea`): **13,1 MB aperta, 3,9 MB in tray**, avvio 123 ms, eseguibile 16,0 MB. L'aumento è reale (dentro V1 e V2), causa non indagata.
 - **Demo della GUI** (`cargo run --release -p aegis-ui-slint --example <nome>`): `gallery` (componenti, `docs/gui-4.1/`); `main_window_demo` (`-- --entries 5000 --light --italian --dialog --notice`, `docs/gui-4.2/`); `unlock_demo` (`-- --light --italian --create --busy --error --hello --key-file`, password `demo`, `docs/gui-4.3/`, `docs/gui-4.11/`); `editor_demo` (`-- --editor --new --light --italian --select --generator --code --left <n>`, `docs/gui-4.4a/`, `docs/gui-4.4b/`, `docs/gui-4.5/`); `settings_demo` (`docs/gui-4.6/`); `dbsettings_demo` (`-- --custody`, `docs/gui-4.10/`); `quick_demo` (`-- --stay --entries 200 --italian --light --locked --measure N`, `docs/gui-4.7/`).
@@ -202,11 +201,11 @@ Obiettivo: trovare il framework con **la grafica migliore tra quelli che stanno 
 | 4.5 | TOTP: codice con conto alla rovescia, aggiunta, rimozione | sonnet | 4.4b, 1.7 | — | 🔄 unito il 2026-11-26; da chiudere: memcheck e prove con la tastiera |
 | 4.6 | Finestra impostazioni e schermata Informazioni con "About Slint" (D34) | sonnet | 4.1, 2.4 | — | 🔄 unito il 2026-11-26; da chiudere: memcheck e prove con la tastiera |
 | 4.7 | **Popup di ricerca rapida**. `Invio` non fa nulla. `Ctrl+1` digita username, `Ctrl+Shift+1` lo copia; `Ctrl+2` / `Ctrl+Shift+2` password; `Ctrl+3` / `Ctrl+Shift+3` TOTP. Scorciatoie sempre visibili nel popup | sonnet | 4.1, 3.2, 3.3 | Popup entro il budget V4 | 🔄 unito il 2026-11-26 (demo: 19–29 ms alle riaperture, 43 ms alla prima, una volta 392 ms); da chiudere: shortcut vera, auto-type, prima apertura nell'eseguibile |
-| 4.8 | Modalità tray a basso consumo: UI rilasciata, memoria restituita; **V2 anche con un database aperto** (7,7 MB in tray con 499 voci al 4.3: prima misurare dove va la memoria, D86/294) | opus | 4.2, 3.1 | memcheck V2 | ⬜ misure fatte e unite (`custody_seed`, `memprobe`); da fare l'opzione B di D94/370 (in tray solo il file cifrato e la chiave protetta, riapertura al ritorno o all'apertura del popup), più A se con 499 voci resta sopra 5 MB; da decidere con una domanda cosa fare con modifiche non salvate e bozze aperte |
+| 4.8 | Modalità tray a basso consumo: UI rilasciata, memoria restituita; **V2 anche con un database aperto** (7,7 MB in tray con 499 voci al 4.3: prima misurare dove va la memoria, D86/294) | opus | 4.2, 3.1 | memcheck V2 | 🔄 partito il 2026-11-28; misure fatte e unite (`custody_seed`, `memprobe`); da fare l'opzione B di D94/370 (in tray solo il file cifrato e la chiave protetta, riapertura al ritorno o all'apertura del popup), più A se con 499 voci resta sopra 5 MB; da decidere con una domanda cosa fare con modifiche non salvate e bozze aperte |
 | 4.9 | Adeguamenti decisi con D81, da fare prima del 4.2: avviso all'avvio quando manca il font "Segoe Fluent Icons" (272); bordo dei campi di testo con contrasto di almeno 3 a 1 in entrambi i temi (275); un `--data-dir` esplicito è un'istanza a parte (D82/278) | sonnet | 4.1, 3.12 | Test per ogni punto; memcheck V1; galleria aggiornata | ✅ (7,3 MB aperta, 2,6 MB in tray; avviso del font mai visto dal vero: questo PC ha il font) |
 | 4.11 | Adeguamenti decisi con D90: il generatore riceve la password proposta solo quando viene chiesta (305); loader dello sblocco più evidente, indicatore che gira nel pulsante "Sblocca" e barra più spessa (306); freccette delle caselle numeriche fuori dal giro del Tab (307) | sonnet | 4.4b | Test per ogni punto; memcheck V1 | 🔄 unito il 2026-11-26; da chiudere: memcheck e prove con la tastiera |
 | 4.10 | Finestra "impostazioni del database": nome, descrizione, cestino, cronologia, master password, file chiave, cifratura (D13, D85/292), riusando il componente di cifratura del 4.3 | sonnet | 4.3 | memcheck V1 | 🔄 unito il 2026-11-26; da chiudere: memcheck e prove su un db vero |
-| 4.12 | Adeguamento deciso con D94/330: campo `credentials_locked` in `DatabaseSettings` di `ui-api`; con un db aperto dalla sola custodia o da Hello la GUI disattiva in anticipo master password, file chiave e cifratura | sonnet | 4.10 | Test; memcheck V1 | ⬜ |
+| 4.12 | Adeguamento deciso con D94/330: campo `credentials_locked` in `DatabaseSettings` di `ui-api`; con un db aperto dalla sola custodia o da Hello la GUI disattiva in anticipo master password, file chiave e cifratura | sonnet | 4.10 | Test; memcheck V1 | 🔄 partito il 2026-11-28 |
 | 4.13 | V1 con 5.000 voci (23,7–27,7 MB aperta, D94/372): misura e riduzione partendo dal modello del core in `vendor/keepass` e dalla memoria lasciata dall'apertura | opus | 4.8 | memcheck V1 con 5.000 voci | ⬜ |
 
 ### Fase 5 — Ponte app ↔ browser
@@ -214,7 +213,7 @@ Obiettivo: trovare il framework con **la grafica migliore tra quelli che stanno 
 | ID | Step | Modello | Dipende | Accettazione | Stato |
 |----|------|---------|---------|--------------|-------|
 | 5.1 | Protocollo `ipc`: messaggi, versioni, associazione del browser, cifratura della sessione | opus | 1.10 | `docs/protocol.md` + test | ✅ (39 test; domande 340–341) |
-| 5.2 | Server named pipe nell'app, attivo anche in tray | sonnet | 5.1, 2.2 | memcheck V2 con client connesso | 🔄 fatto nel worktree (commit `fac970a`; 3,2 MB in tray con un client collegato), da unire |
+| 5.2 | Server named pipe nell'app, attivo anche in tray | sonnet | 5.1, 2.2 | memcheck V2 con client connesso | ✅ (3,2 MB in tray con un client collegato; unito il 2026-11-28) |
 | 5.3 | `nm-host`: ponte stdio ↔ pipe | sonnet | 5.1 | Eseguibile < 300 KB | ✅ (178 KB; domande 390–391) |
 | 5.4 | Registrazione native messaging per Firefox, Chrome, Edge + approvazione del browser nell'app | sonnet | 5.2, 5.3 | — | ⬜ (host `com.aegis.nm`, id Firefox `aegis@aegis.local`: D94/410–411) |
 | 5.5 | Adeguamento deciso con D94/390: `nm-host` con l'app spenta risponde col codice apposito `app_unavailable` (protocollo, `docs/protocol.md`, estensione) | sonnet | 5.3, 6.1 | Test | ⬜ |
@@ -241,7 +240,7 @@ Obiettivo: trovare il framework con **la grafica migliore tra quelli che stanno 
 | 7.2 | Messaggi `ipc` per creazione e uso passkey | sonnet | 7.1, 5.1 | — | ✅ (domande 400–403) |
 | 7.3 | Estensione: intercetta `navigator.credentials.create/get`; quando un sito crea una passkey la salva nell'app; se l'utente rifiuta passa all'autenticatore di sistema | opus | 7.2, 6.1 | webauthn.io + siti reali, su Firefox e Chrome | ⬜ (le richieste da frame di un'altra origine non si inoltrano: D94/403) |
 | 7.4 | App: conferma a ogni creazione/uso (modalità da D25) | sonnet | 7.2, D25 | — | ⬜ |
-| 7.5 | GUI: elenco passkey, dettaglio, eliminazione | sonnet | 7.1, 4.4 | — | 🔄 fatto nel worktree (commit `c974d57`), da unire; prova sull'eseguibile vero da fare |
+| 7.5 | GUI: elenco passkey, dettaglio, eliminazione | sonnet | 7.1, 4.4 | — | 🔄 unito il 2026-11-28; da chiudere: prova sull'eseguibile vero |
 
 ### Fase 8 — Distribuzione Windows
 
@@ -275,10 +274,10 @@ Obiettivo: trovare il framework con **la grafica migliore tra quelli che stanno 
 
 ## Domande aperte
 
-Le nuove domande vanno aggiunte qui, numerate da 430 in poi.
+Le nuove domande vanno aggiunte qui, numerate da 450 in poi.
 
 Nessuna domanda aperta.
 
-Intervalli riservati agli step in corso: 5.2 → 380–389; 7.5 → 420–429.
+Intervalli riservati agli step in corso: 4.8 → 430–439; 4.12 → 440–449.
 
 ---
