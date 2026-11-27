@@ -233,8 +233,9 @@ pub(super) fn label(key: TextKey) -> &'static str {
         PasskeyListTitle => "Passkeys",
         PasskeyRelyingParty => "Site",
         PasskeyUser => "User",
-        PasskeyDelete => "Delete passkey",
+        PasskeyDelete => "Remove passkey",
         PasskeyNone => "No passkeys",
+        PasskeyUnreadable => "Incomplete passkey",
     }
 }
 
@@ -520,6 +521,19 @@ pub(super) fn msg(msg: &Msg) -> String {
         FilterPng => "PNG images (*.png)".into(),
         FilterAllFiles => "All files (*.*)".into(),
         IconFontMissing => "The icon font \"Segoe Fluent Icons\" is not installed on this computer: some icons may be missing or shown as text. Everything still works.".into(),
+        PasskeyRemoveTitle => "Remove the passkey".into(),
+        PasskeyRemoveText(site, user) => {
+            let who = if user.is_empty() {
+                site.clone()
+            } else {
+                format!("{site} ({user})")
+            };
+            format!(
+                "The passkey for {who} will be removed from this entry. The entry itself stays. You will no longer be able to sign in with it, unless you create the passkey again on the site."
+            )
+        }
+        ButtonRemovePasskey => "Remove".into(),
+        PasskeyRemoved => "Passkey removed.".into(),
         StartupTitle => "Aegis could not start".into(),
         Startup(problem) => match problem {
             StartupProblem::BadArguments(why) => {

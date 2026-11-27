@@ -5,8 +5,8 @@ use std::sync::Arc;
 use aegis_ui_api::{
     Appearance, AttachmentId, AttachmentRow, Catalog, ChoiceRole, DatabaseHeader, Dialog,
     DialogChoice, DialogKind, EntryDetail, EntryList, EntryRow, FieldId, FieldRow, GroupNode,
-    GroupTree, HistoryRow, Language, Lifecycle, Revision, RowOrder, RowTable, RowView, Theme,
-    TotpStatus, VersionId,
+    GroupTree, HistoryRow, Language, Lifecycle, PasskeyId, PasskeyRow, Revision, RowOrder,
+    RowTable, RowView, Theme, TotpStatus, VersionId,
 };
 
 use super::*;
@@ -107,7 +107,12 @@ fn detail(n: u8) -> Box<EntryDetail> {
             modified: "then".to_owned(),
             title: "old".to_owned(),
         }],
-        passkeys: Vec::new(),
+        passkeys: vec![PasskeyRow {
+            id: PasskeyId::from_bytes([6; 16]),
+            relying_party: "example.com".to_owned(),
+            user_name: "alice".to_owned(),
+            created: None,
+        }],
         in_recycle_bin: false,
     })
 }
@@ -792,6 +797,11 @@ fn the_buttons_of_the_panes_send_the_matching_actions() {
         MainAction::ShowVersion(Some(VersionId::new(5)))
     );
     assert_eq!(one(Command::BackToEntry), MainAction::ShowVersion(None));
+    assert_eq!(
+        one(Command::DeletePasskey(0)),
+        MainAction::DeletePasskey(PasskeyId::from_bytes([6; 16]))
+    );
+    assert!(command(&state, NONE, Command::DeletePasskey(1)).is_empty());
     assert!(command(&state, NONE, Command::SaveAttachment(4)).is_empty());
     assert!(command(&state, NONE, Command::ShowVersion(4)).is_empty());
     assert!(
@@ -837,6 +847,7 @@ fn a_history_version_over_the_editor_can_be_left_and_the_other_commands_still_wa
         Command::EditEntry,
         Command::ShowVersion(0),
         Command::SaveAttachment(0),
+        Command::DeletePasskey(0),
         Command::CopyPassword,
         Command::Lock,
     ] {

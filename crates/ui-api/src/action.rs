@@ -207,6 +207,9 @@ pub enum MainAction {
     /// Save an attachment of the entry in the detail pane to a file (the app opens a save
     /// picker and writes it; the content never crosses to the GUI).
     SaveAttachment(AttachmentId),
+    /// Remove the passkey shown in the detail pane (the app asks first). The identifier is the
+    /// one of the [`PasskeyRow`](crate::PasskeyRow) of the entry shown.
+    DeletePasskey(PasskeyId),
 }
 
 /// Entry editor. Every change goes to the app's draft.

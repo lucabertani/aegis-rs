@@ -225,7 +225,10 @@ impl Draft {
             .expiry
             .map(|t| civil_from_timestamp(t, clock.utc_offset_seconds_at(t.unix_seconds())));
         draft.icon = icon_ref(entry.icon());
-        for field in entry.custom_fields().filter(|f| !f.is_totp()) {
+        for field in entry
+            .custom_fields()
+            .filter(|f| !f.is_totp() && !f.is_passkey())
+        {
             let id = draft.token();
             let value = if field.protected {
                 FieldValue::Secret {

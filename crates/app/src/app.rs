@@ -1154,6 +1154,7 @@ impl App {
             Pending::DeleteEntryForever(id) => self.delete_entry_forever(id),
             Pending::DeleteGroupForever(id) => self.delete_group_forever(id),
             Pending::EmptyBin => self.empty_bin_confirmed(),
+            Pending::DeletePasskey(entry) => self.delete_passkey_confirmed(entry),
             Pending::DeleteVersion(entry, index) => self.delete_version_confirmed(entry, index),
             Pending::RestoreVersion(entry, index) => self.restore_version_confirmed(entry, index),
             Pending::ClearHistory(entry) => self.clear_history_confirmed(entry),

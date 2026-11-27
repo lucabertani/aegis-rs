@@ -435,6 +435,8 @@ pub(crate) enum Command {
     CopyField(usize),
     /// Save the attachment at this position to a file.
     SaveAttachment(usize),
+    /// Remove the passkey at this position (the app asks first).
+    DeletePasskey(usize),
     /// Show the history version at this position.
     ShowVersion(usize),
     /// Back from a history version to the entry.
@@ -590,6 +592,10 @@ fn command_in(main: &MainWindow, command: Command) -> Vec<Effect> {
         },
         Command::SaveAttachment(at) => match detail.and_then(|d| d.attachments.get(at)) {
             Some(attachment) => main_action(MainAction::SaveAttachment(attachment.id)),
+            None => return Vec::new(),
+        },
+        Command::DeletePasskey(at) => match detail.and_then(|d| d.passkeys.get(at)) {
+            Some(passkey) => main_action(MainAction::DeletePasskey(passkey.id)),
             None => return Vec::new(),
         },
         Command::ShowVersion(at) => match detail.and_then(|d| d.history.get(at)) {

@@ -731,15 +731,38 @@ export component DetailPane inherits Rectangle {
                                     text: root.t.passkeys;
                                 }
                                 Separator { }
-                                for passkey in root.detail.passkeys: HorizontalLayout {
+                                for passkey[index] in root.detail.passkeys: VerticalLayout {
                                     spacing: Skin.space-s;
-                                    VerticalLayout {
-                                        Label {
-                                            text: passkey.site;
+                                    HorizontalLayout {
+                                        spacing: Skin.space-s;
+                                        VerticalLayout {
+                                            alignment: center;
+                                            Icon {
+                                                name: IconName.passkey;
+                                                icon-color: Skin.text-secondary;
+                                            }
                                         }
-                                        SecondaryLabel {
-                                            text: passkey.user;
-                                            font-size: Skin.font-size-small;
+                                        VerticalLayout {
+                                            horizontal-stretch: 1;
+                                            min-width: 0px;
+                                            alignment: center;
+                                            Label {
+                                                text: passkey.site;
+                                            }
+                                            SecondaryLabel {
+                                                text: passkey.user;
+                                                font-size: Skin.font-size-small;
+                                            }
+                                        }
+                                    }
+                                    HorizontalLayout {
+                                        alignment: end;
+                                        Button {
+                                            text: root.t.delete-passkey;
+                                            icon: IconName.delete;
+                                            clicked => {
+                                                root.command(Cmd.delete-passkey, index);
+                                            }
                                         }
                                     }
                                 }

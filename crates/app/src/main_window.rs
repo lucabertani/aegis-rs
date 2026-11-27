@@ -9,7 +9,9 @@ use aegis_ui_api::{
 };
 
 use crate::App;
-use crate::convert::{core_entry_id, core_group_id, core_icon_ref, entry_id, group_id};
+use crate::convert::{
+    core_entry_id, core_group_id, core_icon_ref, core_passkey_entry, entry_id, group_id,
+};
 use crate::db::Ctx;
 use crate::dialogs::{Label, Pending};
 use crate::errors::edit_msg;
@@ -82,7 +84,57 @@ impl App {
             MainAction::EmptyRecycleBin => self.empty_bin(),
             MainAction::OpenUrl(entry) => self.open_url(core_entry_id(entry)),
             MainAction::SaveAttachment(attachment) => self.save_detail_attachment(attachment.get()),
+            MainAction::DeletePasskey(passkey) => self.delete_passkey(core_passkey_entry(passkey)),
         }
+    }
+
+    /// Asks before removing the passkey of an entry. The identifier must be that of the entry
+    /// shown in the detail pane, current version, and the entry must still have a passkey.
+    fn delete_passkey(&mut self, id: core::EntryId) {
+        let Some(db) = self.db.as_ref() else {
+            return;
+        };
+        if db.selected != Some(id) || db.viewing.is_some() {
+            return;
+        }
+        let Some(entry) = db.vault().entry(id).filter(|e| e.has_passkey()) else {
+            return;
+        };
+        let (site, user) = match entry.passkey() {
+            Ok(info) => (info.relying_party, info.username),
+            Err(_) => (
+                self.texts.label(TextKey::PasskeyUnreadable).to_owned(),
+                String::new(),
+            ),
+        };
+        self.open_dialog(
+            DialogKind::Confirm,
+            Msg::PasskeyRemoveTitle,
+            Msg::PasskeyRemoveText(site, user),
+            None,
+            vec![
+                (
+                    Label::Msg(Msg::ButtonRemovePasskey),
+                    ChoiceRole::Destructive,
+                    Pending::DeletePasskey(id),
+                ),
+                (
+                    Label::Key(TextKey::Cancel),
+                    ChoiceRole::Cancel,
+                    Pending::Nothing,
+                ),
+            ],
+            Some(1),
+            Some(1),
+        );
+    }
+
+    pub(crate) fn delete_passkey_confirmed(&mut self, id: core::EntryId) {
+        let result = self.vault_edit(|v| v.remove_passkey(id));
+        if matches!(result, Ok(true)) {
+            self.notify(NoticeKind::Info, Msg::PasskeyRemoved);
+        }
+        self.finish_edit(result);
     }
 
     /// Runs an edit of the vault; `None` when no database is open.
