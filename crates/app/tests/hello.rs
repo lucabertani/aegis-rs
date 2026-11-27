@@ -588,6 +588,7 @@ fn opened_with_hello_edits_save_lock_again_and_refuse_master_key_changes() {
         window.has_password && !window.has_key_file,
         "the kept flags"
     );
+    assert!(window.credentials_locked, "D94/330");
     h.send(Action::DatabaseSettings(
         DatabaseSettingsAction::ChangePassword {
             password: SecretText::copy_of("new-password"),

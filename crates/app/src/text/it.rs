@@ -229,6 +229,9 @@ pub(super) fn label(key: TextKey) -> &'static str {
         DbKeyFileSet => "Il file chiave è impostato",
         DbPasswordPending => "La nuova password sarà usata dopo \"Applica\"",
         DbKeyFilePending => "Il nuovo file chiave sarà usato dopo \"Applica\"",
+        DbCredentialsLocked => {
+            "Per cambiare la master password, il file chiave o le impostazioni di cifratura, blocca il database e sbloccalo con la master password."
+        }
         // Passkeys
         PasskeyListTitle => "Passkey",
         PasskeyRelyingParty => "Sito",

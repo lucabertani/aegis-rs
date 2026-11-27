@@ -15,7 +15,8 @@
 //! Options: `--open` (the window is open at the start), `--light`, `--italian`, `--key-file` (the
 //! master key has a key file besides the password), `--custody` (the database was opened from key
 //! custody: changes of the master key and of the encryption are refused with the app's message),
-//! `--error` (the window starts with an error), `--dirty` (it starts with a change made),
+//! `--locked` (the window gets `credentials_locked`: master password, key file and encryption are
+//! disabled in advance, D94/330), `--error` (the window starts with an error), `--dirty` (it starts with a change made),
 //! `--history-unlimited` (no history limit). The button with the key opens the window, as does
 //! `Ctrl+Shift+D`.
 //!
@@ -94,6 +95,10 @@ fn text_of(key: TextKey, italian: bool) -> String {
             "The new key file is used after \"Apply\"",
             "Il nuovo file chiave sarà usato dopo \"Applica\"",
         ),
+        TextKey::DbCredentialsLocked => (
+            "To change the master password, the key file or the encryption settings, lock the database and unlock it with the master password.",
+            "Per cambiare la master password, il file chiave o le impostazioni di cifratura, blocca il database e sbloccalo con la master password.",
+        ),
         TextKey::MainGroups => ("Groups", "Gruppi"),
         TextKey::MainEntries => ("Entries", "Voci"),
         TextKey::MainDetails => ("Details", "Dettagli"),
@@ -132,6 +137,7 @@ struct Options {
     italian: bool,
     key_file: bool,
     custody: bool,
+    locked: bool,
     error: bool,
     dirty: bool,
     unlimited: bool,
@@ -169,6 +175,7 @@ impl Demo {
             crypto_limits: limits(),
             has_password: true,
             has_key_file: options.key_file,
+            credentials_locked: options.locked,
             format: "KDBX 4.1".to_owned(),
             dirty: false,
             busy: false,
@@ -500,6 +507,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         italian: has("--italian"),
         key_file: has("--key-file"),
         custody: has("--custody"),
+        locked: has("--locked"),
         error: has("--error"),
         dirty: has("--dirty"),
         unlimited: has("--history-unlimited"),

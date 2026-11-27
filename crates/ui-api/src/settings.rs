@@ -90,6 +90,11 @@ pub struct DatabaseSettings {
     pub has_key_file: bool,
     /// File format, for display ("KDBX 4.1").
     pub format: String,
+    /// The master password, the key file and the encryption settings cannot change in this
+    /// session (the database was opened from key custody or Windows Hello, not with the master
+    /// password; D75/240, D94/330): the GUI disables them in advance. The app refuses the
+    /// changes anyway.
+    pub credentials_locked: bool,
     /// The window holds changes not applied yet.
     pub dirty: bool,
     /// The settings are being applied (key derivation, save).

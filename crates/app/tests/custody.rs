@@ -772,6 +772,10 @@ fn opened_from_the_key_master_key_and_encryption_changes_are_refused_with_a_mess
     let window = h.snapshot().database_settings.unwrap();
     // what the master key is made of comes from the custody file
     assert!(window.has_password && !window.has_key_file);
+    assert!(
+        window.credentials_locked,
+        "the GUI disables them in advance"
+    );
     let changed_crypto = CryptoForm {
         aes_rounds: 2,
         ..window.crypto
@@ -825,6 +829,22 @@ fn opened_from_the_key_master_key_and_encryption_changes_are_refused_with_a_mess
         file.vault().crypto_settings().kdf,
         aegis_core::vault::Kdf::AesKdf { rounds: 1 }
     ));
+}
+
+#[test]
+fn credentials_locked_follows_how_the_database_was_opened_and_returns_false_with_the_password() {
+    let dir = TestDir::new();
+    let (h, path, _store, _protector) = opened_from_custody(&dir);
+    h.send(Action::App(AppAction::OpenDatabaseSettings));
+    assert!(h.snapshot().database_settings.unwrap().credentials_locked);
+    dbs(&h, DatabaseSettingsAction::Cancel);
+    // lock and unlock with the master password: the controls are back (D94/330)
+    h.ui.lock_database();
+    h.unlock(&path, PASSWORD);
+    h.send(Action::App(AppAction::OpenDatabaseSettings));
+    let window = h.snapshot().database_settings.unwrap();
+    assert!(!window.credentials_locked);
+    assert!(window.error.is_none());
 }
 
 #[test]
