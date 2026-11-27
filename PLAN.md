@@ -12,15 +12,17 @@ Password manager personale su archivio `.kdbx`: app desktop nativa in Rust + est
 
 ## Stato attuale
 
-- **Fase corrente:** Fase 4 (GUI). Fasi 0–3 complete. Chiusi in Fase 4: 4.0, 4.1, 4.9, 4.2, 4.3, 4.4a, 4.4b. Prossimo: **4.5** (TOTP), poi 4.6, 4.10, 4.7, 4.8.
-- **Ripreso il 2026-11-26.** Domande 301–307 chiuse (D88–D90). 4.4b chiuso. **Onda 1 in parallelo** (D90, D91), ognuno in un worktree: 4.11, 4.5, 4.6, 4.10, 5.1, 7.1, 4.7, 4.8. Poi: unione, prove con la tastiera dell'orchestratore una alla volta, onda successiva (5.2, 5.3, 7.2…).
+- **Fase corrente:** Fasi 4–7 in parallelo. Fasi 0–3 complete. Uniti a `main` il 2026-11-26: 4.11, 5.1, 4.5, 4.10, 4.6, 7.1, 5.3, 4.7, 6.1, 7.2 (rapporti dei subagent nel Log). Chiusi del tutto: 5.1, 5.3, 7.1, 7.2. Uniti ma da chiudere: 4.5, 4.6, 4.7, 4.10, 4.11 (memcheck a macchina scarica e prove con la tastiera dell'orchestratore), 6.1 (ping/pong da Firefox, dopo 5.2 e 5.4). Fermo: 4.8 (domanda 370).
+- **Ripreso il 2026-11-27.** La sessione del 2026-11-26 si è interrotta per il limite d'uso senza aggiornare il piano: ricostruito dai commit e dai rapporti dei subagent. Lavori interrotti, con modifiche non committate nei loro worktree: **5.2** (`.claude/worktrees/agent-ab8527df83df5c93b`) e **7.5** (`.claude/worktrees/agent-a94e55d6accbe417a`). **Al massimo 2 subagent alla volta (D93).**
 - **Scelte di fondo:** GUI Slint 1.18.1 con renderer software (D33), crate `ui-slint`; KDBX con la copia nostra di `keepass` 0.17.0 in `vendor/keepass` (D36); `platform` usa solo la crate `windows` (D66); toolchain Rust 1.100.0; codice nostro sempre formattato con `cargo fmt`, `vendor/keepass` escluso (D69).
-- **Problema noto:** con un database aperto la memoria in tray supera V2 (7,9 MB con 499 voci al 4.4b; 17,9 MB con 5.000 al 4.3). Si tratta nel 4.8 partendo da una misura (D86/294). Al 4.4b: senza database 8,3 MB aperta e 3,0 MB in tray; con 499 voci 13,0 MB aperta.
-- **Demo della GUI** (`cargo run --release -p aegis-ui-slint --example <nome>`): `gallery` (componenti, `docs/gui-4.1/`); `main_window_demo` (`-- --entries 5000 --light --italian --dialog --notice`, `docs/gui-4.2/`); `unlock_demo` (`-- --light --italian --create --busy --error --hello --key-file`, password `demo`, `docs/gui-4.3/`); `editor_demo` (`-- --editor --new --light --italian --select --generator`, `docs/gui-4.4a/`, `docs/gui-4.4b/`).
+- **Problema noto:** con un database aperto la memoria in tray supera V2 (7,6–7,8 MB con 499 voci, 17,3–18,4 MB con 5.000, misure del 4.8); con 5.000 voci anche V1 è superato (23,7–27,7 MB aperta). Il 4.8 ha misurato dove va la memoria (il solo modello del core: 3,6 MB con 499 voci, di cui 2,35 MB di allegati; 8,8 MB con 5.000): serve una scelta, domande 370–372. Dal 4.11 in poi i subagent misurano circa 12,5 MB aperta senza db contro gli 8,3 MB del 4.4b, con la macchina carica: da rimisurare a macchina scarica.
+- **Demo della GUI** (`cargo run --release -p aegis-ui-slint --example <nome>`): `gallery` (componenti, `docs/gui-4.1/`); `main_window_demo` (`-- --entries 5000 --light --italian --dialog --notice`, `docs/gui-4.2/`); `unlock_demo` (`-- --light --italian --create --busy --error --hello --key-file`, password `demo`, `docs/gui-4.3/`, `docs/gui-4.11/`); `editor_demo` (`-- --editor --new --light --italian --select --generator --code --left <n>`, `docs/gui-4.4a/`, `docs/gui-4.4b/`, `docs/gui-4.5/`); `settings_demo` (`docs/gui-4.6/`); `dbsettings_demo` (`-- --custody`, `docs/gui-4.10/`); `quick_demo` (`-- --stay --entries 200 --italian --light --locked --measure N`, `docs/gui-4.7/`).
+- **Database sbloccato all'avvio senza digitare la password:** `cargo run --release -p aegis-app --example custody_seed` (4.8; argomenti nel sorgente); `memprobe` conta la memoria del modello, dell'indice e degli allegati.
 - **Eseguibile vero:** `cargo run --release -p aegis -- --data-dir <cartella temporanea>`; sempre con `--data-dir` finché non si vuole creare la vera `%APPDATA%\Aegis`. Solo copie dei db di `testdata/` (password in `testdata/README.md`); il `Passwords.kdbx` reale non si tocca mai.
 - **memcheck:** `cargo run --release -p memcheck -- run target/release/aegis.exe --label <nome> --header -- --data-dir <tmp>`; per misurare la tray scrivere prima in `<tmp>/settings.conf` la riga `minimize_to_tray = true` (spenta in partenza). Per avere un db sbloccato all'avvio si usa la custodia della chiave (un primo avvio con la password la scrive). `... -- attach --name KeePassXC.exe --no-scroll --no-minimize` misura in sola lettura.
 - **Demo di `platform`** (`cargo run --release -p aegis-platform --example <nome>`): `tray_demo`, `hotkey_demo`, `clipboard_demo`, `autotype_demo`, `hello_demo`, `services_demo` (`-- pick-open`, `pick-save`, `url`). Tutte provate a mano dall'utente.
 - **Prove a mano ancora da fare:** secondo avvio che porta in primo piano la finestra del primo, anche dalla tray (3.12); date nell'altra stagione (3.12); file chiave vero, Hello e finestre "scegli file" dai pulsanti della GUI (4.3, 4.4a); avviso del font su un PC senza "Segoe Fluent Icons" (4.9).
+- **Prove con la tastiera dell'orchestratore, sull'eseguibile vero, da fare una alla volta:** freccette delle caselle numeriche fuori dal Tab e indicatore dello sblocco (4.11); codice TOTP col conto alla rovescia e sezione TOTP dell'editor (4.5); impostazioni, registrazione della shortcut (anche Ctrl+lettera), Informazioni (4.6); impostazioni del database su un db vero (4.10); popup dalla shortcut vera, auto-type nella finestra di prima e prima apertura entro 50 ms (4.7).
 - **Da ricordare agli step futuri:** 4.6: la GUI rifiuta, mentre si registra la shortcut, i tasti senza codice fisso (D68/216). 4.10: su un database aperto dalla sola custodia o da Hello i cambi di master password, file chiave e cifratura sono rifiutati (D75/240): la GUI può disattivarli in anticipo.
 - **Escluso:** variante `gpui-fast` (fork di un mese; ribaltabile dall'utente). Non più necessario il prototipo a due processi.
 
@@ -99,7 +101,7 @@ Native Messaging standard dei browser. Il browser avvia `nm-host`, che inoltra i
   - `haiku` — boilerplate, scaffolding, configurazioni
   - `sonnet` — default per implementazione e ricerca
   - `opus` — step dove un errore compromette segreti o integrità del db
-- **Parallelo (D90, D91):** lo sviluppo va sempre in parallelo quando gli step non dipendono uno dall'altro, **al massimo 4 subagent alla volta** (D92), ognuno in un worktree git, con un intervallo di numeri riservato alle sue domande. Solo le verifiche grafiche con input simulato (tastiera, primo piano) si fanno una alla volta, dall'orchestratore, dopo l'unione.
+- **Parallelo (D90, D91):** lo sviluppo va sempre in parallelo quando gli step non dipendono uno dall'altro, **al massimo 2 subagent alla volta** (D93, sostituisce i 4 di D92), ognuno in un worktree git, con un intervallo di numeri riservato alle sue domande. Solo le verifiche grafiche con input simulato (tastiera, primo piano) si fanno una alla volta, dall'orchestratore, dopo l'unione.
 - **Regole per ogni step:**
   1. Il subagent riceve: obiettivo, file toccabili, criteri di accettazione, vincoli V1–V8, decisioni pertinenti.
   2. Gate di chiusura: `cargo fmt` sulle crate nostre (D69; mai `--all`, che toccherebbe `vendor/keepass`), `cargo build --release`, `cargo clippy -- -D warnings`, `cargo test`, più `memcheck` per gli step con UI.
@@ -196,28 +198,28 @@ Obiettivo: trovare il framework con **la grafica migliore tra quelli che stanno 
 | 4.3 | Schermata di sblocco, apertura e creazione db, impostazioni di cifratura (modulo "nuovo database" con cifratura sotto "Impostazioni avanzate", componente di cifratura riusabile: D85) | sonnet | 4.1, 1.3, 3.11 | memcheck V1 su un db vero sbloccato | ✅ (12,3 MB aperta senza db, 3,1 MB in tray; 17,0 MB aperta con 499 voci; V2 con db aperto rimandato al 4.8, D86/294) |
 | 4.4a | Editor entry, prima parte (D87/300): campi standard e personalizzati, note, tag, scadenza, icone standard e personalizzate (feature `image-default-formats` di Slint misurata, D87/297; PNG salvati come sono, D87/298); `Invio` su una entry apre l'editor (D84/287); tastiera dell'elenco a discesa (limite del 4.1); radice senza nome mostrata col nome del db o del file (D86/296) | sonnet | 4.2 | memcheck V1; costo della feature immagini dichiarato | ✅ (13,0 MB aperta senza db, 3,7 MB in tray; 17,3 MB aperta con 499 voci; feature immagini +0,1 MB di RAM, +1,2 MB di eseguibile, +47 crate: domanda 301) |
 | 4.4b | Editor entry, seconda parte (D87/300): allegati, cronologia, generatore; tolta la feature `image-default-formats` di Slint, con le icone PNG personalizzate ancora visibili (D88/301) | sonnet | 4.4a | memcheck V1 | ✅ (8,3 MB aperta senza db, 3,0 MB in tray; 13,0 MB aperta con 499 voci; −47 crate; provato sull'eseguibile vero, due difetti trovati e corretti; domande 305–307) |
-| 4.5 | TOTP: codice con conto alla rovescia, aggiunta, rimozione | sonnet | 4.4b, 1.7 | — | 🔄 |
-| 4.6 | Finestra impostazioni e schermata Informazioni con "About Slint" (D34) | sonnet | 4.1, 2.4 | — | 🔄 |
-| 4.7 | **Popup di ricerca rapida**. `Invio` non fa nulla. `Ctrl+1` digita username, `Ctrl+Shift+1` lo copia; `Ctrl+2` / `Ctrl+Shift+2` password; `Ctrl+3` / `Ctrl+Shift+3` TOTP. Scorciatoie sempre visibili nel popup | sonnet | 4.1, 3.2, 3.3 | Popup entro il budget V4 | 🔄 |
-| 4.8 | Modalità tray a basso consumo: UI rilasciata, memoria restituita; **V2 anche con un database aperto** (7,7 MB in tray con 499 voci al 4.3: prima misurare dove va la memoria, D86/294) | opus | 4.2, 3.1 | memcheck V2 | 🔄 |
+| 4.5 | TOTP: codice con conto alla rovescia, aggiunta, rimozione | sonnet | 4.4b, 1.7 | — | 🔄 unito il 2026-11-26; da chiudere: memcheck e prove con la tastiera |
+| 4.6 | Finestra impostazioni e schermata Informazioni con "About Slint" (D34) | sonnet | 4.1, 2.4 | — | 🔄 unito il 2026-11-26; da chiudere: memcheck e prove con la tastiera |
+| 4.7 | **Popup di ricerca rapida**. `Invio` non fa nulla. `Ctrl+1` digita username, `Ctrl+Shift+1` lo copia; `Ctrl+2` / `Ctrl+Shift+2` password; `Ctrl+3` / `Ctrl+Shift+3` TOTP. Scorciatoie sempre visibili nel popup | sonnet | 4.1, 3.2, 3.3 | Popup entro il budget V4 | 🔄 unito il 2026-11-26 (demo: 19–29 ms alle riaperture, 43 ms alla prima, una volta 392 ms); da chiudere: shortcut vera, auto-type, prima apertura nell'eseguibile |
+| 4.8 | Modalità tray a basso consumo: UI rilasciata, memoria restituita; **V2 anche con un database aperto** (7,7 MB in tray con 499 voci al 4.3: prima misurare dove va la memoria, D86/294) | opus | 4.2, 3.1 | memcheck V2 | ⛔ misure fatte e unite (`custody_seed`, `memprobe`); serve una scelta: domande 370–372 |
 | 4.9 | Adeguamenti decisi con D81, da fare prima del 4.2: avviso all'avvio quando manca il font "Segoe Fluent Icons" (272); bordo dei campi di testo con contrasto di almeno 3 a 1 in entrambi i temi (275); un `--data-dir` esplicito è un'istanza a parte (D82/278) | sonnet | 4.1, 3.12 | Test per ogni punto; memcheck V1; galleria aggiornata | ✅ (7,3 MB aperta, 2,6 MB in tray; avviso del font mai visto dal vero: questo PC ha il font) |
-| 4.11 | Adeguamenti decisi con D90: il generatore riceve la password proposta solo quando viene chiesta (305); loader dello sblocco più evidente, indicatore che gira nel pulsante "Sblocca" e barra più spessa (306); freccette delle caselle numeriche fuori dal giro del Tab (307) | sonnet | 4.4b | Test per ogni punto; memcheck V1 | 🔄 |
-| 4.10 | Finestra "impostazioni del database": nome, descrizione, cestino, cronologia, master password, file chiave, cifratura (D13, D85/292), riusando il componente di cifratura del 4.3 | sonnet | 4.3 | memcheck V1 | 🔄 |
+| 4.11 | Adeguamenti decisi con D90: il generatore riceve la password proposta solo quando viene chiesta (305); loader dello sblocco più evidente, indicatore che gira nel pulsante "Sblocca" e barra più spessa (306); freccette delle caselle numeriche fuori dal giro del Tab (307) | sonnet | 4.4b | Test per ogni punto; memcheck V1 | 🔄 unito il 2026-11-26; da chiudere: memcheck e prove con la tastiera |
+| 4.10 | Finestra "impostazioni del database": nome, descrizione, cestino, cronologia, master password, file chiave, cifratura (D13, D85/292), riusando il componente di cifratura del 4.3 | sonnet | 4.3 | memcheck V1 | 🔄 unito il 2026-11-26; da chiudere: memcheck e prove su un db vero; domande 330–331 |
 
 ### Fase 5 — Ponte app ↔ browser
 
 | ID | Step | Modello | Dipende | Accettazione | Stato |
 |----|------|---------|---------|--------------|-------|
-| 5.1 | Protocollo `ipc`: messaggi, versioni, associazione del browser, cifratura della sessione | opus | 1.10 | `docs/protocol.md` + test | 🔄 |
-| 5.2 | Server named pipe nell'app, attivo anche in tray | sonnet | 5.1, 2.2 | memcheck V2 con client connesso | ⬜ |
-| 5.3 | `nm-host`: ponte stdio ↔ pipe | sonnet | 5.1 | Eseguibile < 300 KB | ⬜ |
+| 5.1 | Protocollo `ipc`: messaggi, versioni, associazione del browser, cifratura della sessione | opus | 1.10 | `docs/protocol.md` + test | ✅ (39 test; domande 340–341) |
+| 5.2 | Server named pipe nell'app, attivo anche in tray | sonnet | 5.1, 2.2 | memcheck V2 con client connesso | 🔄 interrotto dal limite d'uso il 2026-11-26, modifiche non committate nel worktree |
+| 5.3 | `nm-host`: ponte stdio ↔ pipe | sonnet | 5.1 | Eseguibile < 300 KB | ✅ (178 KB; domande 390–391) |
 | 5.4 | Registrazione native messaging per Firefox, Chrome, Edge + approvazione del browser nell'app | sonnet | 5.2, 5.3 | — | ⬜ |
 
 ### Fase 6 — Estensione (`extension/`) — priorità Firefox, poi Chrome ed Edge
 
 | ID | Step | Modello | Dipende | Accettazione | Stato |
 |----|------|---------|---------|--------------|-------|
-| 6.1 | Scaffolding Manifest V3, build, connessione al native host | haiku | 5.3, D32 | Ping/pong con l'app da Firefox | ⬜ |
+| 6.1 | Scaffolding Manifest V3, build, connessione al native host | haiku | 5.3, D32 | Ping/pong con l'app da Firefox | 🔄 unito il 2026-11-26 (eseguito da sonnet; 28 test con gli stessi byte di `ipc`); ping/pong da Firefox dopo 5.2 e 5.4; domande 410–411 |
 | 6.2 | Rilevamento campi username/password: pagine dinamiche, iframe, login in due passaggi | sonnet | 6.1 | Suite di pagine di prova locali | ⬜ |
 | 6.3 | Iconcina nel campo + menu a tendina; con una sola corrispondenza compila direttamente | sonnet | 6.2 | UI isolata dalla pagina | ⬜ |
 | 6.4 | Compilazione compatibile con React / Vue / Angular | sonnet | 6.3 | Pagine di prova | ⬜ |
@@ -231,11 +233,11 @@ Obiettivo: trovare il framework con **la grafica migliore tra quelli che stanno 
 
 | ID | Step | Modello | Dipende | Accettazione | Stato |
 |----|------|---------|---------|--------------|-------|
-| 7.1 | Autenticatore WebAuthn nel core: chiavi ES256, registrazione, asserzione; salvataggio negli stessi campi di KeePassXC | opus | 1.4 | Verificato contro una libreria relying-party; passkey leggibili da KeePassXC e viceversa | 🔄 |
-| 7.2 | Messaggi `ipc` per creazione e uso passkey | sonnet | 7.1, 5.1 | — | ⬜ |
+| 7.1 | Autenticatore WebAuthn nel core: chiavi ES256, registrazione, asserzione; salvataggio negli stessi campi di KeePassXC | opus | 1.4 | Verificato contro una libreria relying-party; passkey leggibili da KeePassXC e viceversa | ✅ (relying party scritta nei test; `keepassxc-cli` 2.8.0 nei due sensi; domande 350–353) |
+| 7.2 | Messaggi `ipc` per creazione e uso passkey | sonnet | 7.1, 5.1 | — | ✅ (domande 400–403) |
 | 7.3 | Estensione: intercetta `navigator.credentials.create/get`; quando un sito crea una passkey la salva nell'app; se l'utente rifiuta passa all'autenticatore di sistema | opus | 7.2, 6.1 | webauthn.io + siti reali, su Firefox e Chrome | ⬜ |
 | 7.4 | App: conferma a ogni creazione/uso (modalità da D25) | sonnet | 7.2, D25 | — | ⬜ |
-| 7.5 | GUI: elenco passkey, dettaglio, eliminazione | sonnet | 7.1, 4.4 | — | ⬜ |
+| 7.5 | GUI: elenco passkey, dettaglio, eliminazione | sonnet | 7.1, 4.4 | — | 🔄 interrotto dal limite d'uso il 2026-11-26, modifiche non committate nel worktree |
 
 ### Fase 8 — Distribuzione Windows
 
@@ -269,10 +271,32 @@ Obiettivo: trovare il framework con **la grafica migliore tra quelli che stanno 
 
 ## Domande aperte
 
-Le nuove domande vanno aggiunte qui, numerate da 304 in poi.
+Le nuove domande vanno aggiunte qui, numerate da 430 in poi.
 
-Nessuna domanda aperta.
+Domande raccolte dai rapporti dei subagent del 2026-11-26 (nessuna blocca 5.2 e 7.5; la 370 blocca il 4.8).
 
-Intervalli riservati agli step in parallelo (onda 1): 4.11 → 308–309; 4.5 → 310–319; 4.6 → 320–329; 4.10 → 330–339; 5.1 → 340–349; 7.1 → 350–359; 4.7 → 360–369; 4.8 → 370–379.
+| # | Step | Domanda | Opzioni | Raccomandazione |
+|---|---|---|---|---|
+| 330 | 4.10 | Su un db aperto dalla sola custodia o da Hello, password, file chiave e cifratura sono rifiutati dopo il clic (D75/240) | A) campo `credentials_locked` in `DatabaseSettings` di `ui-api`, la GUI li disattiva prima; B) resta il rifiuto dopo il clic | A |
+| 331 | 4.10 | Esc nella finestra del database con modifiche non applicate | A) non fa nulla (ora); B) domanda "scarta?" come nell'editor | A per ora |
+| 340 | 5.1 | All'associazione la chiave passa in chiaro sulla named pipe locale | A) resta così; B) scambio di chiavi P-256 | A per ora, B più avanti |
+| 341 | 5.1 | Lettore JSON nostro invece di `serde_json` (azzera password e chiavi dopo l'uso) | A) tenerlo; B) `serde_json` | A |
+| 350 | 7.1 | AAGUID scritto nelle passkey create | A) tutto a zeri; B) un AAGUID di Aegis | A |
+| 351 | 7.1 | Algoritmi: le passkey RS256 ed EdDSA create da KeePassXC risultano "non supportate" | A) solo ES256 per ora; B) aggiungere gli altri | A |
+| 352 | 7.1 | Verifica con una relying party scritta nei test invece di una libreria di riferimento | A) basta così; B) aggiungere una libreria nei soli test | A |
+| 353 | 7.1 | `p256` (approvata in D26) porta 17 crate RustCrypto nuove (`ecdsa`, `elliptic-curve`, `pkcs8`, `der`, `crypto-bigint`…) | A) parte dell'approvazione di `p256`; B) approvarle una per una | A |
+| 370 | 4.8 | Come rispettare V2 con un db aperto | A) ridurre il working set andando in tray (0,9 / 0,8 MB misurati, ma la memoria impegnata resta 8,7 / 20,6 MB e il db in chiaro può finire nel file di paging); B) in tray tenere solo il file cifrato e la chiave protetta, riaprire al ritorno (16 / 89 ms; scelta da fare su modifiche non salvate; contro "tutto in RAM" di D54); C) cambiare V2 | B, più A se con 499 voci resta sopra 5 MB |
+| 371 | 4.8 | Buttare in tray indice e tabella delle righe e ricostruirli al ritorno (0,3 / 2,7 MB) | A) sì; B) no | Solo con 370 A o C; con B superfluo |
+| 372 | 4.8 | V1 con 5.000 voci (23,7–27,7 MB aperta) già superato | A) step dedicato dopo la 370; B) rimandare | A |
+| 390 | 5.3 | App spenta: `nm-host` risponde col codice generico `internal` | A) codice apposito `app_unavailable`; B) resta `internal` | A |
+| 391 | 5.3 | `nm-host` ha circa 100 righe di `unsafe` per la pipe in due versi, D66 lo ammette solo in `platform` | A) lasciarlo in `nm-host` e scriverlo nelle decisioni; B) spostarlo in `platform` | A |
+| 400 | 7.2 | Chi costruisce `clientDataJSON` | A) l'app dall'URL riferito (fatto); B) l'estensione manda l'hash | A |
+| 401 | 7.2 | Come `ipc` vede il codice del db | A) feature cargo `authenticator`, spenta di serie (fatto); B) dipendenza sempre attiva; C) modulo in `core` | A |
+| 402 | 7.2 | Nuova passkey per un account che ne ha già una | A) aggiungere (ora); B) sostituire, con conferma | A finché non c'è il 7.4 |
+| 403 | 7.2 | Richieste da frame di un'altra origine | A) inoltrarle con `cross_origin`; B) mai | B per la v1 |
+| 410 | 6.1 | Nome dell'host native messaging (va fissato prima del 5.4) | A) `com.aegis.nm` (usato); B) altro | A |
+| 411 | 6.1 | Id dell'estensione Firefox | A) `aegis@aegis.local` finché non c'è AMO; B) altro | A |
+
+Intervalli riservati agli step in corso: 5.2 → 380–389; 7.5 → 420–429.
 
 ---
