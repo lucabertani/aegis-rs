@@ -129,7 +129,8 @@ pub struct EntryDetail {
     pub totp: TotpStatus,
     /// History versions, oldest first.
     pub history: Vec<HistoryRow>,
-    /// Passkeys (Phase 7; empty until then).
+    /// The passkey of the entry (at most one; empty when there is none). The private key and
+    /// the credential ID never cross to the GUI.
     pub passkeys: Vec<PasskeyRow>,
     /// The entry is in the recycle bin.
     pub in_recycle_bin: bool,
@@ -186,7 +187,7 @@ pub enum TotpStatus {
     Invalid,
 }
 
-/// A passkey of an entry (Phase 7 placeholder: the fields are what step 7.5 lists).
+/// A passkey of an entry, as the detail pane lists it (step 7.5).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PasskeyRow {
     /// The passkey.

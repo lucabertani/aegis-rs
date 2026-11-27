@@ -270,6 +270,7 @@ text_keys! {
     PasskeyUser = "passkey.user",
     PasskeyDelete = "passkey.delete",
     PasskeyNone = "passkey.none",
+    PasskeyUnreadable = "passkey.unreadable",
 }
 
 impl TextKey {

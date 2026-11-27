@@ -10,6 +10,17 @@ pub(crate) fn entry_id(id: core::EntryId) -> ui::EntryId {
     ui::EntryId::from_bytes(*id.as_bytes())
 }
 
+/// The identifier of the passkey of an entry. An entry holds at most one passkey (KeePassXC's
+/// format), so the GUI's passkey identifier is the entry's: it carries no credential ID.
+pub(crate) fn passkey_id(id: core::EntryId) -> ui::PasskeyId {
+    ui::PasskeyId::from_bytes(*id.as_bytes())
+}
+
+/// The entry that holds the passkey the GUI named.
+pub(crate) fn core_passkey_entry(id: ui::PasskeyId) -> core::EntryId {
+    core::EntryId::from_bytes(*id.as_bytes())
+}
+
 /// GUI entry identifier to the core's.
 pub(crate) fn core_entry_id(id: ui::EntryId) -> core::EntryId {
     core::EntryId::from_bytes(*id.as_bytes())

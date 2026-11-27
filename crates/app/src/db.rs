@@ -373,7 +373,7 @@ pub(crate) fn field_rows<'a>(
     unprotected: impl Fn(&str) -> Option<String>,
 ) -> Vec<ui::FieldRow> {
     fields
-        .filter(|field| !field.is_totp())
+        .filter(|field| !field.is_totp() && !field.is_passkey())
         .enumerate()
         .map(|(position, field)| ui::FieldRow {
             id: ui::FieldId::new(position as u64),
@@ -425,9 +425,31 @@ fn entry_detail(entry: &EntryView<'_>, history: Vec<ui::HistoryRow>, ctx: &Ctx) 
         attachments: attachment_rows(entry.attachments(), ctx),
         totp: totp_status(entry.totp()),
         history,
-        passkeys: Vec::new(),
+        passkeys: passkey_rows(entry, ctx),
         in_recycle_bin: entry.in_recycle_bin(),
     }
+}
+
+/// The passkey of an entry for the detail pane: the site and the user name, never the private
+/// key or the credential ID. An entry with passkey fields that cannot be read (a field is
+/// missing) still gets a row, so the user can remove what is hidden from the custom fields.
+fn passkey_rows(entry: &EntryView<'_>, ctx: &Ctx) -> Vec<ui::PasskeyRow> {
+    if !entry.has_passkey() {
+        return Vec::new();
+    }
+    let (relying_party, user_name) = match entry.passkey() {
+        Ok(info) => (info.relying_party, info.username),
+        Err(_) => (
+            ctx.texts.label(ui::TextKey::PasskeyUnreadable).to_owned(),
+            String::new(),
+        ),
+    };
+    vec![ui::PasskeyRow {
+        id: convert::passkey_id(entry.id()),
+        relying_party,
+        user_name,
+        created: None,
+    }]
 }
 
 fn version_detail(

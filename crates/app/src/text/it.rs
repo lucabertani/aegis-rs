@@ -233,8 +233,9 @@ pub(super) fn label(key: TextKey) -> &'static str {
         PasskeyListTitle => "Passkey",
         PasskeyRelyingParty => "Sito",
         PasskeyUser => "Utente",
-        PasskeyDelete => "Elimina la passkey",
+        PasskeyDelete => "Rimuovi passkey",
         PasskeyNone => "Nessuna passkey",
+        PasskeyUnreadable => "Passkey incompleta",
     }
 }
 
@@ -586,6 +587,19 @@ pub(super) fn msg(msg: &Msg) -> String {
         FilterPng => "Immagini PNG (*.png)".into(),
         FilterAllFiles => "Tutti i file (*.*)".into(),
         IconFontMissing => "Il carattere delle icone \"Segoe Fluent Icons\" non è installato su questo computer: alcune icone possono mancare o comparire come testo. Tutto funziona comunque.".into(),
+        PasskeyRemoveTitle => "Rimuovi la passkey".into(),
+        PasskeyRemoveText(site, user) => {
+            let who = if user.is_empty() {
+                site.clone()
+            } else {
+                format!("{site} ({user})")
+            };
+            format!(
+                "La passkey di {who} verrà rimossa da questa voce. La voce resta. Non potrai più accedere con questa passkey, a meno di crearla di nuovo sul sito."
+            )
+        }
+        ButtonRemovePasskey => "Rimuovi".into(),
+        PasskeyRemoved => "Passkey rimossa.".into(),
         StartupTitle => "Aegis non è partito".into(),
         Startup(problem) => match problem {
             StartupProblem::BadArguments(why) => {

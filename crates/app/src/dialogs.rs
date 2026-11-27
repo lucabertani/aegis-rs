@@ -20,6 +20,8 @@ pub(crate) enum Pending {
     DeleteGroupForever(core::GroupId),
     /// Empty the recycle bin.
     EmptyBin,
+    /// Remove the passkey of an entry.
+    DeletePasskey(core::EntryId),
     /// Delete a history version.
     DeleteVersion(core::EntryId, usize),
     /// Restore a history version.

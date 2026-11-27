@@ -301,6 +301,13 @@ impl FieldInfo<'_> {
     pub fn is_totp(&self) -> bool {
         is_totp_field(self.name)
     }
+
+    /// True when the field is part of the entry's passkey: any `KPEX_PASSKEY*` field and the
+    /// older `KPXC_PASSKEY_USERNAME` (see `vault/passkey.rs`). An interface shows the passkey in
+    /// its own section and hides these from the list of custom fields, as it does for TOTP.
+    pub fn is_passkey(&self) -> bool {
+        passkey::is_passkey_field(self.name)
+    }
 }
 
 /// Fields that hold TOTP settings or seeds: `otp` (KeePassXC; the match ignores case, to be

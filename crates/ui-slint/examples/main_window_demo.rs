@@ -13,7 +13,7 @@
 //!
 //! Options: `--entries <n>` (default 24), `--light`, `--italian` (a few labels), `--dialog` (opens
 //! a question at the start), `--notice` (a notice that stays), `--select <n>` (selects the n-th
-//! entry of the first group), `--search <text>`, `--print-handle` (prints the native window
+//! entry of the first group), `--search <text>`, `--passkey-dialog` (with `--select`: opens the question about removing the passkey of that entry; the first three sites have a made-up one), `--short` (no custom fields, for pictures), `--print-handle` (prints the native window
 //! handle after a second, to check what Windows Hello and the file pickers attach to).
 //!
 //! The texts of this file are English demo texts: this is an example, not the library.
@@ -27,8 +27,8 @@ use aegis_ui_api::{
     ChoiceRole, Credential, DatabaseHeader, Dialog, DialogChoice, DialogId, DialogKind,
     EntryDetail, EntryId, EntryList, EntryRow, FieldId, FieldRow, GroupId, GroupNode, GroupTree,
     HistoryRow, IconRef, Language, Lifecycle, MainAction, MainWindow, Notice, NoticeKind, Pane,
-    RevealTarget, Revision, RowOrder, RowTable, RowView, SecretText, Snapshot, StateUpdate,
-    TextKey, Theme, TotpStatus, Transient, UiUpdate, UpdateSink, VersionId,
+    PasskeyId, PasskeyRow, RevealTarget, Revision, RowOrder, RowTable, RowView, SecretText,
+    Snapshot, StateUpdate, TextKey, Theme, TotpStatus, Transient, UiUpdate, UpdateSink, VersionId,
 };
 use aegis_ui_slint::Gui;
 
@@ -100,6 +100,7 @@ fn text_of(key: TextKey, italian: bool) -> String {
             "Viewing an older version",
             "Stai vedendo una versione precedente",
         ),
+        TextKey::PasskeyDelete => ("Remove passkey", "Rimuovi passkey"),
         TextKey::TotpInvalid => ("Invalid one-time password", "Password monouso non valida"),
         TextKey::DbName => ("Name", "Nome"),
         _ => {
@@ -143,6 +144,12 @@ struct Demo {
     revision: u64,
     dialogs: Vec<Dialog>,
     pending_delete: Option<(DialogId, ChoiceId, usize)>,
+    /// The question about removing a passkey: (dialog, the "remove" choice, entry).
+    pending_passkey: Option<(DialogId, ChoiceId, usize)>,
+    /// Entries whose made-up passkey was removed.
+    passkey_removed: HashSet<usize>,
+    /// `--short`: no custom fields, so the passkey section fits in the window.
+    short: bool,
     next_token: u64,
     italian: bool,
     dark: bool,
@@ -188,6 +195,9 @@ impl Demo {
             revision: 1,
             dialogs: Vec::new(),
             pending_delete: None,
+            pending_passkey: None,
+            passkey_removed: HashSet::new(),
+            short: false,
             next_token: 100,
             italian,
             dark,
@@ -426,20 +436,24 @@ impl Demo {
             expired: i % 17 == 5,
             created: Some("2025-03-14 09:21".to_owned()),
             modified: Some("2026-11-02 18:05".to_owned()),
-            fields: vec![
-                FieldRow {
-                    id: FieldId::new(1),
-                    name: "Customer number".to_owned(),
-                    protected: false,
-                    value: Some("48 220 917".to_owned()),
-                },
-                FieldRow {
-                    id: FieldId::new(2),
-                    name: "PIN".to_owned(),
-                    protected: true,
-                    value: None,
-                },
-            ],
+            fields: if self.short {
+                Vec::new()
+            } else {
+                vec![
+                    FieldRow {
+                        id: FieldId::new(1),
+                        name: "Customer number".to_owned(),
+                        protected: false,
+                        value: Some("48 220 917".to_owned()),
+                    },
+                    FieldRow {
+                        id: FieldId::new(2),
+                        name: "PIN".to_owned(),
+                        protected: true,
+                        value: None,
+                    },
+                ]
+            },
             attachments: if i % 7 == 0 {
                 vec![AttachmentRow {
                     id: AttachmentId::new(1),
@@ -458,7 +472,20 @@ impl Demo {
                 TotpStatus::None
             },
             history: versions,
-            passkeys: Vec::new(),
+            // made-up passkeys: the first three sites have one (no key, no credential ID here)
+            passkeys: if i % SITES.len() < 3
+                && self.viewing.is_none()
+                && !self.passkey_removed.contains(&i)
+            {
+                vec![PasskeyRow {
+                    id: PasskeyId::from_bytes(*eid(i).as_bytes()),
+                    relying_party: format!("{}.com", SITES[i % SITES.len()].to_lowercase()),
+                    user_name: e.username.clone(),
+                    created: None,
+                }]
+            } else {
+                Vec::new()
+            },
             in_recycle_bin: in_bin,
         }))
     }
@@ -502,6 +529,8 @@ struct FakeApp {
 /// What the command line asks for at the start.
 struct Start {
     dialog: bool,
+    /// Opens the question about removing the passkey of the entry selected with `--select`.
+    passkey_dialog: bool,
     notice: bool,
     select: Option<usize>,
     search: Option<String>,
@@ -553,6 +582,57 @@ impl FakeApp {
             cancel_choice: Some(cancel),
         });
         demo.pending_delete = Some((id, delete, entry));
+        self.state(StateUpdate::Dialogs(demo.dialogs.clone()));
+    }
+
+    /// The question before a passkey is removed (the real app words it from its catalogue).
+    fn open_passkey_question(&self, demo: &mut Demo, entry: usize) {
+        let site = format!("{}.com", SITES[entry % SITES.len()].to_lowercase());
+        let who = format!("{site} ({})", demo.entries[entry].username);
+        let (title, message, remove, cancel_label) = if demo.italian {
+            (
+                "Rimuovi la passkey",
+                format!(
+                    "La passkey di {who} verrà rimossa da questa voce. La voce resta. Non potrai più accedere con questa passkey, a meno di crearla di nuovo sul sito."
+                ),
+                "Rimuovi",
+                "Annulla",
+            )
+        } else {
+            (
+                "Remove the passkey",
+                format!(
+                    "The passkey for {who} will be removed from this entry. The entry itself stays. You will no longer be able to sign in with it, unless you create the passkey again on the site."
+                ),
+                "Remove",
+                "Cancel",
+            )
+        };
+        let id = DialogId::new(demo.token());
+        let remove_id = ChoiceId::new(demo.token());
+        let cancel = ChoiceId::new(demo.token());
+        demo.dialogs.push(Dialog {
+            id,
+            kind: DialogKind::Confirm,
+            title: title.to_owned(),
+            message,
+            detail: None,
+            choices: vec![
+                DialogChoice {
+                    id: remove_id,
+                    label: remove.to_owned(),
+                    role: ChoiceRole::Destructive,
+                },
+                DialogChoice {
+                    id: cancel,
+                    label: cancel_label.to_owned(),
+                    role: ChoiceRole::Cancel,
+                },
+            ],
+            default_choice: Some(cancel),
+            cancel_choice: Some(cancel),
+        });
+        demo.pending_passkey = Some((id, remove_id, entry));
         self.state(StateUpdate::Dialogs(demo.dialogs.clone()));
     }
 
@@ -634,6 +714,11 @@ impl FakeApp {
                 self.gui.send(UiUpdate::Transient(Transient::ConcealAll));
                 self.state(StateUpdate::SelectedEntry(demo.selected.map(eid)));
                 self.state(StateUpdate::Detail(demo.detail()));
+            }
+            MainAction::DeletePasskey(_) => {
+                if let Some(entry) = demo.selected {
+                    self.open_passkey_question(&mut demo, entry);
+                }
             }
             MainAction::ShowVersion(version) => {
                 demo.viewing = version;
@@ -724,6 +809,12 @@ impl ActionSink for FakeApp {
                         self.main(MainAction::SelectEntry(Some(eid(i as usize))));
                     }
                 }
+                if self.start.passkey_dialog {
+                    let mut demo = self.lock();
+                    if let Some(entry) = demo.selected {
+                        self.open_passkey_question(&mut demo, entry);
+                    }
+                }
                 if self.start.dialog {
                     let mut demo = self.lock();
                     self.open_question(
@@ -775,6 +866,16 @@ impl ActionSink for FakeApp {
                     self.refresh_list(&mut demo);
                     drop(demo);
                     self.say(NoticeKind::Info, "Deleted for good");
+                } else if let Some((id, remove, entry)) = demo.pending_passkey.take()
+                    && id == dialog
+                    && choice == remove
+                {
+                    demo.passkey_removed.insert(entry);
+                    demo.unsaved = true;
+                    self.state(StateUpdate::Header(demo.header()));
+                    self.state(StateUpdate::Detail(demo.detail()));
+                    drop(demo);
+                    self.say(NoticeKind::Info, "Passkey removed");
                 }
             }
             Action::Reveal(target) => {
@@ -820,12 +921,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let count = value_of("--entries")
         .and_then(|n| n.parse::<usize>().ok())
         .unwrap_or(24);
-    let demo = Demo::new(
+    let mut demo = Demo::new(
         count,
         args.iter().any(|a| a == "--italian"),
         !args.iter().any(|a| a == "--light"),
     );
 
+    demo.short = args.iter().any(|a| a == "--short");
     let gui = Gui::new()?;
     if args.iter().any(|a| a == "--print-handle") {
         let handle = gui.window_handle();
@@ -839,6 +941,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         gui: gui.update_sink(),
         start: Start {
             dialog: args.iter().any(|a| a == "--dialog"),
+            passkey_dialog: args.iter().any(|a| a == "--passkey-dialog"),
             notice: args.iter().any(|a| a == "--notice"),
             select: value_of("--select").and_then(|n| n.parse().ok()),
             search: value_of("--search"),

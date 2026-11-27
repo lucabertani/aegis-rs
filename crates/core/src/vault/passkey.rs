@@ -220,7 +220,7 @@ pub(super) fn read_key(entry: &kp::Entry) -> Result<PasskeyKey, PasskeyError> {
 }
 
 /// True for the fields a passkey is made of, including the older ones.
-fn is_passkey_field(name: &str) -> bool {
+pub(super) fn is_passkey_field(name: &str) -> bool {
     name.starts_with(PASSKEY_FIELD_PREFIX) || name == LEGACY_USERNAME
 }
 

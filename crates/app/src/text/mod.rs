@@ -410,6 +410,14 @@ pub enum Msg {
     /// The icon font "Segoe Fluent Icons" is not installed: some icons may be missing (D81/272).
     /// A warning shown at start.
     IconFontMissing,
+    /// Title of the remove-passkey question.
+    PasskeyRemoveTitle,
+    /// Remove the passkey of an entry (site, user name; the user name may be empty).
+    PasskeyRemoveText(String, String),
+    /// The button that removes the passkey.
+    ButtonRemovePasskey,
+    /// The passkey was removed.
+    PasskeyRemoved,
     /// Title of the message box that tells the program could not start (D80/267).
     StartupTitle,
     /// The text of that message box.
@@ -988,7 +996,7 @@ mod tests {
     }
 
     /// Number of variants of [`Msg`]; [`position`] numbers them from 0.
-    const VARIANTS: usize = 150;
+    const VARIANTS: usize = 154;
 
     /// The number of each variant. No wildcard: a new variant does not compile until it is
     /// numbered here, and [`every_message_has_a_sample`] then checks that it has a sample.
@@ -1145,6 +1153,10 @@ mod tests {
             Startup(_) => 147,
             IconFontMissing => 148,
             Browser(_) => 149,
+            PasskeyRemoveTitle => 150,
+            PasskeyRemoveText(..) => 151,
+            ButtonRemovePasskey => 152,
+            PasskeyRemoved => 153,
         }
     }
 
@@ -1301,6 +1313,10 @@ mod tests {
             Msg::FilterAllFiles,
             Msg::SessionEventsUnavailable,
             Msg::IconFontMissing,
+            Msg::PasskeyRemoveTitle,
+            Msg::PasskeyRemoveText(text(), text()),
+            Msg::ButtonRemovePasskey,
+            Msg::PasskeyRemoved,
             Msg::StartupTitle,
         ];
         for problem in startup_problems() {
