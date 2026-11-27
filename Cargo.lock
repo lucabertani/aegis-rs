@@ -29,6 +29,7 @@ name = "aegis"
 version = "0.1.0"
 dependencies = [
  "aegis-app",
+ "aegis-ipc",
  "aegis-platform",
  "aegis-ui-api",
  "aegis-ui-slint",

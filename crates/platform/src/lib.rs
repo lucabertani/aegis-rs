@@ -665,11 +665,11 @@ mod win;
 
 #[cfg(windows)]
 pub use win::{
-    ForegroundMemory, WindowsBrowserLink, InstanceClaim, KEY_CUSTODY_ENTROPY, RUN_KEY_PATH, RUN_VALUE_NAME,
-    SingleInstance, WindowsAutoType, WindowsAutostart, WindowsClipboard, WindowsFilePicker,
-    WindowsHotkey, WindowsKeyProtector, WindowsLocalTimeZone, WindowsMemoryProtector,
-    WindowsSessionEvents, WindowsSettingsDirectory, WindowsSystemLocale, WindowsTray,
-    WindowsUrlOpener, WindowsUserVerifier, fluent_icons_installed, show_error_box,
+    ForegroundMemory, InstanceClaim, KEY_CUSTODY_ENTROPY, RUN_KEY_PATH, RUN_VALUE_NAME,
+    SingleInstance, WindowsAutoType, WindowsAutostart, WindowsBrowserLink, WindowsClipboard,
+    WindowsFilePicker, WindowsHotkey, WindowsKeyProtector, WindowsLocalTimeZone,
+    WindowsMemoryProtector, WindowsSessionEvents, WindowsSettingsDirectory, WindowsSystemLocale,
+    WindowsTray, WindowsUrlOpener, WindowsUserVerifier, fluent_icons_installed, show_error_box,
 };
 
 #[cfg(test)]

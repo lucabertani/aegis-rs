@@ -90,7 +90,12 @@ fn run() -> Result<(), Failure> {
         .or_else(|| WindowsSettingsDirectory.settings_dir())
         .ok_or_else(Failure::no_settings_folder)?;
     // the pipe of the browser extension; without it the program still runs
-    let browser = browser::start(&relay, explicit_data_dir.as_deref(), &settings_dir);
+    let browser = browser::start(
+        &relay,
+        explicit_data_dir.as_deref(),
+        options.browser_pipe.as_deref(),
+        &settings_dir,
+    );
 
     let ui = ui::Ui::new().map_err(Failure::gui)?;
     let owner = ui.owner_window();

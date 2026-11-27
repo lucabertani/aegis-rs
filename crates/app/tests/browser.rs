@@ -1,0 +1,584 @@
+//! The browser link (step 5.2; D20, D22, D23, D24): a fake transport, the reference client of
+//! `aegis-ipc`, the fake GUI and databases made for the tests.
+
+mod common;
+
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+
+use aegis_app::{Event, PairingStorage};
+use aegis_ipc::ErrorCode;
+use aegis_ipc::crypto::{PairingId, PairingKey};
+use aegis_ipc::frame::{self, FrameDecoder};
+use aegis_ipc::message::{EntryId as WireId, Event as WireEvent, Inbound, MatchQuality};
+use aegis_ipc::message::{Request, Response, Secret};
+use aegis_ipc::session::ClientSession;
+use aegis_platform::browser::{BrowserLink, BrowserLinkEvent, ConnectionId};
+use aegis_ui_api::{Action, AppAction, Lifecycle};
+use common::{Harness, PASSWORD, standard_db};
+
+// ---- fakes -----------------------------------------------------------------------------------
+
+#[derive(Default)]
+struct LinkState {
+    /// What the app wrote, per connection, still to be read by the client.
+    wire: HashMap<ConnectionId, FrameDecoder>,
+    closed: Vec<ConnectionId>,
+}
+
+#[derive(Clone, Default)]
+struct FakeLink(Arc<Mutex<LinkState>>);
+
+impl FakeLink {
+    fn closed(&self) -> Vec<ConnectionId> {
+        self.0.lock().unwrap().closed.clone()
+    }
+
+    fn next(&self, id: ConnectionId) -> Option<Vec<u8>> {
+        let mut state = self.0.lock().unwrap();
+        state
+            .wire
+            .get_mut(&id)?
+            .next_frame()
+            .unwrap()
+            .map(|f| f.to_vec())
+    }
+}
+
+impl BrowserLink for FakeLink {
+    fn send(&mut self, id: ConnectionId, bytes: &[u8]) {
+        let mut state = self.0.lock().unwrap();
+        state.wire.entry(id).or_default().push(bytes).unwrap();
+    }
+
+    fn close(&mut self, id: ConnectionId) {
+        self.0.lock().unwrap().closed.push(id);
+    }
+}
+
+#[derive(Clone, Default)]
+struct FakeStorage(Arc<Mutex<Option<Vec<u8>>>>);
+
+impl PairingStorage for FakeStorage {
+    fn load(&self) -> std::io::Result<Option<Vec<u8>>> {
+        Ok(self.0.lock().unwrap().clone())
+    }
+
+    fn save(&self, data: &[u8]) -> std::io::Result<()> {
+        *self.0.lock().unwrap() = Some(data.to_vec());
+        Ok(())
+    }
+}
+
+/// A browser extension talking to the app.
+struct Peer<'a> {
+    h: &'a Harness,
+    link: FakeLink,
+    id: ConnectionId,
+    client: ClientSession,
+}
+
+impl<'a> Peer<'a> {
+    /// Connects and says hello; the welcome is consumed.
+    fn start(h: &'a Harness, link: &FakeLink, id: ConnectionId) -> Self {
+        h.event(Event::Browser(BrowserLinkEvent::Connected(id)));
+        let (client, hello) = ClientSession::new("firefox", "0.1.0").unwrap();
+        let mut peer = Self {
+            h,
+            link: link.clone(),
+            id,
+            client,
+        };
+        peer.write(&hello);
+        let welcome = peer.read().expect("welcome");
+        peer.client.on_welcome(&welcome).unwrap();
+        peer
+    }
+
+    fn write(&self, payload: &[u8]) {
+        let bytes = frame::header(payload.len()).unwrap();
+        let mut all = bytes.to_vec();
+        all.extend_from_slice(payload);
+        self.h
+            .event(Event::Browser(BrowserLinkEvent::Data(self.id, all.into())));
+    }
+
+    fn read(&self) -> Option<Vec<u8>> {
+        self.link.next(self.id)
+    }
+
+    /// Connects with an existing pairing and opens the session.
+    fn open(
+        h: &'a Harness,
+        link: &FakeLink,
+        id: ConnectionId,
+        pid: &PairingId,
+        key: &PairingKey,
+    ) -> Self {
+        let mut peer = Self::start(h, link, id);
+        let open = peer.client.open(pid, key).unwrap();
+        peer.write(&open);
+        let opened = peer.read().expect("opened");
+        peer.client.on_opened(&opened).unwrap();
+        peer
+    }
+
+    /// Asks and returns the response.
+    fn ask(&mut self, request: &Request) -> Response {
+        let (id, frame) = self.client.request(request).unwrap();
+        self.write(&frame);
+        let reply = self.read().expect("a reply");
+        match self.client.receive(&reply).unwrap() {
+            Inbound::Response { id: got, response } => {
+                assert_eq!(got, id);
+                response
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+
+    /// The events the app sent on its own.
+    fn events(&mut self) -> Vec<WireEvent> {
+        let mut out = Vec::new();
+        while let Some(frame) = self.read() {
+            match self.client.receive(&frame).unwrap() {
+                Inbound::Event(event) => out.push(event),
+                other => panic!("{other:?}"),
+            }
+        }
+        out
+    }
+}
+
+fn app_with_browser() -> (Harness, FakeLink, FakeStorage) {
+    let h = Harness::new();
+    let link = FakeLink::default();
+    let storage = FakeStorage::default();
+    h.app(|app| app.attach_browser(Box::new(link.clone()), Box::new(storage.clone())));
+    (h, link, storage)
+}
+
+/// Pairs a new browser, approving in the dialog. Returns the pairing.
+fn pair(h: &Harness, link: &FakeLink, id: ConnectionId) -> (PairingId, PairingKey) {
+    let mut peer = Peer::start(h, link, id);
+    let key = PairingKey::generate().unwrap();
+    let (code, associate) = peer.client.associate(&key, "Firefox").unwrap();
+    peer.write(&associate);
+    let dialog = h.ui.top_dialog().expect("the approval dialog");
+    assert!(dialog.message.contains(&code), "{}", dialog.message);
+    assert!(dialog.message.contains("Firefox"));
+    assert_eq!(dialog.default_choice, None, "Enter must not approve");
+    h.send(Action::Dialog {
+        dialog: dialog.id,
+        choice: dialog.choices[0].id,
+    });
+    let associated = peer.read().expect("associated");
+    let pid = peer.client.on_associated(&associated).unwrap();
+    (pid, key)
+}
+
+fn open_db(h: &Harness) -> std::path::PathBuf {
+    let (path, _) = standard_db(&h.dir, "std.kdbx");
+    h.open(&path);
+    path
+}
+
+// ---- approval --------------------------------------------------------------------------------
+
+#[test]
+fn a_browser_is_approved_once_and_remembered_across_restarts() {
+    let (h, link, storage) = app_with_browser();
+    open_db(&h);
+    let (pid, key) = pair(&h, &link, 1);
+    assert_eq!(
+        h.app(|a| a.approved_browsers()),
+        vec![("Firefox".to_owned(), "firefox".to_owned())]
+    );
+    // the file does not hold the key in the clear
+    let file = storage.0.lock().unwrap().clone().expect("written");
+    assert!(!file.windows(32).any(|w| w == key.as_bytes()));
+
+    // same connection continues with open
+    let mut again = Peer::open(&h, &link, 2, &pid, &key);
+    assert_eq!(
+        again.ask(&Request::Status),
+        Response::Status { locked: false }
+    );
+
+    // a new app over the same file knows the browser: no dialog
+    let h2 = Harness::new();
+    let link2 = FakeLink::default();
+    h2.app(|app| app.attach_browser(Box::new(link2.clone()), Box::new(storage.clone())));
+    assert_eq!(h2.app(|a| a.approved_browsers()).len(), 1);
+    h2.start();
+    let mut peer = Peer::open(&h2, &link2, 1, &pid, &key);
+    assert_eq!(
+        peer.ask(&Request::Status),
+        Response::Status { locked: true }
+    );
+    assert!(h2.ui.top_dialog().is_none());
+}
+
+#[test]
+fn a_refused_browser_is_told_so_and_not_remembered() {
+    let (h, link, storage) = app_with_browser();
+    h.start();
+    let mut peer = Peer::start(&h, &link, 1);
+    let key = PairingKey::generate().unwrap();
+    let (_, associate) = peer.client.associate(&key, "Edge").unwrap();
+    peer.write(&associate);
+    let dialog = h.ui.top_dialog().expect("dialog");
+    h.send(Action::Dialog {
+        dialog: dialog.id,
+        choice: dialog.choices[1].id,
+    });
+    let reply = peer.read().expect("error");
+    assert!(peer.client.on_associated(&reply).is_err());
+    assert!(link.closed().contains(&1));
+    assert!(h.app(|a| a.approved_browsers()).is_empty());
+    assert!(storage.0.lock().unwrap().is_none());
+    assert_eq!(h.app(|a| a.browser_connections()), 0);
+}
+
+#[test]
+fn a_client_that_leaves_while_the_dialog_is_open_voids_the_question() {
+    let (h, link, _) = app_with_browser();
+    h.start();
+    let mut peer = Peer::start(&h, &link, 1);
+    let key = PairingKey::generate().unwrap();
+    let (_, associate) = peer.client.associate(&key, "Firefox").unwrap();
+    peer.write(&associate);
+    assert!(h.ui.top_dialog().is_some());
+    h.event(Event::Browser(BrowserLinkEvent::Closed(1)));
+    assert!(h.ui.top_dialog().is_none());
+    assert!(h.app(|a| a.approved_browsers()).is_empty());
+}
+
+#[test]
+fn a_second_approval_while_one_is_open_is_denied() {
+    let (h, link, _) = app_with_browser();
+    h.start();
+    let mut first = Peer::start(&h, &link, 1);
+    let key = PairingKey::generate().unwrap();
+    let (_, frame) = first.client.associate(&key, "A").unwrap();
+    first.write(&frame);
+    let mut second = Peer::start(&h, &link, 2);
+    let (_, frame) = second.client.associate(&key, "B").unwrap();
+    second.write(&frame);
+    let reply = second.read().expect("denied");
+    assert!(second.client.on_associated(&reply).is_err());
+    assert_eq!(h.ui.dialogs().len(), 1);
+}
+
+#[test]
+fn an_unknown_pairing_or_a_wrong_key_is_refused_and_closed() {
+    let (h, link, _) = app_with_browser();
+    h.start();
+    let mut peer = Peer::start(&h, &link, 1);
+    let open = peer
+        .client
+        .open(&PairingId([9; 16]), &PairingKey::generate().unwrap())
+        .unwrap();
+    peer.write(&open);
+    let reply = peer.read().expect("error");
+    assert!(peer.client.on_opened(&reply).is_err());
+    assert!(link.closed().contains(&1));
+}
+
+#[test]
+fn garbage_and_bad_frame_lengths_close_the_connection_without_a_panic() {
+    let (h, link, _) = app_with_browser();
+    h.start();
+    h.event(Event::Browser(BrowserLinkEvent::Connected(1)));
+    h.event(Event::Browser(BrowserLinkEvent::Data(
+        1,
+        vec![0xff, 0xff, 0xff, 0xff, 1, 2].into(),
+    )));
+    assert!(link.closed().contains(&1));
+    h.event(Event::Browser(BrowserLinkEvent::Connected(2)));
+    let junk = b"not json at all";
+    let mut bytes = frame::header(junk.len()).unwrap().to_vec();
+    bytes.extend_from_slice(junk);
+    h.event(Event::Browser(BrowserLinkEvent::Data(2, bytes.into())));
+    assert!(link.closed().contains(&2));
+    // data for a connection that does not exist is ignored
+    h.event(Event::Browser(BrowserLinkEvent::Data(
+        77,
+        vec![1, 2, 3].into(),
+    )));
+    assert_eq!(h.app(|a| a.browser_connections()), 0);
+}
+
+#[test]
+fn the_oldest_unopened_connection_makes_room_at_the_limit() {
+    let (h, link, _) = app_with_browser();
+    h.start();
+    for id in 1..=16 {
+        h.event(Event::Browser(BrowserLinkEvent::Connected(id)));
+    }
+    assert_eq!(h.app(|a| a.browser_connections()), 16);
+    h.event(Event::Browser(BrowserLinkEvent::Connected(17)));
+    assert_eq!(h.app(|a| a.browser_connections()), 16);
+    assert_eq!(link.closed(), vec![1]);
+}
+
+// ---- requests --------------------------------------------------------------------------------
+
+#[test]
+fn logins_credentials_and_totp_follow_the_url_rules() {
+    let (h, link, _) = app_with_browser();
+    open_db(&h);
+    let (pid, key) = pair(&h, &link, 1);
+    let mut peer = Peer::open(&h, &link, 2, &pid, &key);
+
+    let Response::Logins(logins) = peer.ask(&Request::GetLogins {
+        url: "https://bank.example.com/login?next=1".into(),
+    }) else {
+        panic!("logins");
+    };
+    assert_eq!(logins.len(), 1);
+    assert_eq!(logins[0].title, "Bank");
+    assert_eq!(logins[0].username, "alice");
+    assert_eq!(logins[0].quality, MatchQuality::SameHostAndPath);
+    assert!(logins[0].has_totp);
+    let bank = logins[0].entry;
+
+    // another subdomain of the same domain still matches (D20), as a weaker match
+    let Response::Logins(sub) = peer.ask(&Request::GetLogins {
+        url: "https://www.example.com/".into(),
+    }) else {
+        panic!("logins");
+    };
+    assert_eq!(sub.len(), 1);
+    assert_eq!(sub[0].quality, MatchQuality::SameDomain);
+
+    let Response::Credentials {
+        username,
+        password,
+        totp,
+        ..
+    } = peer.ask(&Request::GetCredentials {
+        url: "https://bank.example.com/login".into(),
+        entry: bank,
+    })
+    else {
+        panic!("credentials");
+    };
+    assert_eq!(username.expose(), "alice");
+    assert_eq!(password.expose(), "bank-secret");
+    assert_eq!(totp.expect("totp").expose().len(), 6);
+
+    let Response::Totp { code, expires_in } = peer.ask(&Request::GetTotp {
+        url: "https://bank.example.com/".into(),
+        entry: bank,
+    }) else {
+        panic!("totp");
+    };
+    assert_eq!(code.expose().len(), 6);
+    assert!((1..=30).contains(&expires_in));
+
+    // the entry of another site is refused, whatever the extension claims
+    assert_eq!(
+        peer.ask(&Request::GetCredentials {
+            url: "https://evil.example/".into(),
+            entry: bank,
+        }),
+        Response::Error(ErrorCode::UrlMismatch)
+    );
+    assert_eq!(
+        peer.ask(&Request::GetTotp {
+            url: "https://evil.example/".into(),
+            entry: bank,
+        }),
+        Response::Error(ErrorCode::UrlMismatch)
+    );
+    // an entry that does not exist
+    assert_eq!(
+        peer.ask(&Request::GetCredentials {
+            url: "https://bank.example.com/".into(),
+            entry: WireId([7; 16]),
+        }),
+        Response::Error(ErrorCode::NotFound)
+    );
+    // an entry without TOTP
+    let Response::Logins(mails) = peer.ask(&Request::GetLogins {
+        url: "https://mail.example.net/".into(),
+    }) else {
+        panic!("logins");
+    };
+    let mail = mails[0].entry;
+    assert_eq!(
+        peer.ask(&Request::GetTotp {
+            url: "https://mail.example.net/".into(),
+            entry: mail,
+        }),
+        Response::Error(ErrorCode::NoTotp)
+    );
+    // passkeys are for Phase 7
+    assert_eq!(
+        peer.ask(&Request::PasskeyGet),
+        Response::Error(ErrorCode::NotImplemented)
+    );
+}
+
+#[test]
+fn saving_and_updating_a_login_changes_the_database_and_the_history() {
+    let (h, link, _) = app_with_browser();
+    open_db(&h);
+    let (pid, key) = pair(&h, &link, 1);
+    let mut peer = Peer::open(&h, &link, 2, &pid, &key);
+
+    let Response::Saved { entry } = peer.ask(&Request::SaveLogin {
+        url: "https://news.example.org:8443/sign-in".into(),
+        title: None,
+        username: "dora".into(),
+        password: Secret::new("n3w-pass".into()),
+    }) else {
+        panic!("saved");
+    };
+    // the new entry is in the list the GUI shows, titled with the host
+    assert_eq!(h.row("news.example.org").id.as_bytes(), &entry.0);
+    let Response::Credentials { password, .. } = peer.ask(&Request::GetCredentials {
+        url: "https://news.example.org:8443/".into(),
+        entry,
+    }) else {
+        panic!("credentials");
+    };
+    assert_eq!(password.expose(), "n3w-pass");
+
+    assert_eq!(
+        peer.ask(&Request::UpdatePassword {
+            url: "https://news.example.org:8443/".into(),
+            entry,
+            password: Secret::new("second".into()),
+        }),
+        Response::Saved { entry }
+    );
+    let Response::Credentials { password, .. } = peer.ask(&Request::GetCredentials {
+        url: "https://news.example.org:8443/".into(),
+        entry,
+    }) else {
+        panic!("credentials");
+    };
+    assert_eq!(password.expose(), "second");
+    let versions = h.app(|a| a.has_unsaved_changes()) || h.app(|a| a.save_counts().1) > 0;
+    assert!(versions, "the change was saved or is waiting to be");
+
+    // the wrong site cannot update it, a bad URL cannot save
+    assert_eq!(
+        peer.ask(&Request::UpdatePassword {
+            url: "https://evil.example/".into(),
+            entry,
+            password: Secret::new("x".into()),
+        }),
+        Response::Error(ErrorCode::UrlMismatch)
+    );
+    assert_eq!(
+        peer.ask(&Request::SaveLogin {
+            url: "javascript:alert(1)".into(),
+            title: None,
+            username: "u".into(),
+            password: Secret::new("p".into()),
+        }),
+        Response::Error(ErrorCode::Malformed)
+    );
+}
+
+#[test]
+fn a_locked_database_answers_locked_and_the_events_follow_the_lock() {
+    let (h, link, _) = app_with_browser();
+    let path = open_db(&h);
+    let (pid, key) = pair(&h, &link, 1);
+    let mut peer = Peer::open(&h, &link, 2, &pid, &key);
+    assert!(peer.events().is_empty());
+
+    h.send(Action::App(AppAction::Lock));
+    assert_eq!(h.ui.lifecycle(), Some(Lifecycle::Locked));
+    assert_eq!(peer.events(), vec![WireEvent::Locked]);
+    assert_eq!(
+        peer.ask(&Request::Status),
+        Response::Status { locked: true }
+    );
+    assert_eq!(
+        peer.ask(&Request::GetLogins {
+            url: "https://bank.example.com/".into()
+        }),
+        Response::Error(ErrorCode::Locked)
+    );
+    assert_eq!(
+        peer.ask(&Request::SaveLogin {
+            url: "https://a.example/".into(),
+            title: None,
+            username: "u".into(),
+            password: Secret::new("p".into()),
+        }),
+        Response::Error(ErrorCode::Locked)
+    );
+
+    h.unlock(&path, PASSWORD);
+    assert_eq!(peer.events(), vec![WireEvent::Unlocked]);
+    assert_eq!(
+        peer.ask(&Request::Status),
+        Response::Status { locked: false }
+    );
+}
+
+#[test]
+fn unlock_brings_the_window_out_of_the_tray_and_answers_even_when_unlocked() {
+    let (h, link, _) = app_with_browser();
+    open_db(&h);
+    let (pid, key) = pair(&h, &link, 1);
+    let mut peer = Peer::open(&h, &link, 2, &pid, &key);
+    assert_eq!(peer.ask(&Request::Unlock), Response::UnlockShown);
+
+    h.send(Action::App(AppAction::Lock));
+    h.event(Event::HideToTray);
+    assert!(
+        !h.app(|a| a.gui_is_built()),
+        "in the tray the GUI is released"
+    );
+    assert_eq!(peer.events(), vec![WireEvent::Locked]);
+    // the link answers with no GUI at all
+    assert_eq!(
+        peer.ask(&Request::Status),
+        Response::Status { locked: true }
+    );
+    assert_eq!(peer.ask(&Request::Unlock), Response::UnlockShown);
+    assert!(h.app(|a| a.is_shown() && a.gui_is_built()));
+}
+
+#[test]
+fn requests_are_served_while_the_window_is_in_the_tray() {
+    let (h, link, _) = app_with_browser();
+    open_db(&h);
+    let (pid, key) = pair(&h, &link, 1);
+    let mut peer = Peer::open(&h, &link, 2, &pid, &key);
+    h.event(Event::HideToTray);
+    assert!(!h.app(|a| a.gui_is_built()));
+    let Response::Logins(logins) = peer.ask(&Request::GetLogins {
+        url: "https://bank.example.com/login".into(),
+    }) else {
+        panic!("logins");
+    };
+    assert_eq!(logins.len(), 1);
+    assert!(
+        !h.app(|a| a.gui_is_built()),
+        "the link did not bring the window back"
+    );
+    // a lock while in the tray still reaches the extension
+    h.event(Event::ScreenLocked);
+    assert_eq!(peer.events(), vec![WireEvent::Locked]);
+}
+
+#[test]
+fn a_browser_approved_in_the_tray_brings_the_window_for_the_question() {
+    let (h, link, _) = app_with_browser();
+    h.start();
+    h.event(Event::HideToTray);
+    let mut peer = Peer::start(&h, &link, 1);
+    let key = PairingKey::generate().unwrap();
+    let (_, frame) = peer.client.associate(&key, "Firefox").unwrap();
+    peer.write(&frame);
+    assert!(h.app(|a| a.gui_is_built()));
+    assert!(h.ui.top_dialog().is_some());
+}

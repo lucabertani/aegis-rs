@@ -44,12 +44,12 @@ use std::path::PathBuf;
 
 use aegis_core::urlmatch::{Quality, SiteUrl};
 use aegis_core::vault::{self as core, EntryFields, Timestamp, TotpError};
+use aegis_ipc::ErrorCode;
 use aegis_ipc::crypto::{PAIRING_ID_LEN, PairingId, PairingKey};
 use aegis_ipc::frame::{self, FrameDecoder};
 use aegis_ipc::message::{EntryId as WireEntryId, Event as WireEvent, Login, MatchQuality};
 use aegis_ipc::message::{Request, Response, Secret};
 use aegis_ipc::session::{AssociationRequest, PairingStore, ServerAction, ServerSession};
-use aegis_ipc::ErrorCode;
 use aegis_platform::browser::{BrowserLink, BrowserLinkEvent, ConnectionId};
 use aegis_ui_api::{ChoiceRole, DialogKind, NoticeKind, TextKey};
 use zeroize::Zeroizing;
@@ -130,6 +130,32 @@ impl PairingStorage for StdPairingStorage {
     }
 }
 
+/// Writes a list of approved browsers (id, key, name, browser) as the app does after an approval:
+/// for tools and tests that need a browser approved without the dialog (the example
+/// `browser_client`). False when the list is out of bounds or cannot be protected or stored.
+pub fn write_pairings(
+    storage: &dyn PairingStorage,
+    protector: &mut dyn aegis_platform::KeyProtector,
+    browsers: &[(PairingId, PairingKey, String, String)],
+) -> bool {
+    let list: Vec<Pairing> = browsers
+        .iter()
+        .map(|(id, key, name, browser)| Pairing {
+            id: *id,
+            key: key.clone(),
+            name: name.clone(),
+            browser: browser.clone(),
+        })
+        .collect();
+    let Some(plain) = encode_list(&list) else {
+        return false;
+    };
+    let Ok(blob) = protector.protect(&plain) else {
+        return false;
+    };
+    encode_file(&blob).is_some_and(|file| storage.save(&file).is_ok())
+}
+
 /// An approved browser.
 #[derive(Clone)]
 pub(crate) struct Pairing {
@@ -171,7 +197,9 @@ impl<'a> Reader<'a> {
     }
 
     fn u16(&mut self) -> Option<usize> {
-        Some(usize::from(u16::from_le_bytes(self.take(2)?.try_into().ok()?)))
+        Some(usize::from(u16::from_le_bytes(
+            self.take(2)?.try_into().ok()?,
+        )))
     }
 
     fn u32(&mut self) -> Option<usize> {
@@ -328,7 +356,11 @@ fn host_of(url: &str) -> String {
     let authority = rest.split(['/', '?', '#']).next().unwrap_or(rest);
     let host = authority.rsplit('@').next().unwrap_or(authority);
     let host = host.rsplit_once(':').map_or(host, |(h, port)| {
-        if port.bytes().all(|b| b.is_ascii_digit()) { h } else { host }
+        if port.bytes().all(|b| b.is_ascii_digit()) {
+            h
+        } else {
+            host
+        }
     });
     host.to_owned()
 }
@@ -486,9 +518,7 @@ impl App {
                     return;
                 }
             };
-            let action = connection
-                .session
-                .handle(&frame, &Known(&bridge.pairings));
+            let action = connection.session.handle(&frame, &Known(&bridge.pairings));
             drop(frame);
             match action {
                 ServerAction::Send(out) => bridge.send(id, &out),
@@ -501,7 +531,10 @@ impl App {
                     return;
                 }
                 ServerAction::AskUser(request) => self.ask_approval(bridge, id, &request),
-                ServerAction::Request { id: request_id, request } => {
+                ServerAction::Request {
+                    id: request_id,
+                    request,
+                } => {
                     let response = self.browser_answer(request);
                     self.browser_respond(bridge, id, request_id, response);
                 }
@@ -542,7 +575,12 @@ impl App {
 
     // ---- approving a browser --------------------------------------------------------------
 
-    fn ask_approval(&mut self, bridge: &mut Bridge, id: ConnectionId, request: &AssociationRequest) {
+    fn ask_approval(
+        &mut self,
+        bridge: &mut Bridge,
+        id: ConnectionId,
+        request: &AssociationRequest,
+    ) {
         let denied = |bridge: &mut Bridge| {
             let Some(connection) = bridge.connections.get_mut(&id) else {
                 return;
@@ -628,7 +666,10 @@ impl App {
                 });
                 bridge.send(id, &frame);
                 if !self.store_pairings(bridge) {
-                    self.notify(NoticeKind::Warning, Msg::Browser(BrowserMsg::PairingNotSaved));
+                    self.notify(
+                        NoticeKind::Warning,
+                        Msg::Browser(BrowserMsg::PairingNotSaved),
+                    );
                 }
             }
             Err(_) => bridge.end(id, None),
@@ -904,7 +945,10 @@ mod tests {
 
     #[test]
     fn the_title_of_a_new_entry_is_the_host() {
-        assert_eq!(host_of("https://www.example.com/login?x=1"), "www.example.com");
+        assert_eq!(
+            host_of("https://www.example.com/login?x=1"),
+            "www.example.com"
+        );
         assert_eq!(host_of("http://user:pw@a.example:8080/x"), "a.example");
         assert_eq!(host_of("https://a.example#top"), "a.example");
         assert_eq!(host_of("https://[::1]:8443/"), "[::1]");

@@ -132,7 +132,13 @@ fn clients_beyond_the_limit_are_turned_away_and_a_freed_place_is_reused() {
     }
     // the 17th finds no free instance: the server stops listening at the limit
     std::thread::sleep(Duration::from_millis(200));
-    assert!(OpenOptions::new().read(true).write(true).open(&name).is_err());
+    assert!(
+        OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&name)
+            .is_err()
+    );
     clients.pop();
     assert!(matches!(next(&rx), BrowserLinkEvent::Closed(_)));
     // a place is free again
@@ -153,5 +159,11 @@ fn dropping_the_link_closes_the_connections_and_frees_the_name() {
     drop(link);
     let mut byte = [0u8; 1];
     assert!(matches!(client.read(&mut byte), Ok(0) | Err(_)));
-    assert!(OpenOptions::new().read(true).write(true).open(&name).is_err());
+    assert!(
+        OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&name)
+            .is_err()
+    );
 }

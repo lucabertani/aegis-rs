@@ -47,8 +47,8 @@ use windows::core::{PCWSTR, PWSTR};
 use zeroize::{Zeroize, Zeroizing};
 
 use super::wide;
-use crate::browser::{BrowserLink, BrowserLinkEvent, BrowserLinkHandler, ConnectionId};
 use crate::PlatformError;
+use crate::browser::{BrowserLink, BrowserLinkEvent, BrowserLinkHandler, ConnectionId};
 
 /// Most clients served at the same time.
 const MAX_CONNECTIONS: usize = 16;
@@ -153,7 +153,11 @@ impl Drop for Descriptor {
 }
 
 /// Creates one instance of the pipe, for overlapped I/O.
-fn create_instance(name: &[u16], first: bool, security: &Descriptor) -> Result<HANDLE, PlatformError> {
+fn create_instance(
+    name: &[u16],
+    first: bool,
+    security: &Descriptor,
+) -> Result<HANDLE, PlatformError> {
     let attributes = security.attributes();
     let mut open_mode = PIPE_ACCESS_DUPLEX | FILE_FLAG_OVERLAPPED;
     if first {
@@ -175,11 +179,13 @@ fn create_instance(name: &[u16], first: bool, security: &Descriptor) -> Result<H
     };
     if pipe == INVALID_HANDLE_VALUE || pipe.is_invalid() {
         let error = windows::core::Error::from_thread();
-        return Err(if first && error.code() == ERROR_ACCESS_DENIED.to_hresult() {
-            PlatformError::already_in_use("the pipe name is taken by another program")
-        } else {
-            PlatformError::failed(format!("the pipe could not be created: {error}"))
-        });
+        return Err(
+            if first && error.code() == ERROR_ACCESS_DENIED.to_hresult() {
+                PlatformError::already_in_use("the pipe name is taken by another program")
+            } else {
+                PlatformError::failed(format!("the pipe could not be created: {error}"))
+            },
+        );
     }
     Ok(pipe)
 }
