@@ -65,6 +65,10 @@ pub enum Event {
     /// nothing to say; the app checks the file and decides (reload, ask, or nothing). The app
     /// also polls by itself, so a platform without a watcher needs no event at all.
     FileMaybeChanged,
+    /// Something happened on the browser link (step 5.2): a client connected, bytes arrived, a
+    /// client left. The app answers the extension on its own thread, whether the window is
+    /// shown or in the tray.
+    Browser(aegis_platform::browser::BrowserLinkEvent),
     /// A background job finished.
     JobDone(JobDone),
 }

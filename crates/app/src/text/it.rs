@@ -602,6 +602,7 @@ pub(super) fn msg(msg: &Msg) -> String {
                 format!("Un servizio di Windows di cui il programma ha bisogno non è partito: {why}")
             }
         },
+        Browser(msg) => super::browser::it(msg),
         SessionEventsUnavailable => "Aegis non riceve da Windows gli avvisi di blocco schermo e sospensione: non si bloccherà da solo in quei casi. Il blocco per inattività funziona comunque.".into(),
     }
 }

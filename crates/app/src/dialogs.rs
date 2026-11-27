@@ -43,6 +43,14 @@ pub(crate) enum Pending {
     ReloadDiscard,
     /// Try the save again.
     RetrySave,
+    /// The user answered the dialog that approves a browser (step 5.2): the connection that asked
+    /// and the answer.
+    BrowserApproval {
+        /// The connection of the browser.
+        connection: u64,
+        /// Approved (true) or refused.
+        approve: bool,
+    },
 }
 
 /// The text of a button: a fixed label or a message.

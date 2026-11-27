@@ -11,6 +11,7 @@
 //! changed file (2.7) in `watch`.
 
 mod app;
+mod browser;
 mod convert;
 mod crypto;
 mod custody;
@@ -36,6 +37,7 @@ mod unlock;
 mod watch;
 
 pub use app::{App, AppConfig, State, Timer};
+pub use browser::{BROWSERS_FILE_NAME, PairingStorage, StdPairingStorage, write_pairings};
 pub use event::{Event, JobDone};
 pub use services::{
     Clock, Files, Job, KEY_CUSTODY_FILE_NAME, MAX_KEY_CUSTODY_FILE_BYTES, MAX_SETTINGS_FILE_BYTES,

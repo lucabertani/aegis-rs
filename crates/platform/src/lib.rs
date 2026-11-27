@@ -657,6 +657,7 @@ pub fn memory_protection_len(len: usize) -> usize {
     len.max(1).div_ceil(MEMORY_PROTECTION_BLOCK) * MEMORY_PROTECTION_BLOCK
 }
 
+pub mod browser;
 pub mod icon;
 
 #[cfg(windows)]
@@ -665,10 +666,10 @@ mod win;
 #[cfg(windows)]
 pub use win::{
     ForegroundMemory, InstanceClaim, KEY_CUSTODY_ENTROPY, RUN_KEY_PATH, RUN_VALUE_NAME,
-    SingleInstance, WindowsAutoType, WindowsAutostart, WindowsClipboard, WindowsFilePicker,
-    WindowsHotkey, WindowsKeyProtector, WindowsLocalTimeZone, WindowsMemoryProtector,
-    WindowsSessionEvents, WindowsSettingsDirectory, WindowsSystemLocale, WindowsTray,
-    WindowsUrlOpener, WindowsUserVerifier, fluent_icons_installed, show_error_box,
+    SingleInstance, WindowsAutoType, WindowsAutostart, WindowsBrowserLink, WindowsClipboard,
+    WindowsFilePicker, WindowsHotkey, WindowsKeyProtector, WindowsLocalTimeZone,
+    WindowsMemoryProtector, WindowsSessionEvents, WindowsSettingsDirectory, WindowsSystemLocale,
+    WindowsTray, WindowsUrlOpener, WindowsUserVerifier, fluent_icons_installed, show_error_box,
 };
 
 #[cfg(test)]

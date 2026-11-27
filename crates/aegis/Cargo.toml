@@ -20,6 +20,7 @@ workspace = true
 
 [dependencies]
 aegis-app = { path = "../app" }
+aegis-ipc = { path = "../ipc" }
 aegis-platform = { path = "../platform" }
 aegis-ui-api = { path = "../ui-api" }
 aegis-ui-slint = { path = "../ui-slint", optional = true }

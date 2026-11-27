@@ -29,6 +29,7 @@ name = "aegis"
 version = "0.1.0"
 dependencies = [
  "aegis-app",
+ "aegis-ipc",
  "aegis-platform",
  "aegis-ui-api",
  "aegis-ui-slint",
@@ -39,6 +40,7 @@ name = "aegis-app"
 version = "0.1.0"
 dependencies = [
  "aegis-core",
+ "aegis-ipc",
  "aegis-platform",
  "aegis-ui-api",
  "aegis-ui-null",
@@ -88,6 +90,7 @@ name = "aegis-platform"
 version = "0.1.0"
 dependencies = [
  "windows",
+ "zeroize",
 ]
 
 [[package]]

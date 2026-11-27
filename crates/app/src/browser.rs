@@ -1,0 +1,956 @@
+//! The browser link: what the app answers to the extension (step 5.2).
+//!
+//! The extension talks to the app through `nm-host` and a local pipe (`docs/protocol.md`). The
+//! pipe itself is a [`BrowserLink`] of the platform layer, which only moves bytes; here live
+//! the connections (one `aegis_ipc::session::ServerSession` each), the approved browsers, and
+//! the answer to every request. Everything runs on the app's thread, fed by
+//! [`Event::Browser`](crate::Event::Browser), so the link works while the window is in the tray
+//! (the GUI is not involved, except for the dialog that approves a browser) and it can be tested
+//! with a fake link.
+//!
+//! # Approved browsers (D24)
+//!
+//! A browser is approved once, in a dialog that shows its name and the confirmation code (the
+//! extension shows the same code). The approval is the pairing key the extension chose, kept
+//! with the name and an id the app chose. The list is stored in `browsers.bin` next to the
+//! settings file, and the content is protected by the Windows account through
+//! [`KeyProtector`](aegis_platform::KeyProtector) (DPAPI), like the key custody file: the
+//! pairing keys are secrets. Format, little-endian:
+//!
+//! | bytes | content |
+//! |-------|---------|
+//! | 8 | magic `AEGIS-BP` |
+//! | 2 | format version, 1 |
+//! | 4 | length of the protected list, 1 to [`MAX_BLOB_BYTES`] |
+//! | n | the list as the platform protected it |
+//!
+//! and the list itself: 4 bytes count (at most [`MAX_PAIRINGS`]), then for each browser 16 bytes
+//! id, 32 bytes key, 2 bytes length and the name (UTF-8), 2 bytes length and the browser. A file
+//! that does not read back (wrong magic or version, a blob the account cannot open, a list out
+//! of bounds) counts as an empty list: the browsers are asked again. It is replaced by the next
+//! approval.
+//!
+//! # Requests
+//!
+//! `status`, `unlock` and the passkey placeholders answer whatever the state; every other
+//! request gets `locked` while no database is unlocked. `get_credentials`, `get_totp` and
+//! `update_password` check again that the entry matches the page URL with the rules of D20
+//! (`Vault::find_entries_for_url`) and answer `url_mismatch` otherwise: the extension is not
+//! trusted to have chosen well. Entries in the recycle bin are `not_found`.
+
+use std::collections::HashMap;
+use std::io;
+use std::path::PathBuf;
+
+use aegis_core::urlmatch::{Quality, SiteUrl};
+use aegis_core::vault::{self as core, EntryFields, Timestamp, TotpError};
+use aegis_ipc::ErrorCode;
+use aegis_ipc::crypto::{PAIRING_ID_LEN, PairingId, PairingKey};
+use aegis_ipc::frame::{self, FrameDecoder};
+use aegis_ipc::message::{EntryId as WireEntryId, Event as WireEvent, Login, MatchQuality};
+use aegis_ipc::message::{Request, Response, Secret};
+use aegis_ipc::session::{AssociationRequest, PairingStore, ServerAction, ServerSession};
+use aegis_platform::browser::{BrowserLink, BrowserLinkEvent, ConnectionId};
+use aegis_ui_api::{ChoiceRole, DialogKind, NoticeKind, TextKey};
+use zeroize::Zeroizing;
+
+use crate::App;
+use crate::dialogs::{Label, Pending};
+use crate::services::write_atomic;
+use crate::text::{BrowserMsg, Msg};
+
+/// Name of the file of approved browsers, inside the settings folder.
+pub const BROWSERS_FILE_NAME: &str = "browsers.bin";
+/// The first bytes of that file.
+const MAGIC: &[u8; 8] = b"AEGIS-BP";
+/// The version this code writes and reads.
+const VERSION: u16 = 1;
+/// Largest protected list accepted.
+pub(crate) const MAX_BLOB_BYTES: usize = 64 * 1024;
+/// Most approved browsers.
+pub(crate) const MAX_PAIRINGS: usize = 64;
+/// Most connections kept at once; when more arrive the oldest one that has not opened a session
+/// is closed.
+const MAX_CONNECTIONS: usize = 16;
+/// Most logins in one answer (the answer is also cut to fit the size limit of the protocol).
+const MAX_LOGINS: usize = 100;
+
+/// Where the approved browsers are kept: the bytes of `browsers.bin`.
+pub trait PairingStorage: Send {
+    /// The content of the file, or `None` when there is none.
+    ///
+    /// # Errors
+    ///
+    /// The I/O error, or `InvalidData` for a file larger than the limit.
+    fn load(&self) -> io::Result<Option<Vec<u8>>>;
+
+    /// Replaces the file with `data`, atomically.
+    ///
+    /// # Errors
+    ///
+    /// The I/O error; the previous file is then untouched.
+    fn save(&self, data: &[u8]) -> io::Result<()>;
+}
+
+/// [`PairingStorage`] on the standard library's file system, in the settings folder.
+#[derive(Debug, Clone)]
+pub struct StdPairingStorage {
+    dir: PathBuf,
+}
+
+impl StdPairingStorage {
+    /// A storage whose file is `dir/browsers.bin`.
+    pub fn new(dir: impl Into<PathBuf>) -> Self {
+        Self { dir: dir.into() }
+    }
+}
+
+impl PairingStorage for StdPairingStorage {
+    fn load(&self) -> io::Result<Option<Vec<u8>>> {
+        use std::io::Read;
+        let file = match std::fs::File::open(self.dir.join(BROWSERS_FILE_NAME)) {
+            Ok(file) => file,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(error),
+        };
+        let limit = (MAX_BLOB_BYTES + 64) as u64;
+        let mut data = Vec::new();
+        file.take(limit + 1).read_to_end(&mut data)?;
+        if data.len() as u64 > limit {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "the browsers file is too large",
+            ));
+        }
+        Ok(Some(data))
+    }
+
+    fn save(&self, data: &[u8]) -> io::Result<()> {
+        write_atomic(&self.dir, BROWSERS_FILE_NAME, data)
+    }
+}
+
+/// Writes a list of approved browsers (id, key, name, browser) as the app does after an approval:
+/// for tools and tests that need a browser approved without the dialog (the example
+/// `browser_client`). False when the list is out of bounds or cannot be protected or stored.
+pub fn write_pairings(
+    storage: &dyn PairingStorage,
+    protector: &mut dyn aegis_platform::KeyProtector,
+    browsers: &[(PairingId, PairingKey, String, String)],
+) -> bool {
+    let list: Vec<Pairing> = browsers
+        .iter()
+        .map(|(id, key, name, browser)| Pairing {
+            id: *id,
+            key: key.clone(),
+            name: name.clone(),
+            browser: browser.clone(),
+        })
+        .collect();
+    let Some(plain) = encode_list(&list) else {
+        return false;
+    };
+    let Ok(blob) = protector.protect(&plain) else {
+        return false;
+    };
+    encode_file(&blob).is_some_and(|file| storage.save(&file).is_ok())
+}
+
+/// An approved browser.
+#[derive(Clone)]
+pub(crate) struct Pairing {
+    id: PairingId,
+    key: PairingKey,
+    name: String,
+    browser: String,
+}
+
+fn put_text(out: &mut Vec<u8>, text: &str) -> Option<()> {
+    out.extend_from_slice(&u16::try_from(text.len()).ok()?.to_le_bytes());
+    out.extend_from_slice(text.as_bytes());
+    Some(())
+}
+
+/// The plain list (before the platform protects it).
+fn encode_list(pairings: &[Pairing]) -> Option<Zeroizing<Vec<u8>>> {
+    if pairings.len() > MAX_PAIRINGS {
+        return None;
+    }
+    let mut out = Zeroizing::new(Vec::new());
+    out.extend_from_slice(&u32::try_from(pairings.len()).ok()?.to_le_bytes());
+    for pairing in pairings {
+        out.extend_from_slice(&pairing.id.0);
+        out.extend_from_slice(pairing.key.as_bytes());
+        put_text(&mut out, &pairing.name)?;
+        put_text(&mut out, &pairing.browser)?;
+    }
+    Some(out)
+}
+
+struct Reader<'a>(&'a [u8]);
+
+impl<'a> Reader<'a> {
+    fn take(&mut self, n: usize) -> Option<&'a [u8]> {
+        let (head, tail) = self.0.split_at_checked(n)?;
+        self.0 = tail;
+        Some(head)
+    }
+
+    fn u16(&mut self) -> Option<usize> {
+        Some(usize::from(u16::from_le_bytes(
+            self.take(2)?.try_into().ok()?,
+        )))
+    }
+
+    fn u32(&mut self) -> Option<usize> {
+        usize::try_from(u32::from_le_bytes(self.take(4)?.try_into().ok()?)).ok()
+    }
+
+    fn text(&mut self) -> Option<String> {
+        let len = self.u16()?;
+        String::from_utf8(self.take(len)?.to_vec()).ok()
+    }
+}
+
+fn decode_list(bytes: &[u8]) -> Option<Vec<Pairing>> {
+    let mut reader = Reader(bytes);
+    let count = reader.u32()?;
+    if count > MAX_PAIRINGS {
+        return None;
+    }
+    let mut pairings = Vec::with_capacity(count);
+    for _ in 0..count {
+        let id: [u8; PAIRING_ID_LEN] = reader.take(PAIRING_ID_LEN)?.try_into().ok()?;
+        let key: [u8; 32] = reader.take(32)?.try_into().ok()?;
+        let name = reader.text()?;
+        let browser = reader.text()?;
+        pairings.push(Pairing {
+            id: PairingId(id),
+            key: PairingKey::from_bytes(key),
+            name,
+            browser,
+        });
+    }
+    reader.0.is_empty().then_some(pairings)
+}
+
+/// The file around the protected list.
+fn encode_file(blob: &[u8]) -> Option<Vec<u8>> {
+    if blob.is_empty() || blob.len() > MAX_BLOB_BYTES {
+        return None;
+    }
+    let mut out = Vec::with_capacity(MAGIC.len() + 2 + 4 + blob.len());
+    out.extend_from_slice(MAGIC);
+    out.extend_from_slice(&VERSION.to_le_bytes());
+    out.extend_from_slice(&u32::try_from(blob.len()).ok()?.to_le_bytes());
+    out.extend_from_slice(blob);
+    Some(out)
+}
+
+/// The protected list inside a file, or `None` for anything the format does not allow.
+fn decode_file(bytes: &[u8]) -> Option<&[u8]> {
+    let mut reader = Reader(bytes);
+    if reader.take(MAGIC.len())? != MAGIC {
+        return None;
+    }
+    if u16::try_from(reader.u16()?).ok()? != VERSION {
+        return None;
+    }
+    let len = reader.u32()?;
+    if len == 0 || len > MAX_BLOB_BYTES {
+        return None;
+    }
+    let blob = reader.take(len)?;
+    reader.0.is_empty().then_some(blob)
+}
+
+struct Known<'a>(&'a [Pairing]);
+
+impl PairingStore for Known<'_> {
+    fn key(&self, id: &PairingId) -> Option<PairingKey> {
+        self.0
+            .iter()
+            .find(|pairing| pairing.id.0 == id.0)
+            .map(|pairing| pairing.key.clone())
+    }
+}
+
+/// One connection of a client.
+struct Connection {
+    session: ServerSession,
+    decoder: FrameDecoder,
+    /// Order of arrival, to find the oldest.
+    arrived: u64,
+}
+
+/// The state of the link inside the app.
+pub(crate) struct Bridge {
+    link: Box<dyn BrowserLink>,
+    storage: Box<dyn PairingStorage>,
+    pairings: Vec<Pairing>,
+    connections: HashMap<ConnectionId, Connection>,
+    arrivals: u64,
+    /// The connection whose approval dialog is open (one at a time).
+    asking: Option<ConnectionId>,
+    /// What the clients were last told about the lock: `Some(true)` locked. `None` before the
+    /// first look.
+    told_locked: Option<bool>,
+}
+
+/// The frame (4-byte length and payload) for the link.
+fn framed(payload: &[u8]) -> Option<Zeroizing<Vec<u8>>> {
+    let head = frame::header(payload.len())?;
+    let mut out = Zeroizing::new(Vec::with_capacity(head.len() + payload.len()));
+    out.extend_from_slice(&head);
+    out.extend_from_slice(payload);
+    Some(out)
+}
+
+impl Bridge {
+    fn send(&mut self, id: ConnectionId, payload: &[u8]) {
+        if let Some(bytes) = framed(payload) {
+            self.link.send(id, &bytes);
+        }
+    }
+
+    /// Ends the connection after `last` (an `error` envelope) has been written.
+    fn end(&mut self, id: ConnectionId, last: Option<&[u8]>) {
+        if let Some(payload) = last {
+            self.send(id, payload);
+        }
+        self.link.close(id);
+        self.connections.remove(&id);
+        if self.asking == Some(id) {
+            self.asking = None;
+        }
+    }
+
+    /// Sends `event` to every open session.
+    fn broadcast(&mut self, event: WireEvent) {
+        let mut frames = Vec::new();
+        for (id, connection) in &mut self.connections {
+            if connection.session.is_open()
+                && let Ok(frame) = connection.session.event(event)
+            {
+                frames.push((*id, frame));
+            }
+        }
+        for (id, frame) in frames {
+            self.send(id, &frame);
+        }
+    }
+}
+
+fn wire_quality(quality: Quality) -> MatchQuality {
+    match quality {
+        Quality::SameDomain => MatchQuality::SameDomain,
+        Quality::SameHost => MatchQuality::SameHost,
+        Quality::SameHostAndPath => MatchQuality::SameHostAndPath,
+    }
+}
+
+/// The host of a page URL, for the title of a new entry (`https://user@a.example:8080/x` gives
+/// `a.example`). The URL has been accepted by [`SiteUrl::parse`] already.
+fn host_of(url: &str) -> String {
+    let rest = url.split_once("://").map_or(url, |(_, rest)| rest);
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or(rest);
+    let host = authority.rsplit('@').next().unwrap_or(authority);
+    let host = host.rsplit_once(':').map_or(host, |(h, port)| {
+        if port.bytes().all(|b| b.is_ascii_digit()) {
+            h
+        } else {
+            host
+        }
+    });
+    host.to_owned()
+}
+
+impl App {
+    /// Connects the browser link (step 5.2): from now on the events of `link` (sent to the app
+    /// as [`Event::Browser`](crate::Event::Browser)) are served, and the browsers approved
+    /// before are read from `storage`. Call it once, right after [`App::new`].
+    pub fn attach_browser(&mut self, link: Box<dyn BrowserLink>, storage: Box<dyn PairingStorage>) {
+        let pairings = self.load_pairings(&*storage);
+        self.browser = Some(Bridge {
+            link,
+            storage,
+            pairings,
+            connections: HashMap::new(),
+            arrivals: 0,
+            asking: None,
+            told_locked: None,
+        });
+        self.browser_sync_lock();
+    }
+
+    /// The approved browsers as `(name, browser)`, oldest first.
+    pub fn approved_browsers(&self) -> Vec<(String, String)> {
+        self.browser.as_ref().map_or_else(Vec::new, |bridge| {
+            bridge
+                .pairings
+                .iter()
+                .map(|p| (p.name.clone(), p.browser.clone()))
+                .collect()
+        })
+    }
+
+    /// How many clients are connected now.
+    pub fn browser_connections(&self) -> usize {
+        self.browser
+            .as_ref()
+            .map_or(0, |bridge| bridge.connections.len())
+    }
+
+    fn load_pairings(&mut self, storage: &dyn PairingStorage) -> Vec<Pairing> {
+        let Ok(Some(bytes)) = storage.load() else {
+            return Vec::new();
+        };
+        let Some(blob) = decode_file(&bytes) else {
+            return Vec::new();
+        };
+        let Ok(plain) = self.services.protector.unprotect(blob) else {
+            return Vec::new();
+        };
+        decode_list(plain.expose()).unwrap_or_default()
+    }
+
+    /// Writes the list of approved browsers; false when it could not be done.
+    fn store_pairings(&mut self, bridge: &Bridge) -> bool {
+        let Some(plain) = encode_list(&bridge.pairings) else {
+            return false;
+        };
+        let Ok(blob) = self.services.protector.protect(&plain) else {
+            return false;
+        };
+        let Some(file) = encode_file(&blob) else {
+            return false;
+        };
+        bridge.storage.save(&file).is_ok()
+    }
+
+    /// Tells the clients when the database was locked or unlocked since the last look. Called at
+    /// the end of every input, like the tray's update, so no path that locks or unlocks has to
+    /// remember it.
+    pub(crate) fn browser_sync_lock(&mut self) {
+        let locked = self.db.is_none();
+        let Some(bridge) = self.browser.as_mut() else {
+            return;
+        };
+        let previous = bridge.told_locked.replace(locked);
+        if previous.is_some_and(|was| was != locked) {
+            bridge.broadcast(if locked {
+                WireEvent::Locked
+            } else {
+                WireEvent::Unlocked
+            });
+        }
+    }
+
+    /// Something happened on the link.
+    pub(crate) fn on_browser_event(&mut self, event: BrowserLinkEvent) {
+        let Some(mut bridge) = self.browser.take() else {
+            return;
+        };
+        match event {
+            BrowserLinkEvent::Connected(id) => self.browser_connected(&mut bridge, id),
+            BrowserLinkEvent::Data(id, bytes) => self.browser_data(&mut bridge, id, &bytes),
+            BrowserLinkEvent::Closed(id) => {
+                bridge.connections.remove(&id);
+                if bridge.asking == Some(id) {
+                    bridge.asking = None;
+                    self.close_approval_dialog(id);
+                }
+            }
+        }
+        self.browser = Some(bridge);
+    }
+
+    fn browser_connected(&mut self, bridge: &mut Bridge, id: ConnectionId) {
+        while bridge.connections.len() >= MAX_CONNECTIONS {
+            // make room: the oldest connection that never opened a session
+            let oldest = bridge
+                .connections
+                .iter()
+                .filter(|(_, c)| !c.session.is_open())
+                .min_by_key(|(_, c)| c.arrived)
+                .map(|(id, _)| *id);
+            let Some(oldest) = oldest else {
+                bridge.link.close(id);
+                return;
+            };
+            bridge.end(oldest, None);
+            if bridge.asking.is_none() {
+                self.close_approval_dialog(oldest);
+            }
+        }
+        let Ok(session) = ServerSession::new(&self.config.version) else {
+            bridge.link.close(id);
+            return;
+        };
+        bridge.arrivals += 1;
+        bridge.connections.insert(
+            id,
+            Connection {
+                session,
+                decoder: FrameDecoder::new(),
+                arrived: bridge.arrivals,
+            },
+        );
+    }
+
+    fn browser_data(&mut self, bridge: &mut Bridge, id: ConnectionId, bytes: &[u8]) {
+        let Some(connection) = bridge.connections.get_mut(&id) else {
+            return;
+        };
+        if connection.decoder.push(bytes).is_err() {
+            bridge.end(id, None);
+            return;
+        }
+        loop {
+            let Some(connection) = bridge.connections.get_mut(&id) else {
+                return;
+            };
+            let frame = match connection.decoder.next_frame() {
+                Ok(Some(frame)) => frame,
+                Ok(None) => return,
+                Err(_) => {
+                    bridge.end(id, None);
+                    return;
+                }
+            };
+            let action = connection.session.handle(&frame, &Known(&bridge.pairings));
+            drop(frame);
+            match action {
+                ServerAction::Send(out) => bridge.send(id, &out),
+                ServerAction::Close(out) => {
+                    bridge.end(id, Some(&out));
+                    return;
+                }
+                ServerAction::Ended(_) => {
+                    bridge.end(id, None);
+                    return;
+                }
+                ServerAction::AskUser(request) => self.ask_approval(bridge, id, &request),
+                ServerAction::Request {
+                    id: request_id,
+                    request,
+                } => {
+                    let response = self.browser_answer(request);
+                    self.browser_respond(bridge, id, request_id, response);
+                }
+            }
+        }
+    }
+
+    /// Seals and sends `response`; a list too long for the protocol is cut until it fits.
+    fn browser_respond(
+        &mut self,
+        bridge: &mut Bridge,
+        id: ConnectionId,
+        request_id: u64,
+        mut response: Response,
+    ) {
+        loop {
+            let Some(connection) = bridge.connections.get_mut(&id) else {
+                return;
+            };
+            match connection.session.respond(request_id, &response) {
+                Ok(frame) => {
+                    bridge.send(id, &frame);
+                    return;
+                }
+                Err(aegis_ipc::Error::Protocol(ErrorCode::TooLarge, _)) => match &mut response {
+                    Response::Logins(logins) if logins.len() > 1 => {
+                        logins.truncate(logins.len() / 2);
+                    }
+                    _ => response = Response::Error(ErrorCode::TooLarge),
+                },
+                Err(_) => {
+                    bridge.end(id, None);
+                    return;
+                }
+            }
+        }
+    }
+
+    // ---- approving a browser --------------------------------------------------------------
+
+    fn ask_approval(
+        &mut self,
+        bridge: &mut Bridge,
+        id: ConnectionId,
+        request: &AssociationRequest,
+    ) {
+        let denied = |bridge: &mut Bridge| {
+            let Some(connection) = bridge.connections.get_mut(&id) else {
+                return;
+            };
+            let frame = connection.session.deny();
+            bridge.end(id, Some(&frame));
+        };
+        // one question at a time, and the list has a limit
+        if bridge.asking.is_some() || bridge.pairings.len() >= MAX_PAIRINGS {
+            denied(bridge);
+            return;
+        }
+        let before = self.dialogs.len();
+        self.open_dialog(
+            DialogKind::BrowserAssociation {
+                browser: request.browser.clone(),
+            },
+            Msg::Browser(BrowserMsg::AssociateTitle),
+            Msg::Browser(BrowserMsg::AssociateText {
+                browser: request.browser.clone(),
+                name: request.name.clone(),
+                code: request.code.clone(),
+            }),
+            None,
+            vec![
+                (
+                    Label::Msg(Msg::Browser(BrowserMsg::AssociateButton)),
+                    ChoiceRole::Primary,
+                    Pending::BrowserApproval {
+                        connection: id,
+                        approve: true,
+                    },
+                ),
+                (
+                    Label::Key(TextKey::Cancel),
+                    ChoiceRole::Cancel,
+                    Pending::BrowserApproval {
+                        connection: id,
+                        approve: false,
+                    },
+                ),
+            ],
+            // Enter does nothing: approving takes a deliberate click
+            None,
+            Some(1),
+        );
+        if self.dialogs.len() == before {
+            // nobody can answer now (an automatic lock is under way)
+            denied(bridge);
+        } else {
+            bridge.asking = Some(id);
+        }
+    }
+
+    /// The user answered the approval dialog.
+    pub(crate) fn browser_approval(&mut self, id: ConnectionId, approve: bool) {
+        let Some(mut bridge) = self.browser.take() else {
+            return;
+        };
+        if bridge.asking == Some(id) {
+            bridge.asking = None;
+            self.finish_approval(&mut bridge, id, approve);
+        }
+        self.browser = Some(bridge);
+    }
+
+    fn finish_approval(&mut self, bridge: &mut Bridge, id: ConnectionId, approve: bool) {
+        let Some(connection) = bridge.connections.get_mut(&id) else {
+            return;
+        };
+        if !approve {
+            let frame = connection.session.deny();
+            bridge.end(id, Some(&frame));
+            return;
+        }
+        match connection.session.approve() {
+            Ok((new, frame)) => {
+                bridge.pairings.push(Pairing {
+                    id: new.id,
+                    key: new.key,
+                    name: new.name,
+                    browser: new.browser,
+                });
+                bridge.send(id, &frame);
+                if !self.store_pairings(bridge) {
+                    self.notify(
+                        NoticeKind::Warning,
+                        Msg::Browser(BrowserMsg::PairingNotSaved),
+                    );
+                }
+            }
+            Err(_) => bridge.end(id, None),
+        }
+    }
+
+    /// The client went away while the dialog was open: the question is void.
+    fn close_approval_dialog(&mut self, id: ConnectionId) {
+        let before = self.dialogs.len();
+        self.dialogs.retain(|dialog| {
+            !dialog
+                .choices
+                .iter()
+                .any(|c| matches!(c.then, Pending::BrowserApproval { connection, .. } if connection == id))
+        });
+        if self.dialogs.len() != before {
+            self.push_dialogs();
+        }
+    }
+
+    // ---- requests --------------------------------------------------------------------------
+
+    fn browser_answer(&mut self, request: Request) -> Response {
+        match request {
+            Request::Status => Response::Status {
+                locked: self.db.is_none(),
+            },
+            Request::Unlock => {
+                if self.db.is_none() {
+                    // D23: the app shows its own unlock prompt
+                    self.show_main();
+                }
+                Response::UnlockShown
+            }
+            Request::PasskeyCreate | Request::PasskeyGet => {
+                Response::Error(ErrorCode::NotImplemented)
+            }
+            _ if self.db.is_none() => Response::Error(ErrorCode::Locked),
+            Request::GetLogins { url } => self.browser_logins(&url),
+            Request::GetCredentials { url, entry } => self.browser_credentials(&url, &entry),
+            Request::GetTotp { url, entry } => self.browser_totp(&url, &entry),
+            Request::SaveLogin {
+                url,
+                title,
+                username,
+                password,
+            } => self.browser_save_login(&url, title.as_deref(), &username, &password),
+            Request::UpdatePassword {
+                url,
+                entry,
+                password,
+            } => self.browser_update_password(&url, &entry, &password),
+        }
+    }
+
+    fn browser_logins(&self, url: &str) -> Response {
+        let Some(db) = self.db.as_ref() else {
+            return Response::Error(ErrorCode::Locked);
+        };
+        let vault = db.vault();
+        let logins = vault
+            .find_entries_for_url(url)
+            .into_iter()
+            .filter_map(|found| {
+                let entry = vault.entry(found.entry)?;
+                Some(Login {
+                    entry: WireEntryId(*found.entry.as_bytes()),
+                    title: entry.title().to_owned(),
+                    username: entry.username().to_owned(),
+                    quality: wire_quality(found.quality),
+                    has_totp: entry.has_totp(),
+                })
+            })
+            .take(MAX_LOGINS)
+            .collect();
+        Response::Logins(logins)
+    }
+
+    /// The entry of a request, if it exists and matches the page (D20).
+    fn browser_entry(&self, url: &str, entry: &WireEntryId) -> Result<core::EntryId, ErrorCode> {
+        let db = self.db.as_ref().ok_or(ErrorCode::Locked)?;
+        let vault = db.vault();
+        let id = core::EntryId::from_bytes(entry.0);
+        match vault.entry(id) {
+            None => return Err(ErrorCode::NotFound),
+            Some(found) if found.in_recycle_bin() => return Err(ErrorCode::NotFound),
+            Some(_) => {}
+        }
+        if vault
+            .find_entries_for_url(url)
+            .iter()
+            .any(|found| found.entry == id)
+        {
+            Ok(id)
+        } else {
+            Err(ErrorCode::UrlMismatch)
+        }
+    }
+
+    fn browser_credentials(&self, url: &str, entry: &WireEntryId) -> Response {
+        let id = match self.browser_entry(url, entry) {
+            Ok(id) => id,
+            Err(code) => return Response::Error(code),
+        };
+        let Some(view) = self.db.as_ref().and_then(|db| db.vault().entry(id)) else {
+            return Response::Error(ErrorCode::NotFound);
+        };
+        let now = Timestamp::from_unix_seconds(self.services.clock.unix_seconds());
+        Response::Credentials {
+            entry: *entry,
+            username: Secret::new(view.username().to_owned()),
+            password: Secret::new(
+                view.password()
+                    .map_or_else(String::new, |p| p.as_str().to_owned()),
+            ),
+            totp: view
+                .totp_code_at(now)
+                .ok()
+                .map(|code| Secret::new(code.code.clone())),
+        }
+    }
+
+    fn browser_totp(&self, url: &str, entry: &WireEntryId) -> Response {
+        let id = match self.browser_entry(url, entry) {
+            Ok(id) => id,
+            Err(code) => return Response::Error(code),
+        };
+        let Some(view) = self.db.as_ref().and_then(|db| db.vault().entry(id)) else {
+            return Response::Error(ErrorCode::NotFound);
+        };
+        let now = Timestamp::from_unix_seconds(self.services.clock.unix_seconds());
+        match view.totp_code_at(now) {
+            Ok(code) => Response::Totp {
+                expires_in: code.seconds_remaining,
+                code: Secret::new(code.code.clone()),
+            },
+            Err(TotpError::NotSet | TotpError::Invalid(_)) => Response::Error(ErrorCode::NoTotp),
+            Err(_) => Response::Error(ErrorCode::Internal),
+        }
+    }
+
+    fn browser_save_login(
+        &mut self,
+        url: &str,
+        title: Option<&str>,
+        username: &str,
+        password: &Secret,
+    ) -> Response {
+        if self.read_only {
+            return Response::Error(ErrorCode::Internal);
+        }
+        if SiteUrl::parse(url).is_none() {
+            return Response::Error(ErrorCode::Malformed);
+        }
+        let host = host_of(url);
+        let title = title.filter(|t| !t.trim().is_empty()).unwrap_or(&host);
+        let Some(db) = self.db.as_mut() else {
+            return Response::Error(ErrorCode::Locked);
+        };
+        let vault = db.vault_mut();
+        let root = vault.root().id();
+        let fields = EntryFields::new()
+            .title(title)
+            .username(username)
+            .password(password.expose())
+            .url(url);
+        match vault.create_entry(root, &fields) {
+            Ok(id) => {
+                self.after_mutation();
+                Response::Saved {
+                    entry: WireEntryId(*id.as_bytes()),
+                }
+            }
+            Err(_) => Response::Error(ErrorCode::Internal),
+        }
+    }
+
+    fn browser_update_password(
+        &mut self,
+        url: &str,
+        entry: &WireEntryId,
+        password: &Secret,
+    ) -> Response {
+        if self.read_only {
+            return Response::Error(ErrorCode::Internal);
+        }
+        let id = match self.browser_entry(url, entry) {
+            Ok(id) => id,
+            Err(code) => return Response::Error(code),
+        };
+        let Some(db) = self.db.as_mut() else {
+            return Response::Error(ErrorCode::Locked);
+        };
+        match db
+            .vault_mut()
+            .update_entry(id, &EntryFields::new().password(password.expose()))
+        {
+            Ok(changed) => {
+                if changed {
+                    self.after_mutation();
+                }
+                Response::Saved { entry: *entry }
+            }
+            Err(_) => Response::Error(ErrorCode::Internal),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn pairing(seed: u8, name: &str) -> Pairing {
+        Pairing {
+            id: PairingId([seed; PAIRING_ID_LEN]),
+            key: PairingKey::from_bytes([seed.wrapping_add(1); 32]),
+            name: name.to_owned(),
+            browser: "firefox".to_owned(),
+        }
+    }
+
+    #[test]
+    fn the_list_round_trips() {
+        let list = vec![pairing(1, "Firefox"), pairing(2, "Edge \u{e8}")];
+        let bytes = encode_list(&list).unwrap();
+        let back = decode_list(&bytes).unwrap();
+        assert_eq!(back.len(), 2);
+        assert_eq!(back[1].name, "Edge \u{e8}");
+        assert_eq!(back[0].id.0, [1; PAIRING_ID_LEN]);
+        assert_eq!(back[0].key.as_bytes(), &[2u8; 32]);
+        assert!(decode_list(&encode_list(&[]).unwrap()).unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_damaged_list_is_refused_never_a_panic() {
+        let good = encode_list(&[pairing(1, "Firefox")]).unwrap();
+        for cut in 0..good.len() {
+            assert!(decode_list(&good[..cut]).is_none(), "cut at {cut}");
+        }
+        let mut extra = good.to_vec();
+        extra.push(0);
+        assert!(decode_list(&extra).is_none());
+        // a count over the limit
+        let mut many = vec![0u8; 4];
+        many.copy_from_slice(&u32::try_from(MAX_PAIRINGS + 1).unwrap().to_le_bytes());
+        assert!(decode_list(&many).is_none());
+        // a name that is not UTF-8
+        let mut bad = good.to_vec();
+        let name_at = 4 + PAIRING_ID_LEN + 32 + 2;
+        bad[name_at] = 0xff;
+        assert!(decode_list(&bad).is_none());
+    }
+
+    #[test]
+    fn the_file_round_trips_and_refuses_anything_else() {
+        let file = encode_file(b"protected").unwrap();
+        assert_eq!(decode_file(&file), Some(&b"protected"[..]));
+        assert!(encode_file(b"").is_none());
+        assert!(encode_file(&vec![0; MAX_BLOB_BYTES + 1]).is_none());
+        for cut in 0..file.len() {
+            assert!(decode_file(&file[..cut]).is_none(), "cut at {cut}");
+        }
+        let mut wrong = file.clone();
+        wrong[0] = b'X';
+        assert!(decode_file(&wrong).is_none());
+        let mut version = file.clone();
+        version[8] = 2;
+        assert!(decode_file(&version).is_none());
+        let mut extra = file;
+        extra.push(0);
+        assert!(decode_file(&extra).is_none());
+    }
+
+    #[test]
+    fn the_title_of_a_new_entry_is_the_host() {
+        assert_eq!(
+            host_of("https://www.example.com/login?x=1"),
+            "www.example.com"
+        );
+        assert_eq!(host_of("http://user:pw@a.example:8080/x"), "a.example");
+        assert_eq!(host_of("https://a.example#top"), "a.example");
+        assert_eq!(host_of("https://[::1]:8443/"), "[::1]");
+    }
+}

@@ -29,6 +29,7 @@ mod tests {
         for folder in ["C:/one", "C:/two", "C:/one"] {
             let options = Options {
                 data_dir: Some(PathBuf::from(folder)),
+                ..Options::default()
             };
             assert_eq!(instance_name(&options), None, "{folder}");
         }

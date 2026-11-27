@@ -10,6 +10,10 @@ pub struct Options {
     /// The folder of the settings file and the key custody file, instead of `%APPDATA%\Aegis`.
     /// This is how tests and measurements keep away from the real folder.
     pub data_dir: Option<PathBuf>,
+    /// `--browser-pipe <path>`: serve the browser link on this pipe even with an explicit data
+    /// folder. For tests and measurements only: the normal program serves the pipe of
+    /// `aegis_ipc::pipe::pipe_path()` with the default folder and none otherwise (step 5.2).
+    pub browser_pipe: Option<String>,
 }
 
 /// Why the command line was refused.
@@ -36,7 +40,7 @@ impl fmt::Display for ArgsError {
 impl std::error::Error for ArgsError {}
 
 /// Reads the arguments after the program name. `--data-dir <folder>` and `--data-dir=<folder>`
-/// are both accepted.
+/// are both accepted, and the same for `--browser-pipe`.
 ///
 /// # Errors
 ///
@@ -45,20 +49,32 @@ pub fn parse(arguments: impl IntoIterator<Item = OsString>) -> Result<Options, A
     let mut options = Options::default();
     let mut arguments = arguments.into_iter();
     while let Some(argument) = arguments.next() {
-        let value = if argument == "--data-dir" {
-            arguments.next().ok_or(ArgsError::MissingValue)?
+        let (is_pipe, value) = if argument == "--data-dir" || argument == "--browser-pipe" {
+            let value = arguments.next().ok_or(ArgsError::MissingValue)?;
+            (argument == "--browser-pipe", value)
         } else if let Some(value) = argument
             .to_str()
             .and_then(|text| text.strip_prefix("--data-dir="))
         {
-            OsString::from(value)
+            (false, OsString::from(value))
+        } else if let Some(value) = argument
+            .to_str()
+            .and_then(|text| text.strip_prefix("--browser-pipe="))
+        {
+            (true, OsString::from(value))
         } else {
             return Err(ArgsError::Unknown(argument));
         };
         if value.is_empty() {
             return Err(ArgsError::MissingValue);
         }
-        if options.data_dir.replace(PathBuf::from(value)).is_some() {
+        let repeated = if is_pipe {
+            let text = value.to_str().ok_or(ArgsError::MissingValue)?.to_owned();
+            options.browser_pipe.replace(text).is_some()
+        } else {
+            options.data_dir.replace(PathBuf::from(value)).is_some()
+        };
+        if repeated {
             return Err(ArgsError::Repeated);
         }
     }
@@ -75,13 +91,28 @@ mod tests {
 
     #[test]
     fn no_arguments_use_the_default_folder() {
-        assert_eq!(parse_strs(&[]), Ok(Options { data_dir: None }));
+        assert_eq!(parse_strs(&[]), Ok(Options::default()));
     }
 
     #[test]
     fn data_dir_with_a_separate_value() {
         let options = parse_strs(&["--data-dir", "C:\\temp\\a b"]).expect("parsed");
         assert_eq!(options.data_dir, Some(PathBuf::from("C:\\temp\\a b")));
+    }
+
+    #[test]
+    fn browser_pipe_is_read_like_data_dir() {
+        let options =
+            parse_strs(&["--browser-pipe", "\\\\.\\pipe\\x", "--data-dir=a"]).expect("parsed");
+        assert_eq!(options.browser_pipe.as_deref(), Some("\\\\.\\pipe\\x"));
+        assert_eq!(
+            parse_strs(&["--browser-pipe=p", "--browser-pipe", "q"]),
+            Err(ArgsError::Repeated)
+        );
+        assert_eq!(
+            parse_strs(&["--browser-pipe"]),
+            Err(ArgsError::MissingValue)
+        );
     }
 
     #[test]
