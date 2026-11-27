@@ -704,7 +704,8 @@ impl App {
                 }
                 Response::UnlockShown
             }
-            Request::PasskeyCreate | Request::PasskeyGet => {
+            // step 7.4: passkey requests need the confirmation of D25
+            Request::PasskeyCreate(_) | Request::PasskeyGet(_) => {
                 Response::Error(ErrorCode::NotImplemented)
             }
             _ if self.db.is_none() => Response::Error(ErrorCode::Locked),

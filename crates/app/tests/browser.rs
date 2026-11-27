@@ -12,6 +12,7 @@ use aegis_ipc::crypto::{PairingId, PairingKey};
 use aegis_ipc::frame::{self, FrameDecoder};
 use aegis_ipc::message::{EntryId as WireId, Event as WireEvent, Inbound, MatchQuality};
 use aegis_ipc::message::{Request, Response, Secret};
+use aegis_ipc::passkey::{PasskeyGet, UserVerification};
 use aegis_ipc::session::ClientSession;
 use aegis_platform::browser::{BrowserLink, BrowserLinkEvent, ConnectionId};
 use aegis_ui_api::{Action, AppAction, Lifecycle};
@@ -414,9 +415,17 @@ fn logins_credentials_and_totp_follow_the_url_rules() {
         }),
         Response::Error(ErrorCode::NoTotp)
     );
-    // passkeys are for Phase 7
+    // passkeys wait for step 7.4
+    let get = PasskeyGet {
+        url: "https://mail.example.net/".into(),
+        rp_id: None,
+        challenge: vec![7; 32],
+        allow: Vec::new(),
+        user_verification: UserVerification::Preferred,
+        cross_origin: false,
+    };
     assert_eq!(
-        peer.ask(&Request::PasskeyGet),
+        peer.ask(&Request::PasskeyGet(Box::new(get))),
         Response::Error(ErrorCode::NotImplemented)
     );
 }
