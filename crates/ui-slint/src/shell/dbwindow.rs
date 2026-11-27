@@ -39,6 +39,7 @@ fn labels(catalog: &Catalog) -> DbLabels {
         no_key_file: label(catalog, TextKey::UnlockNoKeyFile),
         key_file_set: label(catalog, TextKey::DbKeyFileSet),
         key_file_pending: label(catalog, TextKey::DbKeyFilePending),
+        credentials_locked: label(catalog, TextKey::DbCredentialsLocked),
         browse: label(catalog, TextKey::Browse),
         change_key_file: label(catalog, TextKey::DbChangeKeyFile),
         generate_key_file: label(catalog, TextKey::CreateKeyFileGenerate),
@@ -118,6 +119,7 @@ pub(super) fn sync(window: &WindowState, inner: &Inner, state: &Snapshot, dirty:
     ds.set_limits(limits_data(&view.limits));
     ds.set_has_password(view.has_password);
     ds.set_has_key_file(view.has_key_file);
+    ds.set_credentials_locked(view.credentials_locked);
     let mut staging = inner.db_staging.get();
     staging.answered(&view);
     inner.db_staging.set(staging);

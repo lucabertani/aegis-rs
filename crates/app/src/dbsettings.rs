@@ -186,6 +186,7 @@ impl DbSettingsDraft {
             has_password: self.password_after(),
             has_key_file: self.key_file_after(),
             format: self.format.clone(),
+            credentials_locked: self.custody_only,
             dirty: self.is_dirty(),
             busy: false,
             error: self.error.as_ref().map(|msg| texts.msg(msg)),

@@ -44,6 +44,7 @@ export struct DbLabels {
     no-key-file: string,
     key-file-set: string,
     key-file-pending: string,
+    credentials-locked: string,
     browse: string,
     change-key-file: string,
     generate-key-file: string,
@@ -81,6 +82,9 @@ export global DbSettingsState {
     // the master key as the draft would leave it
     in property <bool> has-password: false;
     in property <bool> has-key-file: false;
+    // the master key and the encryption cannot change in this session (the database was opened
+    // without the master password): those controls are off and a message says why
+    in property <bool> credentials-locked: false;
     // a change the app holds in the draft, until the window is applied or closed
     in property <bool> password-staged: false;
     in property <bool> key-file-staged: false;
@@ -147,6 +151,8 @@ component FormCheckBox inherits CheckBox {
 export component DbSettingsScreen inherits Rectangle {
     property <int> refocus: DbSettingsState.refocus;
     property <bool> locked: DbSettingsState.busy;
+    // the controls of the master key and of the encryption
+    property <bool> key-locked: DbSettingsState.busy || DbSettingsState.credentials-locked;
 
     // scrolls the form so that a control that took the keyboard is in view
     function reveal(y: length, h: length) {
@@ -373,6 +379,12 @@ export component DbSettingsScreen inherits Rectangle {
                     SectionHeader {
                         text: DbSettingsState.t.master-key;
                     }
+                    if DbSettingsState.credentials-locked: Text {
+                        text: DbSettingsState.t.credentials-locked;
+                        color: Skin.text-secondary;
+                        font-size: Skin.font-size-small;
+                        wrap: word-wrap;
+                    }
                     FormRow {
                         label: DbSettingsState.t.password;
                         SecondaryLabel {
@@ -384,7 +396,7 @@ export component DbSettingsScreen inherits Rectangle {
                             revealed <=> DbSettingsState.password-revealed;
                             show-tooltip: DbSettingsState.t.show;
                             hide-tooltip: DbSettingsState.t.hide;
-                            enabled: !root.locked;
+                            enabled: !root.key-locked;
                             focus-gained(y, h) => {
                                 root.reveal(y, h);
                             }
@@ -398,7 +410,7 @@ export component DbSettingsScreen inherits Rectangle {
                             placeholder: DbSettingsState.t.repeat-password;
                             show-tooltip: DbSettingsState.t.show;
                             hide-tooltip: DbSettingsState.t.hide;
-                            enabled: !root.locked;
+                            enabled: !root.key-locked;
                             focus-gained(y, h) => {
                                 root.reveal(y, h);
                             }
@@ -411,7 +423,7 @@ export component DbSettingsScreen inherits Rectangle {
                             alignment: start;
                             FormButton {
                                 text: DbSettingsState.t.change-password;
-                                enabled: !root.locked && DbSettingsState.new-password != "";
+                                enabled: !root.key-locked && DbSettingsState.new-password != "";
                                 focus-gained(y, h) => {
                                     root.reveal(y, h);
                                 }
@@ -421,7 +433,7 @@ export component DbSettingsScreen inherits Rectangle {
                             }
                             FormButton {
                                 text: DbSettingsState.t.remove-password;
-                                enabled: !root.locked && DbSettingsState.has-password
+                                enabled: !root.key-locked && DbSettingsState.has-password
                                     && DbSettingsState.has-key-file;
                                 focus-gained(y, h) => {
                                     root.reveal(y, h);
@@ -451,7 +463,7 @@ export component DbSettingsScreen inherits Rectangle {
                                 text <=> DbSettingsState.key-path;
                                 placeholder: DbSettingsState.t.key-file;
                                 clearable: false;
-                                enabled: !root.locked;
+                                enabled: !root.key-locked;
                                 focus-gained(y, h) => {
                                     root.reveal(y, h);
                                 }
@@ -461,7 +473,7 @@ export component DbSettingsScreen inherits Rectangle {
                             }
                             FormButton {
                                 text: DbSettingsState.t.browse;
-                                enabled: !root.locked;
+                                enabled: !root.key-locked;
                                 focus-gained(y, h) => {
                                     root.reveal(y, h);
                                 }
@@ -477,7 +489,7 @@ export component DbSettingsScreen inherits Rectangle {
                                 alignment: start;
                                 FormButton {
                                     text: DbSettingsState.t.change-key-file;
-                                    enabled: !root.locked && DbSettingsState.key-path != "";
+                                    enabled: !root.key-locked && DbSettingsState.key-path != "";
                                     focus-gained(y, h) => {
                                         root.reveal(y, h);
                                     }
@@ -490,7 +502,7 @@ export component DbSettingsScreen inherits Rectangle {
                                 alignment: start;
                                 FormButton {
                                     text: DbSettingsState.t.generate-key-file;
-                                    enabled: !root.locked && DbSettingsState.key-path != "";
+                                    enabled: !root.key-locked && DbSettingsState.key-path != "";
                                     focus-gained(y, h) => {
                                         root.reveal(y, h);
                                     }
@@ -503,7 +515,7 @@ export component DbSettingsScreen inherits Rectangle {
                                 alignment: start;
                                 FormButton {
                                     text: DbSettingsState.t.remove-key-file;
-                                    enabled: !root.locked && DbSettingsState.has-key-file
+                                    enabled: !root.key-locked && DbSettingsState.has-key-file
                                         && DbSettingsState.has-password;
                                     focus-gained(y, h) => {
                                         root.reveal(y, h);
@@ -530,7 +542,7 @@ export component DbSettingsScreen inherits Rectangle {
                             t: DbSettingsState.ct;
                             value <=> DbSettingsState.crypto;
                             limits: DbSettingsState.limits;
-                            enabled: !root.locked;
+                            enabled: !root.key-locked;
                             focus-gained(y, h) => {
                                 root.reveal(y, h);
                             }

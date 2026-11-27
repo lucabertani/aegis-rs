@@ -77,6 +77,8 @@ pub(crate) struct DbView {
     pub limits: LimitsView,
     pub has_password: bool,
     pub has_key_file: bool,
+    /// The master key and the encryption settings cannot change in this session (D94/330).
+    pub credentials_locked: bool,
     pub format: String,
     pub dirty: bool,
     pub busy: bool,
@@ -101,6 +103,7 @@ pub(crate) fn view(settings: &DatabaseSettings) -> DbView {
         limits: unlock::limits_view(&settings.crypto_limits),
         has_password: settings.has_password,
         has_key_file: settings.has_key_file,
+        credentials_locked: settings.credentials_locked,
         format: settings.format.clone(),
         dirty: settings.dirty,
         busy: settings.busy,
@@ -329,6 +332,7 @@ mod tests {
             crypto_limits: limits(),
             has_password: true,
             has_key_file: false,
+            credentials_locked: false,
             format: "KDBX 4.1".to_owned(),
             dirty: false,
             busy: false,
@@ -343,6 +347,16 @@ mod tests {
             Action::DatabaseSettings(action) => action,
             other => panic!("not a database settings action: {other:?}"),
         }
+    }
+
+    #[test]
+    fn the_view_carries_credentials_locked() {
+        assert!(!view(&settings()).credentials_locked);
+        let locked = DatabaseSettings {
+            credentials_locked: true,
+            ..settings()
+        };
+        assert!(view(&locked).credentials_locked);
     }
 
     #[test]

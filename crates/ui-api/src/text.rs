@@ -264,6 +264,7 @@ text_keys! {
     DbKeyFileSet = "db.key_file_set",
     DbPasswordPending = "db.password_pending",
     DbKeyFilePending = "db.key_file_pending",
+    DbCredentialsLocked = "db.credentials_locked",
     // Passkeys (Phase 7)
     PasskeyListTitle = "passkey.list_title",
     PasskeyRelyingParty = "passkey.relying_party",
