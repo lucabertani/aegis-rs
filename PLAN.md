@@ -216,7 +216,7 @@ Obiettivo: trovare il framework con **la grafica migliore tra quelli che stanno 
 | 5.2 | Server named pipe nell'app, attivo anche in tray | sonnet | 5.1, 2.2 | memcheck V2 con client connesso | ✅ (3,2 MB in tray con un client collegato; unito il 2026-11-28) |
 | 5.3 | `nm-host`: ponte stdio ↔ pipe | sonnet | 5.1 | Eseguibile < 300 KB | ✅ (178 KB; domande 390–391) |
 | 5.4 | Registrazione native messaging per Firefox, Chrome, Edge + approvazione del browser nell'app | sonnet | 5.2, 5.3 | — | 🔄 partito il 2026-11-28 (host `com.aegis.nm`, id Firefox `aegis@aegis.local`: D94/410–411) |
-| 5.5 | Adeguamento deciso con D94/390: `nm-host` con l'app spenta risponde col codice apposito `app_unavailable` (protocollo, `docs/protocol.md`, estensione) | sonnet | 5.3, 6.1 | Test | ✅ (nm-host 181 KB; ritenta la pipe a ogni messaggio; domande 450–453) |
+| 5.5 | Adeguamento deciso con D94/390: `nm-host` con l'app spenta risponde col codice apposito `app_unavailable` (protocollo, `docs/protocol.md`, estensione) | sonnet | 5.3, 6.1 | Test | ✅ (nm-host 181 KB; ritenta la pipe a ogni messaggio; D95) |
 
 ### Fase 6 — Estensione (`extension/`) — priorità Firefox, poi Chrome ed Edge
 
@@ -226,7 +226,7 @@ Obiettivo: trovare il framework con **la grafica migliore tra quelli che stanno 
 | 6.2 | Rilevamento campi username/password: pagine dinamiche, iframe, login in due passaggi | sonnet | 6.1 | Suite di pagine di prova locali | ⬜ |
 | 6.3 | Iconcina nel campo + menu a tendina; con una sola corrispondenza compila direttamente | sonnet | 6.2 | UI isolata dalla pagina | ⬜ |
 | 6.4 | Compilazione compatibile con React / Vue / Angular | sonnet | 6.3 | Pagine di prova | ⬜ |
-| 6.5 | Popup dell'estensione: stato connessione, db bloccato (comportamento da D23), entry del sito | sonnet | 6.1, D23 | — | ⬜ |
+| 6.5 | Popup dell'estensione: stato connessione, db bloccato (comportamento da D23), entry del sito; con `app_unavailable` decidere se ritentare mentre il popup è aperto (D95/450) | sonnet | 6.1, D23 | — | ⬜ |
 | 6.6 | Proposta di salvataggio di nuove credenziali e di aggiornamento della password cambiata | sonnet | 6.4 | — | ⬜ |
 | 6.7 | Compilazione del TOTP nei campi del secondo fattore | sonnet | 6.4 | — | ⬜ |
 | 6.8 | Revisione di sicurezza: phishing per dominio, iframe di altra origine, permessi minimi | opus | 6.6 | Report + correzioni | ⬜ |
@@ -276,12 +276,7 @@ Obiettivo: trovare il framework con **la grafica migliore tra quelli che stanno 
 
 Le nuove domande vanno aggiunte qui, numerate da 470 in poi.
 
-| # | Domanda | Opzioni | Raccomandazione |
-|---|---------|---------|-----------------|
-| 450 | (5.5) Quando l'estensione riceve `app_unavailable`, quando riprova? | A) alla prossima azione (ping, popup), nessun polling; B) ogni 5–10 s in background finché l'app non c'è; C) solo mentre il popup è aperto | A ora, C nello step 6.5 |
-| 451 | (5.5) `nm-host` ritenta la pipe a ogni messaggio del browser, senza pause: serve un limite? | A) nessun limite, il ritmo lo decide l'estensione; B) pausa minima tra due tentativi | A |
-| 452 | (5.5) `nm-host` apre la pipe solo al primo messaggio del browser (prima non legge eventi dell'app) | A) così, il protocollo parte sempre da `hello`; B) aprirla all'avvio e ritentare dopo | A |
-| 453 | (5.5) La risposta `app_unavailable` non è autenticata: un processo locale che finge di essere `nm-host` può solo far vedere "app spenta". Accettabile (stesso confine di R4)? | A) sì, nessuna azione; B) cercare una protezione | A |
+Nessuna domanda aperta.
 
 Intervalli riservati agli step in corso: 4.8 → 430–439; 5.4 → 460–469.
 
