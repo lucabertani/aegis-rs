@@ -5,7 +5,7 @@
   "type": "module",
   "description": "Aegis browser extension (Manifest V3, Firefox / Chrome / Edge)",
   "engines": {
-    "node": ">=22.18"
+    "node": ">=22.22"
   },
   "scripts": {
     "build": "node build.mjs",
