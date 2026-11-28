@@ -147,6 +147,7 @@ Parte del piano: vedi [`PLAN.md`](../../PLAN.md). Una riga per step chiuso, risp
 | 2026-11-28 | 6.3 | ✅ | Domande 500–505 chiuse (D99: tutte le raccomandazioni); 501 e 505 passano al 6.5. Prova in un browser vero da fare insieme al ping/pong del 6.1. |
 | 2026-11-28 | 6.4 | 🔄 unito | Eseguito da `sonnet` (commit `00cf752`, solo `extension/`), unito con `55de4c8`. `src/ui/fill.ts` riscritto: per ogni campo focus, un `keydown`/`keyup` "Unidentified", valore scritto col setter nativo del prototipo (React), `input` come `InputEvent` `insertReplacementText` senza `data` (nessun segreto nell'evento), `change`, `blur`; poi il focus torna dov'era. Campi `readonly`/`disabled` mai toccati; un campo con un valore diverso già scritto resta com'è; valore più lungo di `maxlength`: nulla scritto e messaggio nel menu. Pagine di prova che imitano React, Vue, Angular e una pagina vanilla (nessun framework vero). Nessuna dipendenza nuova. **Gate rieseguiti dall'orchestratore** nel worktree e su `main`: build dei tre browser, type-check, **96 test** verdi (erano 81). Non provato in un browser vero né coi framework veri. Worktree e branch tolti. Domande 510–514. |
 | 2026-11-28 | 6.5 | 🔄 | Partito con `sonnet` in parallelo al 4.13 (domande 520–529), solo `extension/`. |
+| 2026-11-28 | 6.4 | ✅ | Domande 510–514 chiuse (D100: tutte le raccomandazioni). La 511 B (messaggio "campo già compilato") è stata aggiunta al compito del 6.5, che lavora sugli stessi file. |
 
 ## Archivio: "Stato attuale" com'era fino al 2026-11-26
 
