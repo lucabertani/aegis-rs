@@ -13,7 +13,7 @@ Password manager personale su archivio `.kdbx`: app desktop nativa in Rust + est
 ## Stato attuale
 
 - **Fase corrente:** Fasi 4–7 in parallelo. Fasi 0–3 complete. Uniti a `main` il 2026-11-26: 4.11, 5.1, 4.5, 4.10, 4.6, 7.1, 5.3, 4.7, 6.1, 7.2 (rapporti dei subagent nel Log). Chiusi del tutto: 5.1, 5.3, 7.1, 7.2. Uniti il 2026-11-28 e chiusi: 5.2, 4.12, 5.5, 4.8, 5.4. Uniti ma da chiudere: 4.5, 4.6, 4.7, 4.10, 4.11 (prove con la tastiera dell'orchestratore), 6.1 (ping/pong da Firefox, ora possibile dopo il 5.4), 7.5 (prova sull'eseguibile vero). Prossimi: 4.13, 6.2.
-- **Ripreso il 2026-11-28.** Domande 430–435 e 460–464 chiuse (D96): nuovi step 4.14 e 5.6; domanda 470 chiusa (D97). **In corso:** 4.13 (`opus`, domande 480–489) e 6.2 (`sonnet`, domande 490–499), in parallelo nei loro worktree. Poi: 4.14, 5.6 (D97: prima chiedere all'utente la cartella della chiave privata), prove con la tastiera dell'orchestratore. Da togliere a mano: `.claude/worktrees/agent-a08c08ab54b3531a6` (64 MB di `target/`; cancellazione negata dai permessi). **Attenzione (5.4, D96/461):** un avvio di `aegis` senza `--data-dir` scrive in silenzio nel registro dell'utente la registrazione native messaging di Firefox.
+- **Ripreso il 2026-11-28.** Domande 430–435 e 460–464 chiuse (D96): nuovi step 4.14 e 5.6; domanda 470 chiusa (D97). 6.2 unito e chiuso (D98). **In corso:** 4.13 (`opus`, domande 480–489) e 6.3 (`sonnet`, domande 500–509), in parallelo nei loro worktree. Poi: 4.14, 5.6 (D97: prima chiedere all'utente la cartella della chiave privata), prove con la tastiera dell'orchestratore. Da togliere a mano: `.claude/worktrees/agent-a08c08ab54b3531a6` (64 MB di `target/`; cancellazione negata dai permessi). **Attenzione (5.4, D96/461):** un avvio di `aegis` senza `--data-dir` scrive in silenzio nel registro dell'utente la registrazione native messaging di Firefox.
 - **Scelte di fondo:** GUI Slint 1.18.1 con renderer software (D33), crate `ui-slint`; KDBX con la copia nostra di `keepass` 0.17.0 in `vendor/keepass` (D36); `platform` usa solo la crate `windows` (D66); toolchain Rust 1.100.0; codice nostro sempre formattato con `cargo fmt`, `vendor/keepass` escluso (D69).
 - **Problema noto:** con 5.000 voci V1 è superato (26,4 MB aperta, misura del 4.8): step 4.13. V2 con un db aperto risolto dal 4.8 (memcheck dell'orchestratore su `main` (`2be6e93`) a macchina scarica: 499 voci 17,3 MB aperta, **1,9 MB in tray**; senza db 12,5 MB aperta, 3,2 MB in tray; avvio 58 ms; eseguibile 17,0 MB). Con 5.000 voci la riapertura del popup dal db parcheggiato costa ~90 ms lato app (V4: domanda 430). Dal 4.11 in poi i subagent misurano circa 12,5 MB aperta senza db contro gli 8,3 MB del 4.4b, con la macchina carica; rimisurato dall'orchestratore il 2026-11-27 a macchina scarica su `main` (`7d6eeea`): **13,1 MB aperta, 3,9 MB in tray**, avvio 123 ms, eseguibile 16,0 MB. L'aumento è reale (dentro V1 e V2), causa non indagata.
 - **Demo della GUI** (`cargo run --release -p aegis-ui-slint --example <nome>`): `gallery` (componenti, `docs/gui-4.1/`); `main_window_demo` (`-- --entries 5000 --light --italian --dialog --notice`, `docs/gui-4.2/`); `unlock_demo` (`-- --light --italian --create --busy --error --hello --key-file`, password `demo`, `docs/gui-4.3/`, `docs/gui-4.11/`); `editor_demo` (`-- --editor --new --light --italian --select --generator --code --left <n>`, `docs/gui-4.4a/`, `docs/gui-4.4b/`, `docs/gui-4.5/`); `settings_demo` (`docs/gui-4.6/`); `dbsettings_demo` (`-- --custody`, `docs/gui-4.10/`); `quick_demo` (`-- --stay --entries 200 --italian --light --locked --measure N`, `docs/gui-4.7/`).
@@ -225,8 +225,8 @@ Obiettivo: trovare il framework con **la grafica migliore tra quelli che stanno 
 | ID | Step | Modello | Dipende | Accettazione | Stato |
 |----|------|---------|---------|--------------|-------|
 | 6.1 | Scaffolding Manifest V3, build, connessione al native host | haiku | 5.3, D32 | Ping/pong con l'app da Firefox | 🔄 unito il 2026-11-26 (eseguito da sonnet; 28 test con gli stessi byte di `ipc`); ping/pong da Firefox dopo 5.2 e 5.4; domande 410–411 |
-| 6.2 | Rilevamento campi username/password: pagine dinamiche, iframe, login in due passaggi | sonnet | 6.1 | Suite di pagine di prova locali | 🔄 finito (49 test), da unire dopo la domanda 495 |
-| 6.3 | Iconcina nel campo + menu a tendina; con una sola corrispondenza compila direttamente | sonnet | 6.2 | UI isolata dalla pagina | ⬜ |
+| 6.2 | Rilevamento campi username/password: pagine dinamiche, iframe, login in due passaggi | sonnet | 6.1 | Suite di pagine di prova locali | ✅ (49 test; non provato in un browser vero; D98) |
+| 6.3 | Iconcina nel campo + menu a tendina; con una sola corrispondenza compila direttamente | sonnet | 6.2 | UI isolata dalla pagina | 🔄 |
 | 6.4 | Compilazione compatibile con React / Vue / Angular | sonnet | 6.3 | Pagine di prova | ⬜ |
 | 6.5 | Popup dell'estensione: stato connessione, db bloccato (comportamento da D23), entry del sito; con `app_unavailable` decidere se ritentare mentre il popup è aperto (D95/450) | sonnet | 6.1, D23 | — | ⬜ |
 | 6.6 | Proposta di salvataggio di nuove credenziali e di aggiornamento della password cambiata | sonnet | 6.4 | — | ⬜ |
@@ -276,17 +276,10 @@ Obiettivo: trovare il framework con **la grafica migliore tra quelli che stanno 
 
 ## Domande aperte
 
-Le nuove domande vanno aggiunte qui, numerate da 471 in poi (480–489 riservate al 4.13, 490–499 al 6.2).
+Le nuove domande vanno aggiunte qui, numerate da 471 in poi (480–489 riservate al 4.13, 500–509 al 6.3).
 
 | # | Domanda | Opzioni | Raccomandazione |
 |---|---------|---------|-----------------|
-| 490 | (6.2) Iframe della stessa origine | A) ogni frame rileva per sé (`all_frames`), il genitore non scende nei frame: niente doppioni, stesso comportamento delle altre origini; B) il genitore scende anche nei frame della stessa origine | A |
-| 491 | (6.2) Sensibilità del primo passo di un login in due passaggi (campo di testo da solo) | A) punteggio minimo 2; B) 3, più prudente: perde i campi email col solo pulsante "Continua"; C) 1: prende più login ma anche newsletter e contatti | A |
-| 492 | (6.2) Password da sola, senza username vicino | A) sempre trattata come secondo passo di un login, anche su pagine "conferma la password" (un falso positivo costa un'icona in più); B) solo se la pagina ha segnali di login | A |
-| 493 | (6.2) Password con "new"/"confirm"/"repeat" nel nome | A) esclusa dai login; B) rilevata comunque | A |
-| 494 | (6.2) Segnalare anche registrazione e cambio password come tipo a parte | A) no, solo i campi di login; B) sì, ma nello step 6.6 (proposta di salvataggio), non ora | B |
-| 495 | (6.2) Nuova dipendenza di sviluppo `jsdom` 31.0.1 (solo per i test, non finisce nell'estensione; vuole Node ≥ 22.22) | A) approvarla e alzare `engines` a Node ≥ 22.22; B) rifiutarla: test solo sulle euristiche pure, senza pagine | A |
-
-In corso: 4.13. Il 6.2 è finito, da unire dopo la risposta alla 495.
+Nessuna domanda aperta. In corso: 4.13 e 6.3.
 
 ---
