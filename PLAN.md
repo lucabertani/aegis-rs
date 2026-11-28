@@ -13,7 +13,7 @@ Password manager personale su archivio `.kdbx`: app desktop nativa in Rust + est
 ## Stato attuale
 
 - **Fase corrente:** Fasi 4–7 in parallelo. Fasi 0–3 complete. Uniti a `main` il 2026-11-26: 4.11, 5.1, 4.5, 4.10, 4.6, 7.1, 5.3, 4.7, 6.1, 7.2 (rapporti dei subagent nel Log). Chiusi del tutto: 5.1, 5.3, 7.1, 7.2. Uniti il 2026-11-28 e chiusi: 5.2, 4.12, 5.5, 4.8, 5.4. Uniti ma da chiudere: 4.5, 4.6, 4.7, 4.10, 4.11 (prove con la tastiera dell'orchestratore), 6.1 (ping/pong da Firefox, ora possibile dopo il 5.4), 7.5 (prova sull'eseguibile vero). Prossimi: 4.13, 6.2.
-- **Ripreso il 2026-11-28.** Domande 430–435 e 460–464 chiuse (D96): nuovi step 4.14 e 5.6; domanda 470 chiusa (D97). 6.2 unito e chiuso (D98). **In corso:** 4.13 (`opus`, domande 480–489) e 6.4 (`sonnet`, domande 510–519), in parallelo; 6.3 unito e chiuso (D99) nei loro worktree. Poi: 4.14, 5.6 (D97: prima chiedere all'utente la cartella della chiave privata), prove con la tastiera dell'orchestratore. Da togliere a mano: `.claude/worktrees/agent-a08c08ab54b3531a6` (64 MB di `target/`; cancellazione negata dai permessi). **Attenzione (5.4, D96/461):** un avvio di `aegis` senza `--data-dir` scrive in silenzio nel registro dell'utente la registrazione native messaging di Firefox.
+- **Ripreso il 2026-11-28.** Domande 430–435 e 460–464 chiuse (D96): nuovi step 4.14 e 5.6; domanda 470 chiusa (D97). 6.2 unito e chiuso (D98). **In corso:** 4.13 (`opus`, domande 480–489) e 6.5 (`sonnet`, domande 520–529), in parallelo; 6.3 unito e chiuso (D99); 6.4 unito (domande 510–514) nei loro worktree. Poi: 4.14, 5.6 (D97: prima chiedere all'utente la cartella della chiave privata), prove con la tastiera dell'orchestratore. Da togliere a mano: `.claude/worktrees/agent-a08c08ab54b3531a6` (64 MB di `target/`; cancellazione negata dai permessi). **Attenzione (5.4, D96/461):** un avvio di `aegis` senza `--data-dir` scrive in silenzio nel registro dell'utente la registrazione native messaging di Firefox.
 - **Scelte di fondo:** GUI Slint 1.18.1 con renderer software (D33), crate `ui-slint`; KDBX con la copia nostra di `keepass` 0.17.0 in `vendor/keepass` (D36); `platform` usa solo la crate `windows` (D66); toolchain Rust 1.100.0; codice nostro sempre formattato con `cargo fmt`, `vendor/keepass` escluso (D69).
 - **Problema noto:** con 5.000 voci V1 è superato (26,4 MB aperta, misura del 4.8): step 4.13. V2 con un db aperto risolto dal 4.8 (memcheck dell'orchestratore su `main` (`2be6e93`) a macchina scarica: 499 voci 17,3 MB aperta, **1,9 MB in tray**; senza db 12,5 MB aperta, 3,2 MB in tray; avvio 58 ms; eseguibile 17,0 MB). Con 5.000 voci la riapertura del popup dal db parcheggiato costa ~90 ms lato app (V4: domanda 430). Dal 4.11 in poi i subagent misurano circa 12,5 MB aperta senza db contro gli 8,3 MB del 4.4b, con la macchina carica; rimisurato dall'orchestratore il 2026-11-27 a macchina scarica su `main` (`7d6eeea`): **13,1 MB aperta, 3,9 MB in tray**, avvio 123 ms, eseguibile 16,0 MB. L'aumento è reale (dentro V1 e V2), causa non indagata.
 - **Demo della GUI** (`cargo run --release -p aegis-ui-slint --example <nome>`): `gallery` (componenti, `docs/gui-4.1/`); `main_window_demo` (`-- --entries 5000 --light --italian --dialog --notice`, `docs/gui-4.2/`); `unlock_demo` (`-- --light --italian --create --busy --error --hello --key-file`, password `demo`, `docs/gui-4.3/`, `docs/gui-4.11/`); `editor_demo` (`-- --editor --new --light --italian --select --generator --code --left <n>`, `docs/gui-4.4a/`, `docs/gui-4.4b/`, `docs/gui-4.5/`); `settings_demo` (`docs/gui-4.6/`); `dbsettings_demo` (`-- --custody`, `docs/gui-4.10/`); `quick_demo` (`-- --stay --entries 200 --italian --light --locked --measure N`, `docs/gui-4.7/`).
@@ -227,8 +227,8 @@ Obiettivo: trovare il framework con **la grafica migliore tra quelli che stanno 
 | 6.1 | Scaffolding Manifest V3, build, connessione al native host | haiku | 5.3, D32 | Ping/pong con l'app da Firefox | 🔄 unito il 2026-11-26 (eseguito da sonnet; 28 test con gli stessi byte di `ipc`); ping/pong da Firefox dopo 5.2 e 5.4; domande 410–411 |
 | 6.2 | Rilevamento campi username/password: pagine dinamiche, iframe, login in due passaggi | sonnet | 6.1 | Suite di pagine di prova locali | ✅ (49 test; non provato in un browser vero; D98) |
 | 6.3 | Iconcina nel campo + menu a tendina; con una sola corrispondenza compila direttamente | sonnet | 6.2 | UI isolata dalla pagina | ✅ (81 test; D99; prova in un browser vero insieme al ping/pong del 6.1) |
-| 6.4 | Compilazione compatibile con React / Vue / Angular | sonnet | 6.3 | Pagine di prova | 🔄 |
-| 6.5 | Popup dell'estensione: stato connessione, db bloccato (comportamento da D23), entry del sito; con `app_unavailable` decidere se ritentare mentre il popup è aperto (D95/450); comando configurabile `commands` per aprire il menu (D99/501); voce del primo passo in `storage.session` (D99/505) | sonnet | 6.1, D23 | — | ⬜ |
+| 6.4 | Compilazione compatibile con React / Vue / Angular | sonnet | 6.3 | Pagine di prova | 🔄 unito il 2026-11-28 (96 test); da chiudere: domande 510–514, prova in un browser vero |
+| 6.5 | Popup dell'estensione: stato connessione, db bloccato (comportamento da D23), entry del sito; con `app_unavailable` decidere se ritentare mentre il popup è aperto (D95/450); comando configurabile `commands` per aprire il menu (D99/501); voce del primo passo in `storage.session` (D99/505) | sonnet | 6.1, D23 | — | 🔄 |
 | 6.6 | Proposta di salvataggio di nuove credenziali e di aggiornamento della password cambiata | sonnet | 6.4 | — | ⬜ |
 | 6.7 | Compilazione del TOTP nei campi del secondo fattore | sonnet | 6.4 | — | ⬜ |
 | 6.8 | Revisione di sicurezza: phishing per dominio, iframe di altra origine, permessi minimi | opus | 6.6 | Report + correzioni | ⬜ |
@@ -276,11 +276,16 @@ Obiettivo: trovare il framework con **la grafica migliore tra quelli che stanno 
 
 ## Domande aperte
 
-Le nuove domande vanno aggiunte qui, numerate da 471 in poi (480–489 riservate al 4.13, 510–519 al 6.4).
+Le nuove domande vanno aggiunte qui, numerate da 471 in poi (480–489 riservate al 4.13, 520–529 al 6.5).
 
 | # | Domanda | Opzioni | Raccomandazione |
 |---|---------|---------|-----------------|
+| 510 | (6.4) Eventi di tastiera finti durante la compilazione | A) un `keydown`/`keyup` per campo; B) nessuno: le pagine che abilitano il pulsante solo su `keyup` restano bloccate; C) uno per carattere: lento e passa alla pagina la password tasto per tasto | A |
+| 511 | (6.4) Il campo contiene già un valore diverso (scritto a mano, dal sito o dal browser): oggi resta com'è senza dire nulla | A) così; B) resta com'è e il menu dice "campo già compilato"; C) sovrascrivere sempre, l'utente ha scelto la voce; D) sovrascrivere dopo una conferma nel menu | B (D se si vuole più prudenza) |
+| 512 | (6.4) Valore più lungo del `maxlength` del campo | A) non scrivere nulla e dirlo nel menu; B) tagliarlo (la password sarebbe sbagliata); C) scriverlo comunque | A |
+| 513 | (6.4) Alla fine ogni campo compilato perde il focus, che torna dov'era: una pagina che mostra errori all'uscita dal campo potrebbe farli lampeggiare | A) così; B) lasciare il focus sull'ultimo campo | A, da rivedere dopo le prove a mano |
+| 514 | (6.4) Campo che contiene già lo stesso valore | A) mandare comunque gli eventi, per allineare il modello della pagina; B) saltarlo | A |
 
-Nessuna domanda aperta. In corso: 4.13 e 6.4.
+In corso: 4.13 e 6.5.
 
 ---
