@@ -12,8 +12,8 @@ Password manager personale su archivio `.kdbx`: app desktop nativa in Rust + est
 
 ## Stato attuale
 
-- **Fase corrente:** Fasi 4–7 in parallelo. Fasi 0–3 complete. Uniti a `main` il 2026-11-26: 4.11, 5.1, 4.5, 4.10, 4.6, 7.1, 5.3, 4.7, 6.1, 7.2 (rapporti dei subagent nel Log). Chiusi del tutto: 5.1, 5.3, 7.1, 7.2. Uniti il 2026-11-28: 5.2 (chiuso), 7.5, 4.12. Uniti ma da chiudere: 4.5, 4.6, 4.7, 4.10, 4.11, 4.12 (memcheck a macchina scarica e prove con la tastiera dell'orchestratore), 6.1 (ping/pong da Firefox, dopo 5.4), 7.5 (prova sull'eseguibile vero). In corso: 4.8, 5.5. Pronti dopo: 4.13 (dopo 4.8), 5.4.
-- **Ripreso il 2026-11-28 (seconda volta, dopo un'interruzione).** 4.12 unito a `main` (`dad55c1`), worktree tolto; il 4.8 si era fermato col WIP `2f6c458` più modifiche non committate: ripartito con `opus` nello stesso worktree. **In corso (2 subagent, D93):** 4.8 (opzione B, D94/370; domande 430–439) e 5.5 (domande 450–459). Poi: 4.13, 5.4; memcheck del 4.12 e prove con la tastiera dell'orchestratore.
+- **Fase corrente:** Fasi 4–7 in parallelo. Fasi 0–3 complete. Uniti a `main` il 2026-11-26: 4.11, 5.1, 4.5, 4.10, 4.6, 7.1, 5.3, 4.7, 6.1, 7.2 (rapporti dei subagent nel Log). Chiusi del tutto: 5.1, 5.3, 7.1, 7.2. Uniti il 2026-11-28: 5.2 (chiuso), 7.5, 4.12, 5.5 (chiuso). Uniti ma da chiudere: 4.5, 4.6, 4.7, 4.10, 4.11, 4.12 (memcheck a macchina scarica e prove con la tastiera dell'orchestratore), 6.1 (ping/pong da Firefox, dopo 5.4), 7.5 (prova sull'eseguibile vero). In corso: 4.8, 5.4. Pronto dopo: 4.13 (dopo 4.8).
+- **Ripreso il 2026-11-28 (seconda volta, dopo un'interruzione).** 4.12 unito a `main` (`dad55c1`), worktree tolto; il 4.8 si era fermato col WIP `2f6c458` più modifiche non committate: ripartito con `opus` nello stesso worktree. 5.5 chiuso e unito (`264ce94`). **In corso (2 subagent, D93):** 4.8 (opzione B, D94/370; domande 430–439) e 5.4 (domande 460–469). Poi: 4.13; memcheck del 4.12 e prove con la tastiera dell'orchestratore. Da togliere a mano: `.claude/worktrees/agent-a08c08ab54b3531a6/target` (64 MB, bloccato da rust-analyzer).
 - **Scelte di fondo:** GUI Slint 1.18.1 con renderer software (D33), crate `ui-slint`; KDBX con la copia nostra di `keepass` 0.17.0 in `vendor/keepass` (D36); `platform` usa solo la crate `windows` (D66); toolchain Rust 1.100.0; codice nostro sempre formattato con `cargo fmt`, `vendor/keepass` escluso (D69).
 - **Problema noto:** con un database aperto la memoria in tray supera V2 (7,6–7,8 MB con 499 voci, 17,3–18,4 MB con 5.000, misure del 4.8); con 5.000 voci anche V1 è superato (23,7–27,7 MB aperta). Il 4.8 ha misurato dove va la memoria (il solo modello del core: 3,6 MB con 499 voci, di cui 2,35 MB di allegati; 8,8 MB con 5.000): serve una scelta, domande 370–372. Dal 4.11 in poi i subagent misurano circa 12,5 MB aperta senza db contro gli 8,3 MB del 4.4b, con la macchina carica; rimisurato dall'orchestratore il 2026-11-27 a macchina scarica su `main` (`7d6eeea`): **13,1 MB aperta, 3,9 MB in tray**, avvio 123 ms, eseguibile 16,0 MB. L'aumento è reale (dentro V1 e V2), causa non indagata.
 - **Demo della GUI** (`cargo run --release -p aegis-ui-slint --example <nome>`): `gallery` (componenti, `docs/gui-4.1/`); `main_window_demo` (`-- --entries 5000 --light --italian --dialog --notice`, `docs/gui-4.2/`); `unlock_demo` (`-- --light --italian --create --busy --error --hello --key-file`, password `demo`, `docs/gui-4.3/`, `docs/gui-4.11/`); `editor_demo` (`-- --editor --new --light --italian --select --generator --code --left <n>`, `docs/gui-4.4a/`, `docs/gui-4.4b/`, `docs/gui-4.5/`); `settings_demo` (`docs/gui-4.6/`); `dbsettings_demo` (`-- --custody`, `docs/gui-4.10/`); `quick_demo` (`-- --stay --entries 200 --italian --light --locked --measure N`, `docs/gui-4.7/`).
@@ -215,8 +215,8 @@ Obiettivo: trovare il framework con **la grafica migliore tra quelli che stanno 
 | 5.1 | Protocollo `ipc`: messaggi, versioni, associazione del browser, cifratura della sessione | opus | 1.10 | `docs/protocol.md` + test | ✅ (39 test; domande 340–341) |
 | 5.2 | Server named pipe nell'app, attivo anche in tray | sonnet | 5.1, 2.2 | memcheck V2 con client connesso | ✅ (3,2 MB in tray con un client collegato; unito il 2026-11-28) |
 | 5.3 | `nm-host`: ponte stdio ↔ pipe | sonnet | 5.1 | Eseguibile < 300 KB | ✅ (178 KB; domande 390–391) |
-| 5.4 | Registrazione native messaging per Firefox, Chrome, Edge + approvazione del browser nell'app | sonnet | 5.2, 5.3 | — | ⬜ (host `com.aegis.nm`, id Firefox `aegis@aegis.local`: D94/410–411) |
-| 5.5 | Adeguamento deciso con D94/390: `nm-host` con l'app spenta risponde col codice apposito `app_unavailable` (protocollo, `docs/protocol.md`, estensione) | sonnet | 5.3, 6.1 | Test | 🔄 partito il 2026-11-28 |
+| 5.4 | Registrazione native messaging per Firefox, Chrome, Edge + approvazione del browser nell'app | sonnet | 5.2, 5.3 | — | 🔄 partito il 2026-11-28 (host `com.aegis.nm`, id Firefox `aegis@aegis.local`: D94/410–411) |
+| 5.5 | Adeguamento deciso con D94/390: `nm-host` con l'app spenta risponde col codice apposito `app_unavailable` (protocollo, `docs/protocol.md`, estensione) | sonnet | 5.3, 6.1 | Test | ✅ (nm-host 181 KB; ritenta la pipe a ogni messaggio; domande 450–453) |
 
 ### Fase 6 — Estensione (`extension/`) — priorità Firefox, poi Chrome ed Edge
 
@@ -274,10 +274,15 @@ Obiettivo: trovare il framework con **la grafica migliore tra quelli che stanno 
 
 ## Domande aperte
 
-Le nuove domande vanno aggiunte qui, numerate da 460 in poi.
+Le nuove domande vanno aggiunte qui, numerate da 470 in poi.
 
-Nessuna domanda aperta.
+| # | Domanda | Opzioni | Raccomandazione |
+|---|---------|---------|-----------------|
+| 450 | (5.5) Quando l'estensione riceve `app_unavailable`, quando riprova? | A) alla prossima azione (ping, popup), nessun polling; B) ogni 5–10 s in background finché l'app non c'è; C) solo mentre il popup è aperto | A ora, C nello step 6.5 |
+| 451 | (5.5) `nm-host` ritenta la pipe a ogni messaggio del browser, senza pause: serve un limite? | A) nessun limite, il ritmo lo decide l'estensione; B) pausa minima tra due tentativi | A |
+| 452 | (5.5) `nm-host` apre la pipe solo al primo messaggio del browser (prima non legge eventi dell'app) | A) così, il protocollo parte sempre da `hello`; B) aprirla all'avvio e ritentare dopo | A |
+| 453 | (5.5) La risposta `app_unavailable` non è autenticata: un processo locale che finge di essere `nm-host` può solo far vedere "app spenta". Accettabile (stesso confine di R4)? | A) sì, nessuna azione; B) cercare una protezione | A |
 
-Intervalli riservati agli step in corso: 4.8 → 430–439; 5.5 → 450–459. (440–449 del 4.12: nessuna domanda.)
+Intervalli riservati agli step in corso: 4.8 → 430–439; 5.4 → 460–469.
 
 ---
