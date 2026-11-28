@@ -108,28 +108,27 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         kib(index.memory_bytes())
     );
     drop(index);
-    let key = file.file_key().ok_or("no file key")?;
+    // what the tray keeps (step 4.8): the file's bytes and the parked key, the model goes
+    let (parked, key) = file.park().map_err(|refusal| refusal.to_string())?;
+    let key_bytes = zeroize::Zeroizing::new(key.expose_bytes().to_vec());
+    drop(key);
     drop(file);
-    phase("all dropped", base);
+    phase("parked (model dropped)", base);
+    println!("  file bytes kept: {}", kib(parked.len()));
 
-    // what bringing the database back from its file key costs (no key derivation)
-    let data = std::fs::read(&database)?;
-    println!("  file on disk: {}", kib(data.len()));
-    for round in 0..3 {
+    // what bringing the database back costs (no key derivation): the vault, then the index
+    for round in 0..5 {
         let started = std::time::Instant::now();
-        let vault = aegis_core::vault::Vault::open_with_file_key(
-            &data,
-            aegis_core::vault::FileKey::from_bytes(key.expose_bytes()),
-        )?;
+        let back = parked.reopen(aegis_core::vault::ParkedKey::from_bytes(&key_bytes))?;
         let opened = started.elapsed();
-        let index = SearchIndex::build(&vault);
+        let index = SearchIndex::build(back.vault());
         println!(
-            "  reopen from the file key, round {round}: {:.1} ms (+ index {:.1} ms)",
+            "  reopen from the parked key, round {round}: {:.1} ms (+ index {:.1} ms)",
             opened.as_secs_f64() * 1000.0,
             (started.elapsed() - opened).as_secs_f64() * 1000.0
         );
         drop(index);
-        drop(vault);
+        drop(back);
     }
     Ok(())
 }

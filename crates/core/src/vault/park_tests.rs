@@ -39,11 +39,7 @@ fn new_file(dir: &TestDir, name: &str, credentials: Credentials) -> VaultFile {
         .unwrap();
     let id = file.vault().entries().next().unwrap().id();
     file.vault_mut()
-        .add_attachment(
-            id,
-            "a.bin",
-            &[7; 4096],
-        )
+        .add_attachment(id, "a.bin", &[7; 4096])
         .unwrap();
     file.save(SaveOptions::default()).unwrap();
     file
@@ -63,7 +59,10 @@ fn a_parked_vault_comes_back_as_it_was() {
     let file = new_file(&dir, "db.kdbx", password(PW));
     let (parked, key) = file.park().unwrap();
     assert_eq!(parked.path(), file.path());
-    assert_eq!(parked.len() as u64, fs::metadata(file.path()).unwrap().len());
+    assert_eq!(
+        parked.len() as u64,
+        fs::metadata(file.path()).unwrap().len()
+    );
     let back = parked.reopen(key).unwrap();
     assert!(same_content(file.vault(), back.vault()));
     assert_eq!(back.path(), file.path());

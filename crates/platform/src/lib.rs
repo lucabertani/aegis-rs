@@ -649,6 +649,14 @@ pub trait MemoryProtector: Send {
     ///
     /// As [`protect`](Self::protect); the buffer is then all zeros.
     fn unprotect(&mut self, buffer: &mut [u8]) -> Result<(), PlatformError>;
+
+    /// Gives the memory the process no longer uses back to the system and takes its pages out of
+    /// the working set (step 4.8, option A of D94/370: the tray with a database parked). Nothing
+    /// is lost: a page used again comes back on its first access (from the standby list, or from
+    /// the page file, where only what was in memory already can go: ciphertext and protected
+    /// bytes while parked). Best effort, no error; the default does nothing (fakes, other
+    /// systems).
+    fn release_unused(&mut self) {}
 }
 
 /// The length of a protection buffer able to hold `len` bytes: `len` rounded up to a multiple of

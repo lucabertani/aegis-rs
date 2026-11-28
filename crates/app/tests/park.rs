@@ -14,10 +14,7 @@ use aegis_ui_api::{
     Action, AppAction, Credential, Delivery, EditorAction, Lifecycle, MainAction, QuickCommand,
     QuickSearchAction, SecretText, Surface, UnlockAction,
 };
-use common::{
-    Harness, PASSWORD, assert_timers, change_on_disk,
-    read_db, standard_db,
-};
+use common::{Harness, PASSWORD, assert_timers, change_on_disk, read_db, standard_db};
 
 /// Seconds between two polls of the file (`watch::POLL_INTERVAL_MS`).
 const POLL: u64 = 5;
@@ -69,9 +66,15 @@ fn in_the_tray_the_model_goes_and_only_the_file_and_the_protected_key_stay() {
     let (h, path) = open_standard();
     assert!(!parked(&h));
     let protects = h.memory.protects();
+    assert_eq!(h.memory.releases(), 0, "nothing given back while open");
     to_tray(&h);
     assert!(parked(&h));
     assert_eq!(h.memory.protects(), protects + 1, "the key was protected");
+    assert_eq!(
+        h.memory.releases(),
+        1,
+        "the working set was trimmed (option A)"
+    );
     let len = std::fs::metadata(&path).unwrap().len() as usize;
     assert_eq!(h.app(|a| a.parked_file_bytes()), Some(len));
     // still unlocked for everyone who asks
@@ -86,6 +89,7 @@ fn in_the_tray_the_model_goes_and_only_the_file_and_the_protected_key_stay() {
     h.advance(POLL);
     assert!(parked(&h));
     assert_eq!(h.memory.unprotects(), 0);
+    assert_eq!(h.memory.releases(), 1, "trimmed once, not at every poll");
 }
 
 #[test]
@@ -161,7 +165,9 @@ fn the_shortcut_opens_the_popup_from_the_parked_database_and_closing_it_parks_ag
     assert!(h.ui.is_released());
     assert!(parked(&h), "parked again once the popup is gone");
     // the clipboard is still cleared on time, from the parked state
-    h.advance(u64::from(h.app(|a| a.settings().values.clipboard_clear_seconds)));
+    h.advance(u64::from(
+        h.app(|a| a.settings().values.clipboard_clear_seconds),
+    ));
     assert_eq!(h.clipboard.text(), None);
     assert!(parked(&h));
 }
@@ -187,10 +193,19 @@ fn a_reopened_database_keeps_its_master_password_for_saves() {
     h.send(Action::App(AppAction::Save));
     h.app(|a| a.pump());
     assert!(!h.app(|a| a.has_unsaved_changes()));
-    assert_eq!(h.app(|a| a.save_counts()), (1, 1), "no question, no failure");
+    assert_eq!(
+        h.app(|a| a.save_counts()),
+        (1, 1),
+        "no question, no failure"
+    );
     // written with the master password (a new key derivation salt): the password opens it
     let file = read_db(&path);
-    assert!(!file.vault().entries().any(|e| e.title() == "Shop" && !e.in_recycle_bin()));
+    assert!(
+        !file
+            .vault()
+            .entries()
+            .any(|e| e.title() == "Shop" && !e.in_recycle_bin())
+    );
 }
 
 // ---- what keeps the model --------------------------------------------------------------------
@@ -239,6 +254,7 @@ fn a_refused_memory_protection_keeps_the_model_and_nothing_breaks() {
     h.memory.set_failing_protect(true);
     to_tray(&h);
     assert!(!parked(&h));
+    assert_eq!(h.memory.releases(), 0, "nothing parked, nothing trimmed");
     h.event(Event::ShowMainWindow);
     assert_eq!(h.ui.main_titles(), ["Bank", "Shop"]);
 }
@@ -289,7 +305,10 @@ fn a_file_changed_while_parked_is_read_again_when_the_popup_opens() {
     assert_eq!(popup_titles(&h), ["Bank", "Mail account", "Shop"]);
     assert_eq!(h.spawner.pending(), 1);
     h.run_jobs();
-    assert_eq!(popup_titles(&h), ["Bank", "External", "Mail account", "Shop"]);
+    assert_eq!(
+        popup_titles(&h),
+        ["Bank", "External", "Mail account", "Shop"]
+    );
 }
 
 #[test]
@@ -333,7 +352,11 @@ fn every_kind_of_lock_while_parked_wipes_the_bytes_and_the_key() {
         assert!(!parked(&h));
         assert_eq!(h.app(|a| a.state()), State::Locked);
         assert!(h.ui.is_released(), "no window comes up");
-        assert_eq!(h.memory.unprotects(), 0, "the database was not opened to lock it");
+        assert_eq!(
+            h.memory.unprotects(),
+            0,
+            "the database was not opened to lock it"
+        );
         assert!(!h.tray.current().lock_available);
         // the window shows the unlock screen, and the password is asked
         h.event(Event::ShowMainWindow);
@@ -382,7 +405,8 @@ fn a_lock_while_parked_keeps_the_file_key_for_windows_hello_as_any_lock() {
 #[test]
 fn without_windows_hello_a_lock_while_parked_keeps_nothing() {
     let (h, _) = open_standard();
-    h.verifier.set_availability(VerifierAvailability::NotConfigured);
+    h.verifier
+        .set_availability(VerifierAvailability::NotConfigured);
     to_tray(&h);
     h.event(Event::ScreenLocked);
     h.event(Event::ShowMainWindow);
@@ -411,4 +435,3 @@ fn a_reopen_that_fails_locks_with_a_message() {
     h.run_jobs();
     assert_eq!(h.ui.lifecycle(), Some(Lifecycle::Unlocked));
 }
-

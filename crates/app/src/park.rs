@@ -14,6 +14,11 @@
 //!
 //! This is an exception to D54 (attachments in memory while unlocked) for the tray only.
 //!
+//! Right after a park the process gives its unused memory back to the system and trims its
+//! working set ([`MemoryProtector::release_unused`](aegis_platform::MemoryProtector), option A
+//! of D94/370): without it the bytes of the file alone (2.4 MB with the 499 entries and the
+//! attachments of `testdata/medium-*.kdbx`) keep the tray above V2.
+//!
 //! # When
 //!
 //! - **Parked** at the end of every input ([`App::park_if_idle`]) while: a database is open, the
@@ -99,7 +104,10 @@ impl Parked {
 
 /// `[u32 length][parked key][u8 0|1][u32 length][password]` (little-endian), the password part
 /// only after a 1. Built in a buffer of exactly the protected length, so it is never reallocated.
-fn encode_secrets(key: &ParkedKey, password: Option<&SecretText>) -> Option<(Zeroizing<Vec<u8>>, usize)> {
+fn encode_secrets(
+    key: &ParkedKey,
+    password: Option<&SecretText>,
+) -> Option<(Zeroizing<Vec<u8>>, usize)> {
     let key = key.expose_bytes();
     let password = password.map(|p| p.as_str().as_bytes());
     let len = 4 + key.len() + 1 + password.map_or(0, |p| 4 + p.len());
@@ -231,6 +239,8 @@ impl App {
             view,
             hello_flags,
         });
+        // option A of D94/370: what the model and the GUI left goes out of the working set
+        self.services.memory.release_unused();
     }
 
     /// Opens the parked database again (nothing to do when it is not parked). See the module
@@ -256,7 +266,9 @@ impl App {
         // the plaintext copy goes now; what it held lives on in `reopened` (wiped buffers)
         drop(copy);
         let opened = reopened.and_then(|(key, password)| {
-            file.reopen(key).ok().map(|vault_file| (vault_file, password))
+            file.reopen(key)
+                .ok()
+                .map(|vault_file| (vault_file, password))
         });
         drop(file);
         let Some((mut vault_file, password)) = opened else {

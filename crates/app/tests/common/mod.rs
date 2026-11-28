@@ -871,6 +871,7 @@ struct MemoryState {
     fail_unprotect: bool,
     protects: usize,
     unprotects: usize,
+    releases: usize,
 }
 
 /// Stands in for `CryptProtectMemory`: XOR with a fixed pattern in place (so the protected
@@ -896,6 +897,11 @@ impl FakeMemoryProtector {
         lock(&self.0).unprotects
     }
 
+    /// How many times the memory was given back to the system (option A of D94/370).
+    pub fn releases(&self) -> usize {
+        lock(&self.0).releases
+    }
+
     fn transform(buffer: &mut [u8], fail: bool) -> Result<(), PlatformError> {
         if fail || buffer.is_empty() || !buffer.len().is_multiple_of(MEMORY_PROTECTION_BLOCK) {
             buffer.fill(0);
@@ -919,6 +925,10 @@ impl MemoryProtector for FakeMemoryProtector {
         let mut state = lock(&self.0);
         state.unprotects += 1;
         Self::transform(buffer, state.fail_unprotect)
+    }
+
+    fn release_unused(&mut self) {
+        lock(&self.0).releases += 1;
     }
 }
 
