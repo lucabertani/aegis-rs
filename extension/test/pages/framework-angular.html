@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Form controls (Angular-like)</title></head>
+<body>
+  <form id="login" novalidate>
+    <label for="u">Username</label>
+    <input id="u" name="username" type="text" autocomplete="username">
+    <label for="p">Password</label>
+    <input id="p" name="password" type="password" autocomplete="current-password">
+    <p id="hint" hidden>Required</p>
+    <button id="go" type="submit" disabled>Sign in</button>
+  </form>
+<script>
+// Reproduces form controls with a DefaultValueAccessor, without Angular:
+//  - each control has value / pristine / dirty / touched and a validator;
+//  - the accessor listens to `input` (value flows to the control, which becomes dirty) and `blur`
+//    (the control becomes touched);
+//  - the username has `updateOn: "blur"`: its value reaches the control only on blur;
+//  - the form is valid when both controls are; the button follows `form.valid`.
+(function () {
+  function Control(updateOn, validator) {
+    this.value = ""; this.pending = ""; this.pristine = true; this.touched = false;
+    this.updateOn = updateOn; this.validator = validator;
+  }
+  Control.prototype.commit = function () { this.value = this.pending; };
+  Object.defineProperty(Control.prototype, "dirty", { get: function () { return !this.pristine; } });
+  Object.defineProperty(Control.prototype, "valid", { get: function () { return this.validator(this.value); } });
+
+  var form = {
+    controls: {
+      u: new Control("blur", function (v) { return v.trim() !== ""; }),
+      p: new Control("change", function (v) { return v.length >= 8; })
+    }
+  };
+  Object.defineProperty(form, "valid", { get: function () { return form.controls.u.valid && form.controls.p.valid; } });
+  window.model = form;
+
+  function refresh() {
+    document.getElementById("go").disabled = !form.valid;
+    var u = form.controls.u;
+    document.getElementById("hint").hidden = !(u.touched && !u.valid);
+  }
+  function accessor(node, control) {
+    node.addEventListener("input", function (e) {
+      control.pristine = false;
+      control.pending = e.target.value;
+      if (control.updateOn === "change") control.commit();
+      refresh();
+    });
+    node.addEventListener("blur", function () {
+      control.touched = true;
+      if (control.updateOn === "blur") control.commit();
+      refresh();
+    });
+  }
+  accessor(document.getElementById("u"), form.controls.u);
+  accessor(document.getElementById("p"), form.controls.p);
+  refresh();
+})();
+</script>
+</body></html>

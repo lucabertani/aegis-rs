@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>v-model (Vue-like)</title></head>
+<body>
+  <form id="login">
+    <label for="u">Email</label>
+    <input id="u" name="email" type="email" autocomplete="username">
+    <label for="p">Password</label>
+    <input id="p" name="password" type="password" autocomplete="current-password">
+    <button id="go" type="submit" disabled>Sign in</button>
+  </form>
+<script>
+// Reproduces `v-model` on a text input, without Vue:
+//  - `input` updates the model, unless a composition is open (`composing` set by compositionstart);
+//  - compositionend closes it and fires `input` again;
+//  - the password uses `v-model.lazy`: it listens to `change` instead.
+(function () {
+  var model = { u: "", p: "" };
+  window.model = model;
+  function sync() { document.getElementById("go").disabled = !(model.u !== "" && model.p.length >= 8); }
+  function bind(node, key, eventName) {
+    node.addEventListener("compositionstart", function (e) { e.target.composing = true; });
+    node.addEventListener("compositionend", function (e) {
+      if (!e.target.composing) return;
+      e.target.composing = false;
+      e.target.dispatchEvent(new Event("input"));
+    });
+    node.addEventListener(eventName, function (e) {
+      if (e.target.composing) return;
+      model[key] = e.target.value;
+      sync();
+    });
+  }
+  bind(document.getElementById("u"), "u", "input");
+  bind(document.getElementById("p"), "p", "change");
+  sync();
+})();
+</script>
+</body></html>
