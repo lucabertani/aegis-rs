@@ -178,7 +178,11 @@ export class Controller {
     if (reply.state !== "ok") return this.#show(field, reply.state satisfies Problem);
     // The group may have changed while the app answered: use the field's current group.
     const now = this.#options.detector.infoFor(field);
-    if (now) fillGroup(now.group, reply);
+    if (now) {
+      const result = fillGroup(now.group, reply);
+      // A value that does not fit the field is the one outcome the user must hear about.
+      if (result.limit !== undefined) return this.#show(field, "too_long", { kind: "too_long", limit: result.limit });
+    }
     this.#overlay.closeMenu();
     this.#afterClose();
   }

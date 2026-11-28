@@ -25,6 +25,7 @@ export type MenuView =
   | { kind: "locked" }
   | { kind: "app_unavailable" }
   | { kind: "blocked" }
+  | { kind: "too_long"; limit: number }
   | { kind: "error" };
 
 export interface OverlayHandlers {
@@ -252,7 +253,7 @@ export class Overlay {
       });
       return;
     }
-    const [title, body] = this.#note(view.kind);
+    const [title, body] = this.#note(view);
     const note = this.#doc.createElement("div");
     note.className = "note";
     if (title !== null) {
@@ -268,7 +269,8 @@ export class Overlay {
     menu.appendChild(note);
   }
 
-  #note(kind: Exclude<MenuView["kind"], "items">): [string | null, string] {
+  #note(view: Exclude<MenuView, { kind: "items" }>): [string | null, string] {
+    const kind = view.kind;
     const s = this.#strings;
     switch (kind) {
       case "loading":
@@ -283,6 +285,8 @@ export class Overlay {
         return [null, s.blocked];
       case "error":
         return [null, s.error];
+      case "too_long":
+        return [null, s.tooLong(view.limit)];
     }
   }
 
