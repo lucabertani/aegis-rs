@@ -1,0 +1,354 @@
+//! The tray with a database unlocked, at low memory (step 4.8, D94/370, option B).
+//!
+//! While the app is in the tray with nothing on screen, the open database is **parked**: the
+//! vault, the search index, the row table and the attachments (the core's whole model) are
+//! dropped, and the app keeps only
+//!
+//! - the bytes of the database file as it was last read or written (ciphertext), with its
+//!   fingerprint ([`ParkedFile`]), and
+//! - the key that opens them without the key derivation, the password and key file the vault
+//!   held, and the password the user typed (kept to read a changed file again, D7), all in one
+//!   buffer encrypted in place by the platform's
+//!   [`MemoryProtector`](aegis_platform::MemoryProtector) (same-process scope, as the key kept
+//!   for Windows Hello); the plaintext copies are wiped as soon as the buffer is protected.
+//!
+//! This is an exception to D54 (attachments in memory while unlocked) for the tray only.
+//!
+//! Right after a park the process gives its unused memory back to the system and trims its
+//! working set ([`MemoryProtector::release_unused`](aegis_platform::MemoryProtector), option A
+//! of D94/370): without it the bytes of the file alone (2.4 MB with the 499 entries and the
+//! attachments of `testdata/medium-*.kdbx`) keep the tray above V2.
+//!
+//! # When
+//!
+//! - **Parked** at the end of every input ([`App::park_if_idle`]) while: a database is open, the
+//!   main surfaces are not wanted (tray) and the GUI has no window (the quick-search popup
+//!   included); nothing is unsaved; no editor draft and no database-settings draft is open
+//!   (provisional, question 431: with them nothing is released); no dialog, no file request, no
+//!   save, no reload and no background open is pending; nothing is revealed or watched; the file
+//!   on disk is still the one read (otherwise the change is handled first, by 2.7). Any refusal
+//!   (of the core or of the memory protection) simply keeps the model, as before this step.
+//! - **Reopened** ([`App::unpark`]) when something needs the database: the main window shown
+//!   again, the quick-search popup opened from the shortcut, a browser request, the user's
+//!   "check now", a change of the file seen by the poll. The reopen is synchronous (no key
+//!   derivation; times in the step's report, question 432) and brings back the same vault, the
+//!   same view (group, selection, expansion, search) and the same rules (key custody flags,
+//!   master password kept). Right after it the file is checked as the poll checks it, so a file
+//!   changed while in the tray is handled as by step 2.7 (read again when nothing is local).
+//! - **Wiped** at every lock (the user's, the tray's, the inactivity time, the screen lock, the
+//!   suspend) and at quit: the bytes and the protected key go. As at every lock, the file key is
+//!   first kept for Windows Hello when its rules allow it (D76/246), straight from the parked key.
+//!
+//! A reopen that fails (the memory protection refuses, or the bytes no longer open: neither is
+//! expected) locks the database with a message on the unlock screen.
+
+use std::collections::HashSet;
+use std::path::PathBuf;
+
+use aegis_core::vault::{self as core, ParkRefusal, ParkedFile, ParkedKey};
+use aegis_platform::memory_protection_len;
+use aegis_ui_api::{Pane, SecretText};
+use zeroize::Zeroizing;
+
+use crate::App;
+use crate::custody::KeyFlags;
+use crate::db::{Ctx, Db};
+use crate::event::CredentialMemo;
+use crate::text::Msg;
+use crate::watch::Origin;
+
+/// The parts of the open database's state that are not the vault and are not secret.
+pub(crate) struct DbView {
+    pub key_file: Option<PathBuf>,
+    pub custody_flags: Option<KeyFlags>,
+    pub custody_blocked: bool,
+    pub revision: u64,
+    pub expanded: HashSet<core::GroupId>,
+    pub group: core::GroupId,
+    pub query: String,
+    pub selected: Option<core::EntryId>,
+    pub viewing: Option<usize>,
+    pub focus: Pane,
+}
+
+/// A parked database. No `Debug`, no `Clone`.
+pub(crate) struct Parked {
+    file: ParkedFile,
+    /// The serialized secrets (see [`encode_secrets`]) in a buffer of whole protection blocks,
+    /// encrypted in place; wiped when dropped.
+    protected: Zeroizing<Vec<u8>>,
+    /// How many bytes of the buffer are the secrets (the rest is zero padding).
+    len: usize,
+    view: DbView,
+    /// What the master key is made of, for the key kept for Windows Hello at a lock; `None` when
+    /// it cannot be told (a vault opened from a kept key without its flags): nothing is kept then.
+    hello_flags: Option<KeyFlags>,
+}
+
+impl Parked {
+    /// The bytes of the file kept, for the tests and the measurements.
+    pub(crate) fn file_len(&self) -> usize {
+        self.file.len()
+    }
+
+    /// The path of the database.
+    pub(crate) fn path(&self) -> &std::path::Path {
+        self.file.path()
+    }
+
+    /// The file on disk compared with the bytes kept.
+    pub(crate) fn disk_state(&mut self, check: core::Check) -> core::DiskState {
+        self.file.disk_state(check)
+    }
+}
+
+/// `[u32 length][parked key][u8 0|1][u32 length][password]` (little-endian), the password part
+/// only after a 1. Built in a buffer of exactly the protected length, so it is never reallocated.
+fn encode_secrets(
+    key: &ParkedKey,
+    password: Option<&SecretText>,
+) -> Option<(Zeroizing<Vec<u8>>, usize)> {
+    let key = key.expose_bytes();
+    let password = password.map(|p| p.as_str().as_bytes());
+    let len = 4 + key.len() + 1 + password.map_or(0, |p| 4 + p.len());
+    let mut out = Zeroizing::new(Vec::with_capacity(memory_protection_len(len)));
+    out.extend_from_slice(&u32::try_from(key.len()).ok()?.to_le_bytes());
+    out.extend_from_slice(key);
+    match password {
+        None => out.push(0),
+        Some(password) => {
+            out.push(1);
+            out.extend_from_slice(&u32::try_from(password.len()).ok()?.to_le_bytes());
+            out.extend_from_slice(password);
+        }
+    }
+    out.resize(memory_protection_len(len), 0);
+    Some((out, len))
+}
+
+/// The parked key and the password in `bytes`; `None` for anything malformed.
+fn decode_secrets(bytes: &[u8]) -> Option<(ParkedKey, Option<SecretText>)> {
+    let read_len = |bytes: &[u8], at: usize| -> Option<usize> {
+        let raw: [u8; 4] = bytes.get(at..at + 4)?.try_into().ok()?;
+        usize::try_from(u32::from_le_bytes(raw)).ok()
+    };
+    let key_len = read_len(bytes, 0)?;
+    let key = ParkedKey::from_bytes(bytes.get(4..4 + key_len)?);
+    let mut at = 4 + key_len;
+    let password = match *bytes.get(at)? {
+        0 => {
+            at += 1;
+            None
+        }
+        1 => {
+            let len = read_len(bytes, at + 1)?;
+            let text = std::str::from_utf8(bytes.get(at + 5..at + 5 + len)?).ok()?;
+            at += 5 + len;
+            Some(SecretText::copy_of(text))
+        }
+        _ => return None,
+    };
+    (at == bytes.len()).then_some((key, password))
+}
+
+impl App {
+    /// True while a database is unlocked, open in memory or parked.
+    pub(crate) fn is_unlocked(&self) -> bool {
+        self.db.is_some() || self.parked.is_some()
+    }
+
+    /// True while the open database is parked (in the tray, model released: see the `park`
+    /// module).
+    pub fn is_parked(&self) -> bool {
+        self.parked.is_some()
+    }
+
+    /// How many bytes of the database file the parked state keeps; `None` when not parked.
+    pub fn parked_file_bytes(&self) -> Option<usize> {
+        self.parked.as_ref().map(Parked::file_len)
+    }
+
+    /// Everything that must hold for the database to be parked now (see the module
+    /// documentation), the file and the protection apart.
+    fn parkable(&self) -> bool {
+        let Some(db) = self.db.as_ref() else {
+            return false;
+        };
+        !self.shown
+            && !self.gui_built
+            && !self.quit
+            && self.popup.is_none()
+            // provisional (question 431): an open draft keeps the model, as before this step
+            && self.draft.is_none()
+            && self.db_settings.is_none()
+            && self.dialogs.is_empty()
+            && self.picks.is_empty()
+            && self.reveals.is_empty()
+            && self.totp_watch.is_empty()
+            && !db.file.has_unsaved_changes()
+            && !self.save.requested
+            && self.save.then.is_none()
+            && self.save.retry_at.is_none()
+            && self.job_ticket.is_none()
+            && self.key_job.is_none()
+            && !self.watch.is_reloading()
+    }
+
+    /// Parks the open database when nothing needs it (see the module documentation). Called at
+    /// the end of every input; cheap when there is nothing to do.
+    pub(crate) fn park_if_idle(&mut self) {
+        if !self.parkable() {
+            return;
+        }
+        let Some(db) = self.db.as_ref() else {
+            return;
+        };
+        let (file, key) = match db.file.park() {
+            Ok(parts) => parts,
+            // the file changed on disk: the poll handles it (2.7) and the next input parks
+            Err(ParkRefusal::FileChanged(_)) => return,
+            Err(_) => return,
+        };
+        let Some((mut protected, len)) = encode_secrets(&key, db.memo.password.as_ref()) else {
+            return;
+        };
+        drop(key);
+        if self.services.memory.protect(&mut protected).is_err() {
+            // the platform wiped the buffer; the model stays
+            return;
+        }
+        let vault = db.file.vault();
+        let hello_flags = if vault.is_file_key_only() {
+            db.custody_flags
+        } else {
+            Some(KeyFlags {
+                has_password: vault.has_password(),
+                has_key_file: vault.has_key_file(),
+            })
+        };
+        let view = db.view();
+        let Some(db) = self.db.take() else {
+            return;
+        };
+        // the vault, its credentials, the index and the table go (wiped as on a lock)
+        drop(db);
+        self.parked = Some(Parked {
+            file,
+            protected,
+            len,
+            view,
+            hello_flags,
+        });
+        // option A of D94/370: what the model and the GUI left goes out of the working set
+        self.services.memory.release_unused();
+    }
+
+    /// Opens the parked database again (nothing to do when it is not parked). See the module
+    /// documentation; on failure the database is locked.
+    pub(crate) fn unpark(&mut self) {
+        let Some(parked) = self.parked.take() else {
+            return;
+        };
+        let Parked {
+            file,
+            protected,
+            len,
+            view,
+            ..
+        } = parked;
+        let mut copy = Zeroizing::new(protected.to_vec());
+        drop(protected);
+        let reopened = if self.services.memory.unprotect(&mut copy).is_ok() && len <= copy.len() {
+            decode_secrets(&copy[..len])
+        } else {
+            None
+        };
+        // the plaintext copy goes now; what it held lives on in `reopened` (wiped buffers)
+        drop(copy);
+        let opened = reopened.and_then(|(key, password)| {
+            file.reopen(key)
+                .ok()
+                .map(|vault_file| (vault_file, password))
+        });
+        drop(file);
+        let Some((mut vault_file, password)) = opened else {
+            self.lock_keeping(false);
+            self.show_unlock_error(Msg::TrayReopenFailed);
+            return;
+        };
+        // the name of a bin the file does not have yet follows the language (D49)
+        let _ = vault_file
+            .vault_mut()
+            .set_recycle_bin_name(self.texts.recycle_bin_name());
+        let memo = CredentialMemo {
+            password,
+            key_file: view.key_file.clone(),
+        };
+        let ctx = Ctx::new(self.texts, &*self.services.clock);
+        self.db = Some(Db::restore(vault_file, memo, view, &ctx));
+        if self.watch.next_poll_at.is_none() {
+            let now = self.services.clock.monotonic_ms();
+            self.watch.next_poll_at = Some(now + crate::watch::POLL_INTERVAL_MS);
+        }
+        // a file changed while in the tray: as the poll would have seen it (step 2.7)
+        self.check_disk(Origin::Poll);
+    }
+
+    /// At a lock or a quit: the parked bytes and key go. With `keep_for_hello`, the file key is
+    /// first kept for Windows Hello as from an open database (D76/246).
+    pub(crate) fn drop_parked(&mut self, keep_for_hello: bool) {
+        let Some(parked) = self.parked.take() else {
+            return;
+        };
+        // as for an open database: the lock keeps the key of the file as it is now, or none
+        self.forget_hello_key();
+        if !keep_for_hello {
+            return;
+        }
+        let Some(flags) = parked.hello_flags else {
+            return;
+        };
+        if !self.hello_key_wanted() {
+            return;
+        }
+        let path = parked.file.path().display().to_string();
+        let mut copy = Zeroizing::new(parked.protected.to_vec());
+        let len = parked.len;
+        drop(parked);
+        if self.services.memory.unprotect(&mut copy).is_err() || len > copy.len() {
+            return;
+        }
+        let key = decode_secrets(&copy[..len]).and_then(|(key, _)| key.file_key());
+        drop(copy);
+        if let Some(key) = key {
+            self.keep_file_key_for_hello(path, flags, &key);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_secrets_round_trip_and_anything_else_is_refused() {
+        let key = ParkedKey::from_bytes(b"parked key bytes");
+        for password in [None, Some(SecretText::copy_of("pässword"))] {
+            let (buffer, len) = encode_secrets(&key, password.as_ref()).unwrap();
+            assert_eq!(buffer.len(), memory_protection_len(len));
+            assert!(buffer[len..].iter().all(|b| *b == 0));
+            let (back, back_password) = decode_secrets(&buffer[..len]).unwrap();
+            assert_eq!(back.expose_bytes(), key.expose_bytes());
+            assert_eq!(
+                back_password.as_ref().map(SecretText::as_str),
+                password.as_ref().map(SecretText::as_str)
+            );
+            for cut in 0..len {
+                assert!(decode_secrets(&buffer[..cut]).is_none(), "{cut}");
+            }
+            let mut longer = buffer[..len].to_vec();
+            longer.push(0);
+            assert!(decode_secrets(&longer).is_none());
+        }
+    }
+}

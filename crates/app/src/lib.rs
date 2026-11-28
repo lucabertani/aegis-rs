@@ -24,6 +24,7 @@ mod event;
 mod hello;
 mod inactivity;
 mod main_window;
+mod park;
 mod persist;
 mod quick;
 pub mod runner;

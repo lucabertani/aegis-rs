@@ -95,7 +95,7 @@ impl App {
     /// When the inactivity lock is due on the monotonic clock; `None` while no database is
     /// unlocked.
     pub(crate) fn inactivity_deadline(&self) -> Option<u64> {
-        self.db.is_some().then(|| {
+        self.is_unlocked().then(|| {
             self.last_activity_ms
                 .saturating_add(self.inactivity_limit_ms())
         })
@@ -122,7 +122,7 @@ impl App {
 
     /// Locks when a database is unlocked and the time without activity has run out.
     pub(crate) fn lock_if_inactive(&mut self) {
-        if self.db.is_some() && self.idle_ms() >= self.inactivity_limit_ms() {
+        if self.is_unlocked() && self.idle_ms() >= self.inactivity_limit_ms() {
             self.lock_automatically();
         }
     }

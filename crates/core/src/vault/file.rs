@@ -67,14 +67,14 @@ impl Default for SaveOptions {
 
 /// What this handle knows about the file it last read or wrote.
 #[derive(Clone, Copy)]
-struct Fingerprint {
-    len: u64,
-    modified: Option<SystemTime>,
-    sha256: [u8; 32],
+pub(super) struct Fingerprint {
+    pub(super) len: u64,
+    pub(super) modified: Option<SystemTime>,
+    pub(super) sha256: [u8; 32],
 }
 
 impl Fingerprint {
-    fn new(stat: Stat, data: &[u8]) -> Self {
+    pub(super) fn new(stat: Stat, data: &[u8]) -> Self {
         Self {
             len: stat.len,
             modified: stat.modified,
@@ -94,10 +94,10 @@ impl Fingerprint {
 /// Dropping the handle, or calling [`lock`](Self::lock), releases the vault as [`Vault::lock`]
 /// does.
 pub struct VaultFile {
-    vault: Vault,
-    path: PathBuf,
+    pub(super) vault: Vault,
+    pub(super) path: PathBuf,
     /// `None` until the handle has read or written `path`.
-    baseline: Option<Fingerprint>,
+    pub(super) baseline: Option<Fingerprint>,
 }
 
 impl VaultFile {
@@ -400,7 +400,7 @@ impl fmt::Debug for VaultFile {
 
 /// See [`VaultFile::disk_state`]. With `baseline` `None` (nothing read or written yet): missing
 /// is expected, anything at the path is a change.
-fn disk_state(
+pub(super) fn disk_state(
     fs: &dyn Fs,
     path: &Path,
     baseline: Option<&mut Fingerprint>,

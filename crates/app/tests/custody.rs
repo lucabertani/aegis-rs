@@ -7,7 +7,7 @@ mod common;
 
 use std::path::{Path, PathBuf};
 
-use aegis_app::{AppConfig, KEY_CUSTODY_FILE_NAME, SETTINGS_FILE_NAME, StdSettingsStore};
+use aegis_app::{AppConfig, Event, KEY_CUSTODY_FILE_NAME, SETTINGS_FILE_NAME, StdSettingsStore};
 use aegis_core::vault::{CreateOptions, Credentials, KeyFile, VaultFile};
 use aegis_ui_api::{
     Action, AppAction, CryptoForm, DatabaseSettingsAction, KeyFileChoice, Lifecycle, MainAction,
@@ -1029,4 +1029,71 @@ fn an_old_settings_file_without_the_flag_has_no_warning_due() {
     // the flag is not a setting of the window
     let flag_in_window = format!("{:?}", h.snapshot().settings);
     assert!(!flag_in_window.to_lowercase().contains("warning_due"));
+}
+
+// ---- the tray at low memory (step 4.8) -------------------------------------------------------
+
+#[test]
+fn opened_from_the_key_and_parked_in_the_tray_it_comes_back_with_the_same_rules() {
+    let dir = TestDir::new();
+    let (h, path, store, protector) = opened_from_custody(&dir);
+    h.event(Event::HideToTray);
+    assert!(h.app(|a| a.is_parked()));
+    h.event(Event::ShowMainWindow);
+    assert!(!h.app(|a| a.is_parked()));
+    h.send(Action::App(AppAction::OpenDatabaseSettings));
+    let window = h.snapshot().database_settings.unwrap();
+    // still what the custody file says, and still refused
+    assert!(window.has_password && !window.has_key_file);
+    dbs(
+        &h,
+        DatabaseSettingsAction::ChangePassword {
+            password: SecretText::copy_of("new-password"),
+            confirmation: SecretText::copy_of("new-password"),
+        },
+    );
+    let window = h.snapshot().database_settings.unwrap();
+    assert_eq!(window.error.as_deref(), Some(NEEDS_PASSWORD));
+    h.send(Action::App(AppAction::CloseRequested(
+        Surface::DatabaseSettings,
+    )));
+    // a save keeps the kept key good (the same key derivation salt)
+    h.send(Action::Main(MainAction::DeleteEntry(h.entry("Shop"))));
+    save(&h);
+    assert_eq!(h.app(|a| a.save_counts()), (1, 1));
+    drop(h);
+    let again = start(&store, &protector);
+    assert_opened_from_custody(&again);
+    let file = VaultFile::open(&path, Credentials::new().with_password(PASSWORD)).unwrap();
+    assert!(
+        file.vault()
+            .entries()
+            .any(|e| e.title() == "Shop" && e.in_recycle_bin())
+    );
+}
+
+#[test]
+fn a_password_and_key_file_database_parked_in_the_tray_saves_with_both_again() {
+    let dir = TestDir::new();
+    let (path, key_path) = keyed_db(&dir, "keyed");
+    let h = Harness::new();
+    h.start();
+    unlock_keyed(&h, &path, &key_path);
+    h.event(Event::HideToTray);
+    assert!(h.app(|a| a.is_parked()));
+    h.event(Event::ShowMainWindow);
+    h.send(Action::App(AppAction::OpenDatabaseSettings));
+    let window = h.snapshot().database_settings.unwrap();
+    assert!(window.has_password && window.has_key_file);
+    dbs(&h, DatabaseSettingsAction::SetName("Renamed".into()));
+    dbs(&h, DatabaseSettingsAction::Apply);
+    save(&h);
+    assert_eq!(h.app(|a| a.save_counts()), (1, 1));
+    let both = Credentials::new()
+        .with_password(PASSWORD)
+        .with_key_file_path(&key_path)
+        .unwrap();
+    let file = VaultFile::open(&path, both).unwrap();
+    assert_eq!(file.vault().metadata().name(), Some("Renamed"));
+    assert!(VaultFile::open(&path, Credentials::new().with_password(PASSWORD)).is_err());
 }

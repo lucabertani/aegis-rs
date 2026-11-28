@@ -11,11 +11,16 @@
 //!   value, which is the safe side.
 //! - What this does not protect against is written in [`MemoryProtector`]: code running in this
 //!   process can unprotect as we do.
+//! - [`MemoryProtector::release_unused`] (step 4.8, option A of D94/370): `HeapCompact` on the
+//!   process heap, then `SetProcessWorkingSetSize(-1, -1)`, when the app parks its database in
+//!   the tray.
 
 use windows::Win32::Security::Cryptography::{
     CRYPTPROTECTMEMORY_BLOCK_SIZE, CRYPTPROTECTMEMORY_SAME_PROCESS, CryptProtectMemory,
     CryptUnprotectMemory,
 };
+use windows::Win32::System::Memory::{GetProcessHeap, HEAP_FLAGS, HeapCompact};
+use windows::Win32::System::Threading::{GetCurrentProcess, SetProcessWorkingSetSize};
 
 use super::wipe::wipe;
 use crate::{MEMORY_PROTECTION_BLOCK, MemoryProtector, PlatformError};
@@ -89,6 +94,25 @@ impl MemoryProtector for WindowsMemoryProtector {
             ))
         })
     }
+
+    /// `HeapCompact` on the process heap (free blocks merged, whole free pages decommitted), then
+    /// `SetProcessWorkingSetSize(-1, -1)`, which removes as many pages as possible from the
+    /// working set. Failures are ignored: the memory simply stays where it is.
+    fn release_unused(&mut self) {
+        // SAFETY: `GetProcessHeap` returns this process's default heap, valid for its whole
+        // life; `HeapCompact` with no flags only reorganizes free blocks of that heap (the
+        // allocator's own lock is taken, as for any heap call).
+        unsafe {
+            if let Ok(heap) = GetProcessHeap() {
+                let _ = HeapCompact(heap, HEAP_FLAGS(0));
+            }
+        }
+        // SAFETY: the pseudo handle of the current process needs no closing; (-1, -1) is the
+        // documented request to trim the working set, nothing else is changed.
+        unsafe {
+            let _ = SetProcessWorkingSetSize(GetCurrentProcess(), usize::MAX, usize::MAX);
+        }
+    }
 }
 
 #[cfg(test)]
@@ -145,6 +169,19 @@ mod tests {
         assert_ne!(buffer.as_slice(), &SECRET[..16]);
         protector.unprotect(&mut buffer).unwrap();
         assert_eq!(buffer.as_slice(), &SECRET[..16]);
+    }
+
+    #[test]
+    fn releasing_unused_memory_keeps_what_is_in_use() {
+        let mut protector = WindowsMemoryProtector::new();
+        let kept = vec![0x5Au8; 1 << 20];
+        let mut buffer = SECRET.to_vec();
+        protector.protect(&mut buffer).unwrap();
+        protector.release_unused();
+        // the pages come back on access, unchanged
+        assert!(kept.iter().all(|b| *b == 0x5A));
+        protector.unprotect(&mut buffer).unwrap();
+        assert_eq!(buffer.as_slice(), SECRET.as_slice());
     }
 
     #[test]

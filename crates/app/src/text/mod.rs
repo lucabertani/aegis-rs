@@ -418,6 +418,9 @@ pub enum Msg {
     ButtonRemovePasskey,
     /// The passkey was removed.
     PasskeyRemoved,
+    /// The database parked in the tray could not be opened again (step 4.8; not expected): it
+    /// was locked.
+    TrayReopenFailed,
     /// Title of the message box that tells the program could not start (D80/267).
     StartupTitle,
     /// The text of that message box.
@@ -996,7 +999,7 @@ mod tests {
     }
 
     /// Number of variants of [`Msg`]; [`position`] numbers them from 0.
-    const VARIANTS: usize = 154;
+    const VARIANTS: usize = 155;
 
     /// The number of each variant. No wildcard: a new variant does not compile until it is
     /// numbered here, and [`every_message_has_a_sample`] then checks that it has a sample.
@@ -1157,6 +1160,7 @@ mod tests {
             PasskeyRemoveText(..) => 151,
             ButtonRemovePasskey => 152,
             PasskeyRemoved => 153,
+            TrayReopenFailed => 154,
         }
     }
 
@@ -1317,6 +1321,7 @@ mod tests {
             Msg::PasskeyRemoveText(text(), text()),
             Msg::ButtonRemovePasskey,
             Msg::PasskeyRemoved,
+            Msg::TrayReopenFailed,
             Msg::StartupTitle,
         ];
         for problem in startup_problems() {

@@ -122,7 +122,7 @@ impl App {
     }
 
     pub(crate) fn on_unlock_action(&mut self, action: UnlockAction) {
-        if self.db.is_some() {
+        if self.is_unlocked() {
             return;
         }
         if matches!(action, UnlockAction::Submit { .. }) {

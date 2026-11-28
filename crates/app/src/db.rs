@@ -96,8 +96,53 @@ impl Db {
             viewing: None,
             focus: ui::Pane::Entries,
         };
-        db.rebuild(ctx);
+        // the index was just built: only the rows
+        db.rebuild_rows(ctx);
         db
+    }
+
+    /// The open database again, from a vault reopened after the tray (see `park`) and the view
+    /// state it had: the same group, selection, expansion and search, and a new table revision.
+    pub(crate) fn restore(
+        file: VaultFile,
+        memo: CredentialMemo,
+        view: crate::park::DbView,
+        ctx: &Ctx,
+    ) -> Self {
+        let mut db = Self {
+            index: SearchIndex::build(file.vault()),
+            file,
+            memo,
+            custody_flags: view.custody_flags,
+            custody_blocked: view.custody_blocked,
+            revision: view.revision,
+            table: ui::RowTable::empty(ui::Revision::new(view.revision)),
+            positions: HashMap::new(),
+            expanded: view.expanded,
+            group: view.group,
+            query: view.query,
+            selected: view.selected,
+            viewing: view.viewing,
+            focus: view.focus,
+        };
+        db.rebuild_rows(ctx);
+        db
+    }
+
+    /// What [`restore`](Self::restore) needs besides the vault and the password: nothing secret.
+    pub(crate) fn view(&self) -> crate::park::DbView {
+        crate::park::DbView {
+            key_file: self.memo.key_file.clone(),
+            custody_flags: self.custody_flags,
+            custody_blocked: self.custody_blocked,
+            revision: self.revision,
+            expanded: self.expanded.clone(),
+            group: self.group,
+            query: self.query.clone(),
+            selected: self.selected,
+            viewing: self.viewing,
+            focus: self.focus,
+        }
     }
 
     pub(crate) fn vault(&self) -> &Vault {
@@ -111,8 +156,13 @@ impl Db {
     /// Rebuilds the index and the row table after the vault changed, and repairs the view state
     /// (a deleted group or entry is no longer selected). The table gets a new revision.
     pub(crate) fn rebuild(&mut self, ctx: &Ctx) {
+        self.index = SearchIndex::build(self.file.vault());
+        self.rebuild_rows(ctx);
+    }
+
+    /// [`rebuild`](Self::rebuild) without the index (built already).
+    fn rebuild_rows(&mut self, ctx: &Ctx) {
         let vault = self.file.vault();
-        self.index = SearchIndex::build(vault);
         self.revision += 1;
         let paths = group_paths(vault);
         let mut rows = Vec::with_capacity(vault.entry_count());

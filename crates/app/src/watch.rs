@@ -111,6 +111,13 @@ pub(crate) struct DiskWatch {
     deferred: bool,
 }
 
+impl DiskWatch {
+    /// True while a reload runs in the background.
+    pub(crate) fn is_reloading(&self) -> bool {
+        self.reload.is_some()
+    }
+}
+
 /// What is not in the file yet.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Local {
@@ -123,6 +130,32 @@ enum Local {
 }
 
 impl App {
+    /// The poll while the database is parked in the tray (step 4.8): the bytes kept are compared
+    /// with the file, quickly. Unchanged: nothing (and an old observation is forgotten, as for an
+    /// open database). Otherwise, unless exactly this state was already reported (a file that
+    /// stays missing does not reopen the database at every poll), the database is opened again
+    /// and the ordinary check of an open database decides (read again when nothing is local).
+    pub(crate) fn poll_parked(&mut self) {
+        let Some(parked) = self.parked.as_mut() else {
+            return;
+        };
+        let state = parked.disk_state(Check::Quick);
+        if state == DiskState::Unchanged {
+            self.watch.asked = None;
+            self.watch.reported = None;
+            self.watch.deferred = false;
+            return;
+        }
+        let observed = Observed {
+            state,
+            stamp: stamp_of(parked.path()),
+        };
+        if self.watch.reported == Some(observed) {
+            return;
+        }
+        self.unpark();
+    }
+
     /// Starts watching the database that was just opened.
     pub(crate) fn start_watching(&mut self) {
         let now = self.services.clock.monotonic_ms();
@@ -159,7 +192,7 @@ impl App {
         let Some(at) = self.watch.next_poll_at else {
             return;
         };
-        if self.db.is_none() {
+        if self.db.is_none() && self.parked.is_none() {
             self.watch.next_poll_at = None;
             return;
         }
@@ -167,6 +200,10 @@ impl App {
             return;
         }
         self.watch.next_poll_at = Some(now_ms + POLL_INTERVAL_MS);
+        if self.parked.is_some() {
+            self.poll_parked();
+            return;
+        }
         // a save is queued or being retried: the save looks at the file itself and asks if it
         // has to; two questions about one change would be one too many
         if self.save.requested || self.save.retry_at.is_some() {

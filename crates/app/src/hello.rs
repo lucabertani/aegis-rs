@@ -85,7 +85,7 @@ impl App {
     /// platform said was usable when it was kept) for exactly the database the screen shows.
     pub(crate) fn system_unlock_available(&self) -> bool {
         self.settings.values.hello_unlock
-            && self.db.is_none()
+            && !self.is_unlocked()
             && self
                 .hello
                 .kept
@@ -138,6 +138,25 @@ impl App {
         let Some(key) = self.db.as_ref().and_then(|db| db.file.file_key()) else {
             return;
         };
+        self.keep_file_key_for_hello(path, flags, &key);
+    }
+
+    /// True when a lock may keep a key for Windows Hello now: the setting is on and the platform
+    /// says Windows Hello is available. Asked before any key is copied out, so that no copy
+    /// waits for the system's answer.
+    pub(crate) fn hello_key_wanted(&mut self) -> bool {
+        self.settings.values.hello_unlock && self.services.verifier.availability().is_available()
+    }
+
+    /// Keeps `key` (the file key of the database at `path`) for Windows Hello, protected in
+    /// memory; the caller has checked the rules. Nothing is kept when the protection fails.
+    pub(crate) fn keep_file_key_for_hello(
+        &mut self,
+        path: String,
+        flags: KeyFlags,
+        key: &aegis_core::vault::FileKey,
+    ) {
+        self.forget_hello_key();
         let bytes = key.expose_bytes();
         let len = bytes.len();
         if len == 0 {
@@ -145,7 +164,6 @@ impl App {
         }
         let mut protected = Zeroizing::new(vec![0u8; memory_protection_len(len)]);
         protected[..len].copy_from_slice(bytes);
-        drop(key);
         if self.services.memory.protect(&mut protected).is_err() {
             // the platform wiped the buffer; dropping it wipes it again
             return;
@@ -182,7 +200,7 @@ impl App {
             self.forget_hello_key();
             self.cancel_hello_request();
         }
-        if self.db.is_none() {
+        if !self.is_unlocked() {
             self.push_unlock();
         }
     }
@@ -229,7 +247,7 @@ impl App {
         }
         self.hello.asking = None;
         self.unlock.busy = false;
-        if self.db.is_some() {
+        if self.is_unlocked() {
             return;
         }
         match answer.outcome {

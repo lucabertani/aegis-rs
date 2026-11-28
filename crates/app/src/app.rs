@@ -151,6 +151,9 @@ pub struct App {
     pub(crate) quit: bool,
     pub(crate) unlock: UnlockState,
     pub(crate) db: Option<Db>,
+    /// The open database while it is parked in the tray (model released, see `park`): `db` is
+    /// `None` meanwhile and the app counts as unlocked.
+    pub(crate) parked: Option<crate::park::Parked>,
     pub(crate) read_only: bool,
     pub(crate) draft: Option<Draft>,
     pub(crate) popup: Option<Popup>,
@@ -256,6 +259,7 @@ impl App {
             quit: false,
             unlock,
             db: None,
+            parked: None,
             read_only: false,
             draft: None,
             popup: None,
@@ -296,7 +300,7 @@ impl App {
 
     /// The state of the app.
     pub fn state(&self) -> State {
-        if self.db.is_some() {
+        if self.is_unlocked() {
             State::Unlocked
         } else if self.unlock.path.is_empty() {
             State::NoDatabase
@@ -352,7 +356,7 @@ impl App {
     /// The full state a GUI would draw now. A GUI that has applied every update the app sent
     /// holds exactly this (tests check it after each action).
     pub fn snapshot(&self) -> Snapshot {
-        let lifecycle = if self.db.is_some() {
+        let lifecycle = if self.is_unlocked() {
             Lifecycle::Unlocked
         } else {
             Lifecycle::Locked
@@ -450,6 +454,7 @@ impl App {
             } => self.deliver(entry, credential, delivery),
             Action::WatchTotp(owner) => self.watch_totp(owner),
         }
+        self.park_if_idle();
         self.sync_tray();
         self.browser_sync_lock();
     }
@@ -488,11 +493,21 @@ impl App {
             Event::Tray(action) => self.on_tray_action(action),
             Event::Picked(picked) => self.on_picked(picked),
             Event::SystemVerification(answer) => self.on_verification(answer),
-            Event::CheckFileNow => self.check_disk(Origin::User),
-            Event::FileMaybeChanged => self.check_disk(Origin::Hint),
+            Event::CheckFileNow => {
+                self.unpark();
+                self.check_disk(Origin::User);
+            }
+            Event::FileMaybeChanged => {
+                if self.parked.is_some() {
+                    self.poll_parked();
+                } else {
+                    self.check_disk(Origin::Hint);
+                }
+            }
             Event::Browser(event) => self.on_browser_event(event),
             Event::JobDone(done) => self.on_job_done(done),
         }
+        self.park_if_idle();
         self.sync_tray();
         self.browser_sync_lock();
     }
@@ -510,6 +525,7 @@ impl App {
         self.retry_save_if_due(now);
         self.poll_disk_if_due(now);
         self.expire_notice(now);
+        self.park_if_idle();
         self.sync_tray();
         self.browser_sync_lock();
     }
@@ -542,7 +558,7 @@ impl App {
         if let Some(at) = self.save.retry_at {
             consider(Timer::SaveRetry, at);
         }
-        if self.db.is_some()
+        if self.is_unlocked()
             && let Some(at) = self.watch.next_poll_at
         {
             consider(Timer::FilePoll, at);
@@ -567,6 +583,7 @@ impl App {
     pub fn pump(&mut self) {
         self.run_save_queue();
         self.save_settings_if_dirty();
+        self.park_if_idle();
     }
 
     // ---- application actions -------------------------------------------------------------
@@ -673,7 +690,7 @@ impl App {
             TrayAction::Open | TrayAction::Click => self.show_main(),
             // the menu only offers it while unlocked; a late click on a stale menu is ignored
             TrayAction::Lock => {
-                if self.db.is_some() {
+                if self.is_unlocked() {
                     self.request_leave(Leaving::Lock);
                 }
             }
@@ -750,6 +767,8 @@ impl App {
 
     /// Builds the GUI from nothing: a snapshot of everything now shown.
     pub(crate) fn present(&mut self) {
+        // a window over the database needs it in memory
+        self.unpark();
         self.gui_built = true;
         // the snapshot below carries the notice: nothing else to send
         if self.shown
@@ -877,6 +896,7 @@ impl App {
         if self.quit {
             return;
         }
+        self.unpark();
         let surface = if self.db.is_some() {
             Surface::Main
         } else {
@@ -975,6 +995,11 @@ impl App {
     /// applied) is discarded, and so is anything the save could not write: a sticky warning
     /// says so (D61/176). No dialog is opened and no window comes up, also in the tray (D59).
     pub(crate) fn lock_automatically(&mut self) {
+        if self.db.is_none() && self.parked.is_some() {
+            // parked in the tray: nothing unsaved, nothing open; the bytes and the key go
+            self.do_lock();
+            return;
+        }
         if self.db.is_none() {
             // an open from a kept key still running (key custody at the start, Windows Hello),
             // or a Windows Hello request being asked, is abandoned: its late answer never unlocks
@@ -1047,6 +1072,9 @@ impl App {
         } else {
             self.forget_hello_key();
         }
+        // parked in the tray: the bytes of the file and the protected key go (Windows Hello
+        // keeps the file key as at any lock)
+        self.drop_parked(keep_for_hello);
         self.hide_secrets();
         if self.clipboard_clear_at.take().is_some() {
             self.services.clipboard.clear();
@@ -1085,6 +1113,7 @@ impl App {
         self.dialogs.clear();
         self.popup = None;
         self.stop_watching();
+        self.drop_parked(false);
         if let Some(db) = self.db.take() {
             db.file.lock();
         }

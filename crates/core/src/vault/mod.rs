@@ -113,6 +113,7 @@ mod icons;
 mod model;
 mod options;
 mod otp;
+mod park;
 mod passkey;
 mod secret;
 mod settings;
@@ -138,6 +139,7 @@ pub use model::{
 };
 pub use options::CreateOptions;
 pub use otp::{TotpCode, TotpError};
+pub use park::{ParkRefusal, ParkedFile, ParkedKey};
 pub use passkey::{
     DEFAULT_PASSKEY_TAG, NewPasskey, PASSKEY_FIELD_PREFIX, PASSKEY_ICON, PasskeyError, PasskeyInfo,
 };
@@ -1007,3 +1009,7 @@ mod step12_tests;
 #[cfg(test)]
 #[path = "step13_tests.rs"]
 mod step13_tests;
+
+#[cfg(test)]
+#[path = "park_tests.rs"]
+mod park_tests;
