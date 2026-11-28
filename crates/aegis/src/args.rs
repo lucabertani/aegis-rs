@@ -14,6 +14,14 @@ pub struct Options {
     /// folder. For tests and measurements only: the normal program serves the pipe of
     /// `aegis_ipc::pipe::pipe_path()` with the default folder and none otherwise (step 5.2).
     pub browser_pipe: Option<String>,
+    /// `--register-native-host`: register `nm-host` with the browsers, then exit (step 5.4).
+    pub register_native_host: bool,
+    /// `--unregister-native-host`: remove that registration, then exit (step 5.4).
+    pub unregister_native_host: bool,
+    /// `--native-host-root <key>`: for the two options above (and for trial runs), the registry
+    /// key under `HKEY_CURRENT_USER` that stands in for `Software`, so that no real browser key is
+    /// written.
+    pub native_host_root: Option<String>,
 }
 
 /// Why the command line was refused.
@@ -25,6 +33,11 @@ pub enum ArgsError {
     Repeated,
     /// An argument the program does not know.
     Unknown(OsString),
+    /// `--register-native-host` and `--unregister-native-host` were given together.
+    ConflictingNativeHost,
+    /// `--native-host-root` is only for a trial instance: it needs `--data-dir` and one of the two
+    /// options, and with `--data-dir` those options need the root.
+    NativeHostRoot,
 }
 
 impl fmt::Display for ArgsError {
@@ -32,6 +45,13 @@ impl fmt::Display for ArgsError {
         match self {
             Self::MissingValue => f.write_str("--data-dir needs a folder"),
             Self::Repeated => f.write_str("--data-dir was given more than once"),
+            Self::ConflictingNativeHost => f.write_str(
+                "--register-native-host and --unregister-native-host exclude each other",
+            ),
+            Self::NativeHostRoot => f.write_str(
+                "--native-host-root goes with --data-dir and --register-native-host or \
+                 --unregister-native-host, and those two with --data-dir need it",
+            ),
             Self::Unknown(argument) => write!(f, "unknown argument {argument:?}"),
         }
     }
@@ -49,6 +69,26 @@ pub fn parse(arguments: impl IntoIterator<Item = OsString>) -> Result<Options, A
     let mut options = Options::default();
     let mut arguments = arguments.into_iter();
     while let Some(argument) = arguments.next() {
+        if argument == "--register-native-host" {
+            options.register_native_host = true;
+            continue;
+        }
+        if argument == "--unregister-native-host" {
+            options.unregister_native_host = true;
+            continue;
+        }
+        if argument == "--native-host-root" {
+            let value = arguments.next().ok_or(ArgsError::MissingValue)?;
+            let text = value
+                .to_str()
+                .filter(|text| !text.is_empty())
+                .ok_or(ArgsError::MissingValue)?
+                .to_owned();
+            if options.native_host_root.replace(text).is_some() {
+                return Err(ArgsError::Repeated);
+            }
+            continue;
+        }
         let (is_pipe, value) = if argument == "--data-dir" || argument == "--browser-pipe" {
             let value = arguments.next().ok_or(ArgsError::MissingValue)?;
             (argument == "--browser-pipe", value)
@@ -77,6 +117,17 @@ pub fn parse(arguments: impl IntoIterator<Item = OsString>) -> Result<Options, A
         if repeated {
             return Err(ArgsError::Repeated);
         }
+    }
+    let one_shot = options.register_native_host || options.unregister_native_host;
+    if options.register_native_host && options.unregister_native_host {
+        return Err(ArgsError::ConflictingNativeHost);
+    }
+    // an explicit data folder is a trial instance (D82/278): it never writes the real browser
+    // keys, so it needs a registry root of its own; and a root only makes sense with both
+    if (one_shot && options.data_dir.is_some() && options.native_host_root.is_none())
+        || (options.native_host_root.is_some() && (!one_shot || options.data_dir.is_none()))
+    {
+        return Err(ArgsError::NativeHostRoot);
     }
     Ok(options)
 }
@@ -113,6 +164,50 @@ mod tests {
             parse_strs(&["--browser-pipe"]),
             Err(ArgsError::MissingValue)
         );
+    }
+
+    #[test]
+    fn the_native_host_options_are_read() {
+        let options = parse_strs(&[
+            "--register-native-host",
+            "--data-dir",
+            "d",
+            "--native-host-root",
+            r"Software\AegisTest\x",
+        ])
+        .expect("parsed");
+        assert!(options.register_native_host && !options.unregister_native_host);
+        assert_eq!(
+            options.native_host_root.as_deref(),
+            Some(r"Software\AegisTest\x")
+        );
+        assert!(
+            parse_strs(&["--unregister-native-host"])
+                .expect("parsed")
+                .unregister_native_host
+        );
+        assert_eq!(
+            parse_strs(&["--register-native-host", "--unregister-native-host"]),
+            Err(ArgsError::ConflictingNativeHost)
+        );
+        assert_eq!(
+            parse_strs(&["--native-host-root"]),
+            Err(ArgsError::MissingValue)
+        );
+        // a trial folder never reaches the real keys: it needs a root, and a root needs a folder
+        assert_eq!(
+            parse_strs(&["--register-native-host", "--data-dir", "d"]),
+            Err(ArgsError::NativeHostRoot)
+        );
+        assert_eq!(
+            parse_strs(&["--register-native-host", "--native-host-root", "k"]),
+            Err(ArgsError::NativeHostRoot)
+        );
+        assert_eq!(
+            parse_strs(&["--data-dir", "d", "--native-host-root", "k"]),
+            Err(ArgsError::NativeHostRoot)
+        );
+        assert!(parse_strs(&["--unregister-native-host"]).is_ok());
     }
 
     #[test]

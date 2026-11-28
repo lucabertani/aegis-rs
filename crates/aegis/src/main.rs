@@ -15,6 +15,7 @@ mod browser;
 #[cfg(windows)]
 mod clock;
 mod instance;
+mod nativehost;
 mod owner;
 mod relay;
 mod startup;
@@ -62,6 +63,17 @@ fn run() -> Result<(), Failure> {
     let options =
         args::parse(std::env::args_os().skip(1)).map_err(|e| Failure::bad_arguments(&e))?;
 
+    // `--register-native-host` / `--unregister-native-host` do their one task and exit (step 5.4)
+    if let Some(task) = nativehost::one_shot(&options) {
+        let data_dir = options
+            .data_dir
+            .clone()
+            .or_else(|| WindowsSettingsDirectory.settings_dir())
+            .ok_or_else(Failure::no_settings_folder)?;
+        return nativehost::run_one_shot(&task, &data_dir, options.native_host_root.as_deref())
+            .map_err(Failure::service);
+    }
+
     // One Aegis per session with the default data folder (D80/266): a later launch has asked the
     // first one to show its window and has nothing else to do. A launch with an explicit
     // `--data-dir` claims nothing and always starts (D82/278). The request that comes while the
@@ -85,10 +97,16 @@ fn run() -> Result<(), Failure> {
     };
 
     let explicit_data_dir = options.data_dir.clone();
+    let aligns_native_host = nativehost::aligns_at_startup(&options);
     let settings_dir = options
         .data_dir
         .or_else(|| WindowsSettingsDirectory.settings_dir())
         .ok_or_else(Failure::no_settings_folder)?;
+    // keep the registration with the browsers right, in the background (D68/211 style); never for
+    // a trial instance with its own `--data-dir`
+    if aligns_native_host {
+        nativehost::align_silently(settings_dir.clone());
+    }
     // the pipe of the browser extension; without it the program still runs
     let browser = browser::start(
         &relay,
