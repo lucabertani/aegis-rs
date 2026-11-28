@@ -9,6 +9,7 @@ import { test } from "node:test";
 import { fromBase64, fromHex, toBase64, toHex } from "../src/bytes.ts";
 import { SessionKeys, pairingCode } from "../src/crypto.ts";
 import { ClientSession } from "../src/session.ts";
+import { RemoteError } from "../src/wire.ts";
 import type { Request, Response } from "../src/message.ts";
 
 interface Vectors {
@@ -18,7 +19,7 @@ interface Vectors {
   client_nonce: string;
   server_nonce: string;
   pairing_code: string;
-  frames: Record<"hello" | "welcome" | "associate" | "associated" | "open" | "opened", string>;
+  frames: Record<"hello" | "welcome" | "associate" | "associated" | "open" | "opened" | "app_unavailable", string>;
   client_requests: { type: string; frame: string }[];
   server_responses: { type: string; frame: string }[];
   seals: { dir: "c2s" | "s2c"; seq: number; plaintext_hex: string; data: string }[];
@@ -143,6 +144,15 @@ test("a proof from a server that does not know the key is refused", async () => 
   session.onWelcome(json(v.frames.welcome));
   await session.open(id, hex("ff".repeat(32))); // another key: other session keys, other proofs
   await assert.rejects(session.onOpened(json(v.frames.opened)), /auth_failed/);
+  assert.equal(session.isOpen, false);
+});
+
+test("the frame nm-host sends when the app is off ends the session with app_unavailable", () => {
+  const { session } = ClientSession.create({ versions: [1], browser: "firefox", extension: "0.1.0", nonce: nonceC });
+  assert.throws(
+    () => session.onWelcome(json(v.frames.app_unavailable)),
+    (e: unknown) => e instanceof RemoteError && e.code === "app_unavailable" && e.versions.length === 0,
+  );
   assert.equal(session.isOpen, false);
 });
 

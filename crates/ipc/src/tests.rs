@@ -498,6 +498,38 @@ fn error_codes_round_trip() {
 }
 
 #[test]
+fn app_unavailable_wire_form_and_round_trip() {
+    assert_eq!(ErrorCode::AppUnavailable.as_str(), "app_unavailable");
+    assert_eq!(
+        ErrorCode::from_wire("app_unavailable"),
+        ErrorCode::AppUnavailable
+    );
+    assert!(ErrorCode::ALL.contains(&ErrorCode::AppUnavailable));
+    let error = || Envelope::Error {
+        code: ErrorCode::AppUnavailable,
+        versions: vec![],
+    };
+    // The exact bytes `nm-host` sends: protocol version 1, no `versions`.
+    let bytes = error().encode(1);
+    assert_eq!(
+        std::str::from_utf8(&bytes).unwrap(),
+        r#"{"type":"error","v":1,"code":"app_unavailable"}"#
+    );
+    assert_eq!(Envelope::decode(&bytes).unwrap(), (Some(1), error()));
+    // The code does not depend on `v`.
+    for version in [0, 1, 2, u32::MAX] {
+        let decoded = Envelope::decode(&error().encode(version)).unwrap();
+        assert_eq!(decoded, (Some(version), error()));
+    }
+    // A client reads it as the peer's error, at the point where it waits for `welcome`.
+    let (mut client, _hello) = ClientSession::new("firefox", "0.1.0").unwrap();
+    assert_eq!(
+        client.on_welcome(&bytes).unwrap_err(),
+        Error::Remote(ErrorCode::AppUnavailable)
+    );
+}
+
+#[test]
 fn largest_message_fits_in_a_frame() {
     let keys = test_keys(1);
     let data = keys.seal(Direction::ServerToClient, 0, &vec![b'x'; MAX_PLAINTEXT_LEN]);

@@ -14,6 +14,6 @@ fn main() -> ExitCode {
     };
     match run(connect, io::stdin(), io::stdout()) {
         Outcome::BrowserClosed | Outcome::AppClosed => ExitCode::SUCCESS,
-        Outcome::AppUnavailable | Outcome::Failed => ExitCode::FAILURE,
+        Outcome::Failed => ExitCode::FAILURE,
     }
 }

@@ -1,11 +1,14 @@
 // Background script (service worker in Chrome / Edge, event page in Firefox).
 // Step 6.1: opens the connection to the native host and answers a ping. Nothing else yet.
 
-import { Connection, HOST_NAME, chromeStorage, type NativePort } from "./native.ts";
+import { Connection, HOST_NAME, appStateAfter, chromeStorage, type AppState, type NativePort } from "./native.ts";
 
 const PAIRING_NAMES = { firefox: "Firefox", chrome: "Chrome", edge: "Edge" } as const;
 
 let current: Promise<Connection> | null = null;
+
+/** The last known state of the app: "app_unavailable" when `nm-host` says the app is not running. */
+let appState: AppState = "error";
 
 function connection(): Promise<Connection> {
   current ??= Connection.open({
@@ -21,11 +24,20 @@ function connection(): Promise<Connection> {
     onClose: (reason) => {
       console.log("[aegis] connection closed:", reason?.message);
       current = null;
+      appState = "error";
     },
-  }).catch((e: unknown) => {
-    current = null;
-    throw e;
-  });
+  }).then(
+    (opened) => {
+      appState = appStateAfter(null);
+      return opened;
+    },
+    (e: unknown) => {
+      // The next call opens a new connection: an app started in the meantime is found then.
+      current = null;
+      appState = appStateAfter(e);
+      throw e;
+    },
+  );
   return current;
 }
 
@@ -39,7 +51,7 @@ async function pingAndLog(): Promise<void> {
     const result = await ping();
     console.log("[aegis] pong from the app, locked =", result.locked);
   } catch (e) {
-    console.log("[aegis] ping failed:", (e as Error).message);
+    console.log(appState === "app_unavailable" ? "[aegis] the Aegis app is not running" : `[aegis] ping failed: ${(e as Error).message}`);
   }
 }
 
@@ -51,9 +63,14 @@ chrome.runtime.onMessage.addListener((message: unknown, _sender, sendResponse) =
   if (typeof message === "object" && message !== null && (message as { type?: unknown }).type === "aegis.ping") {
     ping().then(
       (result) => sendResponse({ ok: true, ...result }),
-      (e: unknown) => sendResponse({ ok: false, error: (e as Error).message }),
+      (e: unknown) => sendResponse({ ok: false, state: appState, error: (e as Error).message }),
     );
     return true;
+  }
+  // The popup (step 6.5) asks for the state without connecting.
+  if (typeof message === "object" && message !== null && (message as { type?: unknown }).type === "aegis.state") {
+    sendResponse({ state: appState });
+    return false;
   }
   return false;
 });

@@ -11,7 +11,8 @@
     "associate": "{\"type\":\"associate\",\"v\":1,\"key\":\"QEFCQ0RFRkdISUpLTE1OT1BRUlNUVVZXWFlaW1xdXl8=\",\"name\":\"Firefox\"}",
     "associated": "{\"type\":\"associated\",\"v\":1,\"id\":\"a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5\"}",
     "open": "{\"type\":\"open\",\"v\":1,\"id\":\"a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5\",\"proof\":\"2LPlNLv2Zq5IZTiyj6JbyytJWcODVyR1SZ06xVJ8rEk=\"}",
-    "opened": "{\"type\":\"opened\",\"v\":1,\"proof\":\"yoKnXWJaNgGpA0FmGsu5Y9Zl224qmmqs0s+hmM+TLUA=\"}"
+    "opened": "{\"type\":\"opened\",\"v\":1,\"proof\":\"yoKnXWJaNgGpA0FmGsu5Y9Zl224qmmqs0s+hmM+TLUA=\"}",
+    "app_unavailable": "{\"type\":\"error\",\"v\":1,\"code\":\"app_unavailable\"}"
   },
   "client_requests": [
     {"type": "status", "frame": "{\"type\":\"sealed\",\"v\":1,\"seq\":0,\"data\":\"nl26Y+6BFFKhtHTzoABb01E/aDJ1VBZrooUHFtUY3X9E+7U9D293sgt09Bh3tNIGCoPMsdQCpO8=\"}"},

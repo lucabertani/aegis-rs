@@ -8,7 +8,7 @@ Stato: step 5.1, con i messaggi passkey dello step 7.2 (§5.2). Implementazione 
 pagina ──(content script)──▶ background dell'estensione ──native messaging (stdio)──▶ nm-host ──named pipe──▶ app
 ```
 
-- Nessuna porta di rete (§2.2). Il browser avvia `nm-host`; `nm-host` apre la pipe dell'app e **inoltra i frame byte per byte, senza decifrarli né interpretarli**: non conosce chiavi.
+- Nessuna porta di rete (§2.2). Il browser avvia `nm-host`; `nm-host` apre la pipe dell'app e **inoltra i frame byte per byte, senza decifrarli né interpretarli**: non conosce chiavi. Se l'app non è in esecuzione risponde lui, vedi §5.3.
 - Il dialogo con l'app lo fa **solo il background script** dell'estensione. Le pagine e i content script non parlano mai col protocollo: chiedono al background, che decide.
 - L'URL della pagina inviato all'app è quello che il browser comunica al background (`tab.url` / `sender.url` del frame), mai un valore fornito dalla pagina.
 
@@ -43,7 +43,7 @@ Binari in **base64 standard con padding** (quello di `btoa`), forma canonica sol
 | `open` | E → A | `v`, `id`, `proof` (32 byte) | A ogni connessione |
 | `opened` | A → E | `v`, `proof` (32 byte) | Sessione aperta |
 | `sealed` | entrambi | `v`, `seq` (intero), `data` (cifrato + tag) | Solo dopo `opened` |
-| `error` | entrambi | `v`, `code`, `versions` (solo con `unsupported_version`) | Chi lo manda chiude la connessione |
+| `error` | entrambi | `v`, `code`, `versions` (solo con `unsupported_version`) | Chi lo manda chiude la connessione (eccetto `app_unavailable` di `nm-host`, §5.3) |
 
 Esempi esatti (dai test):
 
@@ -134,7 +134,7 @@ Errori di una richiesta ben formata (la sessione resta aperta): risposta `{"id":
 
 ### 5.1 Codici di errore
 
-`malformed`, `too_large`, `unsupported_version`, `unknown_type`, `unexpected_message`, `not_associated`, `auth_failed`, `bad_sequence`, `denied`, `locked`, `not_found`, `url_mismatch`, `no_totp`, `not_implemented`, `busy`, `internal`, e per le passkey `not_allowed`, `no_credentials`, `not_supported`, `excluded` (§5.2). Un codice sconosciuto ricevuto si legge come `internal`.
+`malformed`, `too_large`, `unsupported_version`, `unknown_type`, `unexpected_message`, `not_associated`, `auth_failed`, `bad_sequence`, `denied`, `locked`, `not_found`, `url_mismatch`, `no_totp`, `not_implemented`, `busy`, `internal`, e per le passkey `not_allowed`, `no_credentials`, `not_supported`, `excluded` (§5.2), e `app_unavailable` (§5.3, la manda solo `nm-host`). Un codice sconosciuto ricevuto si legge come `internal`.
 
 Fine della sessione (busta `error`, poi chiusura): qualsiasi frame non valido, troppo grande, fuori sequenza, con tag errato, con `v` diverso da quello concordato, inatteso nello stato corrente, o un testo cifrato senza `id` utilizzabile. Dopo un errore la connessione non si riusa: l'estensione si riconnette da `hello`.
 
@@ -209,6 +209,21 @@ Minacce:
 | Il sito scopre che l'utente ha una passkey | `excluded` e `no_credentials` lo rivelano, ma solo alla pagina dell'rp id giusto, che lo saprebbe comunque (WebAuthn lo ammette) |
 | Passkey usata senza che l'utente se ne accorga | Step 7.4 (D25): conferma a ogni uso. Finché non c'è, il chiamante non deve collegare `respond` a un'app che risponde da sola |
 | Sessione dell'estensione compromessa | Come `get_credentials`: chi ha la chiave di associazione può chiedere; la conferma dell'utente in 7.4 è la difesa |
+
+### 5.3 `app_unavailable`: l'app è spenta (D94/390)
+
+Unico codice che **non** viene dall'app ma da `nm-host`: la pipe non esiste o non si apre (di solito perché Aegis non è avviato). `nm-host` non apre la pipe all'avvio ma al **primo frame ricevuto dal browser** (in pratica `hello`). Se l'apertura fallisce risponde con la busta `error` e resta vivo:
+
+```json
+{"type":"error","v":1,"code":"app_unavailable"}
+```
+
+(`v` è sempre 1: `nm-host` non conosce la versione negoziata; l'estensione non controlla `v` nelle buste `error`. Senza campo `versions`. I byte esatti sono in `frames.app_unavailable` di `extension/test/vectors.json`, generato da `crates/ipc` e verificato anche dai test di `nm-host`.)
+
+- **Un tentativo a ogni messaggio.** Ogni frame in arrivo dal browser, finché l'app non risponde, fa riprovare l'apertura della pipe (con la breve attesa già prevista se la pipe è occupata) e, se fallisce, riceve un nuovo `app_unavailable`. Così un'app avviata dopo il browser viene trovata dal messaggio successivo, senza riavviare né il browser né `nm-host`. Alla prima apertura riuscita il primo frame va all'app e da lì `nm-host` torna alla semplice inoltro; se l'app chiude la pipe, `nm-host` termina (come prima) e l'estensione si riconnette da `hello`.
+- **Cosa fa l'estensione.** Tratta `app_unavailable` come errore di connessione, non di protocollo: **non** cancella l'associazione (a differenza di `not_associated`), **non** ritenta in un ciclo da sola, mostra lo stato "app non in esecuzione" (campo `state` della risposta `aegis.state`/`aegis.ping` del background; il popup dello step 6.5 lo mostrerà) e riprova a connettersi alla prossima azione dell'utente o della pagina (ogni nuova connessione riparte da `hello` e fa riprovare `nm-host`). Per un riprovo temporizzato (es. quando il popup è aperto) il ritmo non deve superare un tentativo ogni pochi secondi.
+- **Sicurezza.** La busta non è autenticata, come ogni `error` prima di `opened`: un processo che si spaccia per `nm-host` può solo far credere all'estensione che l'app sia spenta (nessun segreto passa, nessuna sessione si apre). Il passaggio inverso non è possibile: un'app falsa non supera `proof_s`.
+
 
 ## 6. Versioni
 
