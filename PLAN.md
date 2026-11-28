@@ -13,7 +13,7 @@ Password manager personale su archivio `.kdbx`: app desktop nativa in Rust + est
 ## Stato attuale
 
 - **Fase corrente:** Fasi 4–7 in parallelo. Fasi 0–3 complete. Uniti a `main` il 2026-11-26: 4.11, 5.1, 4.5, 4.10, 4.6, 7.1, 5.3, 4.7, 6.1, 7.2 (rapporti dei subagent nel Log). Chiusi del tutto: 5.1, 5.3, 7.1, 7.2. Uniti il 2026-11-28 e chiusi: 5.2, 4.12, 5.5, 4.8, 5.4. Uniti ma da chiudere: 4.5, 4.6, 4.7, 4.10, 4.11 (prove con la tastiera dell'orchestratore), 6.1 (ping/pong da Firefox, ora possibile dopo il 5.4), 7.5 (prova sull'eseguibile vero). Prossimi: 4.13, 6.2.
-- **In pausa dal 2026-11-28 su richiesta dell'utente, nessun subagent in esecuzione, tutto committato.** Nella stessa giornata uniti 4.12, 5.5, 4.8, 5.4 (gate verdi su `main`: 1.610 test). Ripresa: domande 430–435 e 460–464, poi 4.13 e 6.2 in parallelo; prove con la tastiera dell'orchestratore. Da togliere a mano: `.claude/worktrees/agent-a08c08ab54b3531a6` (64 MB di `target/`, bloccati da rust-analyzer). **Attenzione (5.4):** un avvio di `aegis` senza `--data-dir` ora scrive in silenzio nel registro dell'utente la registrazione native messaging di Firefox (domanda 461).
+- **Ripreso il 2026-11-28.** Domande 430–435 e 460–464 chiuse (D96): nuovi step 4.14 e 5.6, domanda 470. **In corso:** 4.13 (`opus`, domande 480–489) e 6.2 (`sonnet`, domande 490–499), in parallelo nei loro worktree. Poi: 4.14, 5.6 (dopo la 470), prove con la tastiera dell'orchestratore. Da togliere a mano: `.claude/worktrees/agent-a08c08ab54b3531a6` (64 MB di `target/`; cancellazione negata dai permessi). **Attenzione (5.4, D96/461):** un avvio di `aegis` senza `--data-dir` scrive in silenzio nel registro dell'utente la registrazione native messaging di Firefox.
 - **Scelte di fondo:** GUI Slint 1.18.1 con renderer software (D33), crate `ui-slint`; KDBX con la copia nostra di `keepass` 0.17.0 in `vendor/keepass` (D36); `platform` usa solo la crate `windows` (D66); toolchain Rust 1.100.0; codice nostro sempre formattato con `cargo fmt`, `vendor/keepass` escluso (D69).
 - **Problema noto:** con 5.000 voci V1 è superato (26,4 MB aperta, misura del 4.8): step 4.13. V2 con un db aperto risolto dal 4.8 (memcheck dell'orchestratore su `main` (`2be6e93`) a macchina scarica: 499 voci 17,3 MB aperta, **1,9 MB in tray**; senza db 12,5 MB aperta, 3,2 MB in tray; avvio 58 ms; eseguibile 17,0 MB). Con 5.000 voci la riapertura del popup dal db parcheggiato costa ~90 ms lato app (V4: domanda 430). Dal 4.11 in poi i subagent misurano circa 12,5 MB aperta senza db contro gli 8,3 MB del 4.4b, con la macchina carica; rimisurato dall'orchestratore il 2026-11-27 a macchina scarica su `main` (`7d6eeea`): **13,1 MB aperta, 3,9 MB in tray**, avvio 123 ms, eseguibile 16,0 MB. L'aumento è reale (dentro V1 e V2), causa non indagata.
 - **Demo della GUI** (`cargo run --release -p aegis-ui-slint --example <nome>`): `gallery` (componenti, `docs/gui-4.1/`); `main_window_demo` (`-- --entries 5000 --light --italian --dialog --notice`, `docs/gui-4.2/`); `unlock_demo` (`-- --light --italian --create --busy --error --hello --key-file`, password `demo`, `docs/gui-4.3/`, `docs/gui-4.11/`); `editor_demo` (`-- --editor --new --light --italian --select --generator --code --left <n>`, `docs/gui-4.4a/`, `docs/gui-4.4b/`, `docs/gui-4.5/`); `settings_demo` (`docs/gui-4.6/`); `dbsettings_demo` (`-- --custody`, `docs/gui-4.10/`); `quick_demo` (`-- --stay --entries 200 --italian --light --locked --measure N`, `docs/gui-4.7/`).
@@ -206,7 +206,8 @@ Obiettivo: trovare il framework con **la grafica migliore tra quelli che stanno 
 | 4.11 | Adeguamenti decisi con D90: il generatore riceve la password proposta solo quando viene chiesta (305); loader dello sblocco più evidente, indicatore che gira nel pulsante "Sblocca" e barra più spessa (306); freccette delle caselle numeriche fuori dal giro del Tab (307) | sonnet | 4.4b | Test per ogni punto; memcheck V1 | 🔄 unito il 2026-11-26; da chiudere: memcheck e prove con la tastiera |
 | 4.10 | Finestra "impostazioni del database": nome, descrizione, cestino, cronologia, master password, file chiave, cifratura (D13, D85/292), riusando il componente di cifratura del 4.3 | sonnet | 4.3 | memcheck V1 | 🔄 unito il 2026-11-26; da chiudere: memcheck e prove su un db vero |
 | 4.12 | Adeguamento deciso con D94/330: campo `credentials_locked` in `DatabaseSettings` di `ui-api`; con un db aperto dalla sola custodia o da Hello la GUI disattiva in anticipo master password, file chiave e cifratura | sonnet | 4.10 | Test; memcheck V1 | ✅ (12,5 MB aperta senza db) |
-| 4.13 | V1 con 5.000 voci (23,7–27,7 MB aperta, D94/372): misura e riduzione partendo dal modello del core in `vendor/keepass` e dalla memoria lasciata dall'apertura | opus | 4.8 | memcheck V1 con 5.000 voci | ⬜ |
+| 4.13 | V1 con 5.000 voci (23,7–27,7 MB aperta, D94/372): misura e riduzione partendo dal modello del core in `vendor/keepass` e dalla memoria lasciata dall'apertura | opus | 4.8 | memcheck V1 con 5.000 voci | 🔄 |
+| 4.14 | Adeguamenti decisi con D96: con bozze aperte o modifiche non salvate, in tray si riduce comunque la memoria (opzione A di D94/370) senza parcheggiare (431); dopo una richiesta del browser col db parcheggiato il modello resta in memoria per 30 s prima di riparcheggiare (433) | sonnet | 4.13, 5.2 | Test per ogni punto; memcheck V2 | ⬜ |
 
 ### Fase 5 — Ponte app ↔ browser
 
@@ -217,13 +218,14 @@ Obiettivo: trovare il framework con **la grafica migliore tra quelli che stanno 
 | 5.3 | `nm-host`: ponte stdio ↔ pipe | sonnet | 5.1 | Eseguibile < 300 KB | ✅ (178 KB; domande 390–391) |
 | 5.4 | Registrazione native messaging per Firefox, Chrome, Edge + approvazione del browser nell'app | sonnet | 5.2, 5.3 | — | ✅ (solo Firefox registrato finché Chrome/Edge non hanno un id fisso; allineamento a ogni avvio dell'istanza di default; da provare a mano: ping/pong da Firefox; domande 460–464) |
 | 5.5 | Adeguamento deciso con D94/390: `nm-host` con l'app spenta risponde col codice apposito `app_unavailable` (protocollo, `docs/protocol.md`, estensione) | sonnet | 5.3, 6.1 | Test | ✅ (nm-host 181 KB; ritenta la pipe a ogni messaggio; D95) |
+| 5.6 | Id fisso per Chrome ed Edge (D96/460): chiave pubblica `key` nel manifest Chrome/Edge, id ricavato dalla chiave, registrazione del native host anche per Chrome ed Edge | sonnet | 5.4, domanda 470 | Test; id calcolato uguale a quello mostrato dal browser | ⬜ |
 
 ### Fase 6 — Estensione (`extension/`) — priorità Firefox, poi Chrome ed Edge
 
 | ID | Step | Modello | Dipende | Accettazione | Stato |
 |----|------|---------|---------|--------------|-------|
 | 6.1 | Scaffolding Manifest V3, build, connessione al native host | haiku | 5.3, D32 | Ping/pong con l'app da Firefox | 🔄 unito il 2026-11-26 (eseguito da sonnet; 28 test con gli stessi byte di `ipc`); ping/pong da Firefox dopo 5.2 e 5.4; domande 410–411 |
-| 6.2 | Rilevamento campi username/password: pagine dinamiche, iframe, login in due passaggi | sonnet | 6.1 | Suite di pagine di prova locali | ⬜ |
+| 6.2 | Rilevamento campi username/password: pagine dinamiche, iframe, login in due passaggi | sonnet | 6.1 | Suite di pagine di prova locali | 🔄 |
 | 6.3 | Iconcina nel campo + menu a tendina; con una sola corrispondenza compila direttamente | sonnet | 6.2 | UI isolata dalla pagina | ⬜ |
 | 6.4 | Compilazione compatibile con React / Vue / Angular | sonnet | 6.3 | Pagine di prova | ⬜ |
 | 6.5 | Popup dell'estensione: stato connessione, db bloccato (comportamento da D23), entry del sito; con `app_unavailable` decidere se ritentare mentre il popup è aperto (D95/450) | sonnet | 6.1, D23 | — | ⬜ |
@@ -246,7 +248,7 @@ Obiettivo: trovare il framework con **la grafica migliore tra quelli che stanno 
 
 | ID | Step | Modello | Dipende | Accettazione | Stato |
 |----|------|---------|---------|--------------|-------|
-| 8.1 | Pacchetto Windows (forma da D29), registrazione native host e avvio automatico | sonnet | 5.4, D29 | Installazione su macchina pulita | ⬜ |
+| 8.1 | Pacchetto Windows (forma da D29), registrazione native host e avvio automatico | sonnet | 5.4, D29 | Installazione su macchina pulita; la disinstallazione toglie la registrazione del native host (D96/462); D29 rivisto: due eseguibili (D96/463) | ⬜ |
 | 8.2 | Estensione: pacchetto per caricamento locale su Chrome/Edge; firma privata Firefox con l'account dell'utente (da configurare insieme) | haiku | 6.9 | — | ⬜ |
 | 8.3 | Verifica finale V1–V8 con numeri nel Log | sonnet | tutto | — | ⬜ |
 
@@ -274,22 +276,12 @@ Obiettivo: trovare il framework con **la grafica migliore tra quelli che stanno 
 
 ## Domande aperte
 
-Le nuove domande vanno aggiunte qui, numerate da 470 in poi.
+Le nuove domande vanno aggiunte qui, numerate da 471 in poi (480–489 riservate al 4.13, 490–499 al 6.2).
 
 | # | Domanda | Opzioni | Raccomandazione |
 |---|---------|---------|-----------------|
-| 430 | (4.8) Con 5.000 voci la riapertura dal db parcheggiato costa ~90 ms lato app: il popup sfora V4 (< 50 ms) | A) accettare per ora, lo riduce il 4.13 (stesso collo di bottiglia: il modello del core); B) non parcheggiare sopra una soglia di voci; C) popup subito con "caricamento…" e riapertura in background | A |
-| 431 | (4.8) Con bozze aperte o modifiche non salvate, in tray il modello resta in memoria | A) lasciare così; B) ridurre comunque la memoria (opzione A) senza parcheggiare; C) salvare da soli e parcheggiare | B |
-| 432 | (4.8) Riapertura all'apertura del popup (~15 ms con 499 voci) | A) sincrona; B) in background | A |
-| 433 | (4.8) Richieste del browser col db parcheggiato: oggi riapre, risponde e riparcheggia | A) così; B) tenere il modello per 30 s dopo una richiesta (arrivano a raffica); C) rispondere "bloccato" | B |
-| 434 | (4.8) Ridurre la memoria anche in tray senza db (oggi 3,2 MB, già dentro V2) | A) no; B) sì, per coerenza | A |
-| 435 | (4.8) In tray il file cifrato (2,4 MB con 499 voci) resta in memoria | A) tenerlo, come dice D94; B) rileggerlo dal disco controllando l'hash (meno memoria, ma se il file cambia la riapertura può fallire) | A |
-| 460 | (5.4) Chrome/Edge: un'estensione non pacchettizzata ha un id che dipende dalla cartella, quindi oggi Chrome ed Edge non vengono registrati | A) chiave pubblica `key` nel manifest Chrome/Edge per un id fisso (coppia di chiavi generata dall'utente o da uno step apposito); B) id passato a mano | A |
-| 461 | (5.4) Quando si registra il native host | A) allineamento silenzioso a ogni avvio dell'istanza di default (come "avvia con Windows", D68/211) più `--register-native-host` / `--unregister-native-host`; B) solo da una voce nelle impostazioni; C) solo all'installazione (8.1) | A |
-| 462 | (5.4) Rimozione: oggi solo con `--unregister-native-host`, e l'avvio seguente ri-registra | A) così, rimozione nel pacchetto dell'8.1; B) impostazione "collega il browser" (accesa di serie) che ferma l'allineamento | A |
-| 463 | (5.4) D29 "singolo .exe": il browser avvia `aegis-nm-host.exe`, un secondo file | A) distribuire i due file insieme e rivedere D29 all'8.1; B) incorporarlo in `aegis.exe` ed estrarlo al primo avvio (+185 KB) | A |
-| 464 | (5.4) Manifest del native host in `%APPDATA%\Aegis\native-messaging\` (accanto all'eseguibile potrebbe non essere scrivibile) | A) cartella dati; B) accanto all'eseguibile | A |
+| 470 | (5.6) Chi genera la coppia di chiavi per l'id fisso di Chrome ed Edge. Nel manifest va solo la chiave pubblica; la privata serve solo a firmare un pacchetto `.crx` (8.2) | A) la genera lo step 5.6 con `openssl` o con le crate RustCrypto già approvate, salvando la privata fuori dal repository (in una cartella che indichi tu) e mai committata; B) la generi tu e passi la sola chiave pubblica | A |
 
-Nessuno step in corso.
+In corso: 4.13 e 6.2.
 
 ---
