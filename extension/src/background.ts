@@ -1,6 +1,8 @@
 // Background script (service worker in Chrome / Edge, event page in Firefox).
-// Step 6.1: opens the connection to the native host and answers a ping. Nothing else yet.
+// Opens the connection to the native host, answers a ping (step 6.1) and serves the content scripts'
+// requests for logins and credentials (step 6.3, see gateway.ts).
 
+import { Gateway } from "./gateway.ts";
 import { Connection, HOST_NAME, appStateAfter, chromeStorage, type AppState, type NativePort } from "./native.ts";
 
 const PAIRING_NAMES = { firefox: "Firefox", chrome: "Chrome", edge: "Edge" } as const;
@@ -20,7 +22,10 @@ function connection(): Promise<Connection> {
     // The pairing confirmation code, to compare with the app's approval window (the popup of
     // step 6.5 will show it; for now it goes to the console).
     onPairingCode: (code) => console.log(code ? `[aegis] pairing code ${code}: approve it in the app` : "[aegis] pairing wait over"),
-    onEvent: (event) => console.log("[aegis] event", event.type),
+    onEvent: (event) => {
+      console.log("[aegis] event", event.type);
+      gateway.onAppEvent(event);
+    },
     onClose: (reason) => {
       console.log("[aegis] connection closed:", reason?.message);
       current = null;
@@ -41,6 +46,15 @@ function connection(): Promise<Connection> {
   return current;
 }
 
+const gateway = new Gateway({
+  connect: connection,
+  extensionId: chrome.runtime.id,
+  push: (target, push) => {
+    chrome.tabs.sendMessage(target.tabId, push, { frameId: target.frameId }).catch(() => undefined);
+  },
+});
+chrome.tabs.onRemoved.addListener((tabId) => gateway.forgetTab(tabId));
+
 /** Connects when needed and asks the app whether the database is locked. */
 export async function ping(): Promise<{ locked: boolean }> {
   return (await connection()).ping();
@@ -59,7 +73,15 @@ chrome.runtime.onInstalled.addListener(() => void pingAndLog());
 chrome.runtime.onStartup.addListener(() => void pingAndLog());
 
 // `chrome.runtime.sendMessage({ type: "aegis.ping" })` from another extension page (the popup, later).
-chrome.runtime.onMessage.addListener((message: unknown, _sender, sendResponse) => {
+chrome.runtime.onMessage.addListener((message: unknown, sender, sendResponse) => {
+  // Requests of the content scripts (icon and menu). The URL is the sender's, never the message's.
+  if (typeof message === "object" && message !== null && String((message as { kind?: unknown }).kind).startsWith("aegis.")) {
+    gateway.handle(message, sender).then(
+      (reply) => sendResponse(reply),
+      () => sendResponse({ state: "error" }),
+    );
+    return true;
+  }
   if (typeof message === "object" && message !== null && (message as { type?: unknown }).type === "aegis.ping") {
     ping().then(
       (result) => sendResponse({ ok: true, ...result }),
