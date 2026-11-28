@@ -86,6 +86,44 @@ export function parseCredentialsReply(reply: unknown): CredentialsReply {
   return out;
 }
 
+/**
+ * Background to the main frame of a tab, by `tabs.sendMessage` (never carries a secret):
+ * the popup chose a login (`aegis.fill`; the content script then asks for the credentials the same
+ * way the menu does), or the keyboard command asks for the menu of the field with the focus.
+ */
+export type PageCommand = { kind: "aegis.fill"; entry: string } | { kind: "aegis.open-menu" };
+
+export function parsePageCommand(message: unknown): PageCommand | null {
+  if (!isRecord(message)) return null;
+  if (message.kind === "aegis.open-menu") return { kind: "aegis.open-menu" };
+  if (message.kind === "aegis.fill" && typeof message.entry === "string" && UUID.test(message.entry)) return { kind: "aegis.fill", entry: message.entry };
+  return null;
+}
+
+/** What the content script answers to `aegis.fill`. */
+export type FillReply =
+  | { state: "ok" }
+  /** The page has no login field. */
+  | { state: "no_fields" }
+  /** A field already held another value and was left as it is (D100/511). */
+  | { state: "kept" }
+  | { state: "too_long"; limit: number }
+  | { state: Problem };
+
+export function parseFillReply(reply: unknown): FillReply {
+  if (!isRecord(reply)) return { state: "error" };
+  switch (reply.state) {
+    case "ok":
+    case "no_fields":
+    case "kept":
+      return { state: reply.state };
+    case "too_long":
+      return typeof reply.limit === "number" ? { state: "too_long", limit: reply.limit } : { state: "error" };
+    default:
+      return { state: problem(reply.state) };
+  }
+}
+
 /** How the content script reaches the background. Tests plug the gateway in directly. */
 export interface Bridge {
   send(message: ToBackground): Promise<unknown>;

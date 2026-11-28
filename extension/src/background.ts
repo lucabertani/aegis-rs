@@ -2,8 +2,12 @@
 // Opens the connection to the native host, answers a ping (step 6.1) and serves the content scripts'
 // requests for logins and credentials (step 6.3, see gateway.ts).
 
+import { onCommand } from "./commands.ts";
 import { Gateway } from "./gateway.ts";
 import { Connection, HOST_NAME, appStateAfter, chromeStorage, type AppState, type NativePort } from "./native.ts";
+import { POPUP_CHANGED } from "./popup-protocol.ts";
+import { PopupService, type PairingWatch } from "./popup-service.ts";
+import { sessionRemembered } from "./remembered.ts";
 
 const PAIRING_NAMES = { firefox: "Firefox", chrome: "Chrome", edge: "Edge" } as const;
 
@@ -12,6 +16,22 @@ let current: Promise<Connection> | null = null;
 /** The last known state of the app: "app_unavailable" when `nm-host` says the app is not running. */
 let appState: AppState = "error";
 
+/** The code of an association waiting for the user in the app (null when none): the popup shows it. */
+let pairingCode: string | null = null;
+const pairingListeners = new Set<(code: string | null) => void>();
+const pairing: PairingWatch = {
+  current: () => pairingCode,
+  subscribe(listener) {
+    pairingListeners.add(listener);
+    return () => void pairingListeners.delete(listener);
+  },
+};
+
+/** Tells an open popup that something changed; it asks for a new snapshot. No popup open: no receiver, no harm. */
+function popupChanged(): void {
+  chrome.runtime.sendMessage({ kind: POPUP_CHANGED }).catch(() => undefined);
+}
+
 function connection(): Promise<Connection> {
   current ??= Connection.open({
     connect: () => chrome.runtime.connectNative(HOST_NAME) as unknown as NativePort,
@@ -19,17 +39,22 @@ function connection(): Promise<Connection> {
     browser: __AEGIS_BROWSER__,
     extension: __AEGIS_VERSION__,
     pairingName: PAIRING_NAMES[__AEGIS_BROWSER__],
-    // The pairing confirmation code, to compare with the app's approval window (the popup of
-    // step 6.5 will show it; for now it goes to the console).
-    onPairingCode: (code) => console.log(code ? `[aegis] pairing code ${code}: approve it in the app` : "[aegis] pairing wait over"),
+    // The pairing confirmation code, to compare with the app's approval window: the popup shows it.
+    onPairingCode: (code) => {
+      pairingCode = code;
+      for (const listener of [...pairingListeners]) listener(code);
+      if (code === null) popupChanged();
+    },
     onEvent: (event) => {
       console.log("[aegis] event", event.type);
       gateway.onAppEvent(event);
+      popupChanged();
     },
     onClose: (reason) => {
       console.log("[aegis] connection closed:", reason?.message);
       current = null;
       appState = "error";
+      popupChanged();
     },
   }).then(
     (opened) => {
@@ -49,11 +74,35 @@ function connection(): Promise<Connection> {
 const gateway = new Gateway({
   connect: connection,
   extensionId: chrome.runtime.id,
+  // The first-step choice survives the termination of the background (D99/505).
+  remembered: sessionRemembered(chrome.storage.session),
   push: (target, push) => {
     chrome.tabs.sendMessage(target.tabId, push, { frameId: target.frameId }).catch(() => undefined);
   },
 });
 chrome.tabs.onRemoved.addListener((tabId) => gateway.forgetTab(tabId));
+
+async function activeTab(): Promise<{ id?: number; url?: string } | null> {
+  // `url` is present only because of `activeTab`, granted by the click on the toolbar button.
+  const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
+  return tab ? { id: tab.id, url: tab.url } : null;
+}
+
+const popup = new PopupService({
+  connect: connection,
+  extensionId: chrome.runtime.id,
+  extensionOrigin: chrome.runtime.getURL(""),
+  pairing,
+  activeTab,
+  tellTab: (tabId, command) => chrome.tabs.sendMessage(tabId, command, { frameId: 0 }),
+});
+
+chrome.commands.onCommand.addListener((command, tab) => {
+  void onCommand(command, tab, {
+    activeTabId: async () => (await activeTab())?.id,
+    tellFrames: (tabId, message) => chrome.tabs.sendMessage(tabId, message),
+  });
+});
 
 /** Connects when needed and asks the app whether the database is locked. */
 export async function ping(): Promise<{ locked: boolean }> {
@@ -72,8 +121,16 @@ async function pingAndLog(): Promise<void> {
 chrome.runtime.onInstalled.addListener(() => void pingAndLog());
 chrome.runtime.onStartup.addListener(() => void pingAndLog());
 
-// `chrome.runtime.sendMessage({ type: "aegis.ping" })` from another extension page (the popup, later).
+// `chrome.runtime.sendMessage({ type: "aegis.ping" })` from another extension page.
 chrome.runtime.onMessage.addListener((message: unknown, sender, sendResponse) => {
+  // Requests of the popup (step 6.5): it has no tab, the content scripts do.
+  if (typeof message === "object" && message !== null && String((message as { kind?: unknown }).kind).startsWith("aegis.popup.")) {
+    popup.handle(message, sender).then(
+      (reply) => sendResponse(reply),
+      () => sendResponse({ conn: "error", state: "error" }),
+    );
+    return true;
+  }
   // Requests of the content scripts (icon and menu). The URL is the sender's, never the message's.
   if (typeof message === "object" && message !== null && String((message as { kind?: unknown }).kind).startsWith("aegis.")) {
     gateway.handle(message, sender).then(
@@ -88,11 +145,6 @@ chrome.runtime.onMessage.addListener((message: unknown, sender, sendResponse) =>
       (e: unknown) => sendResponse({ ok: false, state: appState, error: (e as Error).message }),
     );
     return true;
-  }
-  // The popup (step 6.5) asks for the state without connecting.
-  if (typeof message === "object" && message !== null && (message as { type?: unknown }).type === "aegis.state") {
-    sendResponse({ state: appState });
-    return false;
   }
   return false;
 });

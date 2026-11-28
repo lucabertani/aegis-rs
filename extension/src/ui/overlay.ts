@@ -26,6 +26,7 @@ export type MenuView =
   | { kind: "app_unavailable" }
   | { kind: "blocked" }
   | { kind: "too_long"; limit: number }
+  | { kind: "kept" }
   | { kind: "error" };
 
 export interface OverlayHandlers {
@@ -287,6 +288,8 @@ export class Overlay {
         return [null, s.error];
       case "too_long":
         return [null, s.tooLong(view.limit)];
+      case "kept":
+        return [null, s.alreadyFilled];
     }
   }
 

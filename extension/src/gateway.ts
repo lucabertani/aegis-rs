@@ -6,6 +6,7 @@
 import { parseToBackground, type CredentialsReply, type LoginsReply, type Problem, type Push, type ToBackground } from "./bridge.ts";
 import type { Event, Request, Response } from "./message.ts";
 import { isAppUnavailable } from "./native.ts";
+import { MemoryRemembered, type RememberedStore } from "./remembered.ts";
 
 /** The part of a `runtime.MessageSender` used here. */
 export interface Sender {
@@ -35,11 +36,24 @@ export interface GatewayOptions {
   /** How long the choice made on a first step is remembered. */
   rememberMs?: number;
   now?: () => number;
+  /** Where the first-step choice is kept (default: memory; the background uses `storage.session`). */
+  remembered?: RememberedStore;
 }
 
 const REMEMBER_MS = 10 * 60 * 1000;
 /** The most frames with a menu open that are tracked. */
 const MAX_LISTENING = 64;
+
+/** Only pages on `http(s)` are served. */
+export function isServedUrl(url: unknown): url is string {
+  if (typeof url !== "string") return false;
+  try {
+    const { protocol } = new URL(url);
+    return protocol === "https:" || protocol === "http:";
+  } catch {
+    return false;
+  }
+}
 
 const targetKey = (t: Target) => `${t.tabId}:${t.frameId}`;
 
@@ -51,10 +65,11 @@ interface Where {
 export class Gateway {
   readonly #options: GatewayOptions;
   readonly #listening = new Map<string, Target>();
-  readonly #remembered = new Map<number, { entry: string; until: number }>();
+  readonly #remembered: RememberedStore;
 
   constructor(options: GatewayOptions) {
     this.#options = options;
+    this.#remembered = options.remembered ?? new MemoryRemembered();
   }
 
   /**
@@ -80,14 +95,7 @@ export class Gateway {
    */
   #where(sender: Sender): Where | null {
     const { url, frameId, tab } = sender;
-    if (frameId !== 0 || typeof tab?.id !== "number" || typeof url !== "string") return null;
-    let parsed: URL;
-    try {
-      parsed = new URL(url);
-    } catch {
-      return null;
-    }
-    if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return null;
+    if (frameId !== 0 || typeof tab?.id !== "number" || !isServedUrl(url)) return null;
     return { url, target: { tabId: tab.id, frameId } };
   }
 
@@ -122,7 +130,7 @@ export class Gateway {
     }
     if (response.type !== "logins") return { state: "error" };
     const logins = response.logins.map(({ entry, title, username }) => ({ entry, title, username }));
-    const remembered = this.#recall(where.target.tabId);
+    const remembered = await this.#recall(where.target.tabId);
     return { state: "ok", logins, remembered: remembered !== null && logins.some((l) => l.entry === remembered) ? remembered : null };
   }
 
@@ -142,10 +150,11 @@ export class Gateway {
     if (message.part !== "password") out.username = response.username;
     if (message.part !== "username") {
       out.password = response.password;
-      this.#remembered.delete(where.target.tabId); // the second step is being filled: done
+      await this.#remembered.delete(where.target.tabId).catch(() => undefined); // the second step is being filled: done
     }
     if (message.remember) {
-      this.#remembered.set(where.target.tabId, { entry: message.entry, until: this.#now() + (this.#options.rememberMs ?? REMEMBER_MS) });
+      const now = this.#now();
+      await this.#remembered.set(where.target.tabId, message.entry, now + (this.#options.rememberMs ?? REMEMBER_MS), now).catch(() => undefined);
     }
     return out;
   }
@@ -154,14 +163,12 @@ export class Gateway {
     return (this.#options.now ?? Date.now)();
   }
 
-  #recall(tabId: number): string | null {
-    const item = this.#remembered.get(tabId);
-    if (!item) return null;
-    if (this.#now() > item.until) {
-      this.#remembered.delete(tabId);
+  async #recall(tabId: number): Promise<string | null> {
+    try {
+      return await this.#remembered.get(tabId, this.#now());
+    } catch {
       return null;
     }
-    return item.entry;
   }
 
   #listen(target: Target): void {
@@ -186,7 +193,7 @@ export class Gateway {
 
   /** A tab closed: forget what was kept for it. */
   forgetTab(tabId: number): void {
-    this.#remembered.delete(tabId);
+    void this.#remembered.delete(tabId).catch(() => undefined);
     for (const [key, target] of this.#listening) if (target.tabId === tabId) this.#listening.delete(key);
   }
 }

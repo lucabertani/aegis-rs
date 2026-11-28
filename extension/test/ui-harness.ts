@@ -10,7 +10,12 @@ import type { Bridge, Push, ToBackground } from "../src/bridge.ts";
 import { FieldDetector } from "../src/detect/detector.ts";
 import { Gateway, type Sender, type Target } from "../src/gateway.ts";
 import type { Login, Request, Response } from "../src/message.ts";
-import { Connection } from "../src/native.ts";
+import { Connection, type PairingStorage } from "../src/native.ts";
+import { PopupService, type PairingWatch } from "../src/popup-service.ts";
+import { PopupView } from "../src/popup/view.ts";
+import { MemoryRemembered, type RememberedStore } from "../src/remembered.ts";
+import type { Bytes } from "../src/bytes.ts";
+import type { PopupRequest } from "../src/popup-protocol.ts";
 import { Controller } from "../src/ui/controller.ts";
 import { RemoteError } from "../src/wire.ts";
 import { FakeApp, MemoryStorage } from "./fake-app.ts";
@@ -59,20 +64,76 @@ export class AppState {
   };
 }
 
+export interface BrowserOptions {
+  /** The browser was associated before: no approval window on the first connection. */
+  paired?: boolean;
+  /** Decides an association (see `FakeApp`). */
+  approve?: () => boolean | Promise<boolean>;
+  /** Where the gateway keeps the first-step choice (default: memory). */
+  remembered?: RememberedStore;
+}
+
+export const POPUP_URL = "moz-extension://aegis-test/popup.html";
+export const POPUP_ORIGIN = "moz-extension://aegis-test/";
+
+/** What a tab is, for the popup's `activeTab` and `tellTab`. */
+export interface FakeTab {
+  url: string;
+  page: Page | null;
+  /** Whether the browser reveals the tab's URL (the `activeTab` grant). Default true. */
+  granted: boolean;
+}
+
 /** One "browser": a fake app, a gateway, and tabs that pages can be loaded into. */
 export class Browser {
   readonly state = new AppState();
-  readonly app = new FakeApp({ respond: (request) => this.state.respond(request) });
+  readonly app: FakeApp;
   readonly pushes: { target: Target; push: Push }[] = [];
   readonly pushListeners = new Map<string, (push: Push) => void>();
   readonly gateway: Gateway;
+  readonly tabs = new Map<number, FakeTab>();
+  activeTabId = 1;
+  readonly storage: PairingStorage = new MemoryStorage();
+  readonly pairings = new Map<string, Bytes>();
+  readonly popup: PopupService;
+  readonly popups: PopupView[] = [];
+  readonly pairingCodes: (string | null)[] = [];
+  #pairingCode: string | null = null;
+  readonly #pairingListeners = new Set<(code: string | null) => void>();
+  readonly #options: BrowserOptions;
+  #primed = false;
   #connection: Promise<Connection> | null = null;
   #now = 1_000;
 
-  constructor() {
+  constructor(options: BrowserOptions = {}) {
+    this.#options = options;
+    this.app = new FakeApp({ pairings: this.pairings, approve: options.approve, respond: (request) => this.state.respond(request) });
+    const pairing: PairingWatch = {
+      current: () => this.#pairingCode,
+      subscribe: (listener) => {
+        this.#pairingListeners.add(listener);
+        return () => void this.#pairingListeners.delete(listener);
+      },
+    };
+    this.popup = new PopupService({
+      connect: () => this.#connect(),
+      extensionId: EXTENSION_ID,
+      extensionOrigin: POPUP_ORIGIN,
+      pairing,
+      activeTab: async () => {
+        const tab = this.tabs.get(this.activeTabId);
+        return tab ? { id: this.activeTabId, url: tab.granted ? tab.url : undefined } : null;
+      },
+      tellTab: async (tabId, command) => {
+        const page = this.tabs.get(tabId)?.page;
+        if (!page) throw new Error("no receiving end");
+        return page.controller.onCommand(command) ?? undefined;
+      },
+    });
     this.gateway = new Gateway({
       extensionId: EXTENSION_ID,
       now: () => this.#now,
+      remembered: options.remembered,
       connect: () => this.#connect(),
       push: (target, push) => {
         this.pushes.push({ target, push });
@@ -88,17 +149,50 @@ export class Browser {
   #connect(): Promise<Connection> {
     this.state.connects++;
     if (this.state.off) return Promise.reject(new RemoteError("app_unavailable"));
-    this.#connection ??= Connection.open({
+    this.#connection ??= this.#open();
+    return this.#connection;
+  }
+
+  async #open(): Promise<Connection> {
+    if (this.#options.paired && !this.#primed) {
+      this.#primed = true;
+      (await Connection.open({ connect: () => new FakeApp({ pairings: this.pairings }), storage: this.storage, browser: "firefox", extension: "0.1.0", pairingName: "Firefox" })).close();
+    }
+    return Connection.open({
       connect: () => this.app,
-      storage: new MemoryStorage(),
+      storage: this.storage,
       browser: "firefox",
       extension: "0.1.0",
       pairingName: "Firefox",
       handshakeTimeoutMs: 1000,
+      approvalTimeoutMs: 3000,
       requestTimeoutMs: 1000,
-      onEvent: (event) => this.gateway.onAppEvent(event),
+      onPairingCode: (code) => {
+        this.#pairingCode = code;
+        this.pairingCodes.push(code);
+        for (const listener of [...this.#pairingListeners]) listener(code);
+        if (code === null) for (const view of this.popups) void view.refresh();
+      },
+      onEvent: (event) => {
+        this.gateway.onAppEvent(event);
+        for (const view of this.popups) void view.refresh();
+      },
     });
-    return this.#connection;
+  }
+
+  /** Opens the popup page against the real popup service, and waits for its first state. */
+  async openPopup(options: { language?: string } = {}): Promise<PopupPage> {
+    const dom = new JSDOM("<!doctype html><html><head></head><body></body></html>", { url: POPUP_URL });
+    const closed = { count: 0 };
+    const view = new PopupView(dom.window.document, {
+      language: options.language ?? "en",
+      close: () => void closed.count++,
+      bridge: { send: (request: PopupRequest) => this.popup.handle(request, { id: EXTENSION_ID, url: POPUP_URL }) },
+    });
+    this.popups.push(view);
+    const page = new PopupPage(dom.window, view, closed);
+    await view.refresh();
+    return page;
   }
 
   /** Loads a test page as the top frame of a tab. */
@@ -134,6 +228,7 @@ export class Page {
 
   constructor(browser: Browser, dom: JSDOM, url: string, options: PageOptions) {
     this.#browser = browser;
+    browser.tabs.set(options.tabId ?? 1, { url, page: this, granted: true });
     this.win = dom.window;
     this.doc = dom.window.document;
     // The page cannot reach a closed shadow root; the test spies on `attachShadow` to look inside.
@@ -223,5 +318,48 @@ export class Page {
   /** The requests the fake app got, other than the ones that open the session. */
   get requests(): Request[] {
     return this.#browser.app.requests;
+  }
+}
+
+/** The popup page, as the tests look at it. */
+export class PopupPage {
+  readonly win: JSDOM["window"];
+  readonly view: PopupView;
+  readonly closed: { count: number };
+
+  constructor(win: JSDOM["window"], view: PopupView, closed: { count: number }) {
+    this.win = win;
+    this.view = view;
+    this.closed = closed;
+  }
+
+  get doc(): Document {
+    return this.win.document;
+  }
+
+  get text(): string {
+    return this.doc.body.textContent ?? "";
+  }
+
+  get state(): string {
+    return this.doc.querySelector<HTMLElement>("[data-state]")?.dataset.state ?? "";
+  }
+
+  get buttons(): HTMLButtonElement[] {
+    return [...this.doc.querySelectorAll("button")];
+  }
+
+  get logins(): HTMLButtonElement[] {
+    return [...this.doc.querySelectorAll<HTMLButtonElement>("button.login")];
+  }
+
+  button(label: RegExp): HTMLButtonElement {
+    const b = this.buttons.find((x) => label.test(x.textContent ?? ""));
+    if (!b) throw new Error(`no button ${label}`);
+    return b;
+  }
+
+  key(key: string): void {
+    this.doc.dispatchEvent(new this.win.KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
   }
 }
