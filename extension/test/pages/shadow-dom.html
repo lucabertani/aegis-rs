@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Login inside open shadow roots</title></head>
+<body>
+  <!-- whole form inside one open shadow root -->
+  <login-box id="box"></login-box>
+  <!-- every input in its own component, inside a light DOM form-less container -->
+  <div id="split"><text-field label="Username"></text-field><text-field label="Password" secret></text-field></div>
+  <script>
+    class LoginBox extends HTMLElement {
+      connectedCallback() {
+        const r = this.attachShadow({ mode: "open" });
+        r.innerHTML = '<form><input id="a" name="username" type="text"><input id="b" name="password" type="password"><button>Sign in</button></form>';
+      }
+    }
+    class TextField extends HTMLElement {
+      connectedCallback() {
+        const r = this.attachShadow({ mode: "open" });
+        const secret = this.hasAttribute("secret");
+        r.innerHTML = '<label>' + this.getAttribute("label") + '<input type="' + (secret ? "password" : "text") + '"></label>';
+      }
+    }
+    customElements.define("login-box", LoginBox);
+    customElements.define("text-field", TextField);
+    // A closed root must stay invisible to us.
+    const c = document.createElement("div");
+    c.id = "closed";
+    c.attachShadow({ mode: "closed" }).innerHTML = '<input type="text" name="username"><input type="password">';
+    document.body.appendChild(c);
+  </script>
+</body></html>

@@ -1,4 +1,4 @@
-// Builds extension/dist/<browser>/ (background.js + manifest.json) for each browser.
+// Builds extension/dist/<browser>/ (background.js, content.js, manifest.json) for each browser.
 // Usage: node build.mjs [firefox|chrome|edge ...]   (no argument: all three)
 
 import { build } from "esbuild";
@@ -23,8 +23,8 @@ for (const browser of browsers) {
   await rm(out, { recursive: true, force: true });
   await mkdir(out, { recursive: true });
   await build({
-    entryPoints: [join(root, "src/background.ts")],
-    outfile: join(out, "background.js"),
+    entryPoints: { background: join(root, "src/background.ts"), content: join(root, "src/content.ts") },
+    outdir: out,
     bundle: true,
     format: "iife",
     target: "es2022",
