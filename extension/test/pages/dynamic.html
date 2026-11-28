@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Login form added after load</title></head>
+<body>
+  <main id="root"><p>Loading...</p></main>
+  <script>
+    // The form is not in the page at load time; a modal reveals it by class, and a second
+    // one is appended later. Tests drive these through window.showLogin / window.revealModal.
+    window.showLogin = function () {
+      const f = document.createElement("form");
+      f.id = "late";
+      f.innerHTML = '<input name="email" type="email"><input name="password" type="password"><button>Log in</button>';
+      document.getElementById("root").appendChild(f);
+    };
+    window.revealModal = function () {
+      document.getElementById("modal").classList.remove("closed");
+    };
+  </script>
+  <style>.closed { display: none; }</style>
+  <div id="modal" class="closed">
+    <input id="mu" name="username" type="text"><input id="mp" name="password" type="password">
+  </div>
+</body></html>
