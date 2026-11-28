@@ -12,11 +12,13 @@ pub mod meta;
 pub mod tags;
 pub mod times;
 pub mod timestamp;
+pub(crate) mod stream;
 pub mod unknown;
 
 use serde::{Deserialize, Serialize, Serializer};
 
 use base64::{engine::general_purpose as base64_engine, Engine as _};
+use indexmap::IndexMap;
 use std::collections::{HashMap, HashSet};
 use thiserror::Error;
 use uuid::Uuid;
@@ -39,12 +41,106 @@ pub fn parse_xml(
     header_attachments: Vec<Value<Vec<u8>>>,
     inner_decryptor: &mut dyn Cipher,
 ) -> Result<crate::db::Database, ParseXmlError> {
+    parse_xml_with(data, header_attachments, inner_decryptor, true)
+}
+
+/// Aegis: [parse_xml], with the streaming reader ([stream], step 4.13) allowed or not; `false`
+/// always builds the whole document tree first (the reader of upstream), for the tests that
+/// compare the two.
+pub(crate) fn parse_xml_with(
+    data: &[u8],
+    header_attachments: Vec<Value<Vec<u8>>>,
+    inner_decryptor: &mut dyn Cipher,
+    streaming: bool,
+) -> Result<crate::db::Database, ParseXmlError> {
     let extracted = unknown::extract(data)?;
-    let kdbx: KeePassFile = quick_xml::de::from_reader(extracted.xml())?;
-    let mut db = kdbx.xml_to_db(inner_decryptor, header_attachments)?;
+    // Aegis (step 4.13): a document that is valid UTF-8 (every KDBX one) is read from the slice
+    // itself. `from_reader` copies every event into a growing buffer of its own, which made the
+    // deserialization about twice as slow and left that copy of the plaintext XML in freed
+    // memory, not zeroized. Anything else goes the old way, which reports the error as before.
+    let mut db = match std::str::from_utf8(extracted.xml()) {
+        // Aegis (step 4.13): a document in the order the KeePass schema prescribes (see
+        // `unknown::Extracted::canonical`) is converted while it is read, one entry at a time,
+        // instead of first building the tree of the whole document
+        Ok(text) if streaming && extracted.canonical => stream::parse(text, header_attachments, inner_decryptor)?,
+        Ok(text) => quick_xml::de::from_str::<KeePassFile>(text)?.xml_to_db(inner_decryptor, header_attachments)?,
+        Err(_) => quick_xml::de::from_reader::<_, KeePassFile>(extracted.xml())?
+            .xml_to_db(inner_decryptor, header_attachments)?,
+    };
     unknown::attach(&mut db, extracted.unknown);
     db.rebuild_attachment_refs();
     Ok(db)
+}
+
+/// What the `Meta` element gives the database: the attachments (those of the KDBX 4 inner header
+/// and those of the KDBX 3 `Binaries` pool), the custom icons and the metadata.
+pub(crate) struct MetaParts {
+    pub(crate) attachments: HashMap<crate::db::AttachmentId, crate::db::Attachment>,
+    pub(crate) custom_icons: IndexMap<crate::db::CustomIconId, crate::db::CustomIcon>,
+    pub(crate) meta: crate::db::Meta,
+}
+
+impl MetaParts {
+    /// Aegis: split out of [KeePassFile::xml_to_db] (step 4.13), unchanged. Decrypts the
+    /// protected `Binaries` with `inner_decryptor`, so it has to run before anything after `Meta`
+    /// is decrypted.
+    pub(crate) fn from_xml(
+        mut meta: Meta,
+        inner_decryptor: &mut dyn Cipher,
+        header_attachments: Vec<Value<Vec<u8>>>,
+    ) -> Result<Self, UnprotectError> {
+        let mut attachments = HashMap::new();
+
+        // convert header attachments (KDBX4-style) to database attachments
+        // Aegis: moved, not cloned (an unprotected clone would leave a copy behind)
+        for (i, header_attachment) in header_attachments.into_iter().enumerate() {
+            let attachment = crate::db::Attachment {
+                id: crate::db::AttachmentId::new(i),
+                entries: HashSet::new(),
+                data: header_attachment,
+            };
+            attachments.insert(attachment.id, attachment);
+        }
+
+        // convert XML attachments (KDBX3-style) to database attachments
+        if let Some(binaries) = meta.binaries.take() {
+            for binary in binaries.binaries {
+                // Entries point at the pool by the ID attribute (`<Value Ref="N"/>`),
+                // so the attachment has to keep that ID.
+                let id = crate::db::AttachmentId::new(binary.id);
+                let data = binary.xml_to_db(inner_decryptor)?;
+
+                attachments.insert(
+                    id,
+                    crate::db::Attachment {
+                        id,
+                        entries: HashSet::new(),
+                        data,
+                    },
+                );
+            }
+        }
+
+        let custom_icons = meta
+            .custom_icons
+            .take()
+            .map(|ci| {
+                ci.icons
+                    .into_iter()
+                    .map(|icon| {
+                        let ci: crate::db::CustomIcon = icon.into();
+                        (ci.id, ci)
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+
+        Ok(MetaParts {
+            attachments,
+            custom_icons,
+            meta: meta.into(),
+        })
+    }
 }
 
 /// Errors that can occur during parsing of the inner XML database of a KDBX file
@@ -121,71 +217,24 @@ struct KeePassFile {
 impl KeePassFile {
     /// Convert from XML representation to database representation.
     fn xml_to_db(
-        mut self,
+        self,
         inner_decryptor: &mut dyn Cipher,
         header_attachments: Vec<Value<Vec<u8>>>,
     ) -> Result<crate::db::Database, UnprotectError> {
         let mut db = crate::db::Database::new_with_root_id(GroupId::from_uuid(self.root.group.uuid.0));
 
-        let mut attachments = HashMap::new();
+        let MetaParts {
+            attachments,
+            custom_icons,
+            meta,
+        } = MetaParts::from_xml(self.meta, inner_decryptor, header_attachments)?;
 
-        // convert header attachments (KDBX4-style) to database attachments
-        // Aegis: moved, not cloned (an unprotected clone would leave a copy behind)
-        for (i, header_attachment) in header_attachments.into_iter().enumerate() {
-            let attachment = crate::db::Attachment {
-                id: crate::db::AttachmentId::new(i),
-                entries: HashSet::new(),
-                data: header_attachment,
-            };
-            attachments.insert(attachment.id, attachment);
-        }
-
-        // convert XML attachments (KDBX3-style) to database attachments
-        if let Some(binaries) = self.meta.binaries.take() {
-            for binary in binaries.binaries {
-                // Entries point at the pool by the ID attribute (`<Value Ref="N"/>`),
-                // so the attachment has to keep that ID.
-                let id = crate::db::AttachmentId::new(binary.id);
-                let data = binary.xml_to_db(inner_decryptor)?;
-
-                attachments.insert(
-                    id,
-                    crate::db::Attachment {
-                        id,
-                        entries: HashSet::new(),
-                        data,
-                    },
-                );
-            }
-        }
-
-        let custom_icons = self
-            .meta
-            .custom_icons
-            .take()
-            .map(|ci| {
-                ci.icons
-                    .into_iter()
-                    .map(|icon| {
-                        let ci: crate::db::CustomIcon = icon.into();
-                        (ci.id, ci)
-                    })
-                    .collect()
-            })
-            .unwrap_or_default();
-
-        db.meta = self.meta.into();
+        db.meta = meta;
 
         db.deleted_objects = self
             .root
             .deleted_objects
-            .map(|del_objs| {
-                del_objs
-                    .objects
-                    .into_iter()
-                    .map(|obj| (obj.uuid.0, obj.deletion_time.map(|ts| ts.time)))
-                    .collect()
-            })
+            .map(DeletedObjects::into_db)
             .unwrap_or_default();
 
         self.root
@@ -331,6 +380,16 @@ pub struct Root {
 pub struct DeletedObjects {
     #[serde(default, rename = "DeletedObject")]
     pub objects: Vec<DeletedObject>,
+}
+
+impl DeletedObjects {
+    /// The database's record of deleted objects (split out of [KeePassFile::xml_to_db]).
+    pub(crate) fn into_db(self) -> indexmap::IndexMap<Uuid, Option<chrono::NaiveDateTime>> {
+        self.objects
+            .into_iter()
+            .map(|obj| (obj.uuid.0, obj.deletion_time.map(|ts| ts.time)))
+            .collect()
+    }
 }
 
 #[derive(Debug, Serialize, Deserialize)]

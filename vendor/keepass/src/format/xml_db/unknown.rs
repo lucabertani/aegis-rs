@@ -77,6 +77,8 @@ struct Frame {
     uuid: Option<Uuid>,
     history_count: usize,
     fragments: Vec<String>,
+    /// a `UUID` child was met (empty or not)
+    seen_uuid: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -213,6 +215,12 @@ pub(crate) struct Extracted<'a> {
     /// the filtered copy, when something was cut out (zeroized on drop)
     filtered: Option<Zeroizing<Vec<u8>>>,
     pub(crate) unknown: Vec<(Owner, Vec<String>)>,
+    /// Aegis (step 4.13): the document has the shape the streaming reader (`super::stream`)
+    /// relies on, as the KeePass schema prescribes and KeePass and KeePassXC write it: under
+    /// `KeePassFile`, one `Meta` and then one `Root`; under `Root`, one `Group`; in every `Group`,
+    /// its `UUID` before any child `Group` or `Entry`. Otherwise the document is read as a whole
+    /// tree first, as before.
+    pub(crate) canonical: bool,
 }
 
 impl Extracted<'_> {
@@ -234,6 +242,9 @@ pub(crate) fn extract(data: &[u8]) -> Result<Extracted<'_>, UnknownXmlError> {
     let mut stack: Vec<Frame> = Vec::new();
     let mut cut: Vec<(usize, usize)> = Vec::new();
     let mut unknown: Vec<(Owner, Vec<String>)> = Vec::new();
+    let mut top_level: Vec<Kind> = Vec::new();
+    let mut root_groups = 0usize;
+    let mut canonical = true;
 
     loop {
         let start = pos(&reader);
@@ -270,11 +281,21 @@ pub(crate) fn extract(data: &[u8]) -> Result<Extracted<'_>, UnknownXmlError> {
                         uuid: None,
                         history_count: 0,
                         fragments: Vec::new(),
+                        seen_uuid: false,
                     });
                 }
                 continue;
             }
         };
+
+        match (parent.kind, e.name().as_ref()) {
+            (Kind::File, "Meta") => top_level.push(Kind::Meta),
+            (Kind::File, "Root") => top_level.push(Kind::Root),
+            (Kind::Root, "Group") => root_groups += 1,
+            (Kind::Group, "UUID") => parent.seen_uuid = true,
+            (Kind::Group, "Group" | "Entry") if !parent.seen_uuid => canonical = false,
+            _ => {}
+        }
 
         match classify(parent.kind, e.name().as_ref()) {
             Child::Track(kind) if !is_empty => {
@@ -292,6 +313,7 @@ pub(crate) fn extract(data: &[u8]) -> Result<Extracted<'_>, UnknownXmlError> {
                     uuid: None,
                     history_count: 0,
                     fragments: Vec::new(),
+                    seen_uuid: false,
                 });
             }
             Child::Track(_) | Child::Known => {
@@ -344,11 +366,14 @@ pub(crate) fn extract(data: &[u8]) -> Result<Extracted<'_>, UnknownXmlError> {
         }
     }
 
+    let canonical = canonical && top_level == [Kind::Meta, Kind::Root] && root_groups == 1;
+
     if cut.is_empty() {
         return Ok(Extracted {
             original: data,
             filtered: None,
             unknown,
+            canonical,
         });
     }
 
@@ -364,6 +389,7 @@ pub(crate) fn extract(data: &[u8]) -> Result<Extracted<'_>, UnknownXmlError> {
         original: data,
         filtered: Some(filtered),
         unknown,
+        canonical,
     })
 }
 
@@ -382,7 +408,7 @@ pub(crate) fn attach(db: &mut Database, unknown: Vec<(Owner, Vec<String>)>) {
             Owner::Entry(uuid, history_index) => {
                 if let Some(entry) = db.entries.get_mut(&EntryId::from_uuid(uuid)) {
                     let target = match history_index {
-                        None => Some(entry),
+                        None => Some(&mut **entry),
                         Some(i) => entry.history.as_mut().and_then(|h| h.entries.get_mut(i)),
                     };
                     if let Some(target) = target {

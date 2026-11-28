@@ -438,9 +438,9 @@ impl<'a> EntryView<'a> {
         self.entry
             .fields
             .iter()
-            .filter(|(name, _)| !fields::KNOWN_FIELDS.contains(&name.as_str()))
+            .filter(|(name, _)| !fields::KNOWN_FIELDS.contains(name))
             .map(|(name, value)| FieldInfo {
-                name: name.as_str(),
+                name,
                 protected: value.is_protected(),
             })
     }

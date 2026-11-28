@@ -347,6 +347,20 @@ impl From<CustomData> for IndexMap<String, crate::db::CustomDataItem> {
     }
 }
 
+/// Aegis: the custom data of an entry is an [OrderedMap][crate::db::OrderedMap] (step 4.13);
+/// same conversion as for an `IndexMap`.
+impl From<crate::db::OrderedMap<crate::db::CustomDataItem>> for CustomData {
+    fn from(db: crate::db::OrderedMap<crate::db::CustomDataItem>) -> Self {
+        db.into_iter().collect::<IndexMap<_, _>>().into()
+    }
+}
+
+impl From<CustomData> for crate::db::OrderedMap<crate::db::CustomDataItem> {
+    fn from(cd: CustomData) -> Self {
+        IndexMap::<String, crate::db::CustomDataItem>::from(cd).into_iter().collect()
+    }
+}
+
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(rename = "Item", rename_all = "PascalCase")]
 struct CustomDataItem {

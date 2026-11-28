@@ -242,7 +242,7 @@ fn custom_field_order_is_kept() {
         previous_file = Some(in_file);
 
         db = reopen(&saved, "pw");
-        let in_memory: Vec<String> = db.entry(id).unwrap().fields.keys().cloned().collect();
+        let in_memory: Vec<String> = db.entry(id).unwrap().fields.keys().map(str::to_owned).collect();
         assert_eq!(in_memory, expected, "fields read back in file order");
     }
 }
@@ -258,7 +258,7 @@ fn field_order_of_a_keepassxc_file_is_kept() {
     let db = reopen(&data, "spike-ref-pw");
     for entry in db.iter_all_entries() {
         let title = entry.get(fields::TITLE).unwrap().to_string();
-        let in_memory: Vec<String> = entry.fields.keys().cloned().collect();
+        let in_memory: Vec<String> = entry.fields.keys().map(str::to_owned).collect();
         assert_eq!(in_memory, field_keys_in_xml(&xml, &title), "entry {title}");
     }
 }

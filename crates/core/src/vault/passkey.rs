@@ -231,7 +231,7 @@ fn remove_fields(entry: &mut kp::Entry) {
         .fields
         .keys()
         .filter(|name| is_passkey_field(name))
-        .cloned()
+        .map(str::to_owned)
         .collect();
     for name in names {
         if let Some(Value::Unprotected(mut old)) = entry.fields.shift_remove(&name) {
@@ -377,12 +377,7 @@ impl Vault {
     ///
     /// [`EditError::EntryNotFound`].
     pub fn remove_passkey(&mut self, entry: EntryId) -> Result<bool, EditError> {
-        if !self
-            .entry_of(entry)?
-            .fields
-            .keys()
-            .any(|name| is_passkey_field(name))
-        {
+        if !self.entry_of(entry)?.fields.keys().any(is_passkey_field) {
             return Ok(false);
         }
         self.change_entry(entry, |tracked| remove_fields(tracked))?;

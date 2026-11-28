@@ -1,6 +1,7 @@
-//! Where the memory of an open database goes (step 4.8): the heap the core's model takes, what
-//! the search index adds, and how much the open needs on the way (peak), with a counting
-//! allocator over the system one. Prints one line per phase.
+//! Where the memory of an open database goes (steps 4.8 and 4.13): the heap the core's model
+//! takes, what the search index adds, and how much the open needs on the way (peak), with a
+//! counting allocator over the system one. Prints one line per phase, with the private working
+//! set of the process (Windows) next to the counted heap.
 //!
 //! `cargo run --release -p aegis-app --example memprobe -- <database> <password>`
 //!
@@ -50,6 +51,54 @@ unsafe impl GlobalAlloc for Counting {
 #[global_allocator]
 static ALLOCATOR: Counting = Counting;
 
+/// Private working set of this process in bytes (`PROCESS_MEMORY_COUNTERS_EX2`), 0 elsewhere.
+#[cfg(windows)]
+fn private_working_set() -> u64 {
+    use std::ffi::c_void;
+
+    #[repr(C)]
+    #[derive(Default)]
+    struct Counters {
+        cb: u32,
+        page_fault_count: u32,
+        peak_working_set_size: usize,
+        working_set_size: usize,
+        quota_peak_paged_pool_usage: usize,
+        quota_paged_pool_usage: usize,
+        quota_peak_non_paged_pool_usage: usize,
+        quota_non_paged_pool_usage: usize,
+        pagefile_usage: usize,
+        peak_pagefile_usage: usize,
+        private_usage: usize,
+        private_working_set_size: u64,
+        shared_commit_usage: u64,
+    }
+
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetCurrentProcess() -> *mut c_void;
+        fn K32GetProcessMemoryInfo(process: *mut c_void, counters: *mut Counters, cb: u32) -> i32;
+    }
+
+    let mut counters = Counters {
+        cb: u32::try_from(size_of::<Counters>()).unwrap_or(0),
+        ..Default::default()
+    };
+    // SAFETY: `Counters` is the documented layout of PROCESS_MEMORY_COUNTERS_EX2 and `cb` its
+    // size; the call only fills it.
+    let ok = unsafe { K32GetProcessMemoryInfo(GetCurrentProcess(), &mut counters, counters.cb) };
+    if ok == 0 {
+        0
+    } else {
+        counters.private_working_set_size
+    }
+}
+
+#[cfg(not(windows))]
+fn private_working_set() -> u64 {
+    0
+}
+
 fn kib(bytes: usize) -> String {
     format!("{:.1} KiB", bytes as f64 / 1024.0)
 }
@@ -57,11 +106,12 @@ fn kib(bytes: usize) -> String {
 fn phase(name: &str, base: usize) {
     let live = LIVE.load(Ordering::Relaxed);
     println!(
-        "{name:<28} live {:>12}  (+{:>12} from start)  blocks {:>7}  peak so far {:>12}",
+        "{name:<28} live {:>12}  (+{:>12} from start)  blocks {:>7}  peak so far {:>12}  private ws {:>6.1} MB",
         kib(live),
         kib(live.saturating_sub(base)),
         BLOCKS.load(Ordering::Relaxed),
         kib(PEAK.load(Ordering::Relaxed)),
+        private_working_set() as f64 / 1_000_000.0,
     );
 }
 
@@ -75,12 +125,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
     let base = LIVE.load(Ordering::Relaxed);
     phase("start", base);
+    PEAK.store(LIVE.load(Ordering::Relaxed), Ordering::Relaxed);
     let file = VaultFile::open(
         std::path::Path::new(&database),
         Credentials::new().with_password(&password),
     )?;
-    PEAK.store(LIVE.load(Ordering::Relaxed), Ordering::Relaxed);
     phase("vault open (core model)", base);
+    PEAK.store(LIVE.load(Ordering::Relaxed), Ordering::Relaxed);
     let after_open = LIVE.load(Ordering::Relaxed);
 
     let vault = file.vault();

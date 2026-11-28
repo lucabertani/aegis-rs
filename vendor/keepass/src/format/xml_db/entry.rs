@@ -108,6 +108,8 @@ impl Entry {
 
         target.times = self.times.map(|t| t.into()).unwrap_or_default();
 
+        // Aegis: sized once (step 4.13), so the map does not keep the spare room of its growth
+        target.fields = crate::db::OrderedMap::with_capacity(self.string_fields.len());
         for field in self.string_fields {
             let fval = field.value.value.unwrap_or_default();
             let value = if field.value.protected {
@@ -190,7 +192,7 @@ impl Entry {
             };
 
             string_fields.push(StringField {
-                key: k.clone(),
+                key: k.to_owned(),
                 value,
             });
         }
@@ -198,7 +200,7 @@ impl Entry {
         let mut binary_fields = Vec::with_capacity(db.attachments.len());
         for (key, attachment) in &db.attachments {
             binary_fields.push(BinaryField {
-                key: key.clone(),
+                key: key.to_owned(),
                 value: BinaryValue {
                     value_ref: attachment.id(),
                 },

@@ -27,7 +27,7 @@ To see the full difference: extract `keepass-0.17.0.crate` and `diff -r` its `sr
   `Cargo.lock` (the workspace lock applies).
 - Removed: `src/bin/*` (10 `kp-*` tools, feature `utilities`), `src/db/otp.rs` (feature `totp`),
   `src/key/yubikey.rs` (feature `challenge_response`), `src/db/merge.rs` (feature `_merge`).
-- Added: `src/secure.rs`, `src/format/xml_db/unknown.rs`, `tests/regressions.rs`,
+- Added: `src/secure.rs`, `src/format/xml_db/unknown.rs`, `src/db/types/ordered_map.rs`, `tests/regressions.rs`,
   `tests/round_trip.rs`, `tests/hygiene.rs`, this file.
 
 ## `Cargo.toml` (hand-written from upstream's `Cargo.toml.orig`)
@@ -465,3 +465,38 @@ it (zeroized).
   `test_wrong_transformed_keys_are_an_incorrect_key`, `test_derived_key_functions_refuse_kdbx3`.
   No regression test: nothing upstream is fixed. `tests/hygiene.rs` does not look for the derived
   key (not measured).
+
+## 16. Memory and speed of an open database (step 4.13)
+
+Measured on `testdata/large-aes.kdbx` (5,000 entries) with a counting allocator
+(`crates/app/examples/memprobe.rs`): the model took 8,805 KiB in 92,227 heap blocks; now 5,403 KiB
+in 67,027 blocks. Reopening it from its derived key went from about 200 ms to about 135 ms (same
+machine, same moment; `memprobe`).
+
+- `db/types/mod.rs`: `Database::entries` is a `HashMap<EntryId, Box<Entry>>` (upstream: `Entry`
+  inline, `pub(crate)`). A hash map keeps up to twice as many slots as items and an `Entry` was
+  536 bytes, so the empty slots cost about 1.7 MB at 5,000 entries. `get_entry` and the `Deref`
+  of `EntryRef`/`EntryMut` give `&Entry` as before.
+- New `db/types/ordered_map.rs`: `OrderedMap<V>`, a vector of (key, value) pairs that keeps
+  insertion order, with the `IndexMap` methods the crate and `aegis-core` use (`get`, `get_mut`,
+  `contains_key`, `insert` replacing in place, `shift_insert`, `shift_remove`,
+  `shift_remove_full`, `retain`, `iter`, `keys`, `values`, `values_mut`, `Index<&str>`,
+  `FromIterator`, `IntoIterator`); equality ignores order, as `IndexMap`'s. Keys equal to a
+  standard field name (`Title`, `UserName`, `Password`, `URL`, `Notes`, `otp`) point to the
+  constants of `db::fields` instead of an allocation. Iteration gives `&str` keys (was `&String`),
+  owned iteration `String` keys. Public type change of `Entry::fields` and `Entry::custom_data`
+  (`IndexMap` since §7 and §11); `Entry::attachments` (`pub(crate)`) too. Groups and meta keep
+  their `IndexMap`s (few of them). Linear search: an entry has a handful of fields.
+- `format/xml_db/entry.rs`: the field map of an entry read from the XML is sized once to the
+  number of `<String>` elements.
+- `format/xml_db/meta.rs`: conversions between `CustomData` and `OrderedMap<CustomDataItem>`.
+- `format/xml_db/mod.rs`: `parse_xml` deserializes with `quick_xml::de::from_str` when the
+  document is valid UTF-8 (otherwise `from_reader` as before, with the same errors).
+  `from_reader` copied every XML event into a growing buffer of its own, freed without being
+  zeroized (a plaintext copy of the XML, outside the secure buffers of §1), and took about half
+  of the open time.
+- Callers adjusted for `&str` keys: `format/kdb.rs`, `db/types/entry.rs`, `db/types/attachment.rs`,
+  `format/xml_db/unknown.rs`, `tests/regressions.rs`.
+- Tests: `db::types::ordered_map::tests` (order, in-place replacement, shift insert/remove,
+  equality without order, keys without allocation). The round trip of every `testdata/` file
+  (`tests/round_trip.rs`) and the hygiene tests cover the rest unchanged.

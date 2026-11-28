@@ -225,7 +225,7 @@ fn create_entry_stores_the_fields_and_the_defaults_of_a_new_entry() {
     assert!(stored.fields[fields::PASSWORD].is_protected());
     assert!(!stored.fields[fields::TITLE].is_protected());
     // all five standard fields exist, in a stable order
-    let names: Vec<&str> = stored.fields.keys().map(String::as_str).collect();
+    let names: Vec<&str> = stored.fields.keys().collect();
     assert_eq!(names, ["Title", "UserName", "Password", "URL", "Notes"]);
     // the group's modification time moved
     assert!((now - group_modified(&vault, root)).abs() <= 2);
@@ -484,7 +484,7 @@ fn update_entry_keeps_the_field_order_and_the_protection() {
     let stored = vault.db.get_entry(a.to_kp()).unwrap();
     assert!(!stored.fields["Password"].is_protected());
     assert!(stored.fields["Title"].is_protected());
-    let names: Vec<&str> = stored.fields.keys().map(String::as_str).collect();
+    let names: Vec<&str> = stored.fields.keys().collect();
     assert_eq!(names, ["Title", "UserName", "Password", "URL", "Notes"]);
     assert_round_trip(&mut vault);
 }

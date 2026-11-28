@@ -85,12 +85,38 @@ pub enum GroupOrEntry {
 
 impl Group {
     pub(crate) fn xml_to_db_handle(
-        self,
+        mut self,
         mut target: crate::db::GroupMut<'_>,
         attachments: &HashMap<crate::db::AttachmentId, crate::db::Attachment>,
         custom_icons: &IndexMap<crate::db::CustomIconId, crate::db::CustomIcon>,
         inner_decryptor: &mut dyn Cipher,
     ) -> Result<(), UnprotectError> {
+        let children = std::mem::take(&mut self.children);
+        self.apply_fields(&mut target, custom_icons);
+
+        for child in children {
+            match child {
+                GroupOrEntry::Group(g) => {
+                    let new_group = target.add_group_with_id(GroupId::from_uuid(g.uuid.0))?;
+                    g.xml_to_db_handle(new_group, attachments, custom_icons, inner_decryptor)?;
+                }
+                GroupOrEntry::Entry(e) => {
+                    let new_entry = target.add_entry_with_id(EntryId::from_uuid(e.uuid.0))?;
+                    e.xml_to_db_handle(new_entry, attachments, custom_icons, inner_decryptor)?;
+                }
+            }
+        }
+
+        Ok(())
+    }
+
+    /// Aegis: the group's own fields (everything but its children) moved into `target`; split out
+    /// of [Group::xml_to_db_handle] for the streaming reader (`super::stream`, step 4.13).
+    pub(crate) fn apply_fields(
+        self,
+        target: &mut crate::db::GroupMut<'_>,
+        custom_icons: &IndexMap<crate::db::CustomIconId, crate::db::CustomIcon>,
+    ) {
         target.name = self.name;
         target.notes = self.notes;
         target.tags = self.tags.as_deref().map(split_tags).unwrap_or_default();
@@ -116,21 +142,6 @@ impl Group {
         }
 
         target.previous_parent_group = self.previous_parent_group.map(|g| GroupId::from_uuid(g.0));
-
-        for child in self.children {
-            match child {
-                GroupOrEntry::Group(g) => {
-                    let new_group = target.add_group_with_id(GroupId::from_uuid(g.uuid.0))?;
-                    g.xml_to_db_handle(new_group, attachments, custom_icons, inner_decryptor)?;
-                }
-                GroupOrEntry::Entry(e) => {
-                    let new_entry = target.add_entry_with_id(EntryId::from_uuid(e.uuid.0))?;
-                    e.xml_to_db_handle(new_entry, attachments, custom_icons, inner_decryptor)?;
-                }
-            }
-        }
-
-        Ok(())
     }
 
     #[cfg(feature = "save_kdbx4")]

@@ -178,7 +178,7 @@ impl Vault {
             .is_some_and(|field| field.is_protected() && field.get().as_str() == stored)
             && TOTP_FIELDS[1..]
                 .iter()
-                .all(|name| !view.fields.contains_key(*name));
+                .all(|name| !view.fields.contains_key(name));
         if only_otp_with_this_value {
             return Ok(false);
         }
@@ -226,7 +226,7 @@ impl Vault {
         let view = self.entry_of(entry)?;
         if !TOTP_FIELDS
             .iter()
-            .any(|name| view.fields.contains_key(*name))
+            .any(|name| view.fields.contains_key(name))
         {
             return Ok(false);
         }
