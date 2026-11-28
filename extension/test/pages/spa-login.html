@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Single-page login, no form element</title></head>
+<body>
+  <div id="app">
+    <div id="box">
+      <input id="u" name="login_id" type="text" autocomplete="username">
+      <input id="p" name="pass" type="password" autocomplete="current-password">
+      <button id="show" type="button" aria-label="Show password">eye</button>
+      <button id="go" type="button">Sign in</button>
+    </div>
+    <p id="err" hidden>Wrong password</p>
+  </div>
+  <script>
+    // The page does its own request and swaps the view: no navigation, no form.
+    // `window.loginFails = true` keeps the fields and shows an error instead.
+    window.loginFails = false;
+    document.getElementById("go").addEventListener("click", () => {
+      if (window.loginFails) { document.getElementById("err").hidden = false; return; }
+      document.getElementById("app").innerHTML = "<h1>Welcome back</h1>";
+    });
+  </script>
+</body></html>

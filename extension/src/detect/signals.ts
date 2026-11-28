@@ -41,6 +41,8 @@ export const OTHER_DATA = set(
 export const NEW_PASSWORD = set(
   "new", "newpassword", "confirm", "confirmation", "repeat", "retype", "again", "nuova", "conferma",
 );
+/** Tokens marking a password field as the one in use now (the first of a change-password form). */
+export const CURRENT_PASSWORD = set("current", "old", "existing", "attuale", "vecchia", "corrente", "precedente");
 export const LOGIN_CONTEXT = set("login", "signin", "logon", "auth", "authenticate", "session", "accedi", "accesso", "entra");
 export const LOGIN_BUTTON = set("next", "continue", "login", "signin", "avanti", "continua", "accedi", "entra", "proceed");
 export const SUBSCRIBE_BUTTON = set("subscribe", "iscriviti", "join", "register", "signup", "registrati", "search", "cerca");

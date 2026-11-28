@@ -71,6 +71,40 @@ export type Overwrite = "never" | "always";
 
 export interface FillOptions {
   overwrite?: Overwrite;
+  /** Told which fields were written, so that a form sent unchanged is not offered back for saving (step 6.6). */
+  registry?: FilledRegistry;
+}
+
+/**
+ * The fields Aegis filled and the user has not touched since. It keeps no value: only "this field still
+ * holds what Aegis wrote". The first trusted `input` event on the field (typing, pasting, the browser's
+ * own autofill) removes it; events a page dispatches do not count.
+ */
+export class FilledRegistry {
+  readonly #fields = new WeakSet<Element>();
+  readonly #listening = new WeakSet<Element>();
+  readonly #trusted: (event: Event) => boolean;
+
+  constructor(isTrusted: (event: Event) => boolean = (e) => e.isTrusted) {
+    this.#trusted = isTrusted;
+  }
+
+  /** `field` was just written by Aegis (after its own events were fired). */
+  mark(field: HTMLInputElement): void {
+    this.#fields.add(field);
+    if (this.#listening.has(field)) return;
+    this.#listening.add(field);
+    field.addEventListener("input", this.#onInput, { capture: true, passive: true });
+  }
+
+  /** Still holds what Aegis wrote. */
+  intact(field: Element | null): boolean {
+    return field !== null && this.#fields.has(field);
+  }
+
+  readonly #onInput = (e: Event): void => {
+    if (this.#trusted(e) && e.currentTarget) this.#fields.delete(e.currentTarget as Element);
+  };
 }
 
 function nativeSetter(view: Window & typeof globalThis): ((this: HTMLInputElement, value: string) => void) | null {
@@ -137,6 +171,7 @@ export function fillGroup(group: LoginGroup, credentials: Credentials, options: 
       continue;
     }
     setValue(v.field, v.value);
+    options.registry?.mark(v.field);
     result[name] = "filled";
   }
   if (before && before !== doc?.body && before.isConnected) (before as HTMLElement).focus?.();

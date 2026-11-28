@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import { JSDOM } from "jsdom";
 
 import type { Bridge, Push, ToBackground } from "../src/bridge.ts";
+import { Capture } from "../src/capture.ts";
 import { FieldDetector } from "../src/detect/detector.ts";
 import { Gateway, type Sender, type Target } from "../src/gateway.ts";
 import type { Login, Request, Response } from "../src/message.ts";
@@ -17,6 +18,8 @@ import { MemoryRemembered, type RememberedStore } from "../src/remembered.ts";
 import type { Bytes } from "../src/bytes.ts";
 import type { PopupRequest } from "../src/popup-protocol.ts";
 import { Controller } from "../src/ui/controller.ts";
+import { FilledRegistry } from "../src/ui/fill.ts";
+import { ProposalController } from "../src/ui/proposal.ts";
 import { RemoteError } from "../src/wire.ts";
 import { FakeApp, MemoryStorage } from "./fake-app.ts";
 
@@ -48,20 +51,36 @@ export class AppState {
   /** Make the connection fail like `nm-host` does when the app is off. */
   off = false;
   connects = 0;
+  /** The password saved for an entry: what `get_credentials` answers (step 6.6 compares with it). */
+  passwordOf = (entry: string): string => `secret-of-${entry.slice(0, 1)}`;
+  /** `save_login` and `update_password` the app accepted, in order. */
+  stored: Request[] = [];
   respond = (request: Request): Response => {
     if (request.type === "unlock") return { type: "unlock_shown" };
     if (this.locked) return { type: "error", code: "locked" };
     switch (request.type) {
+      case "save_login":
+        this.stored.push(withoutId(request));
+        return { type: "saved", entry: "33333333-3333-4333-8333-333333333333" };
+      case "update_password":
+        this.stored.push(withoutId(request));
+        return { type: "saved", entry: request.entry };
       case "get_logins":
         return { type: "logins", logins: this.logins };
       case "get_credentials":
-        return { type: "credentials", entry: request.entry, username: `user-of-${request.entry.slice(0, 1)}`, password: `secret-of-${request.entry.slice(0, 1)}` };
+        return { type: "credentials", entry: request.entry, username: `user-of-${request.entry.slice(0, 1)}`, password: this.passwordOf(request.entry) };
       case "status":
         return { type: "status", locked: false };
       default:
         return { type: "error", code: "not_implemented" };
     }
   };
+}
+
+/** A request as the app decoded it carries the wire's `id`; tests compare the rest. */
+function withoutId(request: Request): Request {
+  const { id: _id, ...rest } = request as Request & { id?: number };
+  return rest as Request;
 }
 
 export interface BrowserOptions {
@@ -71,6 +90,10 @@ export interface BrowserOptions {
   approve?: () => boolean | Promise<boolean>;
   /** Where the gateway keeps the first-step choice (default: memory). */
   remembered?: RememberedStore;
+  /** How long a proposal's credentials wait for an answer (default: the real value). */
+  pendingMs?: number;
+  /** How long after a submission a page load still brings the bar. */
+  navigationMs?: number;
 }
 
 export const POPUP_URL = "moz-extension://aegis-test/popup.html";
@@ -134,6 +157,9 @@ export class Browser {
       extensionId: EXTENSION_ID,
       now: () => this.#now,
       remembered: options.remembered,
+      pendingMs: options.pendingMs,
+      navigationMs: options.navigationMs,
+      retryMs: 5,
       connect: () => this.#connect(),
       push: (target, push) => {
         this.pushes.push({ target, push });
@@ -144,6 +170,11 @@ export class Browser {
 
   advance(ms: number): void {
     this.#now += ms;
+  }
+
+  /** A page finished loading in the tab: what `tabs.onUpdated` tells the background. */
+  tabLoaded(tabId = 1): void {
+    this.gateway.tabLoaded(tabId);
   }
 
   #connect(): Promise<Connection> {
@@ -211,6 +242,8 @@ export interface PageOptions {
   language?: string;
   /** Default true: the test's events count as the user's. */
   trusted?: () => boolean;
+  /** Time within which a second trigger of the same submission is ignored (default: the real one). */
+  dedupeMs?: number;
   /** Called with every message the content script sends, and the reply. */
   spy?: (message: ToBackground, reply: unknown) => void;
 }
@@ -220,7 +253,12 @@ export class Page {
   readonly doc: Document;
   readonly detector: FieldDetector;
   readonly controller: Controller;
+  readonly proposals: ProposalController;
+  readonly capture: Capture;
+  readonly filled: FilledRegistry;
   readonly root: ShadowRoot;
+  /** Every shadow root the content script made, in order: the overlay's, then the bar's. */
+  readonly roots: ShadowRoot[] = [];
   readonly sent: ToBackground[] = [];
   readonly replies: unknown[] = [];
   trusted = true;
@@ -233,10 +271,12 @@ export class Page {
     this.doc = dom.window.document;
     // The page cannot reach a closed shadow root; the test spies on `attachShadow` to look inside.
     const box: { root: ShadowRoot | null } = { root: null };
+    const roots = this.roots;
     const original = this.win.Element.prototype.attachShadow;
     this.win.Element.prototype.attachShadow = function (this: Element, init: ShadowRootInit) {
       const root = original.call(this, init);
-      box.root = root;
+      if (box.root === null) box.root = root;
+      roots.push(root);
       return root;
     };
     const tabId = options.tabId ?? 1;
@@ -253,21 +293,68 @@ export class Page {
     };
     this.detector = new FieldDetector(this.doc, { debounceMs: 15, maxWaitMs: 80 });
     this.detector.start();
+    const isTrusted = options.trusted === undefined ? () => this.trusted : options.trusted;
+    this.filled = new FilledRegistry(isTrusted);
     this.controller = new Controller({
       doc: this.doc,
       detector: this.detector,
       bridge,
       language: options.language ?? "en",
-      isTrusted: options.trusted === undefined ? () => this.trusted : options.trusted,
+      isTrusted,
+      filled: this.filled,
       loadingDelayMs: 100_000,
     });
     this.controller.start();
+    this.proposals = new ProposalController({ doc: this.doc, detector: this.detector, bridge, language: options.language ?? "en", isTrusted, watchMs: 400, pollMs: 10, savedMs: 300 });
+    this.capture = new Capture({ doc: this.doc, detector: this.detector, bridge, filled: this.filled, isTrusted, onPending: (p) => this.proposals.watch(p), dedupeMs: options.dedupeMs });
+    this.capture.start();
     if (box.root === null) {
       // No field, no overlay element yet: the host is created in the constructor, so this is a bug.
       throw new Error("the overlay did not attach a shadow root");
     }
     this.root = box.root;
-    browser.pushListeners.set(`${tabId}:${frameId}`, (push) => this.controller.onPush(push));
+    browser.pushListeners.set(`${tabId}:${frameId}`, (push) => {
+      this.controller.onPush(push);
+      this.proposals.onPush(push);
+    });
+  }
+
+  /** The bar's root, once it was drawn. */
+  get barRoot(): ShadowRoot | null {
+    return this.roots[1] ?? null;
+  }
+
+  get bar(): Element | null {
+    return this.barRoot?.querySelector(".bar") ?? null;
+  }
+
+  get barText(): string {
+    return this.bar?.textContent ?? "";
+  }
+
+  get barButtons(): HTMLButtonElement[] {
+    return [...(this.barRoot?.querySelectorAll("button") ?? [])];
+  }
+
+  barButton(label: RegExp): HTMLButtonElement {
+    const b = this.barButtons.find((x) => label.test(x.textContent ?? ""));
+    if (!b) throw new Error(`no bar button ${label}; the bar says: ${this.barText}`);
+    return b;
+  }
+
+  /** The user types `value` into a field: the value and the `input` event, like a keystroke would leave them. */
+  type(selector: string, value: string): HTMLInputElement {
+    const el = this.field(selector);
+    el.value = value;
+    el.dispatchEvent(new this.win.Event("input", { bubbles: true, composed: true }));
+    return el;
+  }
+
+  /** The `submit` event of a form, as the browser fires it after a click or Enter. */
+  submit(selector: string): void {
+    const form = this.doc.querySelector(selector);
+    if (!form) throw new Error(`no ${selector}`);
+    form.dispatchEvent(new this.win.Event("submit", { bubbles: true, cancelable: true }));
   }
 
   get host(): HTMLElement {

@@ -76,11 +76,14 @@ const gateway = new Gateway({
   extensionId: chrome.runtime.id,
   // The first-step choice survives the termination of the background (D99/505).
   remembered: sessionRemembered(chrome.storage.session),
-  push: (target, push) => {
-    chrome.tabs.sendMessage(target.tabId, push, { frameId: target.frameId }).catch(() => undefined);
-  },
+  push: (target, push) => chrome.tabs.sendMessage(target.tabId, push, { frameId: target.frameId }),
 });
 chrome.tabs.onRemoved.addListener((tabId) => gateway.forgetTab(tabId));
+// A page finished loading: a proposal to save the credentials just submitted is drawn there (step 6.6).
+// `status` is delivered without the `tabs` permission (the URL is not, and is not used).
+chrome.tabs.onUpdated.addListener((tabId, changeInfo) => {
+  if (changeInfo.status === "complete") gateway.tabLoaded(tabId);
+});
 
 async function activeTab(): Promise<{ id?: number; url?: string } | null> {
   // `url` is present only because of `activeTab`, granted by the click on the toolbar button.

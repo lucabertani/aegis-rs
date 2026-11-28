@@ -21,6 +21,36 @@ export interface Strings {
   noUsername: string;
   /** The toolbar popup (step 6.5). */
   popup: PopupStrings;
+  /** The bar that proposes to save or update a login (step 6.6). */
+  bar: BarStrings;
+}
+
+export interface BarStrings {
+  /** Accessible name of the bar. */
+  label: string;
+  saveTitle: string;
+  /** "Username on host". */
+  saveBody: (username: string, host: string) => string;
+  updateTitle: string;
+  updateBody: (username: string | null, host: string) => string;
+  chooseTitle: (host: string) => string;
+  save: string;
+  update: string;
+  /** One button per login when several could be updated. */
+  updateEntry: (title: string, username: string) => string;
+  notNow: string;
+  close: string;
+  retry: string;
+  unlock: string;
+  lockedTitle: string;
+  lockedBody: string;
+  waiting: string;
+  unavailableTitle: string;
+  unavailableBody: (host: string) => string;
+  errorBody: (host: string) => string;
+  failed: string;
+  saved: string;
+  updated: string;
 }
 
 export interface PopupStrings {
@@ -83,6 +113,30 @@ const EN: Strings = {
     fillFailed: "Could not fill the page. Reload it and try again.",
     list: "Logins",
   },
+  bar: {
+    label: "Aegis",
+    saveTitle: "Save this login in Aegis?",
+    saveBody: (username, host) => `${username} on ${host}`,
+    updateTitle: "Update the password in Aegis?",
+    updateBody: (username, host) => (username === null ? `The password for ${host} changed.` : `${username} on ${host}`),
+    chooseTitle: (host) => `Which login on ${host} did you change?`,
+    save: "Save",
+    update: "Update password",
+    updateEntry: (title, username) => (username === "" ? title : `${title} (${username})`),
+    notNow: "Not now",
+    close: "Close",
+    retry: "Try again",
+    unlock: "Unlock",
+    lockedTitle: "Aegis is locked",
+    lockedBody: "Unlock it to save this login.",
+    waiting: "Waiting for you to unlock in the Aegis app…",
+    unavailableTitle: "Aegis is not running",
+    unavailableBody: (host) => `The login for ${host} was not saved.`,
+    errorBody: (host) => `Could not reach Aegis: the login for ${host} was not saved.`,
+    failed: "Could not save. Try again.",
+    saved: "Saved in Aegis.",
+    updated: "Password updated in Aegis.",
+  },
 };
 
 const IT: Strings = {
@@ -120,6 +174,30 @@ const IT: Strings = {
     lockedAgain: "Nel frattempo il database è stato bloccato. Sbloccalo nell'app.",
     fillFailed: "Impossibile compilare la pagina. Ricaricala e riprova.",
     list: "Accessi",
+  },
+  bar: {
+    label: "Aegis",
+    saveTitle: "Salvare questo accesso in Aegis?",
+    saveBody: (username, host) => `${username} su ${host}`,
+    updateTitle: "Aggiornare la password in Aegis?",
+    updateBody: (username, host) => (username === null ? `La password di ${host} è cambiata.` : `${username} su ${host}`),
+    chooseTitle: (host) => `Quale accesso di ${host} hai cambiato?`,
+    save: "Salva",
+    update: "Aggiorna la password",
+    updateEntry: (title, username) => (username === "" ? title : `${title} (${username})`),
+    notNow: "Non ora",
+    close: "Chiudi",
+    retry: "Riprova",
+    unlock: "Sblocca",
+    lockedTitle: "Aegis è bloccato",
+    lockedBody: "Sbloccalo per salvare questo accesso.",
+    waiting: "In attesa che tu sblocchi nell'app Aegis…",
+    unavailableTitle: "Aegis non è in esecuzione",
+    unavailableBody: (host) => `L'accesso a ${host} non è stato salvato.`,
+    errorBody: (host) => `Impossibile contattare Aegis: l'accesso a ${host} non è stato salvato.`,
+    failed: "Impossibile salvare. Riprova.",
+    saved: "Salvato in Aegis.",
+    updated: "Password aggiornata in Aegis.",
   },
 };
 

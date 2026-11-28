@@ -6,10 +6,13 @@
 //   "first":  a lone username/email field of a two-step login (password comes in a later view);
 //   "second": a lone password field (second step of a two-step login, or a password-only form).
 //
-// Excluded on purpose: search, newsletter, one-time codes, registration (two or more
-// passwords, or "new"/"confirm" password), change password (three), hidden or disabled fields.
+// Not login groups, reported on their own as `PasswordForm` (step 6.6, D98/494): registration (a new
+// password and usually its confirmation) and change of password (the current one, the new one and
+// usually its confirmation). Excluded altogether: search, newsletter, one-time codes, hidden or
+// disabled fields.
 
 import {
+  CURRENT_PASSWORD,
   LOGIN_BUTTON,
   LOGIN_CONTEXT,
   NEWSLETTER,
@@ -34,6 +37,28 @@ export interface LoginGroup {
   username: HTMLInputElement | null;
   password: HTMLInputElement | null;
   form: HTMLFormElement | null;
+}
+
+/**
+ * A form that sets a password instead of using one: `register` (a new account: the new password, its
+ * confirmation, and a username or email when the form has one) or `change` (the current password is
+ * asked for, or there is no username on the page at all, as on a reset page).
+ */
+export interface PasswordForm {
+  kind: "register" | "change";
+  username: HTMLInputElement | null;
+  /** The password in use now (change forms only). */
+  current: HTMLInputElement | null;
+  /** The new password. */
+  fresh: HTMLInputElement;
+  /** The field that repeats the new password, when there is one. */
+  confirm: HTMLInputElement | null;
+  form: HTMLFormElement | null;
+}
+
+export interface Classified {
+  logins: LoginGroup[];
+  forms: PasswordForm[];
 }
 
 export interface ClassifyOptions {
@@ -139,7 +164,7 @@ function buttonsOf(c: Element | null): string[] {
 }
 
 /** Hard reasons why a text field is not a username: search, newsletter, OTP, other data. */
-function isDistractor(i: Info, c: Element | null): boolean {
+function isDistractor(i: Info, c: Element | null, signup = false): boolean {
   const type = (i.el.getAttribute("type") ?? "").toLowerCase();
   if (type === "search") return true;
   if (i.auto.some((a) => BAD_AUTOCOMPLETE.has(a) || a.startsWith("cc-"))) return true;
@@ -151,8 +176,8 @@ function isDistractor(i: Info, c: Element | null): boolean {
   const max = Number(i.el.getAttribute("maxlength") ?? "");
   if ((mode === "numeric" || i.el.getAttribute("pattern")?.startsWith("[0-9]")) && max > 0 && max <= 8) return true;
   const ctx = containerText(c) + " " + containerText(i.chain[0] ?? null);
-  if (hasToken(ctx, SEARCH) || hasToken(ctx, NEWSLETTER)) return true;
-  for (const b of buttonsOf(c)) if (hasToken(b, SUBSCRIBE_BUTTON)) return true;
+  if (hasToken(ctx, SEARCH) || (!signup && hasToken(ctx, NEWSLETTER))) return true;
+  if (!signup) for (const b of buttonsOf(c)) if (hasToken(b, SUBSCRIBE_BUTTON)) return true;
   return false;
 }
 
@@ -164,10 +189,70 @@ function usernameScore(i: Info): number {
   return s; // type=email alone proves nothing: newsletters and contact forms use it too
 }
 
+/** The best username candidate before `password` in the same form or block, or null. */
+function pickUsername(password: Info, texts: readonly Info[], claimed: ReadonlySet<HTMLInputElement>, signup = false): Info | null {
+  let best: Info | null = null;
+  let bestScore = -1;
+  for (const t of texts) {
+    if (t.order > password.order || claimed.has(t.el) || !near(t, password)) continue;
+    const c = container(t);
+    if (isDistractor(t, c, signup)) continue;
+    const score = usernameScore(t);
+    if (score > bestScore || (score === bestScore && best !== null && t.order > best.order)) {
+      best = t;
+      bestScore = score;
+    }
+  }
+  return best;
+}
+
+function isCurrentPasswordField(i: Info): boolean {
+  if (i.auto.includes("current-password")) return true;
+  const own = describe(i.el, ["name", "id", "placeholder", "aria-label", "formcontrolname"]) + " " + labelText(i.el);
+  return hasToken(own, CURRENT_PASSWORD) && !hasToken(own, NEW_PASSWORD);
+}
+
+/** What a cluster of one to three usable password fields is, or null when it is none of the known shapes. */
+function passwordForm(members: readonly Info[], texts: readonly Info[], claimed: Set<HTMLInputElement>): PasswordForm | null {
+  const m = members.filter((i) => i.usable).sort((a, b) => a.order - b.order);
+  const first = m[0];
+  if (!first || m.length > 3) return null;
+  let current: Info | null = null;
+  let fresh: Info = first;
+  let confirm: Info | null = null;
+  if (m.length === 3) {
+    [current, fresh, confirm] = [m[0]!, m[1]!, m[2]!];
+  } else if (m.length === 2) {
+    if (isCurrentPasswordField(first)) {
+      current = first;
+      fresh = m[1]!;
+    } else {
+      confirm = m[1]!;
+    }
+  }
+  const user = pickUsername(first, texts, claimed, true); // a "Sign up" button is what a registration has
+  if (user) claimed.add(user.el);
+  // A lone new password with no username around is a reset page: it changes a password already saved.
+  const kind = current !== null || (m.length === 1 && user === null) ? "change" : "register";
+  return {
+    kind,
+    username: user?.el ?? null,
+    current: current?.el ?? null,
+    fresh: fresh.el,
+    confirm: confirm?.el ?? null,
+    form: fresh.el.form,
+  };
+}
+
 export function classify(inputs: readonly HTMLInputElement[], opts: ClassifyOptions = {}): LoginGroup[] {
+  return classifyAll(inputs, opts).logins;
+}
+
+export function classifyAll(inputs: readonly HTMLInputElement[], opts: ClassifyOptions = {}): Classified {
   const infos = inputs.map((el, n) => inspect(el, n, opts.knownPasswords));
   const passwords = infos.filter((i) => i.isPassword && i.visible);
   const groups: LoginGroup[] = [];
+  const forms: PasswordForm[] = [];
 
   // 1. Cluster the visible passwords: same form, or close together outside a form.
   const parent = passwords.map((_, n) => n);
@@ -188,22 +273,16 @@ export function classify(inputs: readonly HTMLInputElement[], opts: ClassifyOpti
 
   for (const members of clusters.values()) {
     const only = members.length === 1 ? members[0]! : null;
-    if (!only || isNewPasswordField(only)) continue; // registration or change of password
+    if (!only || isNewPasswordField(only)) {
+      // Registration or change of password: not a login, but reported (step 6.6).
+      const form = passwordForm(members, texts, claimed);
+      if (form) forms.push(form);
+      continue;
+    }
     if (!only.usable) continue;
 
     // 2. The username: best text field before the password, in the same form or block.
-    let best: Info | null = null;
-    let bestScore = -1;
-    for (const t of texts) {
-      if (t.order > only.order || claimed.has(t.el) || !near(t, only)) continue;
-      const c = container(t);
-      if (isDistractor(t, c)) continue;
-      const score = usernameScore(t);
-      if (score > bestScore || (score === bestScore && best !== null && t.order > best.order)) {
-        best = t;
-        bestScore = score;
-      }
-    }
+    const best = pickUsername(only, texts, claimed);
     if (best) claimed.add(best.el);
     groups.push({
       step: best ? "single" : "second",
@@ -231,6 +310,5 @@ export function classify(inputs: readonly HTMLInputElement[], opts: ClassifyOpti
     groups.push({ step: "first", username: t.el, password: null, form: t.el.form });
   }
 
-  return groups;
+  return { logins: groups, forms };
 }
-
