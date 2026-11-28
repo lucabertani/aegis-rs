@@ -8,8 +8,10 @@
 import {
   parseCredentialsReply,
   parseLoginsReply,
+  parsePageCommand,
   parsePush,
   type Bridge,
+  type FillReply,
   type Part,
   type Problem,
   type ToBackground,
@@ -86,6 +88,51 @@ export class Controller {
     } else if (this.#view === "locked") {
       void this.#activate(this.#field, false);
     }
+  }
+
+  /**
+   * A command from the background (`aegis.fill` from the popup, `aegis.open-menu` from the keyboard
+   * command). Returns the answer for the background, or null when the message is not for this frame:
+   * then nothing is sent back. Only the entry id arrives here; the credentials are fetched the same
+   * way the menu does, with `aegis.credentials`.
+   */
+  onCommand(message: unknown): Promise<FillReply> | null {
+    const command = parsePageCommand(message);
+    if (!command) return null;
+    if (command.kind === "aegis.open-menu") {
+      const field = this.#focusedField();
+      if (!field) return null;
+      void this.#activate(field, true);
+      return Promise.resolve({ state: "ok" });
+    }
+    return this.#fillFor(command.entry);
+  }
+
+  /** The detected field with the focus, looking through open shadow roots. */
+  #focusedField(): Element | null {
+    let active: Element | null = this.#options.doc.activeElement;
+    while (active?.shadowRoot?.activeElement) active = active.shadowRoot.activeElement;
+    return active && this.#options.detector.infoFor(active) ? active : null;
+  }
+
+  /** The popup chose `entry`: fill the group with the focus, or else the first group of the page. */
+  async #fillFor(entry: string): Promise<FillReply> {
+    const groups = this.#options.detector.groups();
+    const focused = this.#focusedField();
+    const group = groups.find((g) => g.username === focused || g.password === focused) ?? groups[0];
+    const field = group?.username ?? group?.password;
+    const info = field ? this.#options.detector.infoFor(field) : null;
+    if (!field || !info) return { state: "no_fields" };
+    const token = ++this.#token;
+    const reply = parseCredentialsReply(await this.#send({ kind: "aegis.credentials", entry, part: PART[info.step], remember: info.step === "first" }));
+    if (token !== this.#token) return { state: "error" };
+    if (reply.state !== "ok") return { state: reply.state };
+    const now = this.#options.detector.infoFor(field);
+    if (!now) return { state: "no_fields" };
+    const result = fillGroup(now.group, reply);
+    if (result.limit !== undefined) return { state: "too_long", limit: result.limit };
+    if (result.username === "kept" || result.password === "kept") return { state: "kept" };
+    return { state: "ok" };
   }
 
   #sync(): void {
@@ -182,6 +229,8 @@ export class Controller {
       const result = fillGroup(now.group, reply);
       // A value that does not fit the field is the one outcome the user must hear about.
       if (result.limit !== undefined) return this.#show(field, "too_long", { kind: "too_long", limit: result.limit });
+      // A field with a different value was left alone (D100/511): the menu stays open and says so.
+      if (result.username === "kept" || result.password === "kept") return this.#show(field, "kept");
     }
     this.#overlay.closeMenu();
     this.#afterClose();
