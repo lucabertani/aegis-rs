@@ -432,7 +432,7 @@ impl App {
     /// the end of every input, like the tray's update, so no path that locks or unlocks has to
     /// remember it.
     pub(crate) fn browser_sync_lock(&mut self) {
-        let locked = self.db.is_none();
+        let locked = !self.is_unlocked();
         let Some(bridge) = self.browser.as_mut() else {
             return;
         };
@@ -693,12 +693,21 @@ impl App {
     // ---- requests --------------------------------------------------------------------------
 
     fn browser_answer(&mut self, request: Request) -> Response {
+        let needs_database = !matches!(
+            request,
+            Request::Status | Request::Unlock | Request::PasskeyCreate(_) | Request::PasskeyGet(_)
+        );
+        if needs_database {
+            // parked in the tray: opened again for the answer, parked again after it (step 4.8,
+            // question 433)
+            self.unpark();
+        }
         match request {
             Request::Status => Response::Status {
-                locked: self.db.is_none(),
+                locked: !self.is_unlocked(),
             },
             Request::Unlock => {
-                if self.db.is_none() {
+                if !self.is_unlocked() {
                     // D23: the app shows its own unlock prompt
                     self.show_main();
                 }

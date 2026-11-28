@@ -103,6 +103,16 @@ impl Credentials {
         self.key_file = key_file.map(|key| key.0);
     }
 
+    /// The password, for [`ParkedKey`](super::ParkedKey); never shown or logged.
+    pub(crate) fn password_text(&self) -> Option<&str> {
+        self.password.as_ref().map(|text| text.as_str())
+    }
+
+    /// The contents of the key file, for [`ParkedKey`](super::ParkedKey).
+    pub(crate) fn key_file_bytes(&self) -> Option<&[u8]> {
+        self.key_file.as_ref().map(|bytes| bytes.as_slice())
+    }
+
     /// True when a password is set.
     pub fn has_password(&self) -> bool {
         self.password.is_some()

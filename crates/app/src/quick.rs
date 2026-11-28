@@ -199,6 +199,8 @@ impl App {
     }
 
     fn open_popup(&mut self, title: Option<String>) {
+        // the results need the database in memory (step 4.8: synchronous, question 432)
+        self.unpark();
         let mut popup = Popup::new(title, self.db.is_none());
         if let Some(db) = self.db.as_ref() {
             popup.compute(db);

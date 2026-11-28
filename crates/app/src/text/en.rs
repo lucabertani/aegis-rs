@@ -534,6 +534,9 @@ pub(super) fn msg(msg: &Msg) -> String {
         }
         ButtonRemovePasskey => "Remove".into(),
         PasskeyRemoved => "Passkey removed.".into(),
+        TrayReopenFailed => {
+            "The database could not be opened again after the tray and was locked. Enter the master password.".into()
+        }
         StartupTitle => "Aegis could not start".into(),
         Startup(problem) => match problem {
             StartupProblem::BadArguments(why) => {

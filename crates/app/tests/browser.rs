@@ -564,6 +564,13 @@ fn requests_are_served_while_the_window_is_in_the_tray() {
     let mut peer = Peer::open(&h, &link, 2, &pid, &key);
     h.event(Event::HideToTray);
     assert!(!h.app(|a| a.gui_is_built()));
+    // parked in the tray (step 4.8): still unlocked for the extension
+    assert!(h.app(|a| a.is_parked()));
+    assert_eq!(
+        peer.ask(&Request::Status),
+        Response::Status { locked: false }
+    );
+    assert!(h.app(|a| a.is_parked()), "the status needs no database");
     let Response::Logins(logins) = peer.ask(&Request::GetLogins {
         url: "https://bank.example.com/login".into(),
     }) else {
@@ -574,6 +581,8 @@ fn requests_are_served_while_the_window_is_in_the_tray() {
         !h.app(|a| a.gui_is_built()),
         "the link did not bring the window back"
     );
+    assert!(h.app(|a| a.is_parked()), "parked again after the answer");
+    assert_eq!(peer.events(), vec![], "no lock or unlock event");
     // a lock while in the tray still reaches the extension
     h.event(Event::ScreenLocked);
     assert_eq!(peer.events(), vec![WireEvent::Locked]);

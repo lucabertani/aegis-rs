@@ -23,6 +23,7 @@ mod errors;
 mod event;
 mod hello;
 mod inactivity;
+mod park;
 mod main_window;
 mod persist;
 mod quick;

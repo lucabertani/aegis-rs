@@ -600,6 +600,9 @@ pub(super) fn msg(msg: &Msg) -> String {
         }
         ButtonRemovePasskey => "Rimuovi".into(),
         PasskeyRemoved => "Passkey rimossa.".into(),
+        TrayReopenFailed => {
+            "Non è stato possibile riaprire il database all'uscita dalla tray ed è stato bloccato. Inserisci la master password.".into()
+        }
         StartupTitle => "Aegis non è partito".into(),
         Startup(problem) => match problem {
             StartupProblem::BadArguments(why) => {
