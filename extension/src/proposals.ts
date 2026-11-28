@@ -1,0 +1,418 @@
+// Proposals to save a new login or to update a changed password (step 6.6): the background's side.
+//
+// The content script reports what the user submitted (`aegis.capture`); the background compares it with
+// the logins of the sender's site, decides what to propose, and keeps the credentials until the user
+// answers in the bar (`aegis.answer`). The password is held HERE and nowhere else:
+//
+// - in the memory of the background only (never `storage.session`, never `storage.local`), at most
+//   one proposal per tab and `MAX_PENDING` in all;
+// - until the user answers, the tab closes, or `PENDING_MS` pass, whichever comes first (a timer clears
+//   it on top of the check on every access);
+// - never sent back to the content script: the bar gets the host, the username and the titles of the
+//   entries it may update (`ProposalView`), nothing else.
+//
+// The URL sent to the app is the sender's, taken when the form was submitted (the main frame, checked by
+// the gateway): never a field of a message. After a navigation the bar may be drawn by a page of
+// another site (a login that redirects); the save still goes to the site the credentials were typed on,
+// and the bar names that site.
+//
+// "Was the password changed?" is answered by the background alone, with `get_credentials` for the entry
+// that has the same username: the saved password is compared in memory and dropped, and never reaches
+// a content script (question 531: a request of the protocol that does the comparison in the app would be
+// better, `compare` below is the one place to change).
+
+import type { AnswerReply, CaptureForm, CaptureReply, ProposalReply, ProposalTarget, Push, ToBackground } from "./bridge.ts";
+import type { Link, Target, Where } from "./gateway.ts";
+import type { Event, Login, Request, Response } from "./message.ts";
+import { isAppUnavailable } from "./native.ts";
+
+export interface ProposalsOptions {
+  /** A connection to the app, opened when needed. */
+  connect: () => Promise<Link>;
+  /** Delivers a push to a frame. A rejection means "no receiver yet": the push is tried again. */
+  push: (target: Target, push: Push) => void | Promise<unknown>;
+  now: () => number;
+  /** The entry chosen on the first step of a two-step login in this tab (D99/505), if any. */
+  recall: (tabId: number) => Promise<string | null>;
+  /** How long the credentials wait for an answer. */
+  pendingMs?: number;
+  /** How long after the submission a navigation can still bring the bar (the user may have navigated for another reason later). */
+  navigationMs?: number;
+  /** How long the username of a first step is kept. */
+  stepMs?: number;
+  /** Pause between two tries to hand the bar to a page that is still loading. */
+  retryMs?: number;
+}
+
+export const PENDING_MS = 2 * 60 * 1000;
+export const NAVIGATION_MS = 20 * 1000;
+export const STEP_MS = 10 * 60 * 1000;
+export const MAX_PENDING = 16;
+/** The most entries offered in one "update" proposal. */
+const MAX_TARGETS = 8;
+/** Beyond this many candidates the saved passwords are not compared one by one. */
+const MAX_COMPARED = 3;
+
+type Stage = "analysing" | "save" | "update" | "locked" | "app_unavailable" | "error" | "none";
+
+interface Pending {
+  tab: number;
+  url: string;
+  host: string;
+  form: CaptureForm;
+  username: string | null;
+  /** Null once dropped. */
+  password: string | null;
+  created: number;
+  expires: number;
+  /** The bar was drawn at least once: from now on it stays until answered. */
+  shown: boolean;
+  busy: boolean;
+  stage: Stage;
+  targets: ProposalTarget[];
+  ready: Promise<void>;
+  timer: ReturnType<typeof setTimeout> | null;
+}
+
+type Captured = Extract<ToBackground, { kind: "aegis.capture" }>;
+type Answered = Extract<ToBackground, { kind: "aegis.answer" }>;
+
+const sameUser = (a: string, b: string): boolean => a.trim() !== "" && a.trim().toLowerCase() === b.trim().toLowerCase();
+
+function hostOf(url: string): string {
+  try {
+    return new URL(url).hostname;
+  } catch {
+    return "";
+  }
+}
+
+export class Proposals {
+  readonly #options: ProposalsOptions;
+  readonly #pending = new Map<number, Pending>();
+  readonly #steps = new Map<number, { username: string; until: number }>();
+
+  constructor(options: ProposalsOptions) {
+    this.#options = options;
+  }
+
+  /** Tests: how many passwords are held right now. */
+  get held(): number {
+    let n = 0;
+    for (const p of this.#pending.values()) if (p.password !== null) n++;
+    return n;
+  }
+
+  /** The user submitted credentials in `where`'s page. */
+  async capture(where: Where, message: Captured): Promise<CaptureReply> {
+    const now = this.#options.now();
+    const tab = where.target.tabId;
+    this.#drop(tab);
+    while (this.#pending.size >= MAX_PENDING) {
+      const oldest = this.#pending.keys().next().value;
+      if (oldest === undefined) break;
+      this.#drop(oldest);
+    }
+    const ms = this.#options.pendingMs ?? PENDING_MS;
+    const p: Pending = {
+      tab,
+      url: where.url,
+      host: hostOf(where.url),
+      form: message.form,
+      username: message.username,
+      password: message.password,
+      created: now,
+      expires: now + ms,
+      shown: false,
+      busy: false,
+      stage: "analysing",
+      targets: [],
+      ready: Promise.resolve(),
+      timer: null,
+    };
+    p.timer = setTimeout(() => this.#expire(p), ms);
+    (p.timer as { unref?: () => void }).unref?.();
+    this.#pending.set(tab, p);
+    p.ready = this.#analyse(p).catch(() => this.#fail(p, "error"));
+    await p.ready;
+    return { state: "ok", pending: this.#pending.get(tab) === p };
+  }
+
+  /** The first step of a two-step login was submitted: only the username is kept, until the second step. */
+  captureStep(where: Where, username: string): CaptureReply {
+    const now = this.#options.now();
+    const tab = where.target.tabId;
+    this.#drop(tab);
+    for (const [t, s] of this.#steps) if (s.until < now) this.#steps.delete(t);
+    this.#steps.delete(tab);
+    while (this.#steps.size >= MAX_PENDING) {
+      const oldest = this.#steps.keys().next().value;
+      if (oldest === undefined) break;
+      this.#steps.delete(oldest);
+    }
+    this.#steps.set(tab, { username, until: now + (this.#options.stepMs ?? STEP_MS) });
+    return { state: "ok", pending: false };
+  }
+
+  /** What the bar should draw for this tab, or `none`. Marks the proposal as shown. */
+  async view(where: Where): Promise<ProposalReply> {
+    const p = this.#live(where.target.tabId);
+    if (!p) return { state: "none" };
+    await p.ready;
+    if (this.#pending.get(p.tab) !== p || p.stage === "none" || p.stage === "analysing") return { state: "none" };
+    if (!p.shown && this.#options.now() > p.created + (this.#options.navigationMs ?? NAVIGATION_MS)) return { state: "none" };
+    p.shown = true;
+    switch (p.stage) {
+      case "save":
+        return { state: "ok", view: { kind: "save", host: p.host, username: p.username ?? "" } };
+      case "update":
+        return { state: "ok", view: { kind: "update", host: p.host, username: p.username, targets: p.targets } };
+      default:
+        return { state: "ok", view: { kind: p.stage, host: p.host } };
+    }
+  }
+
+  /** The user answered. The URL and the credentials are the ones kept when the form was submitted. */
+  async answer(where: Where, message: Answered): Promise<AnswerReply> {
+    const tab = where.target.tabId;
+    const p = this.#live(tab);
+    if (!p) return { state: "gone" };
+    if (message.answer === "dismiss") {
+      this.#drop(tab);
+      return { state: "done" };
+    }
+    await p.ready;
+    if (this.#pending.get(tab) !== p) return { state: "gone" };
+    if (p.busy) return { state: "busy" };
+    p.busy = true;
+    try {
+      return message.answer === "unlock" ? await this.#unlock(p) : await this.#accept(p, message.entry);
+    } finally {
+      p.busy = false;
+    }
+  }
+
+  async #unlock(p: Pending): Promise<AnswerReply> {
+    const link = await this.#link();
+    if (typeof link === "string") {
+      this.#fail(p, link);
+      return { state: link };
+    }
+    try {
+      await link.request({ type: "unlock" });
+    } catch {
+      return { state: "error" };
+    }
+    return { state: "done" };
+  }
+
+  async #accept(p: Pending, chosen: string | null): Promise<AnswerReply> {
+    if (p.stage === "locked") return { state: "locked" };
+    if (p.stage === "app_unavailable" || p.stage === "error") return { state: p.stage };
+    const { password } = p;
+    if (password === null || (p.stage !== "save" && p.stage !== "update")) return { state: "gone" };
+    let request: Request;
+    if (p.stage === "save") {
+      if (p.username === null) return { state: "gone" };
+      request = { type: "save_login", url: p.url, username: p.username, password };
+    } else {
+      const entry = chosen ?? (p.targets.length === 1 ? (p.targets[0]?.entry ?? null) : null);
+      if (entry === null || !p.targets.some((t) => t.entry === entry)) return { state: "error" };
+      request = { type: "update_password", url: p.url, entry, password };
+    }
+    const link = await this.#link();
+    if (typeof link === "string") {
+      this.#fail(p, link);
+      return { state: link };
+    }
+    let response: Response;
+    try {
+      response = await link.request(request);
+    } catch {
+      return { state: "error" };
+    }
+    if (response.type === "error") {
+      if (response.code !== "locked") return { state: "error" };
+      p.stage = "locked";
+      return { state: "locked" };
+    }
+    if (response.type !== "saved") return { state: "error" };
+    this.#steps.delete(p.tab);
+    this.#drop(p.tab);
+    return { state: "saved" };
+  }
+
+  /** The app unlocked: proposals that waited for it are looked at again, and a bar showing "locked" is told. */
+  async onAppEvent(event: Event): Promise<void> {
+    if (event.type !== "unlocked") return;
+    const waiting = [...this.#pending.values()].filter((p) => p.stage === "locked");
+    await Promise.all(
+      waiting.map(async (p) => {
+        const shown = p.shown;
+        p.ready = this.#analyse(p).catch(() => this.#fail(p, "error"));
+        await p.ready;
+        if (shown) this.#pushShow({ tabId: p.tab, frameId: 0 }, 1);
+      }),
+    );
+  }
+
+  /** A page finished loading in `tabId`: the bar goes there when a proposal waits for it. */
+  async tabLoaded(tabId: number): Promise<void> {
+    const p = this.#live(tabId);
+    if (!p) return;
+    if (!p.shown && this.#options.now() > p.created + (this.#options.navigationMs ?? NAVIGATION_MS)) return;
+    await p.ready;
+    if (this.#pending.get(tabId) !== p) return;
+    this.#pushShow({ tabId, frameId: 0 }, 4);
+  }
+
+  /** The tab closed. */
+  forget(tabId: number): void {
+    this.#drop(tabId);
+    this.#steps.delete(tabId);
+  }
+
+  #pushShow(target: Target, tries: number): void {
+    const again = () => {
+      if (tries <= 1) return;
+      const t = setTimeout(() => this.#pushShow(target, tries - 1), this.#options.retryMs ?? 500);
+      (t as { unref?: () => void }).unref?.();
+    };
+    try {
+      Promise.resolve(this.#options.push(target, { kind: "aegis.show-proposal" })).catch(again);
+    } catch {
+      again();
+    }
+  }
+
+  #live(tab: number): Pending | null {
+    const p = this.#pending.get(tab);
+    if (!p) return null;
+    if (this.#options.now() > p.expires) {
+      this.#drop(tab);
+      return null;
+    }
+    return p;
+  }
+
+  #expire(p: Pending): void {
+    if (this.#pending.get(p.tab) === p) this.#drop(p.tab);
+  }
+
+  /** Forgets the proposal of a tab and the password with it. */
+  #drop(tab: number): void {
+    const p = this.#pending.get(tab);
+    if (!p) return;
+    if (p.timer !== null) clearTimeout(p.timer);
+    p.timer = null;
+    p.password = null;
+    p.stage = "none";
+    this.#pending.delete(tab);
+  }
+
+  /** Nothing to propose: forgets this proposal (not a newer one of the same tab) and its password. */
+  #discard(p: Pending): void {
+    if (this.#pending.get(p.tab) === p) this.#drop(p.tab);
+    else p.password = null;
+  }
+
+  /** The app is out of reach: say so, and keep no password. */
+  #fail(p: Pending, why: "app_unavailable" | "error"): void {
+    p.password = null;
+    p.targets = [];
+    p.stage = why;
+  }
+
+  async #link(): Promise<Link | "app_unavailable" | "error"> {
+    try {
+      return await this.#options.connect();
+    } catch (e) {
+      return isAppUnavailable(e) ? "app_unavailable" : "error";
+    }
+  }
+
+  /**
+   * Decides what to propose: compares the submitted username with the site's logins and, for a login
+   * with the same username, the password with the saved one. Sets `stage` (and `targets`); a submission
+   * with nothing to propose is dropped.
+   */
+  async #analyse(p: Pending): Promise<void> {
+    p.stage = "analysing";
+    const link = await this.#link();
+    if (typeof link === "string") return this.#fail(p, link);
+    let response: Response;
+    try {
+      response = await link.request({ type: "get_logins", url: p.url });
+    } catch {
+      return this.#fail(p, "error");
+    }
+    if (response.type === "error") {
+      if (response.code === "locked") {
+        p.stage = "locked";
+        return;
+      }
+      return this.#fail(p, "error");
+    }
+    if (response.type !== "logins") return this.#fail(p, "error");
+    const logins = response.logins;
+
+    const username = p.username ?? (await this.#earlierUsername(p, logins));
+    let candidates: Login[];
+    if (username !== null) {
+      p.username = username;
+      candidates = logins.filter((l) => sameUser(l.username, username));
+      if (candidates.length === 0) {
+        p.stage = "save";
+        return;
+      }
+    } else if (p.form === "change") {
+      candidates = logins; // a change-password page that does not say whose password it changes
+    } else {
+      return this.#discard(p); // a second step with no known username: nothing to propose
+    }
+    if (candidates.length === 0) return this.#discard(p);
+
+    if (candidates.length <= MAX_COMPARED) {
+      const password = p.password;
+      for (const l of candidates) {
+        const same = await this.#compare(link, p.url, l.entry, password);
+        if (same === "locked") {
+          p.stage = "locked";
+          return;
+        }
+        if (same === "same") return this.#discard(p); // not changed: nothing to propose
+      }
+    }
+    p.targets = candidates.slice(0, MAX_TARGETS).map((l) => ({ entry: l.entry, title: l.title, username: l.username }));
+    p.stage = "update";
+  }
+
+  /** The username of the first step: the one submitted there, or else the one of the entry chosen with Aegis. */
+  async #earlierUsername(p: Pending, logins: readonly Login[]): Promise<string | null> {
+    const step = this.#steps.get(p.tab);
+    if (step && step.until >= this.#options.now()) return step.username;
+    let entry: string | null = null;
+    try {
+      entry = await this.#options.recall(p.tab);
+    } catch {
+      // No remembered choice.
+    }
+    const chosen = entry === null ? undefined : logins.find((l) => l.entry === entry);
+    return chosen && chosen.username !== "" ? chosen.username : null;
+  }
+
+  /**
+   * Is `password` the one saved in `entry`? Asked of the app with `get_credentials` (the saved password
+   * stays in this function and is dropped); an answer that cannot be had counts as "different".
+   */
+  async #compare(link: Link, url: string, entry: string, password: string | null): Promise<"same" | "different" | "locked"> {
+    if (password === null) return "different";
+    try {
+      const response = await link.request({ type: "get_credentials", url, entry });
+      if (response.type === "error") return response.code === "locked" ? "locked" : "different";
+      return response.type === "credentials" && response.entry === entry && response.password === password ? "same" : "different";
+    } catch {
+      return "different";
+    }
+  }
+}

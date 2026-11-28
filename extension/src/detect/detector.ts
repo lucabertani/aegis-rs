@@ -7,7 +7,7 @@
 //
 // Nothing here talks to the page: no events dispatched, no globals, no messages.
 
-import { classify, type ClassifyOptions, type LoginGroup, type LoginStep } from "./classify.ts";
+import { classifyAll, type ClassifyOptions, type LoginGroup, type LoginStep, type PasswordForm } from "./classify.ts";
 import { collect, type CollectOptions } from "./collect.ts";
 
 export type FieldRole = "username" | "password";
@@ -40,6 +40,7 @@ export class FieldDetector {
   private readonly known = new WeakSet<Element>();
   private readonly listeners = new Set<Listener>();
   private current: LoginGroup[] = [];
+  private currentForms: PasswordForm[] = [];
   private byElement = new Map<Element, FieldInfo>();
   private timer: ReturnType<typeof setTimeout> | null = null;
   private firstPending = 0;
@@ -86,6 +87,11 @@ export class FieldDetector {
     return this.current;
   }
 
+  /** The registration and change-password forms found by the last scan (not login fields, no icon: step 6.6). */
+  forms(): readonly PasswordForm[] {
+    return this.currentForms;
+  }
+
   /** Role of a field, or null when it is not a login field. */
   infoFor(el: Element): FieldInfo | null {
     return this.byElement.get(el) ?? null;
@@ -106,11 +112,14 @@ export class FieldDetector {
     this.inputsSeen = found.documents.some((d) => d.inputs.length > 0);
 
     const groups: LoginGroup[] = [];
+    const forms: PasswordForm[] = [];
     const pathname = this.opts.pathname?.() ?? safePathname(this.doc);
     for (const d of found.documents) {
       if (d.inputs.length === 0) continue;
       const cls: ClassifyOptions = { pathname: d.doc === this.doc ? pathname : safePathname(d.doc), knownPasswords: this.known };
-      groups.push(...classify(d.inputs, cls));
+      const found = classifyAll(d.inputs, cls);
+      groups.push(...found.logins);
+      forms.push(...found.forms);
     }
 
     if (this.running) {
@@ -127,8 +136,10 @@ export class FieldDetector {
         this.known.add(g.password);
       }
     }
-    const changed = !sameFields(this.byElement, map);
+    for (const f of forms) this.known.add(f.fresh);
+    const changed = !sameFields(this.byElement, map) || !sameForms(this.currentForms, forms);
     this.current = groups;
+    this.currentForms = forms;
     this.byElement = map;
     this.lastScanEnd = Date.now();
     this.lastScanCost = this.lastScanEnd - t0;
@@ -210,4 +221,8 @@ function sameFields(a: Map<Element, FieldInfo>, b: Map<Element, FieldInfo>): boo
     if (!old || old.role !== info.role || old.step !== info.step) return false;
   }
   return true;
+}
+
+function sameForms(a: readonly PasswordForm[], b: readonly PasswordForm[]): boolean {
+  return a.length === b.length && b.every((f, i) => a[i]!.fresh === f.fresh && a[i]!.kind === f.kind);
 }

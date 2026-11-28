@@ -17,7 +17,24 @@ export type ToBackground =
   /** The credentials of one entry; `remember`: keep the choice for the second step of this tab. */
   | { kind: "aegis.credentials"; entry: string; part: Part; remember: boolean }
   /** The menu closed: no more pushes. */
-  | { kind: "aegis.close" };
+  | { kind: "aegis.close" }
+  /**
+   * The user submitted a login, registration or change-password form (step 6.6). The password is sent
+   * once, here, and kept by the background only until the proposal is answered. No URL: the sender's.
+   */
+  | { kind: "aegis.capture"; form: CaptureForm; username: string | null; password: string }
+  /** The user submitted the first step of a two-step login: only the username, kept for the second step. */
+  | { kind: "aegis.capture-step"; username: string }
+  /** The page asks what the background proposes for this tab, to draw it. */
+  | { kind: "aegis.pending" }
+  /** The user answered the proposal in the bar. */
+  | { kind: "aegis.answer"; answer: Answer; entry: string | null };
+
+export type CaptureForm = "login" | "register" | "change";
+export type Answer = "accept" | "dismiss" | "unlock";
+
+/** Limit on the text of a username or a password taken from a page (the protocol allows 16 KiB). */
+export const MAX_CAPTURED = 16 * 1024;
 
 /** Failures a menu shows as a state of its own. */
 export type Problem = "locked" | "app_unavailable" | "blocked" | "error";
@@ -27,7 +44,7 @@ export type LoginsReply = { state: "ok"; logins: LoginItem[]; remembered: string
 export type CredentialsReply = { state: "ok"; username?: string; password?: string } | { state: Problem };
 
 /** Background to content script, by `tabs.sendMessage` to the frames that have a menu open. */
-export type Push = { kind: "aegis.locked" } | { kind: "aegis.unlocked" };
+export type Push = { kind: "aegis.locked" } | { kind: "aegis.unlocked" } | { kind: "aegis.show-proposal" };
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
@@ -50,6 +67,26 @@ export function parseToBackground(message: unknown): ToBackground | null {
     }
     case "aegis.close":
       return { kind: "aegis.close" };
+    case "aegis.capture": {
+      const { form, username, password } = message;
+      if (form !== "login" && form !== "register" && form !== "change") return null;
+      if (username !== null && typeof username !== "string") return null;
+      if (typeof username === "string" && username.length > MAX_CAPTURED) return null;
+      if (typeof password !== "string" || password === "" || password.length > MAX_CAPTURED) return null;
+      return { kind: "aegis.capture", form, username, password };
+    }
+    case "aegis.capture-step":
+      return typeof message.username === "string" && message.username !== "" && message.username.length <= MAX_CAPTURED
+        ? { kind: "aegis.capture-step", username: message.username }
+        : null;
+    case "aegis.pending":
+      return { kind: "aegis.pending" };
+    case "aegis.answer": {
+      const { answer, entry } = message;
+      if (answer !== "accept" && answer !== "dismiss" && answer !== "unlock") return null;
+      if (entry !== null && (typeof entry !== "string" || !UUID.test(entry))) return null;
+      return { kind: "aegis.answer", answer, entry: entry ?? null };
+    }
     default:
       return null;
   }
@@ -57,7 +94,8 @@ export function parseToBackground(message: unknown): ToBackground | null {
 
 export function parsePush(message: unknown): Push | null {
   if (!isRecord(message)) return null;
-  return message.kind === "aegis.locked" || message.kind === "aegis.unlocked" ? { kind: message.kind } : null;
+  const kind = message.kind;
+  return kind === "aegis.locked" || kind === "aegis.unlocked" || kind === "aegis.show-proposal" ? { kind } : null;
 }
 
 const PROBLEMS: readonly string[] = ["locked", "app_unavailable", "blocked", "error"];
@@ -84,6 +122,85 @@ export function parseCredentialsReply(reply: unknown): CredentialsReply {
   if (typeof reply.username === "string") out.username = reply.username;
   if (typeof reply.password === "string") out.password = reply.password;
   return out;
+}
+
+/** What the background proposes to do with the credentials just submitted (step 6.6). Never a password. */
+export interface ProposalTarget {
+  entry: string;
+  title: string;
+  username: string;
+}
+
+export type ProposalView =
+  /** Save a new login. */
+  | { kind: "save"; host: string; username: string }
+  /** Replace the password of one of `targets` (one, or several to choose from). */
+  | { kind: "update"; host: string; username: string | null; targets: ProposalTarget[] }
+  /** The database is locked: the credentials wait for the user to unlock it. */
+  | { kind: "locked"; host: string }
+  /** The app is not running: the credentials were dropped. */
+  | { kind: "app_unavailable"; host: string }
+  /** The app could not be reached for another reason: the credentials were dropped. */
+  | { kind: "error"; host: string };
+
+export type CaptureReply = { state: "ok"; pending: boolean } | { state: "blocked" | "error" };
+
+export type ProposalReply = { state: "ok"; view: ProposalView } | { state: "none" | "blocked" | "error" };
+
+export type AnswerReply =
+  | { state: "saved" }
+  /** Dismissed, or unlock asked of the app: nothing more to say. */
+  | { state: "done" }
+  | { state: "locked" }
+  | { state: "app_unavailable" }
+  /** Nothing pending (expired, answered, another tab). */
+  | { state: "gone" }
+  | { state: "busy" }
+  | { state: "blocked" | "error" };
+
+export function parseCaptureReply(reply: unknown): CaptureReply {
+  if (!isRecord(reply)) return { state: "error" };
+  if (reply.state === "ok") return { state: "ok", pending: reply.pending === true };
+  return { state: reply.state === "blocked" ? "blocked" : "error" };
+}
+
+function parseTargets(raw: unknown): ProposalTarget[] | null {
+  if (!Array.isArray(raw)) return null;
+  const out: ProposalTarget[] = [];
+  for (const t of raw) {
+    if (!isRecord(t) || typeof t.entry !== "string" || typeof t.title !== "string" || typeof t.username !== "string") return null;
+    out.push({ entry: t.entry, title: t.title, username: t.username });
+  }
+  return out;
+}
+
+export function parseProposalReply(reply: unknown): ProposalReply {
+  if (!isRecord(reply)) return { state: "error" };
+  if (reply.state === "none" || reply.state === "blocked") return { state: reply.state };
+  if (reply.state !== "ok" || !isRecord(reply.view) || typeof reply.view.host !== "string") return { state: "error" };
+  const { kind, host, username } = reply.view;
+  switch (kind) {
+    case "save":
+      return typeof username === "string" ? { state: "ok", view: { kind, host, username } } : { state: "error" };
+    case "update": {
+      const targets = parseTargets(reply.view.targets);
+      if (!targets || targets.length === 0 || (username !== null && typeof username !== "string")) return { state: "error" };
+      return { state: "ok", view: { kind, host, username: username ?? null, targets } };
+    }
+    case "locked":
+    case "app_unavailable":
+    case "error":
+      return { state: "ok", view: { kind, host } };
+    default:
+      return { state: "error" };
+  }
+}
+
+const ANSWERS: readonly string[] = ["saved", "done", "locked", "app_unavailable", "gone", "busy", "blocked"];
+
+export function parseAnswerReply(reply: unknown): AnswerReply {
+  if (!isRecord(reply) || typeof reply.state !== "string" || !ANSWERS.includes(reply.state)) return { state: "error" };
+  return { state: reply.state } as AnswerReply;
 }
 
 /**

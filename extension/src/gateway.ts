@@ -3,9 +3,20 @@
 // must not get. It also remembers, per tab, the entry chosen on the first step of a two-step login,
 // and pushes the app's `locked` / `unlocked` events to the frames that have a menu open.
 
-import { parseToBackground, type CredentialsReply, type LoginsReply, type Problem, type Push, type ToBackground } from "./bridge.ts";
+import {
+  parseToBackground,
+  type AnswerReply,
+  type CaptureReply,
+  type CredentialsReply,
+  type LoginsReply,
+  type Problem,
+  type ProposalReply,
+  type Push,
+  type ToBackground,
+} from "./bridge.ts";
 import type { Event, Request, Response } from "./message.ts";
 import { isAppUnavailable } from "./native.ts";
+import { Proposals } from "./proposals.ts";
 import { MemoryRemembered, type RememberedStore } from "./remembered.ts";
 
 /** The part of a `runtime.MessageSender` used here. */
@@ -31,13 +42,17 @@ export interface GatewayOptions {
   connect: () => Promise<Link>;
   /** This extension's id: messages from anything else are ignored. */
   extensionId: string;
-  /** Delivers a push to a frame (`tabs.sendMessage`); errors are the caller's to swallow. */
-  push: (target: Target, push: Push) => void;
+  /** Delivers a push to a frame (`tabs.sendMessage`). A rejected promise means the frame has no receiver. */
+  push: (target: Target, push: Push) => void | Promise<unknown>;
   /** How long the choice made on a first step is remembered. */
   rememberMs?: number;
   now?: () => number;
   /** Where the first-step choice is kept (default: memory; the background uses `storage.session`). */
   remembered?: RememberedStore;
+  /** Step 6.6, for tests: how long the credentials of a proposal wait, and how long a navigation can still bring the bar. */
+  pendingMs?: number;
+  navigationMs?: number;
+  retryMs?: number;
 }
 
 const REMEMBER_MS = 10 * 60 * 1000;
@@ -57,7 +72,7 @@ export function isServedUrl(url: unknown): url is string {
 
 const targetKey = (t: Target) => `${t.tabId}:${t.frameId}`;
 
-interface Where {
+export interface Where {
   url: string;
   target: Target;
 }
@@ -66,17 +81,32 @@ export class Gateway {
   readonly #options: GatewayOptions;
   readonly #listening = new Map<string, Target>();
   readonly #remembered: RememberedStore;
+  readonly #proposals: Proposals;
 
   constructor(options: GatewayOptions) {
     this.#options = options;
     this.#remembered = options.remembered ?? new MemoryRemembered();
+    this.#proposals = new Proposals({
+      connect: options.connect,
+      push: options.push,
+      now: () => this.#now(),
+      recall: (tabId) => this.#recall(tabId),
+      pendingMs: options.pendingMs,
+      navigationMs: options.navigationMs,
+      retryMs: options.retryMs,
+    });
+  }
+
+  /** The proposals of step 6.6 (tests look at what is held). */
+  get proposals(): Proposals {
+    return this.#proposals;
   }
 
   /**
    * Answers a message from a content script, or null when it is not for us. The URL used
    * for the app is `sender.url`: the browser's, never a field of the message.
    */
-  async handle(message: unknown, sender: Sender): Promise<LoginsReply | CredentialsReply | null> {
+  async handle(message: unknown, sender: Sender): Promise<LoginsReply | CredentialsReply | CaptureReply | ProposalReply | AnswerReply | null> {
     if (sender.id !== this.#options.extensionId) return null;
     const parsed = parseToBackground(message);
     if (!parsed) return null;
@@ -86,7 +116,20 @@ export class Gateway {
       return { state: "ok" };
     }
     if (!where) return { state: "blocked" };
-    return parsed.kind === "aegis.logins" ? this.#logins(parsed, where) : this.#credentials(parsed, where);
+    switch (parsed.kind) {
+      case "aegis.logins":
+        return this.#logins(parsed, where);
+      case "aegis.credentials":
+        return this.#credentials(parsed, where);
+      case "aegis.capture":
+        return this.#proposals.capture(where, parsed);
+      case "aegis.capture-step":
+        return this.#proposals.captureStep(where, parsed.username);
+      case "aegis.pending":
+        return this.#proposals.view(where);
+      case "aegis.answer":
+        return this.#proposals.answer(where, parsed);
+    }
   }
 
   /**
@@ -182,17 +225,24 @@ export class Gateway {
   /** An event from the app: the frames with a menu open hear about it. */
   onAppEvent(event: Event): void {
     const push: Push = { kind: event.type === "locked" ? "aegis.locked" : "aegis.unlocked" };
+    void this.#proposals.onAppEvent(event);
     for (const target of this.#listening.values()) {
       try {
-        this.#options.push(target, push);
+        Promise.resolve(this.#options.push(target, push)).catch(() => undefined);
       } catch {
         // The frame is gone.
       }
     }
   }
 
+  /** A page finished loading in a tab: a proposal that waits for it is shown there. */
+  tabLoaded(tabId: number): void {
+    void this.#proposals.tabLoaded(tabId);
+  }
+
   /** A tab closed: forget what was kept for it. */
   forgetTab(tabId: number): void {
+    this.#proposals.forget(tabId);
     void this.#remembered.delete(tabId).catch(() => undefined);
     for (const [key, target] of this.#listening) if (target.tabId === tabId) this.#listening.delete(key);
   }

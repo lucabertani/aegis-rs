@@ -17,7 +17,7 @@ import {
   type ToBackground,
 } from "../bridge.ts";
 import type { FieldDetector, FieldInfo } from "../detect/detector.ts";
-import { fillGroup } from "./fill.ts";
+import { fillGroup, type FilledRegistry } from "./fill.ts";
 import { Overlay, type MenuView } from "./overlay.ts";
 import { stringsFor } from "./strings.ts";
 
@@ -29,6 +29,8 @@ export interface ControllerOptions {
   language?: string;
   /** Tests only: what counts as an event from the user. */
   isTrusted?: (event: Event) => boolean;
+  /** Fields Aegis fills are recorded here, so that the proposal to save leaves them alone (step 6.6). */
+  filled?: FilledRegistry;
   /** Waiting time before the "looking" message shows. */
   loadingDelayMs?: number;
 }
@@ -85,7 +87,7 @@ export class Controller {
     if (push.kind === "aegis.locked") {
       this.#token++;
       this.#show(this.#field, "locked");
-    } else if (this.#view === "locked") {
+    } else if (push.kind === "aegis.unlocked" && this.#view === "locked") {
       void this.#activate(this.#field, false);
     }
   }
@@ -129,7 +131,7 @@ export class Controller {
     if (reply.state !== "ok") return { state: reply.state };
     const now = this.#options.detector.infoFor(field);
     if (!now) return { state: "no_fields" };
-    const result = fillGroup(now.group, reply);
+    const result = fillGroup(now.group, reply, { registry: this.#options.filled });
     if (result.limit !== undefined) return { state: "too_long", limit: result.limit };
     if (result.username === "kept" || result.password === "kept") return { state: "kept" };
     return { state: "ok" };
@@ -226,7 +228,7 @@ export class Controller {
     // The group may have changed while the app answered: use the field's current group.
     const now = this.#options.detector.infoFor(field);
     if (now) {
-      const result = fillGroup(now.group, reply);
+      const result = fillGroup(now.group, reply, { registry: this.#options.filled });
       // A value that does not fit the field is the one outcome the user must hear about.
       if (result.limit !== undefined) return this.#show(field, "too_long", { kind: "too_long", limit: result.limit });
       // A field with a different value was left alone (D100/511): the menu stays open and says so.
