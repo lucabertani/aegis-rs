@@ -225,7 +225,7 @@ Obiettivo: trovare il framework con **la grafica migliore tra quelli che stanno 
 | ID | Step | Modello | Dipende | Accettazione | Stato |
 |----|------|---------|---------|--------------|-------|
 | 6.1 | Scaffolding Manifest V3, build, connessione al native host | haiku | 5.3, D32 | Ping/pong con l'app da Firefox | 🔄 unito il 2026-11-26 (eseguito da sonnet; 28 test con gli stessi byte di `ipc`); ping/pong da Firefox dopo 5.2 e 5.4; domande 410–411 |
-| 6.2 | Rilevamento campi username/password: pagine dinamiche, iframe, login in due passaggi | sonnet | 6.1 | Suite di pagine di prova locali | 🔄 |
+| 6.2 | Rilevamento campi username/password: pagine dinamiche, iframe, login in due passaggi | sonnet | 6.1 | Suite di pagine di prova locali | 🔄 finito (49 test), da unire dopo la domanda 495 |
 | 6.3 | Iconcina nel campo + menu a tendina; con una sola corrispondenza compila direttamente | sonnet | 6.2 | UI isolata dalla pagina | ⬜ |
 | 6.4 | Compilazione compatibile con React / Vue / Angular | sonnet | 6.3 | Pagine di prova | ⬜ |
 | 6.5 | Popup dell'estensione: stato connessione, db bloccato (comportamento da D23), entry del sito; con `app_unavailable` decidere se ritentare mentre il popup è aperto (D95/450) | sonnet | 6.1, D23 | — | ⬜ |
@@ -280,7 +280,13 @@ Le nuove domande vanno aggiunte qui, numerate da 471 in poi (480–489 riservate
 
 | # | Domanda | Opzioni | Raccomandazione |
 |---|---------|---------|-----------------|
+| 490 | (6.2) Iframe della stessa origine | A) ogni frame rileva per sé (`all_frames`), il genitore non scende nei frame: niente doppioni, stesso comportamento delle altre origini; B) il genitore scende anche nei frame della stessa origine | A |
+| 491 | (6.2) Sensibilità del primo passo di un login in due passaggi (campo di testo da solo) | A) punteggio minimo 2; B) 3, più prudente: perde i campi email col solo pulsante "Continua"; C) 1: prende più login ma anche newsletter e contatti | A |
+| 492 | (6.2) Password da sola, senza username vicino | A) sempre trattata come secondo passo di un login, anche su pagine "conferma la password" (un falso positivo costa un'icona in più); B) solo se la pagina ha segnali di login | A |
+| 493 | (6.2) Password con "new"/"confirm"/"repeat" nel nome | A) esclusa dai login; B) rilevata comunque | A |
+| 494 | (6.2) Segnalare anche registrazione e cambio password come tipo a parte | A) no, solo i campi di login; B) sì, ma nello step 6.6 (proposta di salvataggio), non ora | B |
+| 495 | (6.2) Nuova dipendenza di sviluppo `jsdom` 31.0.1 (solo per i test, non finisce nell'estensione; vuole Node ≥ 22.22) | A) approvarla e alzare `engines` a Node ≥ 22.22; B) rifiutarla: test solo sulle euristiche pure, senza pagine | A |
 
-Nessuna domanda aperta. In corso: 4.13 e 6.2.
+In corso: 4.13. Il 6.2 è finito, da unire dopo la risposta alla 495.
 
 ---
