@@ -240,6 +240,25 @@ export class Connection {
   }
 }
 
+/** What the popup (step 6.5) shows about the app. */
+export type AppState = "connected" | "app_unavailable" | "error";
+
+/**
+ * True when `nm-host` answered with `error app_unavailable`: the app is not running (D94/390).
+ * Nothing is wrong with the pairing or the protocol: the extension shows "app not running" and
+ * connects again on the next use (every `hello` makes `nm-host` try the pipe again, so an app
+ * started later is found without restarting the browser).
+ */
+export function isAppUnavailable(e: unknown): boolean {
+  return e instanceof RemoteError && e.code === "app_unavailable";
+}
+
+/** The state to show after a connection attempt ended with `e` (null: it succeeded). */
+export function appStateAfter(e: unknown): AppState {
+  if (e === null) return "connected";
+  return isAppUnavailable(e) ? "app_unavailable" : "error";
+}
+
 const STORAGE_KEY = "pairing";
 
 /** The pairing in `storage.local`: id in hex, key in base64. */

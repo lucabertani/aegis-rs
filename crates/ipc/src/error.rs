@@ -50,11 +50,14 @@ pub enum ErrorCode {
     /// Passkey: the account already has a passkey listed in `exclude` (WebAuthn
     /// `InvalidStateError`).
     Excluded,
+    /// The app is not running (or its pipe does not answer). Sent by `nm-host`, never by the
+    /// app: the bridge answers each browser message with it until the app is reachable (D94/390).
+    AppUnavailable,
 }
 
 impl ErrorCode {
     /// Every code, for tests and documentation.
-    pub const ALL: [ErrorCode; 20] = [
+    pub const ALL: [ErrorCode; 21] = [
         Self::Malformed,
         Self::TooLarge,
         Self::UnsupportedVersion,
@@ -75,6 +78,7 @@ impl ErrorCode {
         Self::NoCredentials,
         Self::NotSupported,
         Self::Excluded,
+        Self::AppUnavailable,
     ];
 
     /// The name on the wire.
@@ -100,6 +104,7 @@ impl ErrorCode {
             Self::NoCredentials => "no_credentials",
             Self::NotSupported => "not_supported",
             Self::Excluded => "excluded",
+            Self::AppUnavailable => "app_unavailable",
         }
     }
 

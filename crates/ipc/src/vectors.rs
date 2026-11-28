@@ -9,6 +9,7 @@ use std::fmt::Write as _;
 
 use crate::crypto::{Direction, PairingId, PairingKey, SessionKeys};
 use crate::encoding::{base64_encode, hex_encode};
+use crate::error::ErrorCode;
 use crate::message::{EntryId, Login, MatchQuality, Request, Response, Secret};
 use crate::session::{ClientSession, ServerAction, ServerSession};
 use crate::wire::Envelope;
@@ -161,6 +162,17 @@ fn generate() -> String {
         ("associated", text(&associated)),
         ("open", text(&open)),
         ("opened", text(&opened)),
+        // What `nm-host` sends when the app is off (D94/390).
+        (
+            "app_unavailable",
+            text(
+                &Envelope::Error {
+                    code: ErrorCode::AppUnavailable,
+                    versions: Vec::new(),
+                }
+                .encode(1),
+            ),
+        ),
     ];
     for (i, (name, frame)) in frames.iter().enumerate() {
         let comma = if i + 1 < frames.len() { "," } else { "" };

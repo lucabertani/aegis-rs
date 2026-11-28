@@ -153,17 +153,24 @@ fn round_trip_over_a_real_pipe() {
 }
 
 #[test]
-fn missing_pipe_reports_unavailable() {
+fn missing_pipe_answers_app_unavailable_to_each_message() {
     let path = unique("absent");
     let out = Out::default();
-    let (_tx, rx) = mpsc::channel();
-    let o = run(
-        || pipe::connect(&path),
-        ChanReader(rx, Vec::new()),
-        out.clone(),
-    );
-    assert_eq!(o, Outcome::AppUnavailable);
+    let (tx, rx) = mpsc::channel();
+    let (o2, p) = (out.clone(), path.clone());
+    let bridge = thread::spawn(move || run(|| pipe::connect(&p), ChanReader(rx, Vec::new()), o2));
+    let mut f = Vec::new();
+    frame::write_frame(&mut f, b"hello").unwrap();
+    tx.send(f.clone()).unwrap();
+    tx.send(f).unwrap();
+    drop(tx);
+    assert_eq!(bridge.join().unwrap(), Outcome::BrowserClosed);
     let got = out.0.lock().unwrap().clone();
-    assert!(got.len() > 4);
-    assert!(String::from_utf8_lossy(&got[4..]).contains("\"code\":\"internal\""));
+    let mut one = Vec::new();
+    frame::write_frame(
+        &mut one,
+        br#"{"type":"error","v":1,"code":"app_unavailable"}"#,
+    )
+    .unwrap();
+    assert!(got == [one.clone(), one].concat());
 }
