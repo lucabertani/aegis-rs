@@ -8,6 +8,7 @@ pub(crate) mod history;
 pub(crate) mod icon;
 pub(crate) mod meta;
 pub(crate) mod ordered_map;
+pub(crate) mod tags;
 pub(crate) mod times;
 pub(crate) mod value;
 
@@ -27,7 +28,9 @@ pub use group::{
 pub use history::History;
 pub use icon::{CustomIcon, CustomIconId, CustomIconMut, CustomIconNotFoundError, CustomIconRef, Icon};
 pub use meta::{MemoryProtection, Meta};
+pub(crate) use ordered_map::KeyInterner;
 pub use ordered_map::OrderedMap;
+pub use tags::Tags;
 pub use times::Times;
 pub use value::Value;
 

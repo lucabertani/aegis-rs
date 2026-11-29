@@ -75,7 +75,7 @@ fn selecting_a_group_lists_its_entries_and_collapsing_hides_its_children() {
     assert_eq!(h.ui.main_titles(), ["Mail account"]);
     assert_eq!(h.snapshot().main.unwrap().selected_group, Some(mail));
     // the row says where the entry is
-    assert_eq!(h.row("Mail account").group_path, "Mail");
+    assert_eq!(&*h.row("Mail account").group_path, "Mail");
 
     h.send(Action::Main(MainAction::SetGroupExpanded {
         group: group(&h, "Root"),

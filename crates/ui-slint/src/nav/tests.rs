@@ -6,7 +6,7 @@ use aegis_ui_api::{
     Appearance, AttachmentId, AttachmentRow, Catalog, ChoiceRole, DatabaseHeader, Dialog,
     DialogChoice, DialogKind, EntryDetail, EntryList, EntryRow, FieldId, FieldRow, GroupNode,
     GroupTree, HistoryRow, Language, Lifecycle, PasskeyId, PasskeyRow, Revision, RowOrder,
-    RowTable, RowView, Theme, TotpStatus, VersionId,
+    RowTable, RowText, RowView, Theme, TotpStatus, VersionId,
 };
 
 use super::*;
@@ -54,10 +54,8 @@ fn group(n: u8, depth: u16, children: bool, expanded: bool) -> GroupNode {
 fn row(n: u8) -> EntryRow {
     EntryRow {
         id: eid(n),
-        title: format!("entry {n}"),
-        username: String::new(),
-        url: String::new(),
-        group_path: String::new(),
+        text: RowText::new(&format!("entry {n}"), "", ""),
+        group_path: "".into(),
         icon: None,
         expired: false,
         has_totp: false,

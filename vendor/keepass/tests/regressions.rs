@@ -485,7 +485,7 @@ fn tags_are_written_with_the_keepassxc_separator() {
         .add_entry()
         .edit(|e| {
             e.set_unprotected(fields::TITLE, "tagged");
-            e.tags = vec!["alpha".to_string(), "beta".to_string(), "gamma".to_string()];
+            e.tags = vec!["alpha".to_string(), "beta".to_string(), "gamma".to_string()].into();
         })
         .id();
     let saved = save(&db, "pw");

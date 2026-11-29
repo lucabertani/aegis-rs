@@ -11,7 +11,7 @@ use crate::{
         attachment::{AttachmentMut, AttachmentRef},
         fields, Attachment, AttachmentId, AutoType, Color, CustomDataItem, CustomIcon, CustomIconId,
         CustomIconMut, CustomIconNotFoundError, CustomIconRef, GroupId, GroupMut, GroupRef, History, Icon,
-        OrderedMap, Times, Value,
+        OrderedMap, Tags, Times, Value,
     },
     Database,
 };
@@ -69,7 +69,9 @@ pub struct Entry {
     pub autotype: Option<AutoType>,
 
     /// tags associated with this entry
-    pub tags: Vec<String>,
+    ///
+    /// Aegis: [Tags], one allocation for all of them (upstream: `Vec<String>`; step 4.13).
+    pub tags: Tags,
 
     /// timestamps for this entry
     pub times: Times,
@@ -121,7 +123,7 @@ impl Entry {
             parent,
             fields: OrderedMap::new(),
             autotype: None,
-            tags: Vec::new(),
+            tags: Tags::new(),
             times: Times::new(),
             custom_data: OrderedMap::new(),
             icon: None,

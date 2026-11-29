@@ -582,7 +582,7 @@ fn generated(config: DatabaseConfig, key: keepass::DatabaseKey) -> Vec<u8> {
         e.set_unprotected(fields::USERNAME, "gen-user");
         e.set_protected(fields::PASSWORD, "gen-pw");
         e.set_protected("PIN", "1234");
-        e.tags.push("gen".into());
+        e.tags.push("gen");
         e.add_attachment("a.txt", Value::unprotected(b"hello".to_vec()));
     });
     let mut out = Vec::new();

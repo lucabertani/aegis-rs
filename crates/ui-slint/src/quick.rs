@@ -194,7 +194,7 @@ impl PopupChange {
 mod tests {
     use aegis_ui_api::{
         Credential, Delivery, EntryRow, QuickBinding, QuickCommand, Revision, RowOrder, RowTable,
-        RowView,
+        RowText, RowView,
     };
 
     use super::*;
@@ -206,10 +206,8 @@ mod tests {
     fn row(number: u32) -> EntryRow {
         EntryRow {
             id: eid(number),
-            title: format!("Entry {number}"),
-            username: String::new(),
-            url: String::new(),
-            group_path: String::new(),
+            text: RowText::new(&format!("Entry {number}"), "", ""),
+            group_path: "".into(),
             icon: None,
             has_totp: false,
             has_attachments: false,

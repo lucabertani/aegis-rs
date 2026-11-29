@@ -28,8 +28,8 @@ use std::time::{Duration, Instant};
 use aegis_ui_api::{
     Action, ActionSink, AppAction, Appearance, Catalog, Credential, Delivery, EntryId, EntryRow,
     IconRef, Key, KeyChord, Language, Lifecycle, Modifiers, QuickBinding, QuickCommand,
-    QuickSearch, QuickSearchAction, Revision, RowOrder, RowTable, RowView, Snapshot, StateUpdate,
-    Surface, TextKey, Theme, Transient, UiUpdate, UpdateSink,
+    QuickSearch, QuickSearchAction, Revision, RowOrder, RowTable, RowText, RowView, Snapshot,
+    StateUpdate, Surface, TextKey, Theme, Transient, UiUpdate, UpdateSink,
 };
 use aegis_ui_slint::{Gui, PopupStage};
 
@@ -91,17 +91,19 @@ impl Demo {
         let rows: Vec<EntryRow> = (0..count)
             .map(|i| EntryRow {
                 id: eid(i),
-                title: if i < SITES.len() {
-                    SITES[i].to_owned()
-                } else {
-                    format!("{} {}", SITES[i % SITES.len()], i / SITES.len() + 1)
-                },
-                username: format!("user{i}@example.com"),
-                url: format!(
-                    "https://{}.example.com",
-                    SITES[i % SITES.len()].to_lowercase()
+                text: RowText::new(
+                    &if i < SITES.len() {
+                        SITES[i].to_owned()
+                    } else {
+                        format!("{} {}", SITES[i % SITES.len()], i / SITES.len() + 1)
+                    },
+                    &format!("user{i}@example.com"),
+                    &format!(
+                        "https://{}.example.com",
+                        SITES[i % SITES.len()].to_lowercase()
+                    ),
                 ),
-                group_path: GROUPS[i % GROUPS.len()].to_owned(),
+                group_path: GROUPS[i % GROUPS.len()].into(),
                 icon: Some(IconRef::Standard(u8::try_from(i % 60).unwrap_or(0))),
                 expired: i % 37 == 5,
                 has_totp: i % 3 == 0,
@@ -138,10 +140,10 @@ impl Demo {
         let mut suggested = Vec::new();
         let mut rest = Vec::new();
         for (position, row) in self.table.rows.iter().enumerate() {
-            let title = row.title.to_lowercase();
+            let title = row.title().to_lowercase();
             if !needle.is_empty()
                 && !title.contains(&needle)
-                && !row.username.to_lowercase().contains(&needle)
+                && !row.username().to_lowercase().contains(&needle)
             {
                 continue;
             }
@@ -365,7 +367,7 @@ impl ActionSink for FakeApp {
                 let demo = self.lock();
                 let title = demo
                     .selected
-                    .map_or("(none)", |i| demo.table.rows[i].title.as_str());
+                    .map_or("(none)", |i| demo.table.rows[i].title());
                 eprintln!(
                     "the app would {:?} the {:?} of \"{title}\"",
                     command.delivery, command.credential

@@ -293,7 +293,7 @@ impl Fields {
             entry.fields.insert((*name).to_owned(), stored);
         }
         if let Some(tags) = tags {
-            entry.tags = tags;
+            entry.tags = tags.into();
         }
     }
 }
@@ -305,7 +305,7 @@ fn with_tag(entry: &kp::Entry, tag: &str) -> Result<Option<Vec<String>>, EditErr
     if entry.tags.contains(&tag) {
         return Ok(None);
     }
-    let mut tags = entry.tags.clone();
+    let mut tags = entry.tags.to_vec();
     tags.push(tag);
     tags.sort_by(|a, b| utf16_cmp(a, b));
     Ok(Some(tags))

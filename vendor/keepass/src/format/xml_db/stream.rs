@@ -50,6 +50,7 @@ pub(crate) fn parse(
         meta: None,
         db: None,
         failed: None,
+        keys: Default::default(),
     };
     let mut deserializer = quick_xml::de::Deserializer::from_str(text);
     let read = FileSeed { ctx: &mut ctx }.deserialize(&mut deserializer);
@@ -82,6 +83,8 @@ struct Ctx<'a> {
     db: Option<Database>,
     /// the conversion error that stopped the reader
     failed: Option<UnprotectError>,
+    /// one allocation per field or attachment name
+    keys: crate::db::KeyInterner,
 }
 
 impl Ctx<'_> {
@@ -136,6 +139,7 @@ impl Ctx<'_> {
             attachments,
             custom_icons,
             db,
+            keys,
             ..
         } = self;
         let db = db.as_mut().ok_or_else(|| E::custom("entry outside the root group"))?;
@@ -143,7 +147,7 @@ impl Ctx<'_> {
             Some(mut group) => group
                 .add_entry_with_id(EntryId::from_uuid(entry.uuid.0))
                 .map_err(UnprotectError::from)
-                .and_then(|target| entry.xml_to_db_handle(target, attachments, custom_icons, &mut **decryptor)),
+                .and_then(|target| entry.xml_to_db_handle(target, attachments, custom_icons, &mut **decryptor, keys)),
             None => return Err(E::custom("parent group not found")),
         };
         converted.map_err(|e| self.fail(e))
@@ -479,6 +483,7 @@ mod tests {
     use crate::{
         config::{DatabaseVersion, InnerCipherConfig},
         db::Database,
+        format::xml_db::{entry::UnprotectError, ParseXmlError},
         format::{
             kdbx3::decrypt_kdbx3,
             kdbx4::{decrypt_kdbx4, decrypt_kdbx4_with, OpenKey},
@@ -529,7 +534,8 @@ mod tests {
         let (streamed, tree) = match DatabaseVersion::parse(&data).unwrap() {
             DatabaseVersion::KDB4(_) => {
                 let first = decrypt_kdbx4(&data, &key).unwrap();
-                let second = decrypt_kdbx4_with(&data, OpenKey::Transformed(first.derived_key.transformed_key())).unwrap();
+                let derived = OpenKey::Transformed(first.derived_key.transformed_key());
+                let second = decrypt_kdbx4_with(&data, derived).unwrap();
                 assert!(unknown::extract(&first.xml).unwrap().canonical, "{} is read by the tree reader", name);
                 let (mut a, mut b) = (first.inner_decryptor, second.inner_decryptor);
                 (
@@ -564,7 +570,7 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "Argon2 64 MiB is slow in a debug build; run with --release -- --ignored"]
+    #[ignore = "Argon2 64 MiB is slow in a debug build: cargo test --release -p keepass --lib stream -- --ignored"]
     fn streaming_reads_the_argon2_testdata_files_as_the_tree_reader() {
         compare("small-argon2id.kdbx", "spike-test-pw-1", false);
         compare("small-keyfile.kdbx", "spike-test-pw-keyfile", true);
@@ -573,7 +579,7 @@ mod tests {
         compare("xc-ref-argon2.kdbx", "spike-ref-pw", false);
     }
 
-    fn plain(xml: &str, streaming: bool) -> Result<Database, crate::format::xml_db::ParseXmlError> {
+    fn plain(xml: &str, streaming: bool) -> Result<Database, ParseXmlError> {
         let mut cipher = InnerCipherConfig::Plain.get_cipher(&[]).unwrap();
         parse_xml_with(xml.as_bytes(), Vec::new(), &mut *cipher, streaming)
     }
@@ -586,6 +592,12 @@ mod tests {
     }
 
     const GROUP: &str = "AAECAwQFBgcICQoLDA0ODw==";
+    /// a group with an entry `ENTRY` twice
+    const TWICE: &str = concat!(
+        "<Group><UUID>AAECAwQFBgcICQoLDA0ODw==</UUID><Name>r</Name>",
+        "<Entry><UUID>ICEiIyQlJicoKSorLC0uLw==</UUID></Entry>",
+        "<Entry><UUID>ICEiIyQlJicoKSorLC0uLw==</UUID></Entry></Group>",
+    );
     const ENTRY: &str = "ICEiIyQlJicoKSorLC0uLw==";
 
     fn document(root: &str) -> String {
@@ -621,9 +633,7 @@ mod tests {
         let cases = [
             // no group name, duplicate entry, duplicate group name, text inside a group
             document(&format!("<Group><UUID>{GROUP}</UUID></Group>")),
-            document(&format!(
-                "<Group><UUID>{GROUP}</UUID><Name>r</Name><Entry><UUID>{ENTRY}</UUID></Entry><Entry><UUID>{ENTRY}</UUID></Entry></Group>"
-            )),
+            document(TWICE),
             document(&format!("<Group><UUID>{GROUP}</UUID><Name>r</Name><Name>s</Name></Group>")),
             document(&format!("<Group><UUID>{GROUP}</UUID><Name>r</Name>text</Group>")),
         ];
@@ -636,14 +646,12 @@ mod tests {
 
     #[test]
     fn a_duplicate_entry_is_reported_as_such() {
-        let xml = document(&format!(
-            "<Group><UUID>{GROUP}</UUID><Name>r</Name><Entry><UUID>{ENTRY}</UUID></Entry><Entry><UUID>{ENTRY}</UUID></Entry></Group>"
-        ));
+        let xml = document(TWICE);
         let err = plain(&xml, true).unwrap_err();
         assert!(
             matches!(
                 err,
-                crate::format::xml_db::ParseXmlError::Unprotect(crate::format::xml_db::entry::UnprotectError::DuplicateEntryId(_))
+                ParseXmlError::Unprotect(UnprotectError::DuplicateEntryId(_))
             ),
             "{:?}",
             err

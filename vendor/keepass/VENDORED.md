@@ -27,7 +27,8 @@ To see the full difference: extract `keepass-0.17.0.crate` and `diff -r` its `sr
   `Cargo.lock` (the workspace lock applies).
 - Removed: `src/bin/*` (10 `kp-*` tools, feature `utilities`), `src/db/otp.rs` (feature `totp`),
   `src/key/yubikey.rs` (feature `challenge_response`), `src/db/merge.rs` (feature `_merge`).
-- Added: `src/secure.rs`, `src/format/xml_db/unknown.rs`, `src/db/types/ordered_map.rs`, `tests/regressions.rs`,
+- Added: `src/secure.rs`, `src/format/xml_db/unknown.rs`, `src/format/xml_db/stream.rs`,
+  `src/db/types/ordered_map.rs`, `src/db/types/tags.rs`, `tests/regressions.rs`,
   `tests/round_trip.rs`, `tests/hygiene.rs`, this file.
 
 ## `Cargo.toml` (hand-written from upstream's `Cargo.toml.orig`)
@@ -469,9 +470,10 @@ it (zeroized).
 ## 16. Memory and speed of an open database (step 4.13)
 
 Measured on `testdata/large-aes.kdbx` (5,000 entries) with a counting allocator
-(`crates/app/examples/memprobe.rs`): the model took 8,805 KiB in 92,227 heap blocks; now 5,403 KiB
-in 67,027 blocks. Reopening it from its derived key went from about 200 ms to about 135 ms (same
-machine, same moment; `memprobe`).
+(`crates/app/examples/memprobe.rs` and a throwaway probe): the model took 8,805 KiB in 92,227
+heap blocks, the open peaked at about 16 MB over the start; now about 4.7 MB in about 52,000
+blocks, peak about 10.3 MB. Reopening from the derived key: about 200 ms before, about 140 ms
+after, same machine at the same moment.
 
 - `db/types/mod.rs`: `Database::entries` is a `HashMap<EntryId, Box<Entry>>` (upstream: `Entry`
   inline, `pub(crate)`). A hash map keeps up to twice as many slots as items and an `Entry` was
@@ -481,22 +483,42 @@ machine, same moment; `memprobe`).
   insertion order, with the `IndexMap` methods the crate and `aegis-core` use (`get`, `get_mut`,
   `contains_key`, `insert` replacing in place, `shift_insert`, `shift_remove`,
   `shift_remove_full`, `retain`, `iter`, `keys`, `values`, `values_mut`, `Index<&str>`,
-  `FromIterator`, `IntoIterator`); equality ignores order, as `IndexMap`'s. Keys equal to a
-  standard field name (`Title`, `UserName`, `Password`, `URL`, `Notes`, `otp`) point to the
-  constants of `db::fields` instead of an allocation. Iteration gives `&str` keys (was `&String`),
-  owned iteration `String` keys. Public type change of `Entry::fields` and `Entry::custom_data`
-  (`IndexMap` since §7 and §11); `Entry::attachments` (`pub(crate)`) too. Groups and meta keep
-  their `IndexMap`s (few of them). Linear search: an entry has a handful of fields.
-- `format/xml_db/entry.rs`: the field map of an entry read from the XML is sized once to the
-  number of `<String>` elements.
+  `FromIterator`, `IntoIterator`); equality ignores order, as `IndexMap`'s. Keys are `Arc<str>`:
+  the standard field names are one allocation for the process, and the XML reader shares every
+  other name read from one file (`KeyInterner`, `insert_shared`). Iteration gives `&str` keys
+  (was `&String`), owned iteration `String` keys. Public type change of `Entry::fields` and
+  `Entry::custom_data` (`IndexMap` since §7 and §11); `Entry::attachments` (`pub(crate)`) too.
+  Groups and meta keep their `IndexMap`s (few of them). Linear search: an entry has a handful of
+  fields.
+- New `db/types/tags.rs`: `Tags`, the tags of an entry joined by U+0000 in one
+  `Option<Box<str>>` (upstream: `Vec<String>`, a block per tag); `iter`, `len`, `is_empty`,
+  `contains`, `push`, `to_vec`, `From<Vec<String>>`, `FromIterator`, comparisons with slices,
+  arrays and vectors. No tags and one empty tag stay distinct. A U+0000 given to `push` becomes
+  U+FFFD (XML cannot hold it). Public type change of `Entry::tags`; groups keep `Vec<String>`.
+  `format/xml_db/tags.rs`: `split_tags_iter` and `join_entry_tags` for it.
+- New `format/xml_db/stream.rs`: the XML document is converted while it is deserialized, one
+  entry at a time, instead of building the whole tree of `xml_db` types first (about 5 MB more at
+  5,000 entries, and its small blocks stayed in the process as freed memory). `KeePassFile`,
+  `Root` and `Group` are visited element by element with `serde` seeds; `Meta` is converted as
+  soon as it is read (its protected `Binaries` first, as before); a group is added at its `UUID`;
+  each `Entry` is deserialized with the old `Entry` type and converted at once with the old code,
+  so protected values are decrypted in the same order. Used only for documents in schema order
+  (`unknown::Extracted::canonical`: one `Meta` then one `Root`, one root `Group`, each group's
+  `UUID` before its children), anything else takes the old path. `format/xml_db/mod.rs`:
+  `parse_xml_with(.., streaming)`, the `Meta` conversion split out as `MetaParts::from_xml`,
+  `DeletedObjects::into_db`; `format/xml_db/group.rs`: the group's own fields split out as
+  `apply_fields`; `format/xml_db/unknown.rs`: the `canonical` flag. Entry and group conversions
+  take the `KeyInterner`.
+- `format/xml_db/mod.rs`: deserializes with `quick_xml::de::from_str` when the document is valid
+  UTF-8 (otherwise `from_reader` as before, with the same errors). `from_reader` copied every XML
+  event into a growing buffer of its own, freed without being zeroized (a plaintext copy of the
+  XML outside the secure buffers of §1), and took about half of the open time.
+- `format/xml_db/entry.rs`: the field map of an entry is sized once to its `<String>` elements.
 - `format/xml_db/meta.rs`: conversions between `CustomData` and `OrderedMap<CustomDataItem>`.
-- `format/xml_db/mod.rs`: `parse_xml` deserializes with `quick_xml::de::from_str` when the
-  document is valid UTF-8 (otherwise `from_reader` as before, with the same errors).
-  `from_reader` copied every XML event into a growing buffer of its own, freed without being
-  zeroized (a plaintext copy of the XML, outside the secure buffers of §1), and took about half
-  of the open time.
-- Callers adjusted for `&str` keys: `format/kdb.rs`, `db/types/entry.rs`, `db/types/attachment.rs`,
-  `format/xml_db/unknown.rs`, `tests/regressions.rs`.
-- Tests: `db::types::ordered_map::tests` (order, in-place replacement, shift insert/remove,
-  equality without order, keys without allocation). The round trip of every `testdata/` file
-  (`tests/round_trip.rs`) and the hygiene tests cover the rest unchanged.
+- Callers adjusted: `format/kdb.rs`, `db/types/entry.rs`, `db/types/attachment.rs`,
+  `format/xml_db/unknown.rs`, `db/mod.rs` (doc example), `tests/regressions.rs`.
+- Tests: `db::types::ordered_map::tests`, `db::types::tags::tests`, `format::xml_db::stream::tests`
+  (every `testdata/` file read by both readers gives the same database, the same order of groups,
+  entries, fields and attachments; the unknown-elements fixture; documents out of schema order go
+  the old way; what the old reader refuses is refused; a duplicate entry is reported as such).
+  The Argon2 files are compared in `--release -- --ignored`.

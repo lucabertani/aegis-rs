@@ -90,6 +90,7 @@ impl Group {
         attachments: &HashMap<crate::db::AttachmentId, crate::db::Attachment>,
         custom_icons: &IndexMap<crate::db::CustomIconId, crate::db::CustomIcon>,
         inner_decryptor: &mut dyn Cipher,
+        keys: &mut crate::db::KeyInterner,
     ) -> Result<(), UnprotectError> {
         let children = std::mem::take(&mut self.children);
         self.apply_fields(&mut target, custom_icons);
@@ -98,11 +99,11 @@ impl Group {
             match child {
                 GroupOrEntry::Group(g) => {
                     let new_group = target.add_group_with_id(GroupId::from_uuid(g.uuid.0))?;
-                    g.xml_to_db_handle(new_group, attachments, custom_icons, inner_decryptor)?;
+                    g.xml_to_db_handle(new_group, attachments, custom_icons, inner_decryptor, keys)?;
                 }
                 GroupOrEntry::Entry(e) => {
                     let new_entry = target.add_entry_with_id(EntryId::from_uuid(e.uuid.0))?;
-                    e.xml_to_db_handle(new_entry, attachments, custom_icons, inner_decryptor)?;
+                    e.xml_to_db_handle(new_entry, attachments, custom_icons, inner_decryptor, keys)?;
                 }
             }
         }

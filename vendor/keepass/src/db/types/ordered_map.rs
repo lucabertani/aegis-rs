@@ -6,19 +6,25 @@
 //! and an `IndexMap` cost an extra hash table, a stored hash per item and twice the struct size
 //! for each of them: with 5,000 entries the fields alone took about 2.5 MB more than the pairs.
 //!
-//! Keys equal to one of the standard field names (`Title`, `UserName`, `Password`, `URL`,
-//! `Notes`, `otp`) are not allocated: they point to the constants in [crate::db::fields].
+//! Keys are shared `Arc<str>` (16 bytes, against 24 for a `String`). The standard field names
+//! (`Title`, `UserName`, `Password`, `URL`, `Notes`, `otp`) are one process-wide allocation each,
+//! and the XML reader gives every other name read from a file one allocation per database
+//! ([KeyInterner]): 5,000 entries with a field `Account ID` hold one copy of the name.
 //!
 //! The methods follow the `IndexMap` ones the crate and Aegis use, with the same meaning
 //! (`insert` on an existing key replaces the value in place; `shift_remove` keeps the order of
 //! the others). Equality ignores the order, as `IndexMap`'s does.
 
-use std::{borrow::Cow, iter::FromIterator};
+use std::{
+    collections::HashSet,
+    iter::FromIterator,
+    sync::{Arc, OnceLock},
+};
 
 use crate::db::fields;
 
-/// Standard field names stored without an allocation.
-const STATIC_KEYS: [&str; 6] = [
+/// Standard field names, allocated once for the process.
+const STANDARD_KEYS: [&str; 6] = [
     fields::TITLE,
     fields::USERNAME,
     fields::PASSWORD,
@@ -27,17 +33,38 @@ const STATIC_KEYS: [&str; 6] = [
     fields::OTP,
 ];
 
-fn key_of(key: String) -> Cow<'static, str> {
-    match STATIC_KEYS.iter().find(|k| **k == key) {
-        Some(k) => Cow::Borrowed(k),
-        None => Cow::Owned(key),
+fn standard_key(key: &str) -> Option<Arc<str>> {
+    static SHARED: OnceLock<Vec<Arc<str>>> = OnceLock::new();
+    let shared = SHARED.get_or_init(|| STANDARD_KEYS.iter().map(|k| Arc::from(*k)).collect());
+    shared.iter().find(|k| &***k == key).cloned()
+}
+
+fn key_of(key: String) -> Arc<str> {
+    standard_key(&key).unwrap_or_else(|| Arc::from(key))
+}
+
+/// Gives equal names read from one file one shared allocation (see the module documentation).
+#[derive(Debug, Default)]
+pub(crate) struct KeyInterner(HashSet<Arc<str>>);
+
+impl KeyInterner {
+    pub(crate) fn intern(&mut self, key: String) -> Arc<str> {
+        if let Some(shared) = standard_key(&key) {
+            return shared;
+        }
+        if let Some(shared) = self.0.get(key.as_str()) {
+            return shared.clone();
+        }
+        let shared: Arc<str> = Arc::from(key);
+        self.0.insert(shared.clone());
+        shared
     }
 }
 
 /// An insertion-ordered map from text keys to `V` (see the module documentation).
 #[derive(Debug, Clone)]
 pub struct OrderedMap<V> {
-    items: Vec<(Cow<'static, str>, V)>,
+    items: Vec<(Arc<str>, V)>,
 }
 
 impl<V> Default for OrderedMap<V> {
@@ -86,17 +113,17 @@ impl<V> OrderedMap<V> {
 
     /// The position of `key`, if present.
     pub fn get_index_of(&self, key: &str) -> Option<usize> {
-        self.items.iter().position(|(k, _)| k == key)
+        self.items.iter().position(|(k, _)| &**k == key)
     }
 
     /// The value of `key`, if present.
     pub fn get(&self, key: &str) -> Option<&V> {
-        self.items.iter().find(|(k, _)| k == key).map(|(_, v)| v)
+        self.items.iter().find(|(k, _)| &**k == key).map(|(_, v)| v)
     }
 
     /// The value of `key` for changing, if present.
     pub fn get_mut(&mut self, key: &str) -> Option<&mut V> {
-        self.items.iter_mut().find(|(k, _)| k == key).map(|(_, v)| v)
+        self.items.iter_mut().find(|(k, _)| &**k == key).map(|(_, v)| v)
     }
 
     /// True when `key` is present.
@@ -111,6 +138,17 @@ impl<V> OrderedMap<V> {
             Some(slot) => Some(std::mem::replace(slot, value)),
             None => {
                 self.items.push((key_of(key), value));
+                None
+            }
+        }
+    }
+
+    /// [OrderedMap::insert] with a key already shared (from a [KeyInterner]).
+    pub(crate) fn insert_shared(&mut self, key: Arc<str>, value: V) -> Option<V> {
+        match self.get_mut(&key) {
+            Some(slot) => Some(std::mem::replace(slot, value)),
+            None => {
+                self.items.push((key, value));
                 None
             }
         }
@@ -135,7 +173,7 @@ impl<V> OrderedMap<V> {
     pub fn shift_remove_full(&mut self, key: &str) -> Option<(usize, String, V)> {
         let index = self.get_index_of(key)?;
         let (k, v) = self.items.remove(index);
-        Some((index, k.into_owned(), v))
+        Some((index, k.to_string(), v))
     }
 
     /// Keeps only the items for which `keep` returns true, in order.
@@ -171,7 +209,7 @@ impl<V> OrderedMap<V> {
 
 /// Iterator over the (key, value) pairs of an [OrderedMap], in order.
 #[derive(Debug, Clone)]
-pub struct Iter<'a, V>(std::slice::Iter<'a, (Cow<'static, str>, V)>);
+pub struct Iter<'a, V>(std::slice::Iter<'a, (Arc<str>, V)>);
 
 impl<'a, V> Iterator for Iter<'a, V> {
     type Item = (&'a str, &'a V);
@@ -204,10 +242,10 @@ impl<'a, V> IntoIterator for &'a OrderedMap<V> {
 
 impl<V> IntoIterator for OrderedMap<V> {
     type Item = (String, V);
-    type IntoIter = std::iter::Map<std::vec::IntoIter<(Cow<'static, str>, V)>, fn((Cow<'static, str>, V)) -> (String, V)>;
+    type IntoIter = std::iter::Map<std::vec::IntoIter<(Arc<str>, V)>, fn((Arc<str>, V)) -> (String, V)>;
 
     fn into_iter(self) -> Self::IntoIter {
-        self.items.into_iter().map(|(k, v)| (k.into_owned(), v))
+        self.items.into_iter().map(|(k, v)| (k.to_string(), v))
     }
 }
 
@@ -294,12 +332,25 @@ mod tests {
     }
 
     #[test]
-    fn standard_names_are_not_allocated() {
+    fn names_are_shared() {
         let mut map = OrderedMap::new();
         map.insert(String::from(fields::PASSWORD), ());
         map.insert(String::from("Custom"), ());
-        assert!(matches!(map.items.first(), Some((Cow::Borrowed(_), ()))));
-        assert!(matches!(map.items.get(1), Some((Cow::Owned(_), ()))));
+        let mut other = OrderedMap::new();
+        other.insert(String::from(fields::PASSWORD), ());
+        let (a, b) = (&map.items.first().unwrap().0, &other.items.first().unwrap().0);
+        assert!(Arc::ptr_eq(a, b), "standard names are one allocation");
+
+        let mut keys = KeyInterner::default();
+        let first = keys.intern("Account ID".to_string());
+        let second = keys.intern("Account ID".to_string());
+        assert!(Arc::ptr_eq(&first, &second));
+        assert!(Arc::ptr_eq(&keys.intern(fields::TITLE.to_string()), &standard_key(fields::TITLE).unwrap()));
+        let mut interned = OrderedMap::new();
+        assert_eq!(interned.insert_shared(first, 1), None);
+        assert_eq!(interned.insert_shared(second, 2), Some(1));
+        assert_eq!(interned.len(), 1);
+
         let owned: Vec<(String, ())> = map.into_iter().collect();
         assert_eq!(owned, [("Password".to_string(), ()), ("Custom".to_string(), ())]);
     }

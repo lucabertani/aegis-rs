@@ -27,8 +27,9 @@ use aegis_ui_api::{
     ChoiceRole, Credential, DatabaseHeader, Dialog, DialogChoice, DialogId, DialogKind,
     EntryDetail, EntryId, EntryList, EntryRow, FieldId, FieldRow, GroupId, GroupNode, GroupTree,
     HistoryRow, IconRef, Language, Lifecycle, MainAction, MainWindow, Notice, NoticeKind, Pane,
-    PasskeyId, PasskeyRow, RevealTarget, Revision, RowOrder, RowTable, RowView, SecretText,
-    Snapshot, StateUpdate, TextKey, Theme, TotpStatus, Transient, UiUpdate, UpdateSink, VersionId,
+    PasskeyId, PasskeyRow, RevealTarget, Revision, RowOrder, RowTable, RowText, RowView,
+    SecretText, Snapshot, StateUpdate, TextKey, Theme, TotpStatus, Transient, UiUpdate, UpdateSink,
+    VersionId,
 };
 use aegis_ui_slint::Gui;
 
@@ -332,10 +333,8 @@ impl Demo {
             .enumerate()
             .map(|(i, e)| EntryRow {
                 id: eid(i),
-                title: e.title.clone(),
-                username: e.username.clone(),
-                url: e.url.clone(),
-                group_path: self.path_of(e.group),
+                text: RowText::new(&e.title, &e.username, &e.url),
+                group_path: self.path_of(e.group).into(),
                 icon: Some(IconRef::Standard(match i % 4 {
                     0 => 0,
                     1 => 1,

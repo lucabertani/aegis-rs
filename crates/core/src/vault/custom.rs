@@ -335,7 +335,7 @@ impl Vault {
         if self.entry_of(entry)?.tags == wanted {
             return Ok(false);
         }
-        self.change_entry(entry, |tracked| tracked.tags = wanted)?;
+        self.change_entry(entry, |tracked| tracked.tags = wanted.into())?;
         Ok(true)
     }
 
@@ -348,13 +348,13 @@ impl Vault {
     pub fn add_tag(&mut self, entry: EntryId, tag: &str) -> Result<bool, EditError> {
         let tag = clean_tag(tag)?;
         let current = &self.entry_of(entry)?.tags;
-        if current.contains(&tag) {
+        if current.contains(tag.as_str()) {
             return Ok(false);
         }
-        let mut wanted = current.clone();
+        let mut wanted = current.to_vec();
         wanted.push(tag);
         wanted.sort_by(|a, b| utf16_cmp(a, b));
-        self.change_entry(entry, |tracked| tracked.tags = wanted)?;
+        self.change_entry(entry, |tracked| tracked.tags = wanted.into())?;
         Ok(true)
     }
 
@@ -370,11 +370,8 @@ impl Vault {
         if !current.iter().any(|existing| existing == tag) {
             return Ok(false);
         }
-        let wanted: Vec<String> = current
-            .iter()
-            .filter(|existing| *existing != tag)
-            .cloned()
-            .collect();
+        let wanted: keepass::db::Tags =
+            current.iter().filter(|existing| *existing != tag).collect();
         self.change_entry(entry, |tracked| tracked.tags = wanted)?;
         Ok(true)
     }
@@ -385,9 +382,9 @@ impl Vault {
         let mut seen: HashSet<&str> = HashSet::new();
         let mut tags: Vec<String> = Vec::new();
         for entry in self.entries().filter(|entry| !entry.in_recycle_bin()) {
-            for tag in entry.tags().iter().filter(|tag| !tag.is_empty()) {
-                if seen.insert(tag.as_str()) {
-                    tags.push(tag.clone());
+            for tag in entry.tags().into_iter().filter(|tag| !tag.is_empty()) {
+                if seen.insert(tag) {
+                    tags.push(tag.to_owned());
                 }
             }
         }

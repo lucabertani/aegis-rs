@@ -11,19 +11,85 @@ use std::sync::Arc;
 
 use crate::{EntryId, IconRef, Revision};
 
+/// The title, user name and URL of a row, in one allocation (step 4.13: three `String`s per row
+/// were a third of a 5,000-entry table).
+#[derive(Clone, Default, PartialEq, Eq)]
+pub struct RowText {
+    /// Title, user name and URL one after the other.
+    joined: Box<str>,
+    /// End of the title in `joined`.
+    title_end: u32,
+    /// End of the user name in `joined`.
+    username_end: u32,
+}
+
+impl RowText {
+    /// The text of a row. A title or user name longer than 4 GiB is cut (it cannot be shown).
+    pub fn new(title: &str, username: &str, url: &str) -> Self {
+        let title = cut(title, u32::MAX as usize);
+        let username = cut(username, u32::MAX as usize - title.len());
+        let mut joined = String::with_capacity(title.len() + username.len() + url.len());
+        joined.push_str(title);
+        joined.push_str(username);
+        joined.push_str(url);
+        Self {
+            title_end: u32::try_from(title.len()).unwrap_or(u32::MAX),
+            username_end: u32::try_from(title.len() + username.len()).unwrap_or(u32::MAX),
+            joined: joined.into_boxed_str(),
+        }
+    }
+
+    /// Title.
+    pub fn title(&self) -> &str {
+        self.joined.get(..self.title_end as usize).unwrap_or("")
+    }
+
+    /// User name.
+    pub fn username(&self) -> &str {
+        self.joined
+            .get(self.title_end as usize..self.username_end as usize)
+            .unwrap_or("")
+    }
+
+    /// URL as stored.
+    pub fn url(&self) -> &str {
+        self.joined.get(self.username_end as usize..).unwrap_or("")
+    }
+}
+
+/// `text` cut to at most `max` bytes, on a character boundary.
+fn cut(text: &str, max: usize) -> &str {
+    if text.len() <= max {
+        return text;
+    }
+    let mut end = max;
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    &text[..end]
+}
+
+impl std::fmt::Debug for RowText {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("RowText")
+            .field("title", &self.title())
+            .field("username", &self.username())
+            .field("url", &self.url())
+            .finish()
+    }
+}
+
 /// What a list shows for one entry. No secret: the password is never in a row.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EntryRow {
     /// The entry.
     pub id: EntryId,
-    /// Title.
-    pub title: String,
-    /// User name.
-    pub username: String,
-    /// URL as stored.
-    pub url: String,
-    /// Path of the entry's group (root excluded), for the popup and search results.
-    pub group_path: String,
+    /// Title, user name and URL ([`EntryRow::title`], [`EntryRow::username`],
+    /// [`EntryRow::url`]).
+    pub text: RowText,
+    /// Path of the entry's group (root excluded), for the popup and search results. Shared by
+    /// the rows of one group.
+    pub group_path: Arc<str>,
     /// Icon (`None`: the default entry icon).
     pub icon: Option<IconRef>,
     /// The entry has expired (still listed; the GUI marks it, D50).
@@ -34,6 +100,23 @@ pub struct EntryRow {
     pub has_attachments: bool,
     /// The entry is in the recycle bin.
     pub in_recycle_bin: bool,
+}
+
+impl EntryRow {
+    /// Title.
+    pub fn title(&self) -> &str {
+        self.text.title()
+    }
+
+    /// User name.
+    pub fn username(&self) -> &str {
+        self.text.username()
+    }
+
+    /// URL as stored.
+    pub fn url(&self) -> &str {
+        self.text.url()
+    }
 }
 
 /// Every row the app may show, shared between views. Rebuilt only when entries change.
@@ -146,10 +229,8 @@ pub(crate) mod tests {
     pub(crate) fn row(n: u8) -> EntryRow {
         EntryRow {
             id: EntryId::from_bytes([n; 16]),
-            title: format!("entry {n}"),
-            username: String::new(),
-            url: String::new(),
-            group_path: String::new(),
+            text: RowText::new(&format!("entry {n}"), "", ""),
+            group_path: Arc::from(""),
             icon: None,
             expired: false,
             has_totp: false,
@@ -170,6 +251,24 @@ pub(crate) mod tests {
                 indices: Arc::from(order),
             },
         }
+    }
+
+    #[test]
+    fn row_text_keeps_its_three_parts() {
+        let text = RowText::new("Mail", "anna", "https://mail.example");
+        assert_eq!(text.title(), "Mail");
+        assert_eq!(text.username(), "anna");
+        assert_eq!(text.url(), "https://mail.example");
+        let empty = RowText::new("", "", "");
+        assert_eq!((empty.title(), empty.username(), empty.url()), ("", "", ""));
+        assert_eq!(empty, RowText::default());
+        let only_url = RowText::new("", "", "x");
+        assert_eq!(
+            (only_url.title(), only_url.username(), only_url.url()),
+            ("", "", "x")
+        );
+        assert_ne!(RowText::new("ab", "", ""), RowText::new("a", "b", ""));
+        assert_eq!(cut("aé", 2), "a");
     }
 
     #[test]

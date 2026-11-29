@@ -42,7 +42,10 @@ fn shortcut(h: &Harness) {
 }
 
 fn popup_titles(h: &Harness) -> Vec<String> {
-    h.ui.popup_rows().into_iter().map(|row| row.title).collect()
+    h.ui.popup_rows()
+        .into_iter()
+        .map(|row| row.title().to_owned())
+        .collect()
 }
 
 fn external_entry(path: &Path, title: &str) {

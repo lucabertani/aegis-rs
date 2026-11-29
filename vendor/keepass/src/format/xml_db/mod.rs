@@ -237,9 +237,10 @@ impl KeePassFile {
             .map(DeletedObjects::into_db)
             .unwrap_or_default();
 
+        let mut keys = crate::db::KeyInterner::default();
         self.root
             .group
-            .xml_to_db_handle(db.root_mut(), &attachments, &custom_icons, inner_decryptor)?;
+            .xml_to_db_handle(db.root_mut(), &attachments, &custom_icons, inner_decryptor, &mut keys)?;
 
         db.attachments = attachments;
         db.custom_icons = custom_icons;
