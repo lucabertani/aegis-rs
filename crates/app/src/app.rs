@@ -77,6 +77,8 @@ pub enum Timer {
     NoticeExpiry,
     /// The database locks by itself after the time without activity (D11, step 2.6).
     InactivityLock,
+    /// The model kept in memory after a browser request is released again (D96/433, step 4.14).
+    ParkHold,
 }
 
 /// Whether `action` is something the user commanded (a click on a button, a search, a selection,
@@ -154,6 +156,11 @@ pub struct App {
     /// The open database while it is parked in the tray (model released, see `park`): `db` is
     /// `None` meanwhile and the app counts as unlocked.
     pub(crate) parked: Option<crate::park::Parked>,
+    /// Until when (monotonic ms) the model stays in memory after a browser request served while
+    /// parked (D96/433, see `park`).
+    pub(crate) park_hold_until: Option<u64>,
+    /// The tray has already trimmed the working set without parking (D96/431, see `park`).
+    pub(crate) tray_trimmed: bool,
     pub(crate) read_only: bool,
     pub(crate) draft: Option<Draft>,
     pub(crate) popup: Option<Popup>,
@@ -260,6 +267,8 @@ impl App {
             unlock,
             db: None,
             parked: None,
+            park_hold_until: None,
+            tray_trimmed: false,
             read_only: false,
             draft: None,
             popup: None,
@@ -571,6 +580,9 @@ impl App {
         }
         if let Some(at) = self.inactivity_deadline() {
             consider(Timer::InactivityLock, at);
+        }
+        if let Some(at) = self.park_hold_until {
+            consider(Timer::ParkHold, at);
         }
         due.into_iter()
             .map(|(timer, at)| (timer, Duration::from_millis(at.saturating_sub(now))))
@@ -1079,6 +1091,7 @@ impl App {
         if self.clipboard_clear_at.take().is_some() {
             self.services.clipboard.clear();
         }
+        self.park_hold_until = None;
         self.draft = None;
         self.db_settings = None;
         self.dialogs.clear();

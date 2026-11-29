@@ -24,7 +24,8 @@
 //! - **Parked** at the end of every input ([`App::park_if_idle`]) while: a database is open, the
 //!   main surfaces are not wanted (tray) and the GUI has no window (the quick-search popup
 //!   included); nothing is unsaved; no editor draft and no database-settings draft is open
-//!   (provisional, question 431: with them nothing is released); no dialog, no file request, no
+//!   (D96/431: the model stays, but the working set is still trimmed, once per stay in the
+//!   tray); no dialog, no file request, no
 //!   save, no reload and no background open is pending; nothing is revealed or watched; the file
 //!   on disk is still the one read (otherwise the change is handled first, by 2.7). Any refusal
 //!   (of the core or of the memory protection) simply keeps the model, as before this step.
@@ -35,6 +36,9 @@
 //!   same view (group, selection, expansion, search) and the same rules (key custody flags,
 //!   master password kept). Right after it the file is checked as the poll checks it, so a file
 //!   changed while in the tray is handled as by step 2.7 (read again when nothing is local).
+//! - **Held** after a browser request served while parked (D96/433): the model stays in memory
+//!   for 30 s after the last request (each one restarts the 30 s), then the next tick parks
+//!   again ([`Timer::ParkHold`](crate::Timer)).
 //! - **Wiped** at every lock (the user's, the tray's, the inactivity time, the screen lock, the
 //!   suspend) and at quit: the bytes and the protected key go. As at every lock, the file key is
 //!   first kept for Windows Hello when its rules allow it (D76/246), straight from the parked key.
@@ -56,6 +60,9 @@ use crate::db::{Ctx, Db};
 use crate::event::CredentialMemo;
 use crate::text::Msg;
 use crate::watch::Origin;
+
+/// How long the model stays in memory after a browser request served while parked (D96/433).
+pub(crate) const BROWSER_HOLD_MS: u64 = 30_000;
 
 /// The parts of the open database's state that are not the vault and are not secret.
 pub(crate) struct DbView {
@@ -168,36 +175,65 @@ impl App {
         self.parked.as_ref().map(Parked::file_len)
     }
 
+    /// True while the app is in the tray with a database open in memory: no main surface, no
+    /// window, no popup (the situation in which the model is parked or, failing that, trimmed).
+    fn tray_with_db(&self) -> bool {
+        self.db.is_some() && !self.shown && !self.gui_built && !self.quit && self.popup.is_none()
+    }
+
+    /// True while something the user is working on keeps the model: an editor or database
+    /// settings draft, or changes not saved yet (D96/431).
+    fn holds_work(&self) -> bool {
+        self.draft.is_some()
+            || self.db_settings.is_some()
+            || self
+                .db
+                .as_ref()
+                .is_some_and(|db| db.file.has_unsaved_changes())
+    }
+
     /// Everything that must hold for the database to be parked now (see the module
     /// documentation), the file and the protection apart.
     fn parkable(&self) -> bool {
         let Some(db) = self.db.as_ref() else {
             return false;
         };
-        !self.shown
-            && !self.gui_built
-            && !self.quit
-            && self.popup.is_none()
-            // provisional (question 431): an open draft keeps the model, as before this step
-            && self.draft.is_none()
-            && self.db_settings.is_none()
+        self.tray_with_db()
+            && !self.holds_work()
             && self.dialogs.is_empty()
             && self.picks.is_empty()
             && self.reveals.is_empty()
             && self.totp_watch.is_empty()
-            && !db.file.has_unsaved_changes()
             && !self.save.requested
             && self.save.then.is_none()
             && self.save.retry_at.is_none()
             && self.job_ticket.is_none()
             && self.key_job.is_none()
             && !self.watch.is_reloading()
+            && !db.file.has_unsaved_changes()
     }
 
     /// Parks the open database when nothing needs it (see the module documentation). Called at
     /// the end of every input; cheap when there is nothing to do.
     pub(crate) fn park_if_idle(&mut self) {
+        if let Some(until) = self.park_hold_until {
+            // the model kept after a browser request (D96/433)
+            if self.services.clock.monotonic_ms() < until {
+                return;
+            }
+            self.park_hold_until = None;
+        }
+        if !self.tray_with_db() {
+            self.tray_trimmed = false;
+            return;
+        }
         if !self.parkable() {
+            // D96/431: with work open the model stays, but the memory is still reduced (once
+            // per stay in the tray)
+            if self.holds_work() && !self.tray_trimmed {
+                self.tray_trimmed = true;
+                self.services.memory.release_unused();
+            }
             return;
         }
         let Some(db) = self.db.as_ref() else {

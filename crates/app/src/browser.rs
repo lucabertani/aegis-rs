@@ -698,9 +698,18 @@ impl App {
             Request::Status | Request::Unlock | Request::PasskeyCreate(_) | Request::PasskeyGet(_)
         );
         if needs_database {
-            // parked in the tray: opened again for the answer, parked again after it (step 4.8,
-            // question 433)
-            self.unpark();
+            // parked in the tray: opened again for the answer; the model then stays for 30 s
+            // after the last request, before it is parked again (D96/433, step 4.14)
+            if self.parked.is_some() {
+                self.unpark();
+                if self.db.is_some() {
+                    let now = self.services.clock.monotonic_ms();
+                    self.park_hold_until = Some(now + crate::park::BROWSER_HOLD_MS);
+                }
+            } else if self.park_hold_until.is_some() {
+                let now = self.services.clock.monotonic_ms();
+                self.park_hold_until = Some(now + crate::park::BROWSER_HOLD_MS);
+            }
         }
         match request {
             Request::Status => Response::Status {
