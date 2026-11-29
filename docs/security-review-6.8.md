@@ -1,0 +1,195 @@
+# Revisione di sicurezza dell'estensione (step 6.8)
+
+Data: 2026-11-29. Base: `main` a `de8b815` (estensione degli step 6.1–6.7 e 5.7, `nm-host`, protocollo v1). Revisione del codice, senza un browser vero: ciò che solo un browser può confermare è in §6. Nessun database reale aperto o toccato.
+
+Ambito (riga 6.8 di `PLAN.md`): phishing per dominio, iframe di altra origine, permessi minimi; isolamento della UI disegnata nella pagina; messaggi tra content script, background e popup; ciò che la pagina può sapere; oracolo di `check_password`; password in memoria del background; contenuto di `storage`; CSP e `web_accessible_resources`; manifest del native host.
+
+Decisioni tenute presenti: D20, D23, D24, D50, D94 (403, 411), D95, D98–D105, D107, R4.
+
+## 1. Superficie
+
+```text
+pagina (mondo della pagina)
+  │  eventi DOM (solo isTrusted contano), valori dei campi
+  ▼
+content script (mondo isolato, ogni frame http/https e i loro about:blank)
+  │  runtime.sendMessage {kind: "aegis.*"}  — mai un URL
+  ▼
+background ── gateway.ts / proposals.ts / popup-service.ts
+  │  URL = sender.url del frame 0 (o tab.url con activeTab per il popup)
+  ▼
+native messaging (stdio) ── nm-host (inoltra byte, nessuna chiave) ── named pipe (ACL utente) ── app
+                                                                     l'app ricontrolla D20 per ogni voce
+```
+
+## 2. Riepilogo
+
+| # | Severità | Tema | Stato |
+|---|---|---|---|
+| S1 | Media | Overlay (icona, menu, barra) reso trasparente dalla pagina e cliccato senza che l'utente lo veda | **Corretto** (`src/ui/guard.ts`, 11 test nuovi) |
+| S2 | Media (residuo) | Esca disegnata **sopra** l'overlay con `pointer-events: none`, o top layer (`<dialog>` modale, popover) | Proposto: domanda **611** |
+| S3 | Media | Compilazione immediata con una sola voce anche su un sottodominio (qualità `domain`) o su `http` | Proposto: domanda **610** |
+| S4 | Bassa | `aegis.ping` servito a qualsiasi contesto dell'estensione, content script compresi | **Corretto** (solo pagine dell'estensione, test) |
+| S5 | Bassa | Chiave di associazione in `storage.local`, leggibile dai content script | Proposto: domanda **614** |
+| S6 | Bassa | `save_login` salva l'URL intero della pagina (query, frammento, credenziali nell'URL) | Proposto: domanda **613** |
+| S7 | Bassa | Username del primo passo e barra di salvataggio passano da un sito all'altro nella stessa scheda | Proposto: domanda **612** |
+| S8 | Bassa | Id Firefox `aegis@aegis.local` non riservato su AMO | Proposto: domanda **615** |
+| S9 | Info | `check_password` come oracolo | Accettato, documentato (§3.9) |
+| S10 | Info | Password nella memoria del background (JS non azzera le stringhe) | Accettato (§3.10) |
+| S11 | Info | Ciò che la pagina può sapere: estensione presente, esito della proposta | Accettato (§3.11) |
+| S12 | Info | `not_associated` non autenticato fa rifare l'associazione | Accettato, confine R4 (§3.12) |
+| S13 | Info | CSP delle pagine dell'estensione: quella predefinita di MV3 | Proposto per il 6.9 (§3.13) |
+| S14 | Info | Pagine in prerender (Chrome) con `frameId` ≠ 0 | Da verificare (§6) |
+| S15 | Info | Id Chrome/Edge da una `key` pubblica; manifest del native host nella cartella dati | Accettato, confine R4 (§3.15) |
+
+Nessun problema trovato nelle regole di corrispondenza (D20/D50), nel trattamento degli iframe di altra origine, nei controlli del mittente del gateway e del popup, nei permessi. I controlli che reggono sono in §4.
+
+## 3. Dettaglio
+
+### S1 — Clickjacking dell'overlay reso trasparente (Media, corretto)
+
+**Descrizione.** Icona, menu e barra stanno in un host figlio di `<html>` con shadow root chiusa e `:host { all: initial !important }`: la pagina non può leggerli né cambiarne lo stile (nella cascata, una dichiarazione `!important` dentro la shadow root vince su quella della pagina, attributo `style` compreso). Può però renderli trasparenti **da fuori**: `opacity`, `filter: opacity()` o `mask-image` su `<html>` valgono per tutto il sottoalbero, e la pagina può anche spostare l'host dentro un elemento suo (`div.appendChild(host)`) e rendere trasparente quello. L'overlay resta cliccabile.
+
+**Scenario.** È l'attacco "DOM-based extension clickjacking" reso pubblico nel 2025 contro molti password manager. Su una pagina che combacia con una voce (un sottodominio con contenuti di terzi, un sottodominio abbandonato e ripreso, un XSS: vedi S3), la pagina mette `html { opacity: 0 }` e disegna un finto pulsante ("Accetta i cookie") esattamente sopra l'icona del campo, che si sposta dove vuole. Un clic dell'utente: con una sola voce si compila subito (D99) e la pagina legge username e password. Lo stesso per una voce del menu, per l'Invio col menu aperto e per "Salva" nella barra.
+
+**Correzione applicata.** `src/ui/guard.ts`, `drawnForUser(host)`: prima di agire su un clic o un tasto, l'overlay controlla che l'host sia ancora figlio di `<html>` e che né l'host né un antenato abbiano `opacity` < 1, un `filter` con `opacity()` < 1 o una `mask-image`. Se il controllo fallisce l'evento non fa nulla (e un host spostato torna sotto `<html>`). Applicato a: clic sull'icona, clic su una voce, Invio nel menu (`overlay.ts`), pulsanti della barra (`bar.ts`). Gli altri filtri (`grayscale`, `invert`, usati da siti e da estensioni del tema scuro) non bloccano nulla. Test: `test/clickjacking.test.ts` (icona invisibile, menu reso invisibile dopo l'apertura, host spostato in un contenitore trasparente, barra trasparente, filtri innocui) e `test/isolation.test.ts` (host tolto dalla pagina: il primo clic lo rimette, il secondo apre il menu).
+
+**Effetto visibile.** Nessuno sulle pagine normali. Su una pagina che anima l'opacità di `<html>` (dissolvenza all'apertura) un clic durante l'animazione non fa nulla; il successivo sì.
+
+### S2 — Esca sopra l'overlay (Media, residuo; domanda 611)
+
+**Descrizione.** Il controllo di S1 non vede un elemento della pagina disegnato **sopra** l'overlay con `pointer-events: none`: l'utente vede l'esca, il clic l'attraversa e arriva all'icona o alla voce. Lo stesso vale per il top layer (`<dialog>` aperto con `showModal()`, popover), che sta sopra anche a `z-index: 2147483647`; lì però il clic non arriva all'overlay, quindi è solo un problema di visibilità (D99/504). `elementFromPoint` non aiuta: ignora gli elementi con `pointer-events: none`.
+
+**Scenario.** Come S1, con l'esca opaca sopra al menu invece della pagina trasparente: l'utente crede di cliccare "Continua" e sceglie una voce.
+
+**Proposta.** Domanda 611.
+
+### S3 — Compilazione immediata su un sottodominio o su `http` (Media; domanda 610)
+
+**Descrizione.** Con D20 una voce `example.com` combacia con ogni host dello stesso dominio registrabile (`qualunque.example.com`), e con D99 una sola voce si compila al primo clic sull'icona, senza menu. Il nome del sito non compare da nessuna parte prima della compilazione. Su `http` (voce salvata `http`, D50) la pagina può essere riscritta da chi sta sulla rete.
+
+**Scenario.** `example.com` ospita contenuti degli utenti su `u123.example.com` (o un sottodominio punta a un servizio dismesso e qualcuno lo riprende). Quel sottodominio non è nella Public Suffix List: per D20 combacia. La pagina dell'attaccante mostra un modulo di login; l'utente clicca l'icona (o un'esca, S1/S2) e la password di `example.com` è compilata lì. Su una rete ostile, la pagina `http://` di un sito salvato in `http` è dell'attaccante per intero.
+
+**Proposta.** Domanda 610. (Che l'app ricontrolli l'URL non basta: il sottodominio *combacia* per regola.)
+
+### S4 — `aegis.ping` senza controllo del mittente (Bassa, corretto)
+
+**Descrizione.** Il ramo `aegis.ping` di `background.ts` rispondeva a qualsiasi contesto dell'estensione, content script di qualunque pagina compresi (le pagine web non possono mandarlo, le altre estensioni passano da `onMessageExternal`, che non è ascoltato). Un renderer compromesso poteva sapere se il db è bloccato e far partire una connessione (e, senza associazione, la finestra di approvazione nell'app) senza alcuna azione dell'utente.
+
+**Correzione applicata.** Solo le pagine dell'estensione fuori da una scheda: stessa regola del popup, ora in `fromExtensionPage()` (`popup-service.ts`), usata da entrambi. Test in `test/clickjacking.test.ts`.
+
+### S5 — Chiave di associazione in `storage.local` (Bassa; domanda 614)
+
+**Descrizione.** `storage.local` contiene `pairing = {id, key}` in chiaro (base64), come scritto in `docs/protocol.md` §4.1. In Chrome, Edge e Firefox `storage.local` è accessibile anche ai content script (a differenza di `storage.session`), quindi al processo di ogni pagina.
+
+**Scenario.** Una falla del renderer su un sito qualsiasi (non serve che sia un sito salvato) legge la chiave tramite l'API `storage` del content script. Da remoto non basta: la chiave serve a parlare con la pipe locale, quindi l'attaccante deve avere anche un processo sulla macchina (confine R4). Rende però possibile un attacco in due tempi.
+
+**Proposta.** Domanda 614.
+
+### S6 — URL intero nella voce salvata (Bassa; domanda 613)
+
+**Descrizione.** La barra "Salva" manda a `save_login` l'URL del frame (`sender.url`) così com'è e l'app lo scrive nel campo URL della voce. Può contenere query e frammento (`?token=…`, `#access_token=…`, `?session=…`) e, raramente, credenziali (`https://utente:pw@host/`).
+
+**Scenario.** Un login con un token monouso nell'URL: il token finisce nel db, visibile nell'app, copiato con la voce, sincronizzato col file. Nessuna fuga verso terzi (il db è cifrato), ma è un dato che non serve: per D50 il percorso serve solo a ordinare.
+
+**Proposta.** Domanda 613.
+
+### S7 — Dati del primo passo e barra tra siti diversi (Bassa; domanda 612)
+
+**Descrizione.** `proposals.ts` tiene per **scheda** (non per sito) lo username del primo passo (`captureStep`, 10 minuti) e la proposta in attesa. Se nella stessa scheda si passa da `a.example` a `b.example`, il secondo passo di `b` usa lo username digitato su `a`; e la barra di `a` (host, username, titoli delle voci da aggiornare) può essere disegnata dal content script di una pagina di un altro sito dopo la navigazione (scelta voluta per i login che reindirizzano). La pagina non legge la barra (shadow root chiusa); un renderer compromesso di `b` sì. La voce ricordata del gateway, invece, è già al sicuro: torna solo se è tra le voci del sito nuovo.
+
+**Proposta.** Domanda 612.
+
+### S8 — Id Firefox non riservato (Bassa; domanda 615)
+
+**Descrizione.** Il manifest del native host per Firefox ammette `aegis@aegis.local` (D94/411). AMO non verifica chi usa un id `nome@dominio`: chiunque può pubblicare (anche non in elenco) un'estensione firmata con quell'id finché Aegis non lo occupa.
+
+**Scenario.** Un'estensione malevola con quell'id, installata dall'utente, può avviare `nm-host` e chiedere l'associazione. Serve comunque l'approvazione nell'app (codice di conferma); il nome mostrato lo sceglie l'estensione, quindi può dire "Firefox".
+
+**Proposta.** Domanda 615.
+
+### S9 — `check_password` come oracolo (Info, accettato)
+
+Chi ha la sessione può provare password una per una su una voce del sito. Non dà più di `get_credentials`, che la stessa sessione può già chiedere (`docs/protocol.md` §5.4). Dalla pagina: il content script manda `aegis.capture` solo dopo un invio fatto dall'utente (`isTrusted`), quindi una pagina può far confrontare **una** password per clic dell'utente (cambiando il valore del campo in un proprio ascoltatore in cattura su `window`, che gira prima del nostro) e dedurre l'esito da barra sì / barra no (S11). Una prova per clic, solo per le voci che combaciano con quel sito, che riceve la password vera a ogni compilazione: nessun guadagno reale. Un limite di frequenza nell'estensione non fermerebbe chi ha la chiave di sessione, l'unico per cui l'oracolo valga qualcosa; nell'app sarebbe un cambio del protocollo senza beneficio. **Nessun limite**; il confronto è in tempo costante (`secrets_equal`).
+
+### S10 — Password nella memoria del background (Info, accettato)
+
+La password inviata resta in `Pending.password` (una per scheda, al massimo 16) fino alla risposta, alla chiusura della scheda o a 2 minuti (D102/532), mai in `storage` né rimandata al content script (test `capture.test.ts`). Le stringhe JavaScript non si possono azzerare: `password = null` toglie il riferimento, la memoria la libera il garbage collector quando vuole. Lo stesso vale per la risposta di `get_credentials`, che attraversa il background verso il content script. Limite del linguaggio, uguale per ogni estensione; in Chrome il service worker viene terminato dopo circa 30 s di inattività, il che accorcia la vita reale.
+
+### S11 — Ciò che la pagina può sapere (Info, accettato)
+
+- **Che l'estensione c'è:** l'host è un elemento figlio di `<html>` senza attributi, con un tag casuale `x-` + 12 cifre esadecimali e una shadow root chiusa (un `attachShadow` della pagina su di esso fallisce). Compare solo se la pagina ha campi di login. Niente `web_accessible_resources`, quindi nessuna risorsa `chrome-extension://` da sondare.
+- **Quante voci:** col menu aperto, il hit-testing (`elementsFromPoint`) dice dove c'è l'overlay e quindi l'altezza del menu.
+- **L'esito della proposta:** comparsa dell'host della barra dopo un invio = "nuovo username o password diversa"; nessuna barra = "password uguale a quella salvata" (S9).
+- **Nessun segreto nel DOM:** titoli e username solo dentro la shadow root chiusa, dopo il clic; password e codici solo nel valore del campo compilato; l'evento `input` non porta `data`; un solo `keydown`/`keyup` "Unidentified" per campo (D100/510). Nessuna variabile globale, `postMessage` o evento personalizzato (test `isolation.test.ts`).
+- **Tempi:** nessuna richiesta all'app senza un'azione dell'utente (clic, tasto, invio di un modulo); l'icona compare dal rilevamento dei campi, non dal contenuto del db.
+
+### S12 — `not_associated` non autenticato (Info, accettato)
+
+Le buste `error` prima di `opened` non sono autenticate. Un processo locale che si spaccia per l'app o per `nm-host` può rispondere `not_associated`: l'estensione cancella l'associazione e ne chiede una nuova, durante la quale la chiave viaggia in chiaro sulla pipe (domanda 340, D94). Serve un processo dello stesso utente (R4) e l'utente vede una finestra di approvazione che non ha chiesto. Nessuna correzione.
+
+### S13 — CSP (Info, proposto per il 6.9)
+
+Nessuna `content_security_policy` nel manifest: vale quella predefinita di MV3 (niente script remoti, inline o `eval`). Il popup non ha script inline e costruisce il DOM solo con `textContent`. Una CSP esplicita più stretta (`default-src 'none'; script-src 'self'; style-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'`) non aggiunge protezioni concrete oggi e un valore rifiutato da un browser bloccherebbe l'estensione intera: da aggiungere solo insieme alla prova nei tre browser veri (step 6.9). Il test `test/manifest.test.ts` fallisce se qualcuno allenta la CSP o aggiunge `web_accessible_resources` / `externally_connectable` senza una nuova revisione.
+
+### S15 — Id Chrome/Edge e manifest del native host (Info, accettato)
+
+La `key` di `chrome.json`/`edge.json` è pubblica: chiunque carichi in modalità sviluppatore un'estensione non impacchettata con la stessa `key` ottiene lo stesso id e quindi l'accesso al native host. Richiede un'azione locale sul profilo del browser (R4); un'estensione degli store ha l'id che le assegna lo store (D105/553). `allowed_origins` contiene solo `chrome-extension://ljjmblabdfpibdlpgpkpekhpckaceede/` e `allowed_extensions` solo `aegis@aegis.local`, senza caratteri jolly (`crates/platform/src/nativehost.rs`); i manifest stanno nella cartella dati dell'utente e le chiavi in `HKCU`, modificabili da un processo dello stesso utente (R4). La chiave privata non è nel repository (verificato: nessun file `.pem` né `PRIVATE KEY` fuori dal codice delle passkey).
+
+## 4. Controlli che reggono
+
+**Corrispondenza URL → voce (D20, D50).** La decide l'app (`Vault::find_entries_for_url`, `crates/core/src/urlmatch/`) e la ricontrolla per ogni voce in `get_credentials`, `get_totp`, `check_password`, `update_password` (`url_mismatch`, `crates/app/src/browser.rs` `browser_entry`). L'estensione non decide nulla: riceve solo voci già filtrate e controlla che la risposta sia per la voce chiesta.
+
+| Caso | Comportamento |
+|---|---|
+| Lookalike (`examp1e.com`, `example.com.evil.com`, `example.co`) | Domini registrabili diversi: nessuna corrispondenza |
+| IDN / punycode (`exаmple.com` con la "а" cirillica) | Il browser dà l'host in `xn--…`; l'app confronta in Punycode senza mappature Unicode: resta diverso. Popup e barra mostrano `URL.host`/`hostname`, quindi in Punycode: un sito sosia non si traveste da quello vero |
+| Userinfo (`https://example.com@evil.com/`) | Host `evil.com` sia per il browser sia per l'app |
+| Sottodomini | Stesso dominio registrabile secondo la PSL (`a.github.io` ≠ `b.github.io`); vedi S3 |
+| Porte | Devono coincidere; `http` → `https` solo tra le porte predefinite |
+| `http` su pagina `https` (D50) | Voce `http` proposta su `https`; voce `https` mai su `http` |
+| IP, `localhost`, nomi a un'etichetta | Solo se identici; forme IPv4 strane rifiutate |
+| `data:`, `blob:`, `file:`, `about:`, `javascript:` | Content script non iniettato (match solo `http`/`https`), oppure frame `about:blank`/`srcdoc` con `sender.url` non `http(s)`: `isServedUrl` → `blocked`. Popup su una pagina così: solo lo stato |
+| Redirect durante la compilazione | Una navigazione tra documenti distrugge il content script: la risposta del background non arriva a nessuno. Una navigazione nello stesso documento resta nella stessa origine. Il popup che sceglie una voce dopo che la scheda è cambiata: il content script nuovo chiede col proprio `sender.url` e l'app risponde `url_mismatch`. La voce ricordata del primo passo torna solo se è tra quelle del sito nuovo; il TOTP passa dagli stessi controlli |
+
+**Iframe di altra origine (D99/500, D102/537, D94/403).** Il content script gira in ogni frame (D98/490) ma il gateway serve solo `frameId === 0` con URL `http(s)`: `aegis.logins`, `aegis.credentials`, `aegis.totp`, `aegis.capture`, `aegis.capture-step`, `aegis.pending`, `aegis.answer` da un sotto-frame ricevono `blocked` senza contattare l'app. La cattura parte solo nel frame principale. Una pagina `evil` che incornicia il sito vero non ottiene nulla, e nemmeno un iframe `evil` dentro il sito vero. Il frame principale non legge i frame di altra origine (non può) né quelli della stessa origine (D98/490).
+
+**Messaggi.** `runtime.onMessage` riceve solo dai contesti di questa estensione (le pagine web non hanno `runtime.sendMessage` verso di essa e le altre estensioni arrivano a `onMessageExternal`, non ascoltato). Gateway: `sender.id`, `frameId`, `tab.id`, `sender.url`; nessun URL letto dal messaggio (test "a page that lies about itself"). Popup: senza scheda e con URL dell'estensione; l'URL della scheda lo legge il background. Content script: accetta solo dall'estensione, risponde solo ai comandi previsti. Ogni messaggio è letto da un parser stretto (tipi, UUID delle voci, lunghezze ≤ 16 KiB): un campo in più è ignorato, un valore sbagliato annulla il messaggio.
+
+**Isolamento della UI.** Shadow root chiusa, tag casuale, nessun attributo sull'host, foglio di stile costruito (non soggetto alla CSP della pagina), `all: initial !important`, ogni azione solo con `isTrusted` (gli eventi della pagina, `click()` e `dispatchEvent` non aprono né guidano nulla: test `isolation.test.ts`), e ora il controllo di S1. Il setter nativo di `value` e i prototipi usati dal content script sono quelli del mondo isolato (Chrome) o visti attraverso Xray (Firefox): la pagina non può intercettarli.
+
+**Storage.** `storage.local`: solo `pairing` (S5). `storage.session`: `remembered` (id scheda → id voce e scadenza, al massimo 32) e `unavailableShown` (un booleano); niente username, URL o password. Le password non finiscono mai in `storage` (test).
+
+**Permessi.** `activeTab`, `nativeMessaging`, `storage`; nessun `host_permissions`, `tabs`, `scripting`, `webRequest`, `cookies`. `commands` senza tasto predefinito (D101/521). I content script su `http://*/*` e `https://*/*` con `all_frames` e `match_about_blank` servono al rilevamento (D98) e fanno comparire l'avviso "leggere e modificare i dati di tutti i siti": inevitabile per un password manager. Domanda 529 (`activeTab` basta?): l'opzione A (`tabs`) darebbe all'estensione l'URL di tutte le schede, sempre, cioè la cronologia di navigazione; resta da preferire solo se la prova mostra che serve. L'opzione B (URL dal content script) va contro §1 del protocollo e il gateway, che non si fidano dell'URL della pagina: sconsigliata. `tabs.onUpdated` dà `status` anche senza `tabs`.
+
+**Native host.** `nm-host` non ha chiavi e inoltra byte, con i limiti dei frame controllati prima di allocare; pipe con ACL dell'utente; manifest con id esatti (S15).
+
+## 5. Domande 610–615
+
+| # | Domanda | Opzioni | Raccomandazione |
+|---|---|---|---|
+| 610 | (S3) Compilare al primo clic una sola voce che combacia solo per dominio (sottodominio diverso) o su una pagina `http`? Oggi sì (D99) | A) com'è; B) in quei due casi niente compilazione immediata: si apre il menu con la voce e, sopra, l'host della pagina (in Punycode); con host identico su `https` resta la compilazione immediata; C) come B, e il menu mostra sempre l'host della pagina | **B**: costa un clic solo nei casi a rischio. Serve il campo `match` di `get_logins`, già nel protocollo, fino al content script (oggi il gateway lo toglie) |
+| 611 | (S2) Esca della pagina sopra l'overlay (`pointer-events: none`) e top layer | A) accettare il residuo e documentarlo; B) host nel top layer (Popover API, `popover="manual"`, riportato in cima quando la pagina apre un suo dialog/popover): sopra a tutto, risolve anche D99/504; C) in Chrome ed Edge, prima di agire, `IntersectionObserver` v2 (`trackVisibility`) per sapere se l'overlay è coperto; Firefox resta con il controllo di S1 | **B + C da provare nel 6.9**, insieme a D99/504, nei browser veri; fino ad allora A |
+| 612 | (S7) Username del primo passo e barra di salvataggio quando nella stessa scheda si cambia sito | A) com'è (per scheda); B) username del primo passo usato solo sullo stesso host; la barra resta disegnabile anche su un altro sito (login che reindirizzano) ma senza username né titoli, solo "Salva il login di `host`?"; C) tutto solo sullo stesso host | **B**: chiude la fuga verso un sito diverso senza rompere i login che reindirizzano |
+| 613 | (S6) Che URL scrivere in una voce salvata dalla barra | A) com'è (URL intero); B) `schema://host[:porta]/percorso`, senza query, frammento e credenziali; C) solo l'origine | **B**, fatto nell'app (`browser_save_login`), così vale per ogni client: il percorso resta per l'ordinamento (D50) |
+| 614 | (S5) Dove tenere la chiave di associazione | A) com'è (`storage.local`, R4); B) in IndexedDB dell'estensione, che solo il background e le pagine dell'estensione vedono, con migrazione da `storage.local`; C) B, cifrata con una chiave WebCrypto non estraibile tenuta nello stesso IndexedDB | **B** (C non aggiunge nulla contro chi legge già l'IndexedDB). Va aggiornato `docs/protocol.md` §4.1. Da provare nei tre browser |
+| 615 | (S8) L'id Firefox `aegis@aegis.local` | A) com'è fino alla pubblicazione (D94/411); B) riservarlo ora firmando su AMO una versione non in elenco (distribuzione propria), prima dell'uso quotidiano in Firefox; C) passare a un id con un dominio dell'utente | **B** prima di usare l'estensione ogni giorno; nessun cambio nel codice |
+
+## 6. Da verificare in un browser vero (step 6.9 e prova del 6.1)
+
+- Il controllo di S1 coi valori calcolati veri: `opacity`, `filter` (`none`), `mask-image` (`none`) su `<html>` in Firefox, Chrome, Edge; nessun falso allarme con un'estensione del tema scuro attiva (filtro `invert` su `<html>`) e su pagine con animazioni d'apertura.
+- Un sito che sposta o toglie l'host: l'icona torna al cambio successivo dei campi, il menu col tasto.
+- `sender.url` contiene il frammento? (incide su S6).
+- `storage.local` e `storage.session` dal content script nei tre browser (S5; `storage.session` deve risultare inaccessibile).
+- Pagine in prerender (Chrome): il content script può avere `frameId` ≠ 0 fino all'attivazione (S14), e il gateway risponde `blocked`; controllare che dopo l'attivazione il frame principale sia servito.
+- Domanda 529: `tab.url` con `activeTab` dal popup e dal comando da tastiera.
+- `<dialog>` modale e popover della pagina sopra il menu (D99/504, domanda 611).
+- Un'estensione non impacchettata con la stessa `key` riceve lo stesso id (S15, atteso).
+
+## 7. Modifiche di questo step
+
+- `extension/src/ui/guard.ts` (nuovo): `drawnForUser`.
+- `extension/src/ui/overlay.ts`, `extension/src/ui/bar.ts`: azioni solo se l'overlay è davvero disegnato; host rimesso sotto `<html>` se la pagina lo sposta.
+- `extension/src/popup-service.ts`, `extension/src/background.ts`: `fromExtensionPage`, usato dal popup e da `aegis.ping`.
+- Test: `extension/test/clickjacking.test.ts`, `extension/test/manifest.test.ts` (nuovi), `extension/test/isolation.test.ts` (host tolto dalla pagina).
+- Nessuna modifica a Rust, al protocollo, ai permessi o al manifest.
