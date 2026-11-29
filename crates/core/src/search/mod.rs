@@ -157,7 +157,7 @@ struct EntryText<'a> {
     username: &'a str,
     url: &'a str,
     notes: &'a str,
-    tags: &'a [String],
+    tags: Vec<&'a str>,
     custom: Vec<(&'a str, Option<&'a str>)>,
 }
 
@@ -170,10 +170,26 @@ struct GroupInfo {
 
 /// One field of an entry: its kind and the end of its text, relative to the start of the entry's
 /// text. The field starts one separator after the end of the previous one.
+///
+/// Packed in 4 bytes (step 4.13): the kind in the low 3 bits, the end above them (an entry's
+/// text would need 512 MiB to overflow; the end saturates like the other offsets).
 #[derive(Clone, Copy)]
-struct Slot {
-    kind: Field,
-    end: u32,
+struct Slot(u32);
+
+impl Slot {
+    const KIND_BITS: u32 = 3;
+
+    fn new(kind: Field, end: u32) -> Self {
+        Self((end.min(u32::MAX >> Self::KIND_BITS) << Self::KIND_BITS) | kind as u32)
+    }
+
+    fn kind(self) -> Field {
+        Field::ALL[(self.0 & ((1 << Self::KIND_BITS) - 1)) as usize]
+    }
+
+    fn end(self) -> u32 {
+        self.0 >> Self::KIND_BITS
+    }
 }
 
 struct EntryInfo {
@@ -363,12 +379,12 @@ impl SearchIndex {
             let mut best = 0;
             let mut start = 0usize;
             for slot in slots {
-                let end = slot.end as usize;
+                let end = slot.end() as usize;
                 let tier = tier(blob.get(start..end).unwrap_or(""), term);
                 start = end + SEPARATOR.len_utf8();
                 if tier > 0 {
-                    best = best.max(tier * slot.kind.weight());
-                    mask |= slot.kind.bit();
+                    best = best.max(tier * slot.kind().weight());
+                    mask |= slot.kind().bit();
                 }
             }
             let tier = tier(path, term);
@@ -481,7 +497,7 @@ impl Builder {
         self.field(start, Field::Username, entry.username);
         self.field(start, Field::Url, entry.url);
         self.field(start, Field::Notes, entry.notes);
-        for tag in entry.tags {
+        for tag in &entry.tags {
             self.field(start, Field::Tag, tag);
         }
         for (name, value) in &entry.custom {
@@ -510,10 +526,8 @@ impl Builder {
             self.text.push(SEPARATOR);
         }
         fold::fold_into(&mut self.text, text);
-        self.slots.push(Slot {
-            kind,
-            end: to_u32(self.text.len() - start),
-        });
+        self.slots
+            .push(Slot::new(kind, to_u32(self.text.len() - start)));
     }
 
     fn finish(mut self) -> SearchIndex {
@@ -521,7 +535,7 @@ impl Builder {
         let groups = &self.groups;
         self.entries.sort_by(|a, b| {
             let key = |e: &EntryInfo| {
-                let title_end = self.slots[e.slot_start as usize].end as usize;
+                let title_end = self.slots[e.slot_start as usize].end() as usize;
                 let title = text.get(e.start..e.start + title_end).unwrap_or("");
                 let g = &groups[e.group as usize];
                 let path = text.get(g.path_start..g.path_start + g.path_len as usize);

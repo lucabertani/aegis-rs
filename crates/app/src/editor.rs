@@ -219,7 +219,7 @@ impl Draft {
         draft.url = entry.url().to_owned();
         draft.notes = entry.notes().to_owned();
         draft.password_present = entry.password().is_some_and(|p| !p.is_empty());
-        draft.tags = entry.tags().to_vec();
+        draft.tags = entry.tags().into_iter().map(str::to_owned).collect();
         draft.expiry = entry
             .times()
             .expiry
@@ -404,7 +404,7 @@ impl App {
         let ctx = Ctx::new(self.texts, &*self.services.clock);
         let paths = group_paths(vault);
         let group_path = match paths.get(&draft.group) {
-            Some(path) if !path.is_empty() => path.clone(),
+            Some(path) if !path.is_empty() => path.to_string(),
             _ => vault.root().name().to_owned(),
         };
         let history = draft

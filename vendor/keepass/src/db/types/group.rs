@@ -391,7 +391,7 @@ impl GroupMut<'_> {
 
         let new_entry = Entry::with_id(id, self.id);
         self.entries.insert(id);
-        self.database.entries.insert(id, new_entry);
+        self.database.entries.insert(id, Box::new(new_entry));
 
         Ok(EntryMut::new(self.database, id))
     }

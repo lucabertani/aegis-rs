@@ -5,7 +5,7 @@ use std::sync::Arc;
 use aegis_ui_api::{
     Appearance, Catalog, ChoiceId, ChoiceRole, DatabaseHeader, Dialog, DialogChoice, DialogId,
     DialogKind, EntryId, EntryList, EntryRow, GroupTree, Language, MainWindow, Pane, Revision,
-    RowOrder, RowTable, RowView, StateUpdate, Theme, TotpCode, UnlockScreen,
+    RowOrder, RowTable, RowText, RowView, StateUpdate, Theme, TotpCode, UnlockScreen,
 };
 
 use super::*;
@@ -31,10 +31,8 @@ fn snapshot(lifecycle: Lifecycle) -> Snapshot {
 fn row(n: u8, title: &str) -> EntryRow {
     EntryRow {
         id: EntryId::from_bytes([n; 16]),
-        title: title.to_owned(),
-        username: String::new(),
-        url: String::new(),
-        group_path: String::new(),
+        text: RowText::new(title, "", ""),
+        group_path: "".into(),
         icon: None,
         expired: false,
         has_totp: false,

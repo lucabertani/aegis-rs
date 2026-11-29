@@ -1530,7 +1530,13 @@ fn round_trip_of_step_15_changes_on_the_testdata_databases() {
         let vault = file.vault_mut();
         vault.set_crypto_settings(&fast_settings()).unwrap();
         let id = vault.entries().next().unwrap().id();
-        let tags_before = vault.entry(id).unwrap().tags().to_vec();
+        let tags_before: Vec<String> = vault
+            .entry(id)
+            .unwrap()
+            .tags()
+            .into_iter()
+            .map(str::to_owned)
+            .collect();
         vault
             .add_custom_field(id, "Step 1.5 plain", "plain\nvalue", false)
             .unwrap();
@@ -1568,8 +1574,12 @@ fn round_trip_of_step_15_changes_on_the_testdata_databases() {
             view.custom_fields()
                 .any(|f| f.name == "Step 1.5 plain" && f.protected)
         );
-        assert!(view.tags().contains(&"step-1.5".to_owned()));
-        assert!(tags_before.iter().all(|tag| view.tags().contains(tag)));
+        assert!(view.tags().contains(&"step-1.5"));
+        assert!(
+            tags_before
+                .iter()
+                .all(|tag| view.tags().contains(&tag.as_str()))
+        );
         assert_eq!(view.notes(), "line one\r\nline two\n");
         assert_eq!(view.icon(), Some(IconRef::Custom(icon)));
         assert_eq!(back.root().icon(), Some(IconRef::Standard(12)));

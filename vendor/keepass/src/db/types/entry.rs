@@ -3,7 +3,6 @@ use std::{
     ops::{Deref, DerefMut},
 };
 
-use indexmap::IndexMap;
 use thiserror::Error;
 use uuid::Uuid;
 
@@ -12,7 +11,7 @@ use crate::{
         attachment::{AttachmentMut, AttachmentRef},
         fields, Attachment, AttachmentId, AutoType, Color, CustomDataItem, CustomIcon, CustomIconId,
         CustomIconMut, CustomIconNotFoundError, CustomIconRef, GroupId, GroupMut, GroupRef, History, Icon,
-        Times, Value,
+        OrderedMap, Tags, Times, Value,
     },
     Database,
 };
@@ -60,22 +59,27 @@ pub struct Entry {
     ///
     /// Common field names are available in [crate::db::fields].
     ///
-    /// Aegis: an [IndexMap] (upstream: `HashMap`), so the fields keep the order they have in the
-    /// file, new fields go at the end, and saving writes them in that order every time. Equality
-    /// ignores the order. To remove a field without moving the others use `shift_remove`.
-    pub fields: IndexMap<String, Value<String>>,
+    /// Aegis: an [OrderedMap] (upstream: `HashMap`; an `IndexMap` before step 4.13), so the
+    /// fields keep the order they have in the file, new fields go at the end, and saving writes
+    /// them in that order every time. Equality ignores the order. To remove a field without
+    /// moving the others use `shift_remove`.
+    pub fields: OrderedMap<Value<String>>,
 
     /// AutoType settings for this entry
     pub autotype: Option<AutoType>,
 
     /// tags associated with this entry
-    pub tags: Vec<String>,
+    ///
+    /// Aegis: [Tags], one allocation for all of them (upstream: `Vec<String>`; step 4.13).
+    pub tags: Tags,
 
     /// timestamps for this entry
     pub times: Times,
 
     /// custom data items associated with this entry
-    pub custom_data: IndexMap<String, CustomDataItem>,
+    ///
+    /// Aegis: an [OrderedMap] (upstream: `IndexMap`), as `fields`.
+    pub custom_data: OrderedMap<CustomDataItem>,
 
     pub(crate) icon: Option<Icon>,
 
@@ -93,8 +97,8 @@ pub struct Entry {
 
     /// attachments associated with this entry, mapped by attachment name to attachment ID
     ///
-    /// Aegis: an [IndexMap] (upstream: `HashMap`), kept in file order like `fields`.
-    pub(crate) attachments: IndexMap<String, AttachmentId>,
+    /// Aegis: an [OrderedMap] (upstream: `HashMap`), kept in file order like `fields`.
+    pub(crate) attachments: OrderedMap<AttachmentId>,
 
     /// Identifier of the group that the Entry was previously contained in
     pub(crate) previous_parent_group: Option<GroupId>,
@@ -117,17 +121,17 @@ impl Entry {
         Entry {
             id,
             parent,
-            fields: IndexMap::new(),
+            fields: OrderedMap::new(),
             autotype: None,
-            tags: Vec::new(),
+            tags: Tags::new(),
             times: Times::new(),
-            custom_data: IndexMap::new(),
+            custom_data: OrderedMap::new(),
             icon: None,
             foreground_color: None,
             background_color: None,
             override_url: None,
             quality_check: true,
-            attachments: IndexMap::new(),
+            attachments: OrderedMap::new(),
             history: Some(History::default()),
             previous_parent_group: None,
             unknown_xml: Vec::new(),
@@ -153,7 +157,7 @@ impl Entry {
     /// Aegis: the (name, attachment ID) pairs of this entry, in file order (read-only accessor
     /// for the crate-private map; [EntryRef::attachments_named] needs an [EntryRef]).
     pub fn attachment_ids(&self) -> impl Iterator<Item = (&str, AttachmentId)> + '_ {
-        self.attachments.iter().map(|(name, id)| (name.as_str(), *id))
+        self.attachments.iter().map(|(name, id)| (name, *id))
     }
 
     /// Aegis: replaces the content of this entry with the content of `version` (normally one of
@@ -327,7 +331,7 @@ impl EntryRef<'_> {
     /// itself does not expose the per-entry name.
     pub fn attachments_named(&self) -> impl Iterator<Item = (&str, AttachmentRef<'_>)> {
         self.attachments.iter().map(move |(name, &attachment_id)| {
-            (name.as_str(), AttachmentRef::new(self.database, attachment_id))
+            (name, AttachmentRef::new(self.database, attachment_id))
         })
     }
 
@@ -457,11 +461,8 @@ impl EntryMut<'_> {
 
     /// Get a mutable reference to an attachment by id, if it exists.
     pub fn attachment_mut(&mut self, id: AttachmentId) -> Option<AttachmentMut<'_>> {
-        self.attachments
-            .values()
-            .find(|&attachment_id| *attachment_id == id)
-            .cloned()
-            .map(move |attachment_id| AttachmentMut::new(self.database, attachment_id))
+        let found = self.attachments.values().copied().find(|attachment_id| *attachment_id == id);
+        found.map(move |attachment_id| AttachmentMut::new(self.database, attachment_id))
     }
 
     /// Get a mutable reference to an attachment by name, if it exists.
@@ -568,7 +569,7 @@ impl EntryMut<'_> {
         let mut names_to_remove = Vec::new();
         for (name, &att_id) in &self.attachments {
             if att_id == attachment_id {
-                names_to_remove.push(name.clone());
+                names_to_remove.push(name.to_owned());
             }
         }
 

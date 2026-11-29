@@ -179,7 +179,7 @@ impl AttachmentMut<'_> {
                 let mut attachments_to_remove = Vec::new();
                 for (name, attachment_id) in &entry.attachments {
                     if *attachment_id == id {
-                        attachments_to_remove.push(name.clone());
+                        attachments_to_remove.push(name.to_owned());
                     }
                 }
 

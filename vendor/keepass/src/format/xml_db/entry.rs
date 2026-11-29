@@ -8,14 +8,14 @@ use thiserror::Error;
 use serde::{Deserialize, Serialize};
 
 #[cfg(feature = "save_kdbx4")]
-use crate::format::xml_db::tags::join_tags;
+use crate::format::xml_db::tags::join_entry_tags;
 use crate::{
     crypt::{ciphers::Cipher, CryptographyError},
     db::{AttachmentId, Color, EntryId, EntryMut, GroupId},
     format::xml_db::{
         custom_serde::{cs_bool, cs_opt_bool, cs_opt_fromstr, cs_opt_string, cs_opt_string_exact},
         meta::CustomData,
-        tags::split_tags,
+        tags::split_tags_iter,
         times::Times,
         UUID,
     },
@@ -91,6 +91,7 @@ impl Entry {
         attachments: &HashMap<crate::db::AttachmentId, crate::db::Attachment>,
         custom_icons: &IndexMap<crate::db::CustomIconId, crate::db::CustomIcon>,
         inner_decryptor: &mut dyn Cipher,
+        keys: &mut crate::db::KeyInterner,
     ) -> Result<(), UnprotectError> {
         target.icon = if let Some(ci) = self.custom_icon_uuid.and_then(|ci| {
             let icon_id = crate::db::CustomIconId::from_uuid(ci.0);
@@ -104,10 +105,13 @@ impl Entry {
         target.foreground_color = self.foreground_color;
         target.background_color = self.background_color;
         target.override_url = self.override_url;
-        target.tags = self.tags.as_deref().map(split_tags).unwrap_or_default();
+        // Aegis: straight into the joined form (step 4.13), same split as `split_tags`
+        target.tags = self.tags.as_deref().map(split_tags_iter).map(Iterator::collect).unwrap_or_default();
 
         target.times = self.times.map(|t| t.into()).unwrap_or_default();
 
+        // Aegis: sized once (step 4.13), so the map does not keep the spare room of its growth
+        target.fields = crate::db::OrderedMap::with_capacity(self.string_fields.len());
         for field in self.string_fields {
             let fval = field.value.value.unwrap_or_default();
             let value = if field.value.protected {
@@ -120,13 +124,13 @@ impl Entry {
             } else {
                 crate::db::Value::unprotected(fval)
             };
-            target.fields.insert(field.key, value);
+            target.fields.insert_shared(keys.intern(field.key), value);
         }
 
         for field in self.binary_fields {
             let id = AttachmentId::new(field.value.value_ref);
             if attachments.contains_key(&id) {
-                target.attachments.insert(field.key.clone(), id);
+                target.attachments.insert_shared(keys.intern(field.key), id);
             }
         }
 
@@ -146,7 +150,7 @@ impl Entry {
                 }
 
                 let historical = EntryMut::new_historical(target.database_mut(), id, Some(i));
-                e.xml_to_db_handle(historical, attachments, custom_icons, inner_decryptor)?;
+                e.xml_to_db_handle(historical, attachments, custom_icons, inner_decryptor, keys)?;
             }
         }
 
@@ -190,7 +194,7 @@ impl Entry {
             };
 
             string_fields.push(StringField {
-                key: k.clone(),
+                key: k.to_owned(),
                 value,
             });
         }
@@ -198,7 +202,7 @@ impl Entry {
         let mut binary_fields = Vec::with_capacity(db.attachments.len());
         for (key, attachment) in &db.attachments {
             binary_fields.push(BinaryField {
-                key: key.clone(),
+                key: key.to_owned(),
                 value: BinaryValue {
                     value_ref: attachment.id(),
                 },
@@ -228,7 +232,7 @@ impl Entry {
             foreground_color: db.foreground_color.clone(),
             background_color: db.background_color.clone(),
             override_url: db.override_url.clone(),
-            tags: join_tags(&db.tags),
+            tags: join_entry_tags(&db.tags),
             times: Some(db.times.clone().into()),
             string_fields,
             binary_fields,

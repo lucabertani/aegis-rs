@@ -273,12 +273,17 @@ impl NullUi {
 
     /// The titles the main list shows, in display order.
     pub fn main_titles(&self) -> Vec<String> {
-        self.main_rows().into_iter().map(|row| row.title).collect()
+        self.main_rows()
+            .into_iter()
+            .map(|row| row.title().to_owned())
+            .collect()
     }
 
     /// The main list row with this title (the first, in display order).
     pub fn find_main_row(&self, title: &str) -> Option<EntryRow> {
-        self.main_rows().into_iter().find(|row| row.title == title)
+        self.main_rows()
+            .into_iter()
+            .find(|row| row.title() == title)
     }
 
     /// The selected entry of the main list.

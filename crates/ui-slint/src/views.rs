@@ -136,12 +136,12 @@ pub(crate) struct EntryRowView {
 /// The row of an entry; `searching` is true while a search lists the whole database.
 pub(crate) fn entry_row_view(row: &EntryRow, searching: bool) -> EntryRowView {
     EntryRowView {
-        title: row.title.clone(),
-        username: row.username.clone(),
+        title: row.title().to_owned(),
+        username: row.username().to_owned(),
         third: if searching {
-            row.group_path.clone()
+            row.group_path.to_string()
         } else {
-            row.url.clone()
+            row.url().to_owned()
         },
         glyph: entry_glyph(row.icon),
         custom: custom_of(row.icon),
@@ -726,10 +726,8 @@ mod tests {
     fn a_list_row_shows_the_url_or_the_group_while_searching() {
         let row = EntryRow {
             id: EntryId::from_bytes([1; 16]),
-            title: "Mail".to_owned(),
-            username: "me".to_owned(),
-            url: "https://mail.example".to_owned(),
-            group_path: "Work/Mail".to_owned(),
+            text: aegis_ui_api::RowText::new("Mail", "me", "https://mail.example"),
+            group_path: "Work/Mail".into(),
             icon: Some(IconRef::Standard(19)),
             expired: true,
             has_totp: false,
@@ -1112,10 +1110,8 @@ mod tests {
 
         let entry = EntryRow {
             id: EntryId::from_bytes([1; 16]),
-            title: String::new(),
-            username: String::new(),
-            url: String::new(),
-            group_path: String::new(),
+            text: aegis_ui_api::RowText::default(),
+            group_path: "".into(),
             icon: Some(IconRef::Custom(id)),
             expired: false,
             has_totp: false,

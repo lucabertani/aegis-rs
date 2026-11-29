@@ -33,9 +33,9 @@ use aegis_ui_api::{
     DialogKind, EditorAction, EditorField, EditorPart, EditorTarget, EntryDetail, EntryEditor,
     EntryId, EntryList, EntryRow, FieldError, FieldId, FieldRow, GroupId, GroupNode, GroupTree,
     IconRef, IconTable, Language, Lifecycle, MainAction, MainWindow, Notice, NoticeKind, Pane,
-    RevealTarget, Revision, RowOrder, RowTable, RowView, SecretState, SecretText, Snapshot,
-    StateUpdate, Strength, StrengthLevel, TextKey, Theme, TotpAlgorithm, TotpCode, TotpEditor,
-    TotpOwner, TotpParams, TotpStatus, Transient, UiUpdate, UpdateSink,
+    RevealTarget, Revision, RowOrder, RowTable, RowText, RowView, SecretState, SecretText,
+    Snapshot, StateUpdate, Strength, StrengthLevel, TextKey, Theme, TotpAlgorithm, TotpCode,
+    TotpEditor, TotpOwner, TotpParams, TotpStatus, Transient, UiUpdate, UpdateSink,
 };
 use aegis_ui_api::{
     AttachmentId, AttachmentRow, GeneratorAction, GeneratorOptions, GeneratorPanel, HistoryRow,
@@ -537,10 +537,8 @@ impl Demo {
             .enumerate()
             .map(|(i, e)| EntryRow {
                 id: eid(i),
-                title: e.title.clone(),
-                username: e.username.clone(),
-                url: e.url.clone(),
-                group_path: GROUPS[e.group].0.to_owned(),
+                text: RowText::new(&e.title, &e.username, &e.url),
+                group_path: GROUPS[e.group].0.into(),
                 icon: e.icon,
                 expired: e.expiry.is_some_and(|d| d.year < 2027),
                 has_totp: false,

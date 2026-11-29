@@ -7,6 +7,8 @@ pub(crate) mod group;
 pub(crate) mod history;
 pub(crate) mod icon;
 pub(crate) mod meta;
+pub(crate) mod ordered_map;
+pub(crate) mod tags;
 pub(crate) mod times;
 pub(crate) mod value;
 
@@ -26,6 +28,9 @@ pub use group::{
 pub use history::History;
 pub use icon::{CustomIcon, CustomIconId, CustomIconMut, CustomIconNotFoundError, CustomIconRef, Icon};
 pub use meta::{MemoryProtection, Meta};
+pub(crate) use ordered_map::KeyInterner;
+pub use ordered_map::OrderedMap;
+pub use tags::Tags;
 pub use times::Times;
 pub use value::Value;
 
@@ -54,7 +59,10 @@ pub struct Database {
     pub(crate) custom_icons: IndexMap<CustomIconId, CustomIcon>,
 
     /// All entries in the database, stored in a flat HashMap
-    pub(crate) entries: HashMap<EntryId, Entry>,
+    ///
+    /// Aegis: boxed (upstream: `Entry` inline). The map keeps up to two slots per entry and an
+    /// [Entry] is several hundred bytes, so inline entries paid for the empty slots too (step 4.13).
+    pub(crate) entries: HashMap<EntryId, Box<Entry>>,
 
     /// All groups in the database, stored in a flat HashMap
     pub(crate) groups: HashMap<GroupId, Group>,
@@ -494,7 +502,7 @@ impl Database {
     /// [Database::entry], whose [EntryRef] only lends the entry for its own lifetime, this lets
     /// a caller keep `&str` views of the entry's fields without copying them.
     pub fn get_entry(&self, id: EntryId) -> Option<&Entry> {
-        self.entries.get(&id)
+        self.entries.get(&id).map(|entry| &**entry)
     }
 
     /// Aegis: the group with the given ID, borrowed for as long as the database (see

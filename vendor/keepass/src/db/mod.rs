@@ -24,7 +24,7 @@
 //! entry.set_unprotected(fields::TITLE, "My Entry");
 //! entry.set_unprotected(fields::USERNAME, "jdoe");
 //! entry.set_protected(fields::PASSWORD, "hunter2");
-//! entry.tags.push("example".into());
+//! entry.tags.push("example");
 //!
 //! // Adding the attachment to an entry will store it in the associated database and add a
 //! // reference to the entry.
@@ -41,7 +41,7 @@
 //!         e.set_unprotected(fields::TITLE, "Another Entry");
 //!         e.set_unprotected(fields::USERNAME, "asmith");
 //!         e.set_protected(fields::PASSWORD, "password123");
-//!         e.tags.push("example".into());
+//!         e.tags.push("example");
 //!     }).id();
 //! # }
 //! ```

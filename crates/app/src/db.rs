@@ -354,17 +354,19 @@ pub(crate) fn file_stem(path: &Path) -> String {
 }
 
 /// The path of every group, root excluded ("Mail/Work"; empty for the root).
-pub(crate) fn group_paths(vault: &Vault) -> HashMap<core::GroupId, String> {
-    let mut paths: HashMap<core::GroupId, String> = HashMap::new();
+/// The path of every group (root excluded), one shared allocation each: the rows of a group
+/// share it (step 4.13).
+pub(crate) fn group_paths(vault: &Vault) -> HashMap<core::GroupId, Arc<str>> {
+    let mut paths: HashMap<core::GroupId, Arc<str>> = HashMap::new();
     for group in vault.groups() {
-        let path = match group.parent() {
-            None => String::new(),
+        let path: Arc<str> = match group.parent() {
+            None => Arc::from(""),
             Some(parent) => {
-                let base = paths.get(&parent).map(String::as_str).unwrap_or("");
+                let base = paths.get(&parent).map(|p| &**p).unwrap_or("");
                 if base.is_empty() {
-                    group.name().to_owned()
+                    Arc::from(group.name())
                 } else {
-                    format!("{base}/{}", group.name())
+                    Arc::from(format!("{base}/{}", group.name()))
                 }
             }
         };
@@ -375,15 +377,16 @@ pub(crate) fn group_paths(vault: &Vault) -> HashMap<core::GroupId, String> {
 
 fn row_of(
     entry: &EntryView<'_>,
-    paths: &HashMap<core::GroupId, String>,
+    paths: &HashMap<core::GroupId, Arc<str>>,
     ctx: &Ctx,
 ) -> ui::EntryRow {
     ui::EntryRow {
         id: convert::entry_id(entry.id()),
-        title: entry.title().to_owned(),
-        username: entry.username().to_owned(),
-        url: entry.url().to_owned(),
-        group_path: paths.get(&entry.group()).cloned().unwrap_or_default(),
+        text: ui::RowText::new(entry.title(), entry.username(), entry.url()),
+        group_path: paths
+            .get(&entry.group())
+            .cloned()
+            .unwrap_or_else(|| Arc::from("")),
         icon: convert::icon_ref(entry.icon()),
         expired: entry.is_expired_at(ctx.now),
         has_totp: entry.has_totp(),
@@ -463,7 +466,7 @@ fn entry_detail(entry: &EntryView<'_>, history: Vec<ui::HistoryRow>, ctx: &Ctx) 
         url: entry.url().to_owned(),
         notes: entry.notes().to_owned(),
         has_password: entry.password().is_some_and(|p| !p.is_empty()),
-        tags: entry.tags().to_vec(),
+        tags: entry.tags().into_iter().map(str::to_owned).collect(),
         icon: convert::icon_ref(entry.icon()),
         expiry: ctx.date(times.expiry),
         expired: times.is_expired_at(ctx.now),
@@ -517,7 +520,7 @@ fn version_detail(
         url: version.url().to_owned(),
         notes: version.notes().to_owned(),
         has_password: version.password().is_some_and(|p| !p.is_empty()),
-        tags: version.tags().to_vec(),
+        tags: version.tags().into_iter().map(str::to_owned).collect(),
         icon: convert::icon_ref(version.icon()),
         expiry: ctx.date(times.expiry),
         expired: times.is_expired_at(ctx.now),

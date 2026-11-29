@@ -412,8 +412,8 @@ impl<'a> EntryView<'a> {
 
     /// The tags, in file order. Tags written by Aegis are sorted and free of duplicates, as
     /// KeePassXC keeps them; a file from another program may hold them in another order.
-    pub fn tags(&self) -> &'a [String] {
-        &self.entry.tags
+    pub fn tags(&self) -> Vec<&'a str> {
+        self.entry.tags.iter().collect()
     }
 
     /// True when the entry expires and its expiry time is before `now`. Same as
@@ -438,9 +438,9 @@ impl<'a> EntryView<'a> {
         self.entry
             .fields
             .iter()
-            .filter(|(name, _)| !fields::KNOWN_FIELDS.contains(&name.as_str()))
+            .filter(|(name, _)| !fields::KNOWN_FIELDS.contains(name))
             .map(|(name, value)| FieldInfo {
-                name: name.as_str(),
+                name,
                 protected: value.is_protected(),
             })
     }
@@ -649,8 +649,8 @@ impl<'a> VersionView<'a> {
     }
 
     /// The tags of this version.
-    pub fn tags(&self) -> &'a [String] {
-        &self.entry.tags
+    pub fn tags(&self) -> Vec<&'a str> {
+        self.entry.tags.iter().collect()
     }
 
     /// The timestamps of this version. `modified` is when the state it records was reached.

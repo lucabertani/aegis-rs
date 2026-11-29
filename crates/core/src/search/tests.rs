@@ -24,7 +24,7 @@ fn text<'a>(title: &'a str, username: &'a str, url: &'a str, notes: &'a str) -> 
         username,
         url,
         notes,
-        tags: &[],
+        tags: Vec::new(),
         custom: Vec::new(),
     }
 }
@@ -148,13 +148,13 @@ fn term_cannot_span_two_fields() {
 
 #[test]
 fn searches_every_field_kind() {
-    let tags = vec!["tagword".to_owned()];
+    let tags = ["tagword".to_owned()];
     let entry = EntryText {
         title: "t",
         username: "usernameword",
         url: "https://urlword.example",
         notes: "notesword",
-        tags: &tags,
+        tags: tags.iter().map(String::as_str).collect(),
         custom: vec![("Account ID", Some("customvalue")), ("Hidden", None)],
     };
     let index = index_of(&[(1, 1, entry)]);
@@ -805,14 +805,14 @@ fn synthetic_index(count: usize) -> SearchIndex {
             WORDS[rng.next(50)]
         );
         let notes = words(&mut rng, 18);
-        let tags = vec![words(&mut rng, 1), words(&mut rng, 1)];
+        let tags = [words(&mut rng, 1), words(&mut rng, 1)];
         let account = format!("{}", 100_000 + rng.next(900_000));
         let entry = EntryText {
             title: &title,
             username: &username,
             url: &url,
             notes: &notes,
-            tags: &tags,
+            tags: tags.iter().map(String::as_str).collect(),
             custom: vec![("Account ID", Some(&account)), ("PIN", None)],
         };
         builder.add_entry(

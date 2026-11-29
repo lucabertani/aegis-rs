@@ -24,13 +24,16 @@ fn shortcut(h: &Harness, title: Option<&str>) {
 }
 
 fn titles(h: &Harness) -> Vec<String> {
-    h.ui.popup_rows().into_iter().map(|row| row.title).collect()
+    h.ui.popup_rows()
+        .into_iter()
+        .map(|row| row.title().to_owned())
+        .collect()
 }
 
 fn popup_entry(h: &Harness, title: &str) -> aegis_ui_api::EntryId {
     h.ui.popup_rows()
         .into_iter()
-        .find(|row| row.title == title)
+        .find(|row| row.title() == title)
         .unwrap_or_else(|| panic!("no result {title:?}"))
         .id
 }

@@ -16,10 +16,22 @@ pub const TAG_DELIMITERS: &str = ";,\t";
 ///
 /// Splits on either `;`, `,`, or tab and trims surrounding whitespace.
 pub fn split_tags(raw: &str) -> Vec<String> {
-    raw.split(|c| TAG_DELIMITERS.contains(c))
-        .map(str::trim)
-        .map(str::to_string)
-        .collect()
+    split_tags_iter(raw).map(str::to_string).collect()
+}
+
+/// Aegis: [split_tags] without the copies, for the entry's [Tags][crate::db::Tags] (step 4.13).
+pub fn split_tags_iter(raw: &str) -> impl Iterator<Item = &str> + '_ {
+    raw.split(|c| TAG_DELIMITERS.contains(c)).map(str::trim)
+}
+
+/// Aegis: [join_tags] for the tags of an entry (step 4.13).
+#[cfg(feature = "save_kdbx4")]
+pub fn join_entry_tags(tags: &crate::db::Tags) -> Option<String> {
+    if tags.is_empty() {
+        None
+    } else {
+        Some(tags.iter().collect::<Vec<_>>().join(TAG_DELIMITER))
+    }
 }
 
 /// Render a list of tags as a `<Tags>` element value, or `None` if there are no tags.
