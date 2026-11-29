@@ -24,9 +24,23 @@ test("the reply to the content script has titles and usernames, never a password
   const b = new Browser();
   const reply = await b.gateway.handle(logins, top("https://example.test/"));
   assert.ok(reply && reply.state === "ok" && "logins" in reply);
-  assert.deepEqual(Object.keys(reply.logins[0]!).sort(), ["entry", "title", "totp", "username"]);
+  assert.deepEqual(Object.keys(reply.logins[0]!).sort(), ["entry", "match", "title", "totp", "username"]);
   assert.equal(reply.logins[0]!.totp, false, "only the flag, never a code");
-  assert.doesNotMatch(JSON.stringify(reply), /secret|password|match/);
+  assert.equal(reply.logins[0]!.match, "host", "how well it matches, as the app said (D108/610)");
+  assert.doesNotMatch(JSON.stringify(reply), /secret|password/);
+});
+
+test("D108/610: the page's host comes from the sender's URL, in Punycode, with the scheme's security", async () => {
+  const b = new Browser();
+  const site = async (url: string) => {
+    const reply = await b.gateway.handle({ ...logins, host: "bank.test", secure: true }, top(url));
+    assert.ok(reply && reply.state === "ok" && "site" in reply);
+    return reply.site;
+  };
+  assert.deepEqual(await site("https://example.test/login"), { host: "example.test", secure: true });
+  assert.deepEqual(await site("http://example.test:8080/login"), { host: "example.test:8080", secure: false });
+  assert.deepEqual(await site("https://exаmple.test/"), { host: "xn--exmple-4nf.test", secure: true }, "a Cyrillic 'а' shows as Punycode");
+  assert.deepEqual(await site("https://user:pw@login.example.test/"), { host: "login.example.test", secure: true }, "no userinfo");
 });
 
 test("credentials: only the part the step needs leaves the background", async () => {
@@ -106,11 +120,18 @@ test("bridge parsers are strict about what they accept", () => {
   assert.deepEqual(parseLoginsReply(null), { state: "error" });
   assert.deepEqual(parseLoginsReply({ state: "locked" }), { state: "locked" });
   assert.deepEqual(parseLoginsReply({ state: "weird" }), { state: "error" });
-  assert.deepEqual(parseLoginsReply({ state: "ok", logins: [{ entry: A, title: "t", username: "u", password: "leak" }] }), {
+  const site = { host: "example.test", secure: true };
+  assert.deepEqual(parseLoginsReply({ state: "ok", logins: [{ entry: A, title: "t", username: "u", match: "path", password: "leak" }], site }), {
     state: "ok",
-    logins: [{ entry: A, title: "t", username: "u", totp: false }],
+    logins: [{ entry: A, title: "t", username: "u", totp: false, match: "path" }],
     remembered: null,
+    site,
   });
+  assert.equal(parseLoginsReply({ state: "ok", logins: [{ entry: A, title: "t", username: "u" }], site }).state, "ok");
+  const weak = parseLoginsReply({ state: "ok", logins: [{ entry: A, title: "t", username: "u", match: "exact" }], site });
+  assert.ok(weak.state === "ok" && weak.logins[0]!.match === "domain", "an unknown quality counts as the weakest");
+  assert.deepEqual(parseLoginsReply({ state: "ok", logins: [] }), { state: "error" }, "no site: malformed");
+  assert.deepEqual(parseLoginsReply({ state: "ok", logins: [], site: { host: "x", secure: "yes" } }), { state: "error" });
   assert.deepEqual(parseLoginsReply({ state: "ok", logins: [{ entry: A }] }), { state: "error" });
   assert.deepEqual(parseCredentialsReply({ state: "ok", password: "p", other: 1 }), { state: "ok", password: "p" });
   assert.deepEqual(parseCredentialsReply(undefined), { state: "error" });

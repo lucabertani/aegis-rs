@@ -65,9 +65,20 @@ estensione                                      app
   associate {key, name:"Firefox"}        ──▶
                                                 finestra: "Associare Firefox? Codice C"  ── l'utente confronta i codici
                                          ◀──    associated {id}          (rifiuto: error denied, chiusura)
-  salva (id, key) in storage.local       app salva (id, key, nome, browser)
+  salva (id, key) nell'IndexedDB         app salva (id, key, nome, browser)
+  dell'estensione
   open {id, proof_c}                     ──▶    (prosegue come 4.2)
 ```
+
+**Dove sta la chiave nell'estensione (D108/614, step 6.10).** Nell'IndexedDB dell'origine dell'estensione (`moz-extension://…` / `chrome-extension://…`): database `aegis`, versione 1, object store `secrets`, record `pairing` = `{id: esadecimale, key: base64}`; scritture con `durability: "strict"` (`extension/src/pairing-store.ts`). Lo usano solo il background (e, volendo, le altre pagine dell'estensione). **I content script non lo raggiungono:** IndexedDB è legato all'origine del contesto che lo apre, e un content script gira nell'origine della pagina, quindi il suo `indexedDB` è il database della pagina, non quello dell'estensione; in Chrome ed Edge è il processo del browser a controllare l'origine di chi apre il database, quindi nemmeno un renderer compromesso della pagina lo apre. `storage.local`, dove la chiave stava fino allo step 6.8, è invece un'API dell'estensione che anche i content script possono chiamare (revisione 6.8, S5).
+
+Migrazione da `storage.local` (al caricamento della chiave, all'apertura di una connessione):
+
+1. chiave valida nell'IndexedDB → si usa, e un'eventuale copia rimasta in `storage.local` si toglie;
+2. altrimenti chiave valida in `storage.local` → scritta nell'IndexedDB in una sola transazione che **non sovrascrive** un record valido già presente (due avvii del background insieme finiscono con la stessa chiave), e tolta da `storage.local` solo dopo che la transazione è stata confermata;
+3. altrimenti, nessuna chiave in `storage.local`: si rilegge l'IndexedDB una volta (un altro avvio può averla appena spostata), poi nessuna associazione.
+
+Ogni errore lascia la chiave da qualche parte: IndexedDB che non si apre o scrittura fallita → si usa la copia di `storage.local`, che resta, e si riprova al caricamento successivo; rimozione fallita → la chiave sta in tutti e due, il caricamento dopo toglie la vecchia. Le associazioni nuove si scrivono solo nell'IndexedDB. Su `not_associated` (§4.2) la chiave si cancella prima da `storage.local` (se fallisce, errore: altrimenti la migrazione la riporterebbe) e poi dall'IndexedDB.
 
 Codice di conferma: `HMAC-SHA-256(key, "aegis-ipc pairing code" ‖ nonce_c ‖ nonce_s)`, primi 8 byte come intero big-endian, modulo 10^8, scritto `1234 5678`. L'estensione lo mostra mentre aspetta; l'app lo mostra nella finestra. L'utente approva solo se coincidono, così un altro programma che si spaccia per l'estensione non viene approvato per sbaglio al posto del browser. Durante l'attesa l'app non accetta altri messaggi su quella connessione (qualsiasi frame → `unexpected_message` e chiusura).
 
@@ -118,7 +129,7 @@ Richiesta: `{"id": n, "type": "...", ...}`, `n` da 1 crescente. Risposta: stesso
 | `get_logins` | `url` | `logins {logins: [{entry, title, username, match, totp}]}` | D20, step 1.10 (`Vault::find_entries_for_url`): stesso dominio registrabile, migliori prima. `match` = `path` / `host` / `domain`. **Senza password** |
 | `get_credentials` | `url`, `entry` | `credentials {entry, username, password, totp?}` | Compilazione. L'app ricontrolla che la voce corrisponda all'`url`, altrimenti `url_mismatch` |
 | `get_totp` | `url`, `entry` | `totp {code, expires_in}` | D22, seconda pagina di accesso; `no_totp` se manca |
-| `save_login` | `url`, `title?`, `username`, `password` | `saved {entry}` | D22: solo dopo che l'utente ha scelto "salva" nell'estensione |
+| `save_login` | `url`, `title?`, `username`, `password` | `saved {entry}` | D22: solo dopo che l'utente ha scelto "salva" nell'estensione. D108/613: la voce nuova riceve solo `schema://host[:porta]/percorso` dell'`url` (niente credenziali prima di `@`, query, frammento; percorso vuoto = `/`), tagliato dall'**app** qualunque cosa mandi il client; l'estensione manda già l'URL tagliato. Titolo predefinito: l'host |
 | `update_password` | `url`, `entry`, `password` | `saved {entry}` | D22; la vecchia password va nella cronologia della voce |
 | `check_password` | `url`, `entry`, `password` | `password_checked {entry, same}` | Step 5.7 (D102/531): `same` vero se `password` è quella salvata nella voce. Vedi §5.4 |
 | `passkey_create` | vedi §5.2 | `passkey_created` | Step 7.2: registra una passkey nuova |
@@ -255,7 +266,7 @@ La proposta "aggiorna la password" dello step 6.6 deve sapere se la password app
 |---|---|---|---|
 | **Sito malevolo** (via estensione) | Script nella pagina, iframe, `postMessage`, campi nascosti | La pagina non parla col protocollo (§1). L'URL viene dal browser. L'app decide la corrispondenza (D20) e rifiuta voci di altri siti (`url_mismatch`). `get_logins` non dà password. Compilazione solo su azione dell'utente nell'estensione (step 6.x) | Un sito compromesso sul suo vero dominio ottiene le credenziali di quel dominio, come con ogni password manager. Nessuna conferma per sito (D24, scelta dell'utente) |
 | **Altri utenti di Windows** | Aprire la pipe, leggere file | La pipe ammette solo l'utente corrente (ACL, step 5.2). Chiave di associazione nel profilo del browser e nelle impostazioni dell'app, entrambi nel profilo dell'utente | — (amministratore escluso: fuori scope) |
-| **Processi locali dello stesso utente** | Connettersi alla pipe, aprire una pipe con lo stesso nome prima dell'app, leggere i file dell'utente | Senza la chiave: nessuna sessione (`not_associated` / `auth_failed`). Associazione solo con approvazione esplicita nell'app e codice di conferma. Un falso server senza chiave non supera `proof_s`: l'estensione non gli manda nulla | Un processo dello stesso utente può leggere `storage.local` del browser o la memoria dei processi: ottiene la chiave e si apre una sessione. Durante l'**associazione** la chiave viaggia in chiaro sulla pipe: un processo che si mette in mezzo (finta pipe) la vede, e il codice di conferma non lo smaschera perché vede anche i nonce (domanda 340). È lo stesso confine di R4: chi controlla la sessione Windows sbloccata ha accesso |
+| **Processi locali dello stesso utente** | Connettersi alla pipe, aprire una pipe con lo stesso nome prima dell'app, leggere i file dell'utente | Senza la chiave: nessuna sessione (`not_associated` / `auth_failed`). Associazione solo con approvazione esplicita nell'app e codice di conferma. Un falso server senza chiave non supera `proof_s`: l'estensione non gli manda nulla | Un processo dello stesso utente può leggere i dati del profilo del browser (IndexedDB dell'estensione, D108/614) o la memoria dei processi: ottiene la chiave e si apre una sessione. Durante l'**associazione** la chiave viaggia in chiaro sulla pipe: un processo che si mette in mezzo (finta pipe) la vede, e il codice di conferma non lo smaschera perché vede anche i nonce (domanda 340). È lo stesso confine di R4: chi controlla la sessione Windows sbloccata ha accesso |
 | **Replay e riordino** | Registrare e rimandare frame | `seq` atteso per verso; tag sul `seq`; chiavi nuove a ogni connessione (due nonce casuali); un `open` registrato fallisce con un nuovo `nonce_s` | — |
 | **Messaggi ostili o enormi** | Frame giganti, JSON profondo, numeri enormi, UTF-8 rotto | Lunghezza verificata prima di allocare; JSON stretto (§2.1) con profondità limitata; limiti per campo; mai panico sui dati (test) | — |
 | **Abbassamento di versione** | Togliere versioni da `hello` | La versione è nel transcript delle chiavi | Un intermediario con la chiave può tutto comunque |

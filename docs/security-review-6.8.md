@@ -28,11 +28,11 @@ native messaging (stdio) ── nm-host (inoltra byte, nessuna chiave) ── na
 |---|---|---|---|
 | S1 | Media | Overlay (icona, menu, barra) reso trasparente dalla pagina e cliccato senza che l'utente lo veda | **Corretto** (`src/ui/guard.ts`, 11 test nuovi) |
 | S2 | Media (residuo) | Esca disegnata **sopra** l'overlay con `pointer-events: none`, o top layer (`<dialog>` modale, popover) | Proposto: domanda **611** |
-| S3 | Media | Compilazione immediata con una sola voce anche su un sottodominio (qualità `domain`) o su `http` | Proposto: domanda **610** |
+| S3 | Media | Compilazione immediata con una sola voce anche su un sottodominio (qualità `domain`) o su `http` | **Corretto nel 6.10** (D108/610: menu con l'host in Punycode) |
 | S4 | Bassa | `aegis.ping` servito a qualsiasi contesto dell'estensione, content script compresi | **Corretto** (solo pagine dell'estensione, test) |
-| S5 | Bassa | Chiave di associazione in `storage.local`, leggibile dai content script | Proposto: domanda **614** |
-| S6 | Bassa | `save_login` salva l'URL intero della pagina (query, frammento, credenziali nell'URL) | Proposto: domanda **613** |
-| S7 | Bassa | Username del primo passo e barra di salvataggio passano da un sito all'altro nella stessa scheda | Proposto: domanda **612** |
+| S5 | Bassa | Chiave di associazione in `storage.local`, leggibile dai content script | **Corretto nel 6.10** (D108/614: IndexedDB dell'estensione, migrazione) |
+| S6 | Bassa | `save_login` salva l'URL intero della pagina (query, frammento, credenziali nell'URL) | **Corretto nel 6.10** (D108/613: `schema://host[:porta]/percorso`, tagliato dall'app) |
+| S7 | Bassa | Username del primo passo e barra di salvataggio passano da un sito all'altro nella stessa scheda | **Corretto nel 6.10** (D108/612: legati all'host) |
 | S8 | Bassa | Id Firefox `aegis@aegis.local` non riservato su AMO | Proposto: domanda **615** |
 | S9 | Info | `check_password` come oracolo | Accettato, documentato (§3.9) |
 | S10 | Info | Password nella memoria del background (JS non azzera le stringhe) | Accettato (§3.10) |
@@ -72,6 +72,8 @@ Nessun problema trovato nelle regole di corrispondenza (D20/D50), nel trattament
 
 **Proposta.** Domanda 610. (Che l'app ricontrolli l'URL non basta: il sottodominio *combacia* per regola.)
 
+**Correzione (step 6.10, D108/610).** Il gateway passa al content script il campo `match` di `get_logins` per ogni voce e il sito della pagina (`host` = `URL.host` di `sender.url`, quindi in Punycode e con la porta; `secure` = `https`), letto dal background e mai dalla pagina. Una sola voce si compila al primo clic (o con Alt+Freccia giù) solo se `match` è `host` o `path` e la pagina è `https`; altrimenti si apre il menu con la voce e, sopra, "Compilare su `host`?". Vale anche per il campo del codice TOTP con una sola voce. Una qualità sconosciuta conta come `domain`. Non cambiano: la voce ricordata del primo passo (domanda 621) e la scelta dal popup, che mostra già l'host. Test: `test/ui.test.ts`, `test/totp.test.ts`, `test/gateway.test.ts` (D108/610).
+
 ### S4 — `aegis.ping` senza controllo del mittente (Bassa, corretto)
 
 **Descrizione.** Il ramo `aegis.ping` di `background.ts` rispondeva a qualsiasi contesto dell'estensione, content script di qualunque pagina compresi (le pagine web non possono mandarlo, le altre estensioni passano da `onMessageExternal`, che non è ascoltato). Un renderer compromesso poteva sapere se il db è bloccato e far partire una connessione (e, senza associazione, la finestra di approvazione nell'app) senza alcuna azione dell'utente.
@@ -86,6 +88,8 @@ Nessun problema trovato nelle regole di corrispondenza (D20/D50), nel trattament
 
 **Proposta.** Domanda 614.
 
+**Correzione (step 6.10, D108/614).** La chiave sta nell'IndexedDB dell'origine dell'estensione (`src/pairing-store.ts`, `docs/protocol.md` §4.1), che un content script non apre: il suo `indexedDB` è quello dell'origine della pagina. Migrazione da `storage.local` al primo caricamento: scrittura in una transazione che non sovrascrive un record valido, rimozione da `storage.local` solo dopo la conferma; con IndexedDB fuori uso o scrittura fallita si usa la copia vecchia e si riprova. Il bundle del content script non contiene né `storage.local` né `indexedDB` (test). Test: `test/pairing-store.test.ts` (11). Da provare nei tre browser (§6).
+
 ### S6 — URL intero nella voce salvata (Bassa; domanda 613)
 
 **Descrizione.** La barra "Salva" manda a `save_login` l'URL del frame (`sender.url`) così com'è e l'app lo scrive nel campo URL della voce. Può contenere query e frammento (`?token=…`, `#access_token=…`, `?session=…`) e, raramente, credenziali (`https://utente:pw@host/`).
@@ -94,11 +98,15 @@ Nessun problema trovato nelle regole di corrispondenza (D20/D50), nel trattament
 
 **Proposta.** Domanda 613.
 
+**Correzione (step 6.10, D108/613).** `browser_save_login` (`crates/app/src/browser.rs`, `stored_url`) scrive nella voce solo `schema://host[:porta]/percorso`, qualunque URL mandi il client (credenziali prima di `@`, query e frammento tolti; `\` letto come `/`; percorso vuoto = `/`); il titolo predefinito è l'host. L'estensione manda già l'URL tagliato (`savedUrl` in `src/proposals.ts`); `get_logins` e `check_password` usano ancora l'URL della pagina. Test: `a_saved_url_keeps_scheme_host_port_and_path_only` e `a_saved_login_keeps_no_query_fragment_or_credentials_of_the_page_url` (Rust), `test/capture.test.ts`.
+
 ### S7 — Dati del primo passo e barra tra siti diversi (Bassa; domanda 612)
 
 **Descrizione.** `proposals.ts` tiene per **scheda** (non per sito) lo username del primo passo (`captureStep`, 10 minuti) e la proposta in attesa. Se nella stessa scheda si passa da `a.example` a `b.example`, il secondo passo di `b` usa lo username digitato su `a`; e la barra di `a` (host, username, titoli delle voci da aggiornare) può essere disegnata dal content script di una pagina di un altro sito dopo la navigazione (scelta voluta per i login che reindirizzano). La pagina non legge la barra (shadow root chiusa); un renderer compromesso di `b` sì. La voce ricordata del gateway, invece, è già al sicuro: torna solo se è tra le voci del sito nuovo.
 
 **Proposta.** Domanda 612.
+
+**Correzione (step 6.10, D108/612).** In `src/proposals.ts` lo username del primo passo è legato a `URL.host` (host e porta) e serve solo a un secondo passo dello stesso host. La barra disegnata da una pagina di un altro host non riceve username né titoli: "Salvare…? Un accesso a `host`." o "La password di `host` è cambiata."; il salvataggio va sempre all'URL del login. Un aggiornamento con più voci tra cui scegliere non è disegnato su un altro host (resta in attesa: domanda 620). Test: `test/capture.test.ts` (D108/612).
 
 ### S8 — Id Firefox non riservato (Bassa; domanda 615)
 
@@ -158,7 +166,7 @@ La `key` di `chrome.json`/`edge.json` è pubblica: chiunque carichi in modalità
 
 **Isolamento della UI.** Shadow root chiusa, tag casuale, nessun attributo sull'host, foglio di stile costruito (non soggetto alla CSP della pagina), `all: initial !important`, ogni azione solo con `isTrusted` (gli eventi della pagina, `click()` e `dispatchEvent` non aprono né guidano nulla: test `isolation.test.ts`), e ora il controllo di S1. Il setter nativo di `value` e i prototipi usati dal content script sono quelli del mondo isolato (Chrome) o visti attraverso Xray (Firefox): la pagina non può intercettarli.
 
-**Storage.** `storage.local`: solo `pairing` (S5). `storage.session`: `remembered` (id scheda → id voce e scadenza, al massimo 32) e `unavailableShown` (un booleano); niente username, URL o password. Le password non finiscono mai in `storage` (test).
+**Storage.** `storage.local`: solo `pairing` (S5); dal 6.10 vuoto, la chiave sta nell'IndexedDB dell'estensione. `storage.session`: `remembered` (id scheda → id voce e scadenza, al massimo 32) e `unavailableShown` (un booleano); niente username, URL o password. Le password non finiscono mai in `storage` (test).
 
 **Permessi.** `activeTab`, `nativeMessaging`, `storage`; nessun `host_permissions`, `tabs`, `scripting`, `webRequest`, `cookies`. `commands` senza tasto predefinito (D101/521). I content script su `http://*/*` e `https://*/*` con `all_frames` e `match_about_blank` servono al rilevamento (D98) e fanno comparire l'avviso "leggere e modificare i dati di tutti i siti": inevitabile per un password manager. Domanda 529 (`activeTab` basta?): l'opzione A (`tabs`) darebbe all'estensione l'URL di tutte le schede, sempre, cioè la cronologia di navigazione; resta da preferire solo se la prova mostra che serve. L'opzione B (URL dal content script) va contro §1 del protocollo e il gateway, che non si fidano dell'URL della pagina: sconsigliata. `tabs.onUpdated` dà `status` anche senza `tabs`.
 
@@ -179,8 +187,9 @@ La `key` di `chrome.json`/`edge.json` è pubblica: chiunque carichi in modalità
 
 - Il controllo di S1 coi valori calcolati veri: `opacity`, `filter` (`none`), `mask-image` (`none`) su `<html>` in Firefox, Chrome, Edge; nessun falso allarme con un'estensione del tema scuro attiva (filtro `invert` su `<html>`) e su pagine con animazioni d'apertura.
 - Un sito che sposta o toglie l'host: l'icona torna al cambio successivo dei campi, il menu col tasto.
-- `sender.url` contiene il frammento? (incide su S6).
-- `storage.local` e `storage.session` dal content script nei tre browser (S5; `storage.session` deve risultare inaccessibile).
+- `sender.url` contiene il frammento? (S6: dal 6.10 non incide più, l'app lo toglie comunque).
+- `storage.session` dal content script nei tre browser (deve risultare inaccessibile). Dopo il 6.10 (S5): la migrazione della chiave da `storage.local` all'IndexedDB con un'associazione già fatta (nessuna nuova approvazione, `storage.local` vuoto dopo); IndexedDB nel service worker (Chrome, Edge) e nell'event page (Firefox); che "Cancella dati di navigazione" e la navigazione anonima non tolgano né tocchino la chiave.
+- Dopo il 6.10 (S3): il menu con "Compilare su `host`?" su un sottodominio e su una pagina `http`, e il testo dell'host IDN in Punycode.
 - Pagine in prerender (Chrome): il content script può avere `frameId` ≠ 0 fino all'attivazione (S14), e il gateway risponde `blocked`; controllare che dopo l'attivazione il frame principale sia servito.
 - Domanda 529: `tab.url` con `activeTab` dal popup e dal comando da tastiera.
 - `<dialog>` modale e popover della pagina sopra il menu (D99/504, domanda 611).
@@ -193,3 +202,7 @@ La `key` di `chrome.json`/`edge.json` è pubblica: chiunque carichi in modalità
 - `extension/src/popup-service.ts`, `extension/src/background.ts`: `fromExtensionPage`, usato dal popup e da `aegis.ping`.
 - Test: `extension/test/clickjacking.test.ts`, `extension/test/manifest.test.ts` (nuovi), `extension/test/isolation.test.ts` (host tolto dalla pagina).
 - Nessuna modifica a Rust, al protocollo, ai permessi o al manifest.
+
+## 8. Step 6.10 (D108)
+
+Corretti S3 (610), S7 (612), S6 (613), S5 (614): dettagli sotto ciascun punto in §3. File: `extension/src/bridge.ts`, `gateway.ts`, `ui/controller.ts`, `ui/overlay.ts`, `ui/strings.ts`, `ui/bar.ts`, `proposals.ts`, `pairing-store.ts` (nuovo), `native.ts`, `background.ts`; `crates/app/src/browser.rs`; `docs/protocol.md` §4.1 e §5. Test nuovi o estesi: `extension/test/pairing-store.test.ts` e `fake-idb.ts` (nuovi), `ui.test.ts`, `totp.test.ts`, `gateway.test.ts`, `capture.test.ts`; `crates/app/src/browser.rs` e `crates/app/tests/browser.rs`. Permessi e manifest invariati.

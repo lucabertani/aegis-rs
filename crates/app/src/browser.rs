@@ -365,6 +365,28 @@ fn host_of(url: &str) -> String {
     host.to_owned()
 }
 
+/// The URL written in an entry saved from the browser (D108/613): `scheme://host[:port]/path`,
+/// without user information, query or fragment, which may carry one-time tokens or credentials
+/// (`?token=…`, `#access_token=…`, `https://user:pw@host/`) and serve nothing: the path is kept only
+/// to rank the matches (D50). The URL has been accepted by [`SiteUrl::parse`] already, and is read
+/// the same way: spaces and tabs at the ends dropped, `\` ending the host like `/` and read as `/`
+/// in the path, everything up to the last `@` of the authority being user information.
+fn stored_url(url: &str) -> String {
+    let url = url.trim_matches(|c: char| c == ' ' || c == '\t');
+    let Some((scheme, rest)) = url.split_once("://") else {
+        return url.to_owned();
+    };
+    let end = rest.find(['/', '\\', '?', '#']).unwrap_or(rest.len());
+    let (authority, tail) = rest.split_at(end);
+    let host_port = authority.rsplit_once('@').map_or(authority, |(_, hp)| hp);
+    // an empty port (`host:`) is the default one: not written
+    let host_port = host_port.strip_suffix(':').unwrap_or(host_port);
+    let path_end = tail.find(['?', '#']).unwrap_or(tail.len());
+    let path = tail[..path_end].replace('\\', "/");
+    let path = if path.is_empty() { "/" } else { &path };
+    format!("{scheme}://{host_port}{path}")
+}
+
 impl App {
     /// Connects the browser link (step 5.2): from now on the events of `link` (sent to the app
     /// as [`Event::Browser`](crate::Event::Browser)) are served, and the browsers approved
@@ -871,7 +893,8 @@ impl App {
         if SiteUrl::parse(url).is_none() {
             return Response::Error(ErrorCode::Malformed);
         }
-        let host = host_of(url);
+        let url = stored_url(url);
+        let host = host_of(&url);
         let title = title.filter(|t| !t.trim().is_empty()).unwrap_or(&host);
         let Some(db) = self.db.as_mut() else {
             return Response::Error(ErrorCode::Locked);
@@ -882,7 +905,7 @@ impl App {
             .title(title)
             .username(username)
             .password(password.expose())
-            .url(url);
+            .url(&url);
         match vault.create_entry(root, &fields) {
             Ok(id) => {
                 self.after_mutation();
@@ -999,5 +1022,42 @@ mod tests {
         assert_eq!(host_of("http://user:pw@a.example:8080/x"), "a.example");
         assert_eq!(host_of("https://a.example#top"), "a.example");
         assert_eq!(host_of("https://[::1]:8443/"), "[::1]");
+    }
+
+    #[test]
+    fn a_saved_url_keeps_scheme_host_port_and_path_only() {
+        let cases = [
+            (
+                "https://www.example.com/login?next=/home&token=abc#frag",
+                "https://www.example.com/login",
+            ),
+            (
+                "https://example.com/cb#access_token=xyz",
+                "https://example.com/cb",
+            ),
+            (
+                "https://user:pw@a.example:8443/sign-in",
+                "https://a.example:8443/sign-in",
+            ),
+            (
+                "https://example.com@evil.example/x",
+                "https://evil.example/x",
+            ),
+            ("https://a.example", "https://a.example/"),
+            ("https://a.example?x=1", "https://a.example/"),
+            ("https://a.example#top", "https://a.example/"),
+            ("http://a.example:/p", "http://a.example/p"),
+            ("https://a.example\\p\\q?x", "https://a.example/p/q"),
+            ("https://[::1]:8443/x?y", "https://[::1]:8443/x"),
+            ("  https://a.example/p  ", "https://a.example/p"),
+            ("https://a.example/p/;v=1", "https://a.example/p/;v=1"),
+        ];
+        for (input, want) in cases {
+            assert!(SiteUrl::parse(input).is_some(), "{input} is a page URL");
+            let got = stored_url(input);
+            assert_eq!(got, want, "{input}");
+            // what is stored is still a URL of the same site
+            assert!(SiteUrl::parse(&got).is_some(), "{got} parses");
+        }
     }
 }

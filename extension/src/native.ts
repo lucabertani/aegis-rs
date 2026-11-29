@@ -2,7 +2,7 @@
 // time, `open` afterwards), then matches responses to requests. Browser APIs come in through
 // small interfaces so the tests can drive it with a fake server.
 
-import { fromBase64, fromHex, toBase64, toHex, type Bytes } from "./bytes.ts";
+import type { Bytes } from "./bytes.ts";
 import { KEY_LEN, randomBytes } from "./crypto.ts";
 import type { Event, Request, Response } from "./message.ts";
 import { ClientSession } from "./session.ts";
@@ -257,26 +257,4 @@ export function isAppUnavailable(e: unknown): boolean {
 export function appStateAfter(e: unknown): AppState {
   if (e === null) return "connected";
   return isAppUnavailable(e) ? "app_unavailable" : "error";
-}
-
-const STORAGE_KEY = "pairing";
-
-/** The pairing in `storage.local`: id in hex, key in base64. */
-export function chromeStorage(area: { get(key: string): Promise<Record<string, unknown>>; set(items: Record<string, unknown>): Promise<void>; remove(key: string): Promise<void> }): PairingStorage {
-  return {
-    async load() {
-      const stored = (await area.get(STORAGE_KEY))[STORAGE_KEY];
-      if (typeof stored !== "object" || stored === null) return null;
-      const { id, key } = stored as { id?: unknown; key?: unknown };
-      const idBytes = typeof id === "string" ? fromHex(id) : null;
-      const keyBytes = typeof key === "string" ? fromBase64(key) : null;
-      return idBytes && keyBytes && keyBytes.length === KEY_LEN ? { id: idBytes, key: keyBytes } : null;
-    },
-    async save(pairing) {
-      await area.set({ [STORAGE_KEY]: { id: toHex(pairing.id), key: toBase64(pairing.key) } });
-    },
-    async clear() {
-      await area.remove(STORAGE_KEY);
-    },
-  };
 }

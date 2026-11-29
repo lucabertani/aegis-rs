@@ -23,6 +23,8 @@ export interface Strings {
   alreadyFilled: string;
   /** Shown for a login without a username. */
   noUsername: string;
+  /** Above a single login that was not filled at once (D108/610): the page's host, in Punycode. */
+  fillOn: (host: string) => string;
   /** The toolbar popup (step 6.5). */
   popup: PopupStrings;
   /** The bar that proposes to save or update a login (step 6.6). */
@@ -33,8 +35,8 @@ export interface BarStrings {
   /** Accessible name of the bar. */
   label: string;
   saveTitle: string;
-  /** "Username on host". */
-  saveBody: (username: string, host: string) => string;
+  /** "Username on host"; null when the bar is drawn on another site than the login's (D108/612). */
+  saveBody: (username: string | null, host: string) => string;
   updateTitle: string;
   updateBody: (username: string | null, host: string) => string;
   chooseTitle: (host: string) => string;
@@ -102,6 +104,7 @@ const EN: Strings = {
   tooLong: (limit) => `This field accepts only ${limit} characters, so Aegis did not fill the form.`,
   alreadyFilled: "Field already filled: Aegis left it as it is.",
   noUsername: "(no username)",
+  fillOn: (host) => `Fill on ${host}?`,
   popup: {
     title: "Aegis",
     connecting: "Connecting to Aegis…",
@@ -130,7 +133,7 @@ const EN: Strings = {
   bar: {
     label: "Aegis",
     saveTitle: "Save this login in Aegis?",
-    saveBody: (username, host) => `${username} on ${host}`,
+    saveBody: (username, host) => (username === null ? `A login for ${host}.` : `${username} on ${host}`),
     updateTitle: "Update the password in Aegis?",
     updateBody: (username, host) => (username === null ? `The password for ${host} changed.` : `${username} on ${host}`),
     chooseTitle: (host) => `Which login on ${host} did you change?`,
@@ -169,6 +172,7 @@ const IT: Strings = {
   tooLong: (limit) => `Questo campo accetta solo ${limit} caratteri: Aegis non ha compilato il modulo.`,
   alreadyFilled: "Campo già compilato: Aegis l'ha lasciato com'è.",
   noUsername: "(senza nome utente)",
+  fillOn: (host) => `Compilare su ${host}?`,
   popup: {
     title: "Aegis",
     connecting: "Connessione ad Aegis…",
@@ -197,7 +201,7 @@ const IT: Strings = {
   bar: {
     label: "Aegis",
     saveTitle: "Salvare questo accesso in Aegis?",
-    saveBody: (username, host) => `${username} su ${host}`,
+    saveBody: (username, host) => (username === null ? `Un accesso a ${host}.` : `${username} su ${host}`),
     updateTitle: "Aggiornare la password in Aegis?",
     updateBody: (username, host) => (username === null ? `La password di ${host} è cambiata.` : `${username} su ${host}`),
     chooseTitle: (host) => `Quale accesso di ${host} hai cambiato?`,

@@ -4,7 +4,8 @@
 
 import { onCommand } from "./commands.ts";
 import { Gateway } from "./gateway.ts";
-import { Connection, HOST_NAME, appStateAfter, chromeStorage, type AppState, type NativePort } from "./native.ts";
+import { Connection, HOST_NAME, appStateAfter, type AppState, type NativePort } from "./native.ts";
+import { indexedDbStore, pairingStorage } from "./pairing-store.ts";
 import { POPUP_CHANGED } from "./popup-protocol.ts";
 import { PopupService, fromExtensionPage, type PairingWatch } from "./popup-service.ts";
 import { sessionOnce } from "./once.ts";
@@ -13,6 +14,12 @@ import { sessionRemembered } from "./remembered.ts";
 const PAIRING_NAMES = { firefox: "Firefox", chrome: "Chrome", edge: "Edge" } as const;
 
 let current: Promise<Connection> | null = null;
+
+/**
+ * The pairing key, in the IndexedDB of the extension's origin, out of the content scripts' reach
+ * (D108/614, see pairing-store.ts); moved there from `storage.local` on the first load.
+ */
+const pairingStore = pairingStorage(indexedDbStore(indexedDB), chrome.storage.local);
 
 /** The last known state of the app: "app_unavailable" when `nm-host` says the app is not running. */
 let appState: AppState = "error";
@@ -36,7 +43,7 @@ function popupChanged(): void {
 function connection(): Promise<Connection> {
   current ??= Connection.open({
     connect: () => chrome.runtime.connectNative(HOST_NAME) as unknown as NativePort,
-    storage: chromeStorage(chrome.storage.local),
+    storage: pairingStore,
     browser: __AEGIS_BROWSER__,
     extension: __AEGIS_VERSION__,
     pairingName: PAIRING_NAMES[__AEGIS_BROWSER__],

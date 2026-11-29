@@ -41,7 +41,8 @@ export async function until(check: () => boolean, what: string, timeoutMs = 2000
   }
 }
 
-export const login = (entry: string, title: string, username: string): Login => ({ entry, title, username, match: "domain", totp: false });
+/** A login of the very host of the test pages (`match: "host"`); `match` changes how well it matches (D108/610). */
+export const login = (entry: string, title: string, username: string, match: Login["match"] = "host"): Login => ({ entry, title, username, match, totp: false });
 
 /** A login whose entry has a TOTP (the app tells it in `get_logins`; the code is asked for separately). */
 export const loginTotp = (entry: string, title: string, username: string): Login => ({ ...login(entry, title, username), totp: true });

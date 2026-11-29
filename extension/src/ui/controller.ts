@@ -1,5 +1,6 @@
 // Ties the detector, the overlay and the background together: icon click or Alt+ArrowDown on a
-// login field asks the background for the logins; one match fills at once, several open the menu,
+// login field asks the background for the logins; one match on the same host of an `https` page fills
+// at once, several (or one that matches only by domain, or a page on `http`: D108/610) open the menu,
 // and a locked database / a stopped app / no match are menu states of their own.
 //
 // The content script never holds a password before the user has chosen: the background sends
@@ -17,7 +18,8 @@ import {
   parseTotpReply,
   type Bridge,
   type FillReply,
-  type LoginItem,
+  type PageLogin,
+  type PageSite,
   type Part,
   type Problem,
   type ToBackground,
@@ -55,6 +57,23 @@ export const MIN_CODE_SECONDS = 3;
 const CODE_SLACK_MS = 500;
 
 const PART: Record<FieldInfo["step"], Part> = { single: "both", first: "username", second: "password" };
+
+/**
+ * Whether the only login of the page may be filled on the first click (D99), or the menu must open
+ * first (D108/610): only when it matches the very host (`host` or `path`) on an `https` page. A login
+ * that matches only by domain (another subdomain) or a page on plain `http` gets the menu, with the
+ * page's host above it, so the user sees where the password goes before it goes.
+ */
+export function fillsAtOnce(login: PageLogin, site: PageSite): boolean {
+  return site.secure && login.match !== "domain";
+}
+
+/** The menu for `logins`; a single one that is not filled at once carries the page's host (D108/610). */
+function menuOf(logins: readonly PageLogin[], site: PageSite): MenuView {
+  const items = logins.map((l) => ({ id: l.entry, title: l.title, username: l.username }));
+  const [only] = logins;
+  return logins.length === 1 && only && !fillsAtOnce(only, site) ? { kind: "items", items, host: site.host } : { kind: "items", items };
+}
 
 export class Controller {
   readonly #options: ControllerOptions;
@@ -290,26 +309,26 @@ export class Controller {
     clearTimeout(timer);
     if (token !== this.#token) return;
     if (reply.state !== "ok") return this.#show(field, reply.state);
-    const { logins, remembered } = reply;
-    if (isCode) return this.#offerCodes(field, logins, remembered, fresh, token);
+    const { logins, remembered, site } = reply;
+    if (isCode) return this.#offerCodes(field, logins, remembered, site, fresh, token);
     // Second step of a two-step login: the entry chosen on the first step, when there is one.
     const known = fresh && info?.step === "second" && remembered !== null ? remembered : null;
     if (known !== null) return void (await this.#fill(field, known, token));
     if (logins.length === 0) return this.#show(field, "empty");
     const [only] = logins;
-    if (fresh && logins.length === 1 && only) return void (await this.#fill(field, only.entry, token));
-    this.#show(field, "items", { kind: "items", items: logins.map((l) => ({ id: l.entry, title: l.title, username: l.username })) });
+    if (fresh && logins.length === 1 && only && fillsAtOnce(only, site)) return void (await this.#fill(field, only.entry, token));
+    this.#show(field, "items", menuOf(logins, site));
   }
 
   /** The menu of a code field: the logins that have a TOTP; the one remembered from the login page or the only one fills at once. */
-  async #offerCodes(field: Element, logins: LoginItem[], remembered: string | null, fresh: boolean, token: number): Promise<void> {
+  async #offerCodes(field: Element, logins: PageLogin[], remembered: string | null, site: PageSite, fresh: boolean, token: number): Promise<void> {
     const withCode = logins.filter((l) => l.totp);
     const known = fresh && remembered !== null && withCode.some((l) => l.entry === remembered) ? remembered : null;
     if (known !== null) return void (await this.#fillCode(field, known, token));
     const [only] = withCode;
     if (!only) return this.#show(field, logins.length === 0 ? "empty" : "no_totp");
-    if (fresh && withCode.length === 1) return void (await this.#fillCode(field, only.entry, token));
-    this.#show(field, "items", { kind: "items", items: withCode.map((l) => ({ id: l.entry, title: l.title, username: l.username })) });
+    if (fresh && withCode.length === 1 && fillsAtOnce(only, site)) return void (await this.#fillCode(field, only.entry, token));
+    this.#show(field, "items", menuOf(withCode, site));
   }
 
   async #choose(entry: string): Promise<void> {

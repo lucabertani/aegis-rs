@@ -10,6 +10,23 @@ export interface LoginItem {
   totp: boolean;
 }
 
+/** How well a login matches the page, as the app says in `get_logins` (docs/protocol.md). */
+export type Match = "path" | "host" | "domain";
+
+/** A login for the menu of the page: also how well it matches (step 6.10, D108/610). */
+export interface PageLogin extends LoginItem {
+  match: Match;
+}
+
+/**
+ * The page the logins are for, as the BACKGROUND read it from `sender.url` (never from the page):
+ * `host` is `URL.host`, so in Punycode and with the port when it is not the default; `secure` is `https`.
+ */
+export interface PageSite {
+  host: string;
+  secure: boolean;
+}
+
 /** Which parts of the credentials the content script is allowed to receive. */
 export type Part = "username" | "password" | "both";
 
@@ -46,7 +63,7 @@ export const MAX_CAPTURED = 16 * 1024;
 /** Failures a menu shows as a state of its own. */
 export type Problem = "locked" | "app_unavailable" | "blocked" | "error";
 
-export type LoginsReply = { state: "ok"; logins: LoginItem[]; remembered: string | null } | { state: Problem };
+export type LoginsReply = { state: "ok"; logins: PageLogin[]; remembered: string | null; site: PageSite } | { state: Problem };
 
 export type TotpReply = { state: "ok"; code: string; expiresIn: number } | { state: Problem | "no_totp" };
 
@@ -119,12 +136,16 @@ function problem(state: unknown): Problem {
 export function parseLoginsReply(reply: unknown): LoginsReply {
   if (!isRecord(reply) || reply.state !== "ok") return { state: problem(isRecord(reply) ? reply.state : null) };
   if (!Array.isArray(reply.logins)) return { state: "error" };
-  const logins: LoginItem[] = [];
+  const site = reply.site;
+  if (!isRecord(site) || typeof site.host !== "string" || typeof site.secure !== "boolean") return { state: "error" };
+  const logins: PageLogin[] = [];
   for (const item of reply.logins) {
     if (!isRecord(item) || typeof item.entry !== "string" || typeof item.title !== "string" || typeof item.username !== "string") return { state: "error" };
-    logins.push({ entry: item.entry, title: item.title, username: item.username, totp: item.totp === true });
+    // Anything but a known quality counts as the weakest: the menu opens instead of filling at once.
+    const match: Match = item.match === "path" || item.match === "host" ? item.match : "domain";
+    logins.push({ entry: item.entry, title: item.title, username: item.username, totp: item.totp === true, match });
   }
-  return { state: "ok", logins, remembered: typeof reply.remembered === "string" ? reply.remembered : null };
+  return { state: "ok", logins, remembered: typeof reply.remembered === "string" ? reply.remembered : null, site: { host: site.host, secure: site.secure } };
 }
 
 /** Reads the background's answer to `aegis.totp`; a malformed one counts as `error`. */
@@ -151,8 +172,8 @@ export interface ProposalTarget {
 }
 
 export type ProposalView =
-  /** Save a new login. */
-  | { kind: "save"; host: string; username: string }
+  /** Save a new login. `username` null: the bar is on a page of another host and does not show it (D108/612). */
+  | { kind: "save"; host: string; username: string | null }
   /** Replace the password of one of `targets` (one, or several to choose from). */
   | { kind: "update"; host: string; username: string | null; targets: ProposalTarget[] }
   /** The database is locked: the credentials wait for the user to unlock it. */
@@ -200,7 +221,7 @@ export function parseProposalReply(reply: unknown): ProposalReply {
   const { kind, host, username } = reply.view;
   switch (kind) {
     case "save":
-      return typeof username === "string" ? { state: "ok", view: { kind, host, username } } : { state: "error" };
+      return typeof username === "string" || username === null ? { state: "ok", view: { kind, host, username } } : { state: "error" };
     case "update": {
       const targets = parseTargets(reply.view.targets);
       if (!targets || targets.length === 0 || (username !== null && typeof username !== "string")) return { state: "error" };

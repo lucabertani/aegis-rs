@@ -666,10 +666,97 @@ test("the credentials save for the site they were typed on, even if the bar is d
   await submitLogin(b, "carol@new.test", "pw-redirect");
   const next = await navigate(b, "welcome.html", "https://accounts.other.test/home");
   await until(() => next.bar !== null, "the bar");
-  assert.match(next.barText, /on example\.test/, "it says which site");
+  assert.match(next.barText, /A login for example\.test\./, "it says which site");
+  assert.doesNotMatch(next.barText, /carol/, "D108/612: no username on a page of another host");
   next.click(next.barButton(/^Save$/));
   await until(() => b.state.stored.length === 1, "saved");
-  assert.equal((b.state.stored[0] as { url: string }).url, URL_A);
+  assert.deepEqual(b.state.stored[0], { type: "save_login", url: URL_A, username: "carol@new.test", password: "pw-redirect" }, "the username is still saved");
+});
+
+test("D108/613: save_login carries scheme, host, port and path only: no query, fragment or credentials of the URL", async () => {
+  const b = new Browser();
+  const p = await b.open("classic-form.html", { url: "https://dora:pw@example.test:8443/sign-in?token=one-time#access_token=t0k" });
+  p.type("#u", "carol@new.test");
+  p.type("#p", "pw-carol");
+  p.submit("#login");
+  await answered(p);
+  const next = await navigate(b, "welcome.html", "https://example.test:8443/home");
+  await until(() => next.bar !== null, "the bar");
+  next.click(next.barButton(/^Save$/));
+  await until(() => b.state.stored.length === 1, "saved");
+  assert.deepEqual(b.state.stored[0], { type: "save_login", url: "https://example.test:8443/sign-in", username: "carol@new.test", password: "pw-carol" });
+  // The site's logins and the comparison still use the page's own URL, as the browser gave it.
+  assert.equal((b.app.requests[0] as { url: string }).url, "https://dora:pw@example.test:8443/sign-in?token=one-time#access_token=t0k");
+});
+
+test("D108/612: on a page of another host the update bar has no username and no titles; a choice among several is not drawn", async () => {
+  // One entry to update: drawn, without the username or the title, and it updates that entry.
+  const b = new Browser();
+  b.state.logins = [login(A, "Example work", "alice@work.test")];
+  await submitLogin(b, "alice@work.test", "a-new-one");
+  const next = await navigate(b, "welcome.html", "https://accounts.other.test/home");
+  await until(() => next.bar !== null, "the bar");
+  assert.match(next.barText, /Update the password in Aegis\?/);
+  assert.match(next.barText, /The password for example\.test changed\./);
+  assert.doesNotMatch(next.barText, /alice|Example work/);
+  const pending = next.replies.find((r) => (r as { view?: unknown }).view !== undefined);
+  assert.doesNotMatch(JSON.stringify(pending), /alice|Example work/, "not even in the reply to the other site's content script");
+  next.click(next.barButton(/^Update password$/));
+  await until(() => b.state.stored.length === 1, "updated");
+  assert.deepEqual(b.state.stored[0], { type: "update_password", url: URL_A, entry: A, password: "a-new-one" });
+
+  // Several entries (a change-password page): no bar on the other host; the proposal is still held.
+  const two = new Browser();
+  const p = await two.open("change-password.html");
+  p.type("#new", "brand-new");
+  p.type("#again", "brand-new");
+  p.submit("#change");
+  await answered(p);
+  const other = await navigate(two, "welcome.html", "https://accounts.other.test/home");
+  await until(() => other.replies.some((r) => (r as { state?: string }).state === "none"), "asked, nothing to draw");
+  assert.equal(other.bar, null);
+  assert.equal(two.gateway.proposals.held, 1);
+  // Back on the login's host (same port too): the choice is drawn with its titles.
+  const back = await navigate(two, "welcome.html", "https://example.test/done");
+  await until(() => back.bar !== null, "the bar on the login's host");
+  assert.match(back.barText, /Example home \(bob@home\.test\)/);
+});
+
+test("D108/612: the same host on another port is another site for the bar", async () => {
+  const b = new Browser();
+  await submitLogin(b, "carol@new.test", "pw");
+  const next = await navigate(b, "welcome.html", "https://example.test:8443/home");
+  await until(() => next.bar !== null, "the bar");
+  assert.doesNotMatch(next.barText, /carol/);
+});
+
+test("D108/612: the username of a first step is not used by a second step on another host of the same tab", async () => {
+  const b = new Browser();
+  const one = await b.open("two-step-first.html", { url: "https://a.example.test/login" });
+  one.type("#id", "carol@new.test");
+  one.submit("form");
+  await until(() => steps(one).length === 1, "step captured");
+
+  const two = await b.open("two-step-second.html", { url: "https://b.example.test/password" });
+  two.type("#pw", "second-step-pw");
+  two.submit("form");
+  await answered(two);
+  assert.deepEqual(two.replies.at(-1), { state: "ok", pending: false }, "no username known for b: nothing to propose");
+  assert.equal(b.gateway.proposals.held, 0, "and no password held");
+
+  // The same host still works: first step again on a, second step on a.
+  const again = await b.open("two-step-first.html", { url: "https://a.example.test/login" });
+  again.type("#id", "carol@new.test");
+  again.submit("form");
+  await until(() => steps(again).length === 1, "step captured again");
+  const same = await b.open("two-step-second.html", { url: "https://a.example.test/password" });
+  same.type("#pw", "second-step-pw");
+  same.submit("form");
+  await answered(same);
+  assert.deepEqual(same.replies.at(-1), { state: "ok", pending: true });
+  const next = await navigate(b, "welcome.html", "https://a.example.test/home");
+  await until(() => next.bar !== null, "the bar");
+  assert.match(next.barText, /carol@new\.test on a\.example\.test/);
 });
 
 test("the password is never written to storage.session: only the first-step entry id is", async () => {

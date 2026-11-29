@@ -10,7 +10,7 @@ import { drawnForUser } from "./guard.ts";
 import type { Strings } from "./strings.ts";
 
 export type BarView =
-  | { kind: "save"; host: string; username: string }
+  | { kind: "save"; host: string; username: string | null }
   | { kind: "update"; host: string; username: string | null; targets: readonly ProposalTarget[] }
   | { kind: "locked"; host: string }
   | { kind: "waiting"; host: string }
@@ -222,7 +222,8 @@ export class ProposalBar {
       case "update":
         this.#text(bar, "title", view.targets.length > 1 ? s.chooseTitle(view.host) : s.updateTitle);
         if (view.targets.length === 1) {
-          this.#text(bar, "body", s.updateBody(view.username ?? view.targets[0]?.username ?? null, view.host));
+          // A target without a username (or one stripped for another site, D108/612) says only the host.
+          this.#text(bar, "body", s.updateBody(view.username ?? (view.targets[0]?.username || null), view.host));
           this.#button(actions, s.update, true, () => this.#handlers.onAccept(view.targets[0]?.entry ?? null));
         } else {
           actions.classList.add("column");

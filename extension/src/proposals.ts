@@ -14,7 +14,13 @@
 // The URL sent to the app is the sender's, taken when the form was submitted (the main frame, checked by
 // the gateway): never a field of a message. After a navigation the bar may be drawn by a page of
 // another site (a login that redirects); the save still goes to the site the credentials were typed on,
-// and the bar names that site.
+// and the bar names that site. On a page of another host the bar carries no username and no titles of
+// entries (D108/612): only "save / update the login of `host`?". An update with several entries to choose
+// from cannot be asked that way, so it is not drawn there (question 620); it is if a page of the login's
+// host asks again.
+//
+// The username of the first step of a two-step login serves only a second step on the same host
+// (D108/612): a second step on another site in the same tab does not get it.
 //
 // "Was the password changed?" is answered by the app, with `check_password` for the entry that has the
 // same username (step 5.7, D102/531): the typed password goes to the app, which answers yes or no; the
@@ -23,7 +29,7 @@
 // The app is not running: the bar says so once per browser session (D102/536, `unavailableOnce`); after
 // that such a proposal is dropped without a word.
 
-import type { AnswerReply, CaptureForm, CaptureReply, ProposalReply, ProposalTarget, Push, ToBackground } from "./bridge.ts";
+import type { AnswerReply, CaptureForm, CaptureReply, ProposalReply, ProposalTarget, ProposalView, Push, ToBackground } from "./bridge.ts";
 import type { Link, Target, Where } from "./gateway.ts";
 import type { Event, Login, Request, Response } from "./message.ts";
 import { isAppUnavailable } from "./native.ts";
@@ -63,7 +69,10 @@ type Stage = "analysing" | "save" | "update" | "locked" | "app_unavailable" | "e
 interface Pending {
   tab: number;
   url: string;
+  /** The hostname, for the bar's texts. */
   host: string;
+  /** `URL.host` (with the port): pages of another one get the bar without username or titles (D108/612). */
+  site: string;
   form: CaptureForm;
   username: string | null;
   /** Null once dropped. */
@@ -94,10 +103,47 @@ function hostOf(url: string): string {
   }
 }
 
+/** `URL.host`: host and port, the unit "same site" is decided on for the bar and the first step (D108/612). */
+function siteKey(url: string): string {
+  try {
+    return new URL(url).host;
+  } catch {
+    return "";
+  }
+}
+
+/**
+ * The URL a new entry is saved with (D108/613): `scheme://host[:port]/path`, without user information,
+ * query or fragment. `URL.host` is in Punycode and leaves out the default port, as the browser shows it.
+ */
+export function savedUrl(url: string): string {
+  try {
+    const u = new URL(url);
+    return `${u.protocol}//${u.host}${u.pathname}`;
+  } catch {
+    return url;
+  }
+}
+
+/** The bar for a page of another host: no username, no titles of entries (D108/612). Null: it cannot be drawn there. */
+function forAnotherSite(view: ProposalView): ProposalView | null {
+  switch (view.kind) {
+    case "save":
+      return { kind: "save", host: view.host, username: null };
+    case "update": {
+      const [only] = view.targets;
+      if (view.targets.length !== 1 || !only) return null; // a choice without titles is no choice (question 620)
+      return { kind: "update", host: view.host, username: null, targets: [{ entry: only.entry, title: "", username: "" }] };
+    }
+    default:
+      return view;
+  }
+}
+
 export class Proposals {
   readonly #options: ProposalsOptions;
   readonly #pending = new Map<number, Pending>();
-  readonly #steps = new Map<number, { username: string; until: number }>();
+  readonly #steps = new Map<number, { username: string; site: string; until: number }>();
   readonly #unavailableOnce: OnceFlag;
 
   constructor(options: ProposalsOptions) {
@@ -127,6 +173,7 @@ export class Proposals {
       tab,
       url: where.url,
       host: hostOf(where.url),
+      site: siteKey(where.url),
       form: message.form,
       username: message.username,
       password: message.password,
@@ -160,7 +207,7 @@ export class Proposals {
       if (oldest === undefined) break;
       this.#steps.delete(oldest);
     }
-    this.#steps.set(tab, { username, until: now + (this.#options.stepMs ?? STEP_MS) });
+    this.#steps.set(tab, { username, site: siteKey(where.url), until: now + (this.#options.stepMs ?? STEP_MS) });
     return { state: "ok", pending: false };
   }
 
@@ -180,15 +227,24 @@ export class Proposals {
       }
       if (this.#pending.get(p.tab) !== p) return { state: "none" };
     }
-    p.shown = true;
+    let view: ProposalView;
     switch (p.stage) {
       case "save":
-        return { state: "ok", view: { kind: "save", host: p.host, username: p.username ?? "" } };
+        view = { kind: "save", host: p.host, username: p.username ?? "" };
+        break;
       case "update":
-        return { state: "ok", view: { kind: "update", host: p.host, username: p.username, targets: p.targets } };
+        view = { kind: "update", host: p.host, username: p.username, targets: p.targets };
+        break;
       default:
-        return { state: "ok", view: { kind: p.stage, host: p.host } };
+        view = { kind: p.stage, host: p.host };
     }
+    if (siteKey(where.url) !== p.site) {
+      const stripped = forAnotherSite(view);
+      if (stripped === null) return { state: "none" };
+      view = stripped;
+    }
+    p.shown = true;
+    return { state: "ok", view };
   }
 
   /** The user answered. The URL and the credentials are the ones kept when the form was submitted. */
@@ -233,7 +289,8 @@ export class Proposals {
     let request: Request;
     if (p.stage === "save") {
       if (p.username === null) return { state: "gone" };
-      request = { type: "save_login", url: p.url, username: p.username, password };
+      // Only what the entry keeps (D108/613): the app trims the URL too, this keeps the rest off the pipe.
+      request = { type: "save_login", url: savedUrl(p.url), username: p.username, password };
     } else {
       const entry = chosen ?? (p.targets.length === 1 ? (p.targets[0]?.entry ?? null) : null);
       if (entry === null || !p.targets.some((t) => t.entry === entry)) return { state: "error" };
@@ -409,7 +466,8 @@ export class Proposals {
   /** The username of the first step: the one submitted there, or else the one of the entry chosen with Aegis. */
   async #earlierUsername(p: Pending, logins: readonly Login[]): Promise<string | null> {
     const step = this.#steps.get(p.tab);
-    if (step && step.until >= this.#options.now()) return step.username;
+    // Only a second step on the host of the first (D108/612): another site never gets that username.
+    if (step && step.until >= this.#options.now() && step.site === p.site) return step.username;
     let entry: string | null = null;
     try {
       entry = await this.#options.recall(p.tab);
