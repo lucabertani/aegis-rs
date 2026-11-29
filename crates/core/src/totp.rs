@@ -33,7 +33,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use hmac::{Hmac, KeyInit, Mac};
 use sha1::Sha1;
 use sha2::{Sha256, Sha512};
-use zeroize::Zeroizing;
+use zeroize::{Zeroize, Zeroizing};
 
 /// Period in seconds when a URI does not give one.
 pub const DEFAULT_PERIOD: u32 = 30;
@@ -770,7 +770,52 @@ fn hmac_digest<M: Mac + KeyInit>(key: &[u8], message: &[u8]) -> Zeroizing<Vec<u8
 }
 
 /// RFC 4226 HOTP with dynamic truncation: the 31-bit value, before the reduction modulo 10^digits.
+///
+/// The computation runs in stack frames of its own, which are overwritten once it has returned:
+/// the `hmac` crate pads the key into a block on the stack (`get_der_key`) and XORs it with the
+/// pads there, and wipes none of it. Measured in a release build (step 1.14): with the HMAC
+/// inlined into [`TotpConfig::code_at`], the padded plain key sat in that frame and one copy
+/// stayed in dead stack after the code was returned; in a frame of its own but not overwritten,
+/// the key XORed with a pad stayed instead (as secret as the key). The same remedy as
+/// `scrubbed` in `vendor/keepass/src/secure.rs` on the open and save paths.
 fn hotp(algorithm: Algorithm, key: &[u8], counter: u64) -> u32 {
+    let value = run_below(|| hotp_unscrubbed(algorithm, key, counter));
+    scrub_stack();
+    value
+}
+
+/// Bytes of stack overwritten after a code is computed: the HMAC frames (block-sized key pads,
+/// hash states, message schedules) take a few hundred bytes to a few KiB; 16 KiB is a wide margin
+/// and the scrub costs microseconds.
+const STACK_SCRUB_BYTES: usize = 16 * 1024;
+
+/// Keeps the frames of `work` at least `FRAME_GAP` bytes below the caller, so that the area that
+/// `scrub_stack`, called from the same caller, overwrites (it starts a little below the caller,
+/// after its own return address and saved registers) covers the topmost bytes of those frames too.
+#[inline(never)]
+fn run_below<R>(work: impl FnOnce() -> R) -> R {
+    let gap = [0u8; FRAME_GAP];
+    std::hint::black_box(&gap);
+    run_in_own_frame(work)
+}
+
+const FRAME_GAP: usize = 512;
+
+/// A frame of its own for `work`: an optimized build cannot inline it into the caller, whose
+/// frame a scrub running below it could not reach.
+#[inline(never)]
+fn run_in_own_frame<R>(work: impl FnOnce() -> R) -> R {
+    work()
+}
+
+#[inline(never)]
+fn scrub_stack() {
+    let mut area = [0u8; STACK_SCRUB_BYTES];
+    area.zeroize();
+    std::hint::black_box(&area);
+}
+
+fn hotp_unscrubbed(algorithm: Algorithm, key: &[u8], counter: u64) -> u32 {
     let message = counter.to_be_bytes();
     let mac = match algorithm {
         Algorithm::Sha1 => hmac_digest::<Hmac<Sha1>>(key, &message),
