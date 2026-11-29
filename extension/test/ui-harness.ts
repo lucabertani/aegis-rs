@@ -42,6 +42,9 @@ export async function until(check: () => boolean, what: string, timeoutMs = 2000
 
 export const login = (entry: string, title: string, username: string): Login => ({ entry, title, username, match: "domain", totp: false });
 
+/** A login whose entry has a TOTP (the app tells it in `get_logins`; the code is asked for separately). */
+export const loginTotp = (entry: string, title: string, username: string): Login => ({ ...login(entry, title, username), totp: true });
+
 export const TWO = [login(A, "Example work", "alice@work.test"), login(B, "Example home", "bob@home.test")];
 
 /** What the app does: the state tests change while they run. */
@@ -53,6 +56,10 @@ export class AppState {
   connects = 0;
   /** The password saved for an entry: what `get_credentials` answers (step 6.6 compares with it). */
   passwordOf = (entry: string): string => `secret-of-${entry.slice(0, 1)}`;
+  /** The TOTP the app answers for an entry (`get_totp`); an entry that is not here has none (`no_totp`). */
+  totps = new Map<string, { code: string; expires_in: number }>();
+  /** `get_totp` requests, for tests that check when the code was asked for. */
+  totpAsked: string[] = [];
   /** `save_login` and `update_password` the app accepted, in order. */
   stored: Request[] = [];
   respond = (request: Request): Response => {
@@ -68,7 +75,18 @@ export class AppState {
       case "get_logins":
         return { type: "logins", logins: this.logins };
       case "get_credentials":
-        return { type: "credentials", entry: request.entry, username: `user-of-${request.entry.slice(0, 1)}`, password: this.passwordOf(request.entry) };
+        return {
+          type: "credentials",
+          entry: request.entry,
+          username: `user-of-${request.entry.slice(0, 1)}`,
+          password: this.passwordOf(request.entry),
+          ...(this.totps.has(request.entry) ? { totp: this.totps.get(request.entry)!.code } : {}),
+        };
+      case "get_totp": {
+        this.totpAsked.push(request.entry);
+        const t = this.totps.get(request.entry);
+        return t ? { type: "totp", code: t.code, expires_in: t.expires_in } : { type: "error", code: "no_totp" };
+      }
       case "status":
         return { type: "status", locked: false };
       default:
@@ -240,6 +258,10 @@ export interface PageOptions {
   tabId?: number;
   frameId?: number;
   language?: string;
+  /** Step 6.7: seconds left under which a code is not written (default: the real one). */
+  minCodeSeconds?: number;
+  /** Step 6.7: extra wait before the next code is asked for, in ms (default: the real one). */
+  codeSlackMs?: number;
   /** Default true: the test's events count as the user's. */
   trusted?: () => boolean;
   /** Time within which a second trigger of the same submission is ignored (default: the real one). */
@@ -303,6 +325,8 @@ export class Page {
       isTrusted,
       filled: this.filled,
       loadingDelayMs: 100_000,
+      minCodeSeconds: options.minCodeSeconds,
+      codeSlackMs: options.codeSlackMs,
     });
     this.controller.start();
     this.proposals = new ProposalController({ doc: this.doc, detector: this.detector, bridge, language: options.language ?? "en", isTrusted, watchMs: 400, pollMs: 10, savedMs: 300 });
@@ -387,6 +411,7 @@ export class Page {
   iconOf(field: Element): Element {
     const fields: Element[] = [];
     for (const g of this.detector.groups()) fields.push(...[g.username, g.password].filter((f): f is HTMLInputElement => f !== null));
+    for (const g of this.detector.otpGroups()) fields.push(g.fields[0]!);
     const icon = this.icons[fields.indexOf(field)];
     if (!icon) throw new Error("no icon for that field");
     return icon;

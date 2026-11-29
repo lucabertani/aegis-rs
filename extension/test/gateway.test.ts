@@ -24,8 +24,9 @@ test("the reply to the content script has titles and usernames, never a password
   const b = new Browser();
   const reply = await b.gateway.handle(logins, top("https://example.test/"));
   assert.ok(reply && reply.state === "ok" && "logins" in reply);
-  assert.deepEqual(Object.keys(reply.logins[0]!).sort(), ["entry", "title", "username"]);
-  assert.doesNotMatch(JSON.stringify(reply), /secret|password|totp|match/);
+  assert.deepEqual(Object.keys(reply.logins[0]!).sort(), ["entry", "title", "totp", "username"]);
+  assert.equal(reply.logins[0]!.totp, false, "only the flag, never a code");
+  assert.doesNotMatch(JSON.stringify(reply), /secret|password|match/);
 });
 
 test("credentials: only the part the step needs leaves the background", async () => {
@@ -107,7 +108,7 @@ test("bridge parsers are strict about what they accept", () => {
   assert.deepEqual(parseLoginsReply({ state: "weird" }), { state: "error" });
   assert.deepEqual(parseLoginsReply({ state: "ok", logins: [{ entry: A, title: "t", username: "u", password: "leak" }] }), {
     state: "ok",
-    logins: [{ entry: A, title: "t", username: "u" }],
+    logins: [{ entry: A, title: "t", username: "u", totp: false }],
     remembered: null,
   });
   assert.deepEqual(parseLoginsReply({ state: "ok", logins: [{ entry: A }] }), { state: "error" });

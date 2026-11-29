@@ -13,6 +13,7 @@ import {
   type ProposalReply,
   type Push,
   type ToBackground,
+  type TotpReply,
 } from "./bridge.ts";
 import type { Event, Request, Response } from "./message.ts";
 import { isAppUnavailable } from "./native.ts";
@@ -56,6 +57,12 @@ export interface GatewayOptions {
 }
 
 const REMEMBER_MS = 10 * 60 * 1000;
+/**
+ * Whether the entry chosen on a login page is remembered for the tab when it has a TOTP, so that the next
+ * page (the code of the second factor) fills without asking again. Off: only the first step of a two-step
+ * login is remembered, as in step 6.5 (question 540).
+ */
+const KEEP_FOR_TOTP = true;
 /** The most frames with a menu open that are tracked. */
 const MAX_LISTENING = 64;
 
@@ -106,7 +113,7 @@ export class Gateway {
    * Answers a message from a content script, or null when it is not for us. The URL used
    * for the app is `sender.url`: the browser's, never a field of the message.
    */
-  async handle(message: unknown, sender: Sender): Promise<LoginsReply | CredentialsReply | CaptureReply | ProposalReply | AnswerReply | null> {
+  async handle(message: unknown, sender: Sender): Promise<LoginsReply | CredentialsReply | TotpReply | CaptureReply | ProposalReply | AnswerReply | null> {
     if (sender.id !== this.#options.extensionId) return null;
     const parsed = parseToBackground(message);
     if (!parsed) return null;
@@ -121,6 +128,8 @@ export class Gateway {
         return this.#logins(parsed, where);
       case "aegis.credentials":
         return this.#credentials(parsed, where);
+      case "aegis.totp":
+        return this.#totp(parsed, where);
       case "aegis.capture":
         return this.#proposals.capture(where, parsed);
       case "aegis.capture-step":
@@ -172,7 +181,7 @@ export class Gateway {
       return { state: "locked" };
     }
     if (response.type !== "logins") return { state: "error" };
-    const logins = response.logins.map(({ entry, title, username }) => ({ entry, title, username }));
+    const logins = response.logins.map(({ entry, title, username, totp }) => ({ entry, title, username, totp }));
     const remembered = await this.#recall(where.target.tabId);
     return { state: "ok", logins, remembered: remembered !== null && logins.some((l) => l.entry === remembered) ? remembered : null };
   }
@@ -191,15 +200,36 @@ export class Gateway {
     // Only what this step needs leaves the background.
     const out: CredentialsReply = { state: "ok" };
     if (message.part !== "password") out.username = response.username;
+    // `totp` present: a code page may follow this one (step 6.7), so the choice is kept (`KEEP_FOR_TOTP`).
+    const codeMayFollow = KEEP_FOR_TOTP && response.totp !== undefined;
     if (message.part !== "username") {
       out.password = response.password;
-      await this.#remembered.delete(where.target.tabId).catch(() => undefined); // the second step is being filled: done
+      if (!codeMayFollow) await this.#remembered.delete(where.target.tabId).catch(() => undefined); // the second step is being filled: done
     }
-    if (message.remember) {
+    if (message.remember || codeMayFollow) {
       const now = this.#now();
       await this.#remembered.set(where.target.tabId, message.entry, now + (this.#options.rememberMs ?? REMEMBER_MS), now).catch(() => undefined);
     }
     return out;
+  }
+
+  /** The code of an entry, for the field of a second factor. The URL is the sender's; nothing is kept here. */
+  async #totp(message: Extract<ToBackground, { kind: "aegis.totp" }>, where: Where): Promise<TotpReply> {
+    const link = await this.#connect();
+    if (typeof link === "string") return { state: link };
+    let response: Response;
+    try {
+      response = await link.request({ type: "get_totp", url: where.url, entry: message.entry });
+    } catch {
+      return { state: "error" };
+    }
+    if (response.type === "error") {
+      if (response.code === "locked") return { state: "locked" };
+      return { state: response.code === "no_totp" ? "no_totp" : "error" };
+    }
+    if (response.type !== "totp") return { state: "error" };
+    await this.#remembered.delete(where.target.tabId).catch(() => undefined); // the code is out: the login is done
+    return { state: "ok", code: response.code, expiresIn: response.expires_in };
   }
 
   #now(): number {

@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Codes that are not a TOTP</title></head>
+<body>
+  <form id="sms" action="/sms" method="post">
+    <input name="sms_code" type="text" inputmode="numeric" maxlength="6">
+    <button type="submit">Confirm</button>
+  </form>
+  <form id="phone" action="/phone" method="post">
+    <input name="phone" type="tel" maxlength="8">
+    <button type="submit">Send</button>
+  </form>
+  <form id="card" action="/pay" method="post">
+    <input name="cvv" type="text" inputmode="numeric" maxlength="4" autocomplete="cc-csc">
+    <input name="zip" type="text" inputmode="numeric" maxlength="6">
+    <input name="promo_code" type="text" maxlength="6">
+    <button type="submit">Pay</button>
+  </form>
+  <form id="plain" action="/other" method="post">
+    <input name="token" type="text">
+    <input name="code" type="text">
+    <button type="submit">Go</button>
+  </form>
+</body></html>

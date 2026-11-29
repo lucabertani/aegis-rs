@@ -71,7 +71,7 @@ export function parseSnapshot(reply: unknown): Snapshot {
       const logins: LoginItem[] = [];
       for (const item of reply.logins) {
         if (!isRecord(item) || typeof item.entry !== "string" || typeof item.title !== "string" || typeof item.username !== "string") return { conn: "error" };
-        logins.push({ entry: item.entry, title: item.title, username: item.username });
+        logins.push({ entry: item.entry, title: item.title, username: item.username, totp: item.totp === true });
       }
       return { conn: "connected", locked: false, site, logins };
     }

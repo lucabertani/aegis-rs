@@ -17,8 +17,12 @@ import {
   LOGIN_CONTEXT,
   NEWSLETTER,
   NEW_PASSWORD,
+  NOT_OTP,
   OTHER_DATA,
   OTP,
+  OTP_CONTEXT,
+  OTP_STRONG,
+  OTP_WEAK,
   SEARCH,
   SUBSCRIBE_BUTTON,
   USERNAME_STRONG,
@@ -56,9 +60,20 @@ export interface PasswordForm {
   form: HTMLFormElement | null;
 }
 
+/**
+ * The field (or the row of one-digit boxes) that takes the code of a second factor (step 6.7). Not a
+ * login group: it has no username and no password, and is filled with the TOTP of an entry.
+ */
+export interface OtpGroup {
+  /** One field, or the boxes of a code spread over one-digit fields, in order. */
+  fields: HTMLInputElement[];
+  form: HTMLFormElement | null;
+}
+
 export interface Classified {
   logins: LoginGroup[];
   forms: PasswordForm[];
+  otps: OtpGroup[];
 }
 
 export interface ClassifyOptions {
@@ -117,7 +132,9 @@ function near(a: Info, b: Info): boolean {
 
 function inspect(el: HTMLInputElement, order: number, known: WeakSet<Element> | undefined): Info {
   const type = (el.getAttribute("type") ?? "").trim().toLowerCase();
-  const isPassword = type === "password" || (known?.has(el) === true && (type === "text" || type === ""));
+  const auto = (el.getAttribute("autocomplete") ?? "").toLowerCase().split(/\s+/).filter(Boolean);
+  // A "password" field that asks for a one-time code is a code field, not a password (step 6.7).
+  const isPassword = (type === "password" && !auto.includes("one-time-code")) || (known?.has(el) === true && (type === "text" || type === ""));
   const isText = !isPassword && TEXT_TYPES.has(type);
   const visible = isVisible(el);
   return {
@@ -128,7 +145,7 @@ function inspect(el: HTMLInputElement, order: number, known: WeakSet<Element> | 
     isText,
     visible,
     usable: visible && isUsable(el),
-    auto: (el.getAttribute("autocomplete") ?? "").toLowerCase().split(/\s+/).filter(Boolean),
+    auto,
     desc: `${describe(el)} ${labelText(el)}`,
   };
 }
@@ -244,6 +261,96 @@ function passwordForm(members: readonly Info[], texts: readonly Info[], claimed:
   };
 }
 
+const OTP_MIN_BOXES = 6;
+const OTP_MAX_BOXES = 8;
+/** Points a single field needs, with at least one hint from its name, label or surroundings, to count as a code field. */
+const OTP_MIN_SCORE = 2;
+const DIGITS_PLACEHOLDER = /^[0-9\u2022\u00b7*\s-]{4,10}$/;
+
+function ownText(i: Info): string {
+  return describe(i.el, ["name", "id", "placeholder", "aria-label", "formcontrolname"]) + " " + labelText(i.el);
+}
+
+function hasDigitHint(el: HTMLInputElement): boolean {
+  const mode = (el.getAttribute("inputmode") ?? "").toLowerCase();
+  const pattern = el.getAttribute("pattern") ?? "";
+  return mode === "numeric" || (el.getAttribute("type") ?? "").toLowerCase() === "number" || /^(\[0-9\]|\\d)/.test(pattern);
+}
+
+/** Could hold a code at all: usable, free, text-like (or a "password" asking for a one-time code), not SMS, phone, card... */
+function otpCandidate(i: Info, claimed: ReadonlySet<HTMLInputElement>): boolean {
+  if (claimed.has(i.el) || !i.usable) return false;
+  const type = (i.el.getAttribute("type") ?? "").trim().toLowerCase();
+  if (type === "password") return i.auto.includes("one-time-code");
+  if (type !== "number" && !TEXT_TYPES.has(type)) return false;
+  const otherData = i.auto.some((a) => a !== "one-time-code" && (BAD_AUTOCOMPLETE.has(a) || a.startsWith("cc-") || a.startsWith("tel") || a === "email" || a === "username"));
+  if (otherData || i.el.closest("[role=search]")) return false;
+  const own = ownText(i);
+  return !hasToken(own, NOT_OTP) && !hasToken(own, SEARCH) && !hasToken(own, NEWSLETTER);
+}
+
+function otpScore(i: Info, c: Element | null): number {
+  let score = 0;
+  let named = false;
+  if (i.auto.includes("one-time-code")) {
+    score += 3;
+    named = true;
+  }
+  const own = ownText(i);
+  if (hasToken(own, OTP_STRONG)) {
+    score += 3;
+    named = true;
+  } else {
+    const weak = new Set(tokens(own).filter((t) => OTP_WEAK.has(t)));
+    if (weak.size > 0) {
+      score += Math.min(weak.size, 2);
+      named = true;
+    }
+  }
+  if (hasDigitHint(i.el)) score += 1;
+  const max = i.el.maxLength;
+  if (max >= OTP_MIN_BOXES && max <= OTP_MAX_BOXES) score += 1;
+  if (DIGITS_PLACEHOLDER.test(i.el.getAttribute("placeholder") ?? "")) score += 1;
+  const around = c ? `${containerText(c)} ${(c.textContent ?? "").slice(0, 300)}` : "";
+  if (hasToken(around, OTP_CONTEXT)) {
+    score += 1;
+    named = true;
+  }
+  return named ? score : 0; // digits and a length alone do not make a code field
+}
+
+/** Rows of 6 to 8 one-digit boxes next to each other, and the single fields that look like a code field. */
+function findOtp(infos: readonly Info[], claimed: ReadonlySet<HTMLInputElement>): OtpGroup[] {
+  const groups: OtpGroup[] = [];
+  const used = new Set<HTMLInputElement>();
+  let row: Info[] = [];
+  const flush = (): void => {
+    const hint = row.some((i) => i.auto.includes("one-time-code") || hasDigitHint(i.el) || hasToken(ownText(i), OTP_STRONG) || tokens(ownText(i)).some((t) => OTP_WEAK.has(t)));
+    if (row.length >= OTP_MIN_BOXES && row.length <= OTP_MAX_BOXES && (row.length === OTP_MIN_BOXES || hint)) {
+      groups.push({ fields: row.map((i) => i.el), form: row[0]!.el.form });
+      for (const i of row) used.add(i.el);
+    }
+    row = [];
+  };
+  for (const i of infos) {
+    if (!i.visible) continue; // a hidden field between the boxes does not break the row
+    const box = otpCandidate(i, claimed) && i.el.maxLength === 1;
+    if (box && (row.length === 0 || near(row[0]!, i))) {
+      row.push(i);
+      continue;
+    }
+    flush();
+    if (box) row = [i];
+  }
+  flush();
+  for (const i of infos) {
+    if (used.has(i.el) || !otpCandidate(i, claimed)) continue;
+    if (otpScore(i, container(i)) >= OTP_MIN_SCORE) groups.push({ fields: [i.el], form: i.el.form });
+  }
+  const at = (g: OtpGroup): number => infos.findIndex((i) => i.el === g.fields[0]);
+  return groups.sort((a, b) => at(a) - at(b));
+}
+
 export function classify(inputs: readonly HTMLInputElement[], opts: ClassifyOptions = {}): LoginGroup[] {
   return classifyAll(inputs, opts).logins;
 }
@@ -253,6 +360,7 @@ export function classifyAll(inputs: readonly HTMLInputElement[], opts: ClassifyO
   const passwords = infos.filter((i) => i.isPassword && i.visible);
   const groups: LoginGroup[] = [];
   const forms: PasswordForm[] = [];
+  let otps: OtpGroup[] = [];
 
   // 1. Cluster the visible passwords: same form, or close together outside a form.
   const parent = passwords.map((_, n) => n);
@@ -292,14 +400,18 @@ export function classifyAll(inputs: readonly HTMLInputElement[], opts: ClassifyO
     });
   }
 
-  // 3. First step of a two-step login: a lone text field, no password around, with login signals.
+  // 3. Code fields of a second factor (step 6.7), before the first-step test: a code is no username.
+  otps = findOtp(infos, claimed);
+  const codes = new Set(otps.flatMap((g) => g.fields));
+
+  // 4. First step of a two-step login: a lone text field, no password around, with login signals.
   for (const t of texts) {
-    if (claimed.has(t.el)) continue;
+    if (claimed.has(t.el) || codes.has(t.el)) continue;
     if (passwords.some((p) => near(t, p))) continue; // belongs to a registration/change form
     const c = container(t);
     if (isDistractor(t, c)) continue;
     // More than one fillable text field in the block: a data form, not a lone identifier step.
-    const others = texts.filter((o) => o !== t && !claimed.has(o.el) && near(o, t) && !isDistractor(o, container(o)));
+    const others = texts.filter((o) => o !== t && !claimed.has(o.el) && !codes.has(o.el) && near(o, t) && !isDistractor(o, container(o)));
     if (others.length > 0) continue;
     let score = usernameScore(t);
     if (hasToken(containerText(c), LOGIN_CONTEXT)) score += 1;
@@ -310,5 +422,5 @@ export function classifyAll(inputs: readonly HTMLInputElement[], opts: ClassifyO
     groups.push({ step: "first", username: t.el, password: null, form: t.el.form });
   }
 
-  return { logins: groups, forms };
+  return { logins: groups, forms, otps };
 }

@@ -36,10 +36,13 @@
 // than the `maxlength` of its field (a script ignores `maxlength`, but the page's own validation
 // does not, and a cut password is worse than none).
 //
+// The code of a second factor (step 6.7, `fillOtp`) goes through the same sequence, with the same rules, into
+// the one field or, when the page spreads it over one-digit boxes, one digit per box in order.
+//
 // Nothing here puts a node, a property or a listener in the page: only the value and the standard
 // events above, all dispatched from the field itself.
 
-import type { LoginGroup } from "../detect/classify.ts";
+import type { LoginGroup, OtpGroup } from "../detect/classify.ts";
 
 export interface Credentials {
   username?: string;
@@ -142,6 +145,47 @@ function judge(field: HTMLInputElement | null, value: string | undefined, overwr
   if (field.maxLength >= 0 && value.length > field.maxLength) return "too_long";
   if (overwrite === "never" && field.value.trim() !== "" && field.value !== value) return "kept";
   return { field, value };
+}
+
+/** What `fillOtp` did: the outcome of the group as a whole (all boxes or none). */
+export type OtpOutcome = FieldOutcome | "mismatch";
+
+export interface OtpResult {
+  outcome: OtpOutcome;
+  /** The `maxlength` (or the number of boxes) that is too small for the code, when that is the reason. */
+  limit?: number;
+}
+
+/**
+ * Writes the code into the field of `group`, or one digit into each box. Nothing is written unless all of
+ * it can be: a field with another value, a `readonly` one, a code longer than the field, or a row of boxes
+ * that is not as long as the code leave the whole group alone. `mismatch`: more boxes than digits.
+ */
+export function fillOtp(group: OtpGroup, code: string, options: FillOptions = {}): OtpResult {
+  const overwrite = options.overwrite ?? "never";
+  const fields = group.fields;
+  if (fields.length === 0 || code === "" || fields.some((f) => !f.isConnected)) return { outcome: "none" };
+  const parts = fields.length === 1 ? [code] : Array.from(code);
+  if (fields.length > 1) {
+    if (parts.length > fields.length) return { outcome: "too_long", limit: fields.length };
+    if (parts.length < fields.length) return { outcome: "mismatch" };
+  }
+  const verdicts = fields.map((f, n) => judge(f, parts[n], overwrite));
+  const stop = (["too_long", "readonly", "kept", "none"] as const).find((o) => verdicts.includes(o));
+  if (stop) {
+    const result: OtpResult = { outcome: stop };
+    if (stop === "too_long") result.limit = fields[verdicts.indexOf("too_long")]?.maxLength;
+    return result;
+  }
+  const doc = fields[0]!.ownerDocument;
+  const before = doc.activeElement;
+  for (const v of verdicts) {
+    if (typeof v === "string") continue;
+    setValue(v.field, v.value);
+    options.registry?.mark(v.field);
+  }
+  if (before && before !== doc.body && before.isConnected) (before as HTMLElement).focus?.();
+  return { outcome: "filled" };
 }
 
 /** Fills what is present in `credentials` into the fields of `group` that are still in the page. */
