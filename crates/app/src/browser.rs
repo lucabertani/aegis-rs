@@ -33,9 +33,9 @@
 //! # Requests
 //!
 //! `status`, `unlock` and the passkey placeholders answer whatever the state; every other
-//! request gets `locked` while no database is unlocked. `get_credentials`, `get_totp` and
-//! `update_password` check again that the entry matches the page URL with the rules of D20
-//! (`Vault::find_entries_for_url`) and answer `url_mismatch` otherwise: the extension is not
+//! request gets `locked` while no database is unlocked. `get_credentials`, `get_totp`,
+//! `update_password` and `check_password` check again that the entry matches the page URL with
+//! the rules of D20 (`Vault::find_entries_for_url`) and answer `url_mismatch` otherwise: the extension is not
 //! trusted to have chosen well. Entries in the recycle bin are `not_found`.
 
 use std::collections::HashMap;
@@ -45,7 +45,7 @@ use std::path::PathBuf;
 use aegis_core::urlmatch::{Quality, SiteUrl};
 use aegis_core::vault::{self as core, EntryFields, Timestamp, TotpError};
 use aegis_ipc::ErrorCode;
-use aegis_ipc::crypto::{PAIRING_ID_LEN, PairingId, PairingKey};
+use aegis_ipc::crypto::{PAIRING_ID_LEN, PairingId, PairingKey, secrets_equal};
 use aegis_ipc::frame::{self, FrameDecoder};
 use aegis_ipc::message::{EntryId as WireEntryId, Event as WireEvent, Login, MatchQuality};
 use aegis_ipc::message::{Request, Response, Secret};
@@ -741,6 +741,11 @@ impl App {
                 entry,
                 password,
             } => self.browser_update_password(&url, &entry, &password),
+            Request::CheckPassword {
+                url,
+                entry,
+                password,
+            } => self.browser_check_password(&url, &entry, &password),
         }
     }
 
@@ -808,6 +813,29 @@ impl App {
                 .totp_code_at(now)
                 .ok()
                 .map(|code| Secret::new(code.code.clone())),
+        }
+    }
+
+    /// `check_password` (D102/531): the app compares, and answers only yes or no. The saved
+    /// password is a wiped-on-drop copy that never goes into the answer.
+    fn browser_check_password(
+        &self,
+        url: &str,
+        entry: &WireEntryId,
+        password: &Secret,
+    ) -> Response {
+        let id = match self.browser_entry(url, entry) {
+            Ok(id) => id,
+            Err(code) => return Response::Error(code),
+        };
+        let Some(view) = self.db.as_ref().and_then(|db| db.vault().entry(id)) else {
+            return Response::Error(ErrorCode::NotFound);
+        };
+        let saved = view.password();
+        let saved = saved.as_ref().map_or("", |p| p.as_str());
+        Response::PasswordChecked {
+            entry: *entry,
+            same: secrets_equal(saved.as_bytes(), password.expose().as_bytes()),
         }
     }
 

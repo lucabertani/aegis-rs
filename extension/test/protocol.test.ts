@@ -77,11 +77,17 @@ test("envelopes: refused", () => {
   assert.deepEqual(decodeEnvelope({ type: "error", v: 1, code: "from_the_future", extra: 1 }).env, { type: "error", code: "internal", versions: [] });
 });
 
+const E = "12345678-9abc-def0-0123-456789abcdef";
+
 test("requests are written in the Rust field order", () => {
   assert.equal(encodeRequest(7, { type: "get_logins", url: "https://a.example/" }), '{"id":7,"type":"get_logins","url":"https://a.example/"}');
   assert.equal(
     encodeRequest(1, { type: "save_login", url: "https://a.example/", title: "A", username: "u", password: "p" }),
     '{"id":1,"type":"save_login","url":"https://a.example/","title":"A","username":"u","password":"p"}',
+  );
+  assert.equal(
+    encodeRequest(3, { type: "check_password", url: "https://a.example/", entry: E, password: "p" }),
+    `{"id":3,"type":"check_password","url":"https://a.example/","entry":"${E}","password":"p"}`,
   );
 });
 
@@ -94,6 +100,13 @@ test("inbound messages: responses, events, refusals", () => {
   assert.equal(code(() => decodeInbound(utf8('{"id":0,"type":"status","locked":true}'))), "malformed");
   assert.equal(code(() => decodeInbound(utf8('{"id":1,"type":"status"}'))), "malformed");
   assert.equal(code(() => decodeInbound(utf8('{"id":1,"type":"saved","entry":"nope"}'))), "malformed");
+  assert.deepEqual(decodeInbound(utf8(`{"id":3,"type":"password_checked","entry":"${E}","same":false}`)), {
+    kind: "response",
+    id: 3,
+    response: { type: "password_checked", entry: E, same: false },
+  });
+  assert.equal(code(() => decodeInbound(utf8(`{"id":3,"type":"password_checked","entry":"${E}"}`))), "malformed");
+  assert.equal(code(() => decodeInbound(utf8(`{"id":3,"type":"password_checked","entry":"${E}","same":1}`))), "malformed");
   assert.equal(code(() => decodeInbound(utf8("[1]"))), "malformed");
   assert.equal(code(() => decodeInbound(Uint8Array.of(0xff, 0xfe))), "malformed");
 });

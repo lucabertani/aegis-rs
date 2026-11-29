@@ -16,15 +16,18 @@
 // another site (a login that redirects); the save still goes to the site the credentials were typed on,
 // and the bar names that site.
 //
-// "Was the password changed?" is answered by the background alone, with `get_credentials` for the entry
-// that has the same username: the saved password is compared in memory and dropped, and never reaches
-// a content script (question 531: a request of the protocol that does the comparison in the app would be
-// better, `compare` below is the one place to change).
+// "Was the password changed?" is answered by the app, with `check_password` for the entry that has the
+// same username (step 5.7, D102/531): the typed password goes to the app, which answers yes or no; the
+// saved password never comes to the extension.
+//
+// The app is not running: the bar says so once per browser session (D102/536, `unavailableOnce`); after
+// that such a proposal is dropped without a word.
 
 import type { AnswerReply, CaptureForm, CaptureReply, ProposalReply, ProposalTarget, Push, ToBackground } from "./bridge.ts";
 import type { Link, Target, Where } from "./gateway.ts";
 import type { Event, Login, Request, Response } from "./message.ts";
 import { isAppUnavailable } from "./native.ts";
+import { MemoryOnce, type OnceFlag } from "./once.ts";
 
 export interface ProposalsOptions {
   /** A connection to the app, opened when needed. */
@@ -42,6 +45,8 @@ export interface ProposalsOptions {
   stepMs?: number;
   /** Pause between two tries to hand the bar to a page that is still loading. */
   retryMs?: number;
+  /** "Aegis is not running" was shown in this browser session (D102/536); default: memory. */
+  unavailableOnce?: OnceFlag;
 }
 
 export const PENDING_MS = 2 * 60 * 1000;
@@ -71,6 +76,8 @@ interface Pending {
   stage: Stage;
   targets: ProposalTarget[];
   ready: Promise<void>;
+  /** Whether this proposal may show "Aegis is not running" (asked once per proposal). */
+  notice: Promise<boolean> | null;
   timer: ReturnType<typeof setTimeout> | null;
 }
 
@@ -91,9 +98,11 @@ export class Proposals {
   readonly #options: ProposalsOptions;
   readonly #pending = new Map<number, Pending>();
   readonly #steps = new Map<number, { username: string; until: number }>();
+  readonly #unavailableOnce: OnceFlag;
 
   constructor(options: ProposalsOptions) {
     this.#options = options;
+    this.#unavailableOnce = options.unavailableOnce ?? new MemoryOnce();
   }
 
   /** Tests: how many passwords are held right now. */
@@ -128,6 +137,7 @@ export class Proposals {
       stage: "analysing",
       targets: [],
       ready: Promise.resolve(),
+      notice: null,
       timer: null,
     };
     p.timer = setTimeout(() => this.#expire(p), ms);
@@ -161,6 +171,15 @@ export class Proposals {
     await p.ready;
     if (this.#pending.get(p.tab) !== p || p.stage === "none" || p.stage === "analysing") return { state: "none" };
     if (!p.shown && this.#options.now() > p.created + (this.#options.navigationMs ?? NAVIGATION_MS)) return { state: "none" };
+    if (!p.shown && p.stage === "app_unavailable") {
+      // D102/536: once per browser session. A bar already drawn (the app went away after it) keeps its message.
+      p.notice ??= this.#unavailableOnce.claim().catch(() => true);
+      if (!(await p.notice)) {
+        this.#discard(p);
+        return { state: "none" };
+      }
+      if (this.#pending.get(p.tab) !== p) return { state: "none" };
+    }
     p.shown = true;
     switch (p.stage) {
       case "save":
@@ -402,15 +421,16 @@ export class Proposals {
   }
 
   /**
-   * Is `password` the one saved in `entry`? Asked of the app with `get_credentials` (the saved password
-   * stays in this function and is dropped); an answer that cannot be had counts as "different".
+   * Is `password` the one saved in `entry`? Asked of the app with `check_password` (D102/531): the app
+   * compares and answers yes or no. An answer that cannot be had (an older app answers `unknown_type`)
+   * counts as "different": the update is proposed, and nothing falls back to `get_credentials`.
    */
   async #compare(link: Link, url: string, entry: string, password: string | null): Promise<"same" | "different" | "locked"> {
     if (password === null) return "different";
     try {
-      const response = await link.request({ type: "get_credentials", url, entry });
+      const response = await link.request({ type: "check_password", url, entry, password });
       if (response.type === "error") return response.code === "locked" ? "locked" : "different";
-      return response.type === "credentials" && response.entry === entry && response.password === password ? "same" : "different";
+      return response.type === "password_checked" && response.entry === entry && response.same ? "same" : "different";
     } catch {
       return "different";
     }

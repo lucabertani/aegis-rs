@@ -86,6 +86,12 @@ fn generate() -> String {
             url: url.into(),
             entry,
         },
+        // Step 5.7 (D102/531).
+        Request::CheckPassword {
+            url: url.into(),
+            entry,
+            password: Secret::from("hunter2"),
+        },
     ];
     let mut client_frames = Vec::new();
     for request in &requests {
@@ -115,6 +121,7 @@ fn generate() -> String {
             password: Secret::from("hunter2"),
             totp: None,
         },
+        Response::PasswordChecked { entry, same: true },
     ];
     let mut server_frames = Vec::new();
     for (i, response) in responses.iter().enumerate() {

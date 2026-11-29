@@ -17,6 +17,7 @@ import {
 } from "./bridge.ts";
 import type { Event, Request, Response } from "./message.ts";
 import { isAppUnavailable } from "./native.ts";
+import type { OnceFlag } from "./once.ts";
 import { Proposals } from "./proposals.ts";
 import { MemoryRemembered, type RememberedStore } from "./remembered.ts";
 
@@ -54,6 +55,8 @@ export interface GatewayOptions {
   pendingMs?: number;
   navigationMs?: number;
   retryMs?: number;
+  /** "Aegis is not running" shown once per browser session (D102/536; default: memory, the background uses `storage.session`). */
+  unavailableOnce?: OnceFlag;
 }
 
 const REMEMBER_MS = 10 * 60 * 1000;
@@ -101,6 +104,7 @@ export class Gateway {
       pendingMs: options.pendingMs,
       navigationMs: options.navigationMs,
       retryMs: options.retryMs,
+      unavailableOnce: options.unavailableOnce,
     });
   }
 

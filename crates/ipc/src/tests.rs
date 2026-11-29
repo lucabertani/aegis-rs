@@ -11,7 +11,8 @@ use crate::encoding::{base64_decode, base64_encode, hex_decode_array, hex_encode
 use crate::frame::{FrameDecoder, FrameError, read_frame, write_frame};
 use crate::json::{MAX_DEPTH, ParseError, Value};
 use crate::message::{
-    EntryId, Event, Inbound, Login, MAX_URL_LEN, MatchQuality, Request, Response, Secret,
+    EntryId, Event, Inbound, Login, MAX_FIELD_LEN, MAX_URL_LEN, MatchQuality, Request, Response,
+    Secret,
 };
 use crate::session::{ClientSession, NewPairing, PairingStore, ServerAction, ServerSession};
 use crate::wire::Envelope;
@@ -578,6 +579,16 @@ fn all_requests() -> Vec<Request> {
             entry: ENTRY,
             password: Secret::from("new"),
         },
+        Request::CheckPassword {
+            url: URL.into(),
+            entry: ENTRY,
+            password: Secret::from("typed \"in\" the pägé"),
+        },
+        Request::CheckPassword {
+            url: URL.into(),
+            entry: ENTRY,
+            password: Secret::from(""),
+        },
     ]
     .into_iter()
     .chain(
@@ -639,6 +650,14 @@ fn all_responses() -> Vec<Response> {
             expires_in: 17,
         },
         Response::Saved { entry: ENTRY },
+        Response::PasswordChecked {
+            entry: ENTRY,
+            same: true,
+        },
+        Response::PasswordChecked {
+            entry: ENTRY,
+            same: false,
+        },
         Response::PasskeyCreated(Box::new(crate::passkey_tests::sample_created())),
         Response::Error(ErrorCode::Locked),
     ]
@@ -715,6 +734,72 @@ fn request_decode_errors() {
     // Unknown fields are ignored.
     let (_, r) = Request::decode(br#"{"id":1,"type":"status","hint":{"a":[true]}}"#).unwrap();
     assert_eq!(r.unwrap(), Request::Status);
+}
+
+#[test]
+fn check_password_wire_form() {
+    let req = Request::CheckPassword {
+        url: "https://a.example/".into(),
+        entry: ENTRY,
+        password: Secret::from("pw"),
+    };
+    assert_eq!(
+        std::str::from_utf8(&req.encode(9)).unwrap(),
+        r#"{"id":9,"type":"check_password","url":"https://a.example/","entry":"12345678-9abc-def0-0123-456789abcdef","password":"pw"}"#
+    );
+    let resp = Response::PasswordChecked {
+        entry: ENTRY,
+        same: false,
+    };
+    assert_eq!(
+        std::str::from_utf8(&resp.encode(9)).unwrap(),
+        r#"{"id":9,"type":"password_checked","entry":"12345678-9abc-def0-0123-456789abcdef","same":false}"#
+    );
+    // A request without a password is `malformed`, and so is one without an entry.
+    let (_, r) = Request::decode(
+        br#"{"id":1,"type":"check_password","url":"https://a/","entry":"12345678-9abc-def0-0123-456789abcdef"}"#,
+    )
+    .unwrap();
+    assert_eq!(r.unwrap_err().code(), ErrorCode::Malformed);
+    let (_, r) =
+        Request::decode(br#"{"id":1,"type":"check_password","url":"https://a/","password":"x"}"#)
+            .unwrap();
+    assert_eq!(r.unwrap_err().code(), ErrorCode::Malformed);
+    // An oversized password is `too_large`.
+    let long = format!(
+        r#"{{"id":1,"type":"check_password","url":"https://a/","entry":"12345678-9abc-def0-0123-456789abcdef","password":"{}"}}"#,
+        "x".repeat(MAX_FIELD_LEN + 1)
+    );
+    let (_, r) = Request::decode(long.as_bytes()).unwrap();
+    assert_eq!(r.unwrap_err().code(), ErrorCode::TooLarge);
+    // The answer needs its boolean.
+    for bad in [
+        &br#"{"id":2,"type":"password_checked","entry":"12345678-9abc-def0-0123-456789abcdef"}"#[..],
+        br#"{"id":2,"type":"password_checked","entry":"12345678-9abc-def0-0123-456789abcdef","same":"yes"}"#,
+    ] {
+        assert_eq!(
+            Inbound::decode(bad).unwrap_err().code(),
+            ErrorCode::Malformed
+        );
+    }
+}
+
+#[test]
+fn secrets_are_compared_whole() {
+    use crate::crypto::secrets_equal;
+    assert!(secrets_equal(b"", b""));
+    assert!(secrets_equal(b"hunter2", b"hunter2"));
+    assert!(secrets_equal("pässwörd".as_bytes(), "pässwörd".as_bytes()));
+    for (a, b) in [
+        (&b"hunter2"[..], &b"hunter3"[..]),
+        (b"hunter2", b"hunter"),
+        (b"hunter", b"hunter2"),
+        (b"", b"x"),
+        (b"Hunter2", b"hunter2"),
+        (b"hunter2 ", b"hunter2"),
+    ] {
+        assert!(!secrets_equal(a, b), "{a:?} {b:?}");
+    }
 }
 
 // ---------------------------------------------------------------- sessions

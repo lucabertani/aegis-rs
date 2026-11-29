@@ -131,13 +131,24 @@ export class PopupView {
         b.type = "button";
         b.className = "login";
         b.dataset.entry = login.entry;
+        const head = this.#doc.createElement("span");
+        head.className = "login-head";
         const title = this.#doc.createElement("span");
         title.className = "login-title";
         title.textContent = login.title;
+        head.append(title);
+        if (login.totp) {
+          // D104/548: the entry has a TOTP. Only the flag of `get_logins` is used, never the secret.
+          const badge = this.#doc.createElement("span");
+          badge.className = "login-2fa";
+          badge.textContent = s.twoFactor;
+          badge.title = s.twoFactorHint;
+          head.append(badge);
+        }
         const user = this.#doc.createElement("span");
         user.className = "login-user";
         user.textContent = login.username === "" ? this.#strings.noUsername : login.username;
-        b.append(title, user);
+        b.append(head, user);
         b.addEventListener("click", () => void this.#fill(login.entry));
         li.append(b);
         list.append(li);

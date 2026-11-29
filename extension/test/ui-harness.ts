@@ -12,6 +12,7 @@ import { FieldDetector } from "../src/detect/detector.ts";
 import { Gateway, type Sender, type Target } from "../src/gateway.ts";
 import type { Login, Request, Response } from "../src/message.ts";
 import { Connection, type PairingStorage } from "../src/native.ts";
+import type { OnceFlag } from "../src/once.ts";
 import { PopupService, type PairingWatch } from "../src/popup-service.ts";
 import { PopupView } from "../src/popup/view.ts";
 import { MemoryRemembered, type RememberedStore } from "../src/remembered.ts";
@@ -54,7 +55,7 @@ export class AppState {
   /** Make the connection fail like `nm-host` does when the app is off. */
   off = false;
   connects = 0;
-  /** The password saved for an entry: what `get_credentials` answers (step 6.6 compares with it). */
+  /** The password saved for an entry: what `get_credentials` answers, and what `check_password` compares with (steps 6.6, 5.7). */
   passwordOf = (entry: string): string => `secret-of-${entry.slice(0, 1)}`;
   /** The TOTP the app answers for an entry (`get_totp`); an entry that is not here has none (`no_totp`). */
   totps = new Map<string, { code: string; expires_in: number }>();
@@ -82,6 +83,8 @@ export class AppState {
           password: this.passwordOf(request.entry),
           ...(this.totps.has(request.entry) ? { totp: this.totps.get(request.entry)!.code } : {}),
         };
+      case "check_password":
+        return { type: "password_checked", entry: request.entry, same: request.password === this.passwordOf(request.entry) };
       case "get_totp": {
         this.totpAsked.push(request.entry);
         const t = this.totps.get(request.entry);
@@ -112,6 +115,8 @@ export interface BrowserOptions {
   pendingMs?: number;
   /** How long after a submission a page load still brings the bar. */
   navigationMs?: number;
+  /** "Aegis is not running" once per browser session (default: memory, fresh for each `Browser`). */
+  unavailableOnce?: OnceFlag;
 }
 
 export const POPUP_URL = "moz-extension://aegis-test/popup.html";
@@ -177,6 +182,7 @@ export class Browser {
       remembered: options.remembered,
       pendingMs: options.pendingMs,
       navigationMs: options.navigationMs,
+      unavailableOnce: options.unavailableOnce,
       retryMs: 5,
       connect: () => this.#connect(),
       push: (target, push) => {

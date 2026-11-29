@@ -84,6 +84,7 @@ test("open, requests and responses match Rust", async () => {
     { type: "status" },
     { type: "get_logins", url: URL_ },
     { type: "get_credentials", url: URL_, entry: ENTRY },
+    { type: "check_password", url: URL_, entry: ENTRY, password: "hunter2" },
   ];
   assert.equal(requests.length, v.client_requests.length);
   for (const [i, request] of requests.entries()) {
@@ -97,7 +98,9 @@ test("open, requests and responses match Rust", async () => {
     { type: "status", locked: false },
     { type: "logins", logins: [{ entry: ENTRY, title: "Example", username: "alice", match: "path", totp: true }] },
     { type: "credentials", entry: ENTRY, username: "alice", password: "hunter2" },
+    { type: "password_checked", entry: ENTRY, same: true },
   ];
+  assert.equal(expected.length, v.server_responses.length);
   for (const [i, response] of expected.entries()) {
     const inbound = await session.receive(json(v.server_responses[i]?.frame ?? ""));
     assert.deepEqual(inbound, { kind: "response", id: i + 1, response });

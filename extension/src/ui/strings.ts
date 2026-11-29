@@ -81,6 +81,9 @@ export interface PopupStrings {
   fillFailed: string;
   /** Accessible name of the list of logins. */
   list: string;
+  /** The label next to a login with a TOTP (D104/548), and its longer description. */
+  twoFactor: string;
+  twoFactorHint: string;
 }
 
 const EN: Strings = {
@@ -121,6 +124,8 @@ const EN: Strings = {
     lockedAgain: "The database was locked meanwhile. Unlock it in the app.",
     fillFailed: "Could not fill the page. Reload it and try again.",
     list: "Logins",
+    twoFactor: "2FA",
+    twoFactorHint: "Has a verification code (TOTP)",
   },
   bar: {
     label: "Aegis",
@@ -186,6 +191,8 @@ const IT: Strings = {
     lockedAgain: "Nel frattempo il database è stato bloccato. Sbloccalo nell'app.",
     fillFailed: "Impossibile compilare la pagina. Ricaricala e riprova.",
     list: "Accessi",
+    twoFactor: "2FA",
+    twoFactorHint: "Ha un codice di verifica (TOTP)",
   },
   bar: {
     label: "Aegis",
