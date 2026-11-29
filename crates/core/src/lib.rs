@@ -3,6 +3,7 @@
 pub mod passkey;
 pub mod pwgen;
 pub mod search;
+mod secure;
 pub mod totp;
 pub mod urlmatch;
 pub mod vault;
