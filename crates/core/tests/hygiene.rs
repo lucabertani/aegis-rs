@@ -29,6 +29,15 @@
 //! history until it is cleared, then must be gone while the vault is alive; nothing remains after
 //! `lock()`, and the saved file holds none in the clear.
 //!
+//! Step 1.15 paths: passkeys (step 7.1). A key made from a scalar, written as PKCS#8, registered
+//! and stored in an entry (the vault keeps it as PEM text in a protected field), read back from the
+//! entry and used to sign an assertion, then saved and locked. Looked for: the scalar as big-endian
+//! bytes (its encoding in PKCS#8 and `to_repr`), the scalar as the little-endian limbs `p256` keeps
+//! it in, its base64 inside the PEM text, and the per-signature secrets of that assertion: the
+//! nonce k (RFC 6979, so the same for the same key and message) and its inverse, both byte orders
+//! each. The scalar must be gone as soon as the key is dropped (the vault holds only the PEM), the
+//! nonce as soon as the signature is returned, everything after `lock()`.
+//!
 //! Step 1.3 paths: changing the master key of an open vault (the old password and key file must
 //! be gone right after the change, the new ones after the save and `lock()`), and creating a
 //! new database on disk with `VaultFile::create` (gone after `lock()`).
@@ -55,15 +64,22 @@
 
 use std::{ffi::c_void, hint::black_box};
 
+use aegis_core::passkey::{self, AuthenticatorOptions, PasskeyKey};
 use aegis_core::totp::TotpConfig;
 use aegis_core::vault::{
-    Argon2Params, CreateOptions, Credentials, CryptoSettings, EntryFields, Kdf, KeyFile,
-    SaveOptions, Timestamp, Vault, VaultFile,
+    Argon2Params, CreateOptions, Credentials, CryptoSettings, DEFAULT_PASSKEY_TAG, EntryFields,
+    Kdf, KeyFile, NewPasskey, SaveOptions, Timestamp, Vault, VaultFile,
 };
 use keepass::{
     config::{DatabaseConfig, KdfConfig},
     db::fields,
 };
+use p256::{
+    ProjectivePoint, Scalar,
+    ecdsa::Signature,
+    elliptic_curve::{ff::PrimeField, point::AffineCoordinates},
+};
+use sha2::{Digest, Sha256};
 use zeroize::Zeroizing;
 
 const ENTRY_PW: &str = "Qx8$wVrT-needle-ENTRYPW-6604";
@@ -91,8 +107,14 @@ const TOTP_KEY_OLD: &[u8] = b"Qx8$wVrT-TOTPOLD-415";
 const TOTP_KEY_NEW: &[u8] = b"Qx8$wVrT-TOTPNEW-902";
 const TOTP_TEXT_OLD: &str = "KF4DQJDXKZZFILKUJ5KFAT2MIQWTIMJV";
 const TOTP_TEXT_NEW: &str = "KF4DQJDXKZZFILKUJ5KFATSFK4WTSMBS";
+/// The scalar of the passkey key of step 1.15: 32 ASCII bytes that are a valid P-256 scalar (below
+/// the group order).
+const PASSKEY_SCALAR: &[u8; 32] = b"Qx8$wVrT-needle-PASSKEY-SCALAR-1";
+/// The relying party and the client data hash of the assertion of step 1.15.
+const PASSKEY_RP: &str = "example.com";
+const PASSKEY_CLIENT_HASH: [u8; 32] = [0x5a; 32];
 /// Number of columns of the table of counts.
-const COLUMNS: usize = 18;
+const COLUMNS: usize = 25;
 
 #[repr(C)]
 #[allow(non_snake_case)]
@@ -199,12 +221,99 @@ struct Needles {
     totp_key_new: Vec<u8>,
     totp_text_old: Vec<u8>,
     totp_text_new: Vec<u8>,
+    passkey: PasskeyNeedles,
+}
+
+/// The shifted needles of the passkey of step 1.15: the middle 16 bytes (8..24) of each 32-byte
+/// value in both byte orders, so that a copy holding the two middle 64-bit limbs is found.
+struct PasskeyNeedles {
+    scalar: Vec<u8>,
+    scalar_limbs: Vec<u8>,
+    pem: Vec<u8>,
+    nonce: Vec<u8>,
+    nonce_limbs: Vec<u8>,
+    nonce_inv: Vec<u8>,
+    nonce_inv_limbs: Vec<u8>,
+    /// The DER signature the assertion of the test must produce (the nonce is that of this one).
+    signature: Vec<u8>,
+}
+
+/// The middle 16 bytes of a 32-byte big-endian value as they sit in memory in big-endian order
+/// and in the little-endian limbs of `p256` (the whole value reversed), shifted.
+fn both_orders(big_endian: &[u8; 32]) -> (Vec<u8>, Vec<u8>) {
+    let mut reversed = Zeroizing::new(*big_endian);
+    reversed.reverse();
+    (shifted(&big_endian[8..24]), shifted(&reversed[8..24]))
+}
+
+impl PasskeyNeedles {
+    /// Signs the assertion of the test once and derives its nonce from the signature:
+    /// k = s^-1 (z + r d), or its negation when the signature was normalized to low S; the one
+    /// whose k G has x = r is it. Runs on a thread of its own, whose stack goes away with it, so
+    /// the plain values made here do not stay in this thread's dead stack; the heap copies are
+    /// wiped.
+    fn new() -> Self {
+        std::thread::spawn(|| {
+            let key = PasskeyKey::from_scalar(black_box(PASSKEY_SCALAR)).unwrap();
+            let pem = key.to_pkcs8_pem();
+            // the scalar starts at byte 36 of the DER, a multiple of 3: its first 12 bytes are
+            // characters 48..64 of the first line of the PEM body
+            let pem_needle = shifted(&pem.lines().nth(1).unwrap().as_bytes()[48..64]);
+            drop(pem);
+            let assertion = passkey::assert(
+                &key,
+                PASSKEY_RP,
+                &PASSKEY_CLIENT_HASH,
+                &AuthenticatorOptions::default(),
+            )
+            .unwrap();
+            drop(key);
+            let mut message = assertion.authenticator_data.clone();
+            message.extend_from_slice(&PASSKEY_CLIENT_HASH);
+            let z: [u8; 32] = Sha256::digest(&message).into();
+            let z = Option::<Scalar>::from(Scalar::from_repr(z.into())).unwrap();
+            let signature = Signature::from_der(&assertion.signature).unwrap();
+            let (r, s) = signature.split_scalars();
+            let d = Option::<Scalar>::from(Scalar::from_repr((*black_box(PASSKEY_SCALAR)).into()))
+                .unwrap();
+            let s_inv = Option::<Scalar>::from(s.invert()).unwrap();
+            let k = s_inv * (z + *r * d);
+            let x_of = |k: &Scalar| (ProjectivePoint::GENERATOR * k).to_affine().x();
+            let k = [k, -k]
+                .into_iter()
+                .find(|k| x_of(k) == r.to_repr())
+                .expect("the nonce derived from the signature gives back r");
+            let k_inv = Option::<Scalar>::from(k.invert()).unwrap();
+            let k_bytes = Zeroizing::new(<[u8; 32]>::from(k.to_repr()));
+            let k_inv_bytes = Zeroizing::new(<[u8; 32]>::from(k_inv.to_repr()));
+            let (nonce, nonce_limbs) = both_orders(&k_bytes);
+            let (nonce_inv, nonce_inv_limbs) = both_orders(&k_inv_bytes);
+            // the needles match the values they are made from
+            assert_eq!(count_in(&k_bytes[..], &nonce), 1);
+            assert_eq!(count_in(&k_inv_bytes[..], &nonce_inv), 1);
+            let (scalar, scalar_limbs) = both_orders(PASSKEY_SCALAR);
+            Self {
+                scalar,
+                scalar_limbs,
+                pem: pem_needle,
+                nonce,
+                nonce_limbs,
+                nonce_inv,
+                nonce_inv_limbs,
+                signature: assertion.signature,
+            }
+        })
+        .join()
+        .unwrap()
+    }
 }
 
 /// Columns: entry password, master password, key file, new master password, new key file,
 /// second entry password, third entry password, then the custom field values of step 1.5
 /// (replaced, its replacement, deleted, made unprotected), then the three attachment contents
-/// of step 1.6, then the two TOTP keys as bytes and as base32 text of step 1.7.
+/// of step 1.6, then the two TOTP keys as bytes and as base32 text of step 1.7, then the passkey
+/// of step 1.15: the scalar (big endian, limbs), its base64 in the PEM, the nonce (big endian,
+/// limbs) and the inverse of the nonce (big endian, limbs).
 type Counts = [usize; COLUMNS];
 
 impl Needles {
@@ -224,6 +333,7 @@ impl Needles {
             totp_key_new: shifted(b"TOTPNEW-902"),
             totp_text_old: shifted(TOTP_TEXT_OLD.as_bytes()),
             totp_text_new: shifted(TOTP_TEXT_NEW.as_bytes()),
+            passkey: PasskeyNeedles::new(),
             entry_pw: shifted(b"ENTRYPW-6604"),
             master_pw: shifted(b"MASTERPW-2297"),
             key_file: shifted(b"KEYFILE-9153-padding-padding-padding"),
@@ -252,6 +362,13 @@ impl Needles {
             count_in(bytes, &self.totp_key_new),
             count_in(bytes, &self.totp_text_old),
             count_in(bytes, &self.totp_text_new),
+            count_in(bytes, &self.passkey.scalar),
+            count_in(bytes, &self.passkey.scalar_limbs),
+            count_in(bytes, &self.passkey.pem),
+            count_in(bytes, &self.passkey.nonce),
+            count_in(bytes, &self.passkey.nonce_limbs),
+            count_in(bytes, &self.passkey.nonce_inv),
+            count_in(bytes, &self.passkey.nonce_inv_limbs),
         ]
     }
 
@@ -275,6 +392,13 @@ impl Needles {
             count(&self.totp_key_new),
             count(&self.totp_text_old),
             count(&self.totp_text_new),
+            count(&self.passkey.scalar),
+            count(&self.passkey.scalar_limbs),
+            count(&self.passkey.pem),
+            count(&self.passkey.nonce),
+            count(&self.passkey.nonce_limbs),
+            count(&self.passkey.nonce_inv),
+            count(&self.passkey.nonce_inv_limbs),
         ]
     }
 }
@@ -688,6 +812,70 @@ fn no_secret_left_in_memory_after_lock() {
     vault_file.lock();
     report("1.7: after the save, lock()");
 
+    // step 1.15: passkeys. The key keeps its scalar (as limbs) until it is dropped; the vault keeps
+    // the PEM text in a protected field; the nonce of a signature must not outlive it.
+    {
+        let key = PasskeyKey::from_scalar(black_box(PASSKEY_SCALAR)).unwrap();
+        let der = key.to_pkcs8_der();
+        report("1.15: key and its PKCS#8 DER (both alive)");
+        drop(der);
+        drop(key);
+    }
+    report("1.15: after drop(key, DER)");
+    let mut vault_file = VaultFile::open(&path_for_edit(&dir), credentials()).unwrap();
+    let vault = vault_file.vault_mut();
+    let root = vault.root().id();
+    let registration = passkey::register_with(
+        PASSKEY_RP,
+        PasskeyKey::from_scalar(black_box(PASSKEY_SCALAR)).unwrap(),
+        vec![7; 32],
+        &AuthenticatorOptions::default(),
+    )
+    .unwrap();
+    let passkey_entry = vault
+        .create_passkey_entry(
+            root,
+            "Example (Passkey)",
+            "https://example.com",
+            &NewPasskey {
+                relying_party: PASSKEY_RP,
+                username: "alice",
+                credential_id: &registration.credential_id,
+                user_handle: b"alice",
+                key: &registration.key,
+            },
+            DEFAULT_PASSKEY_TAG,
+        )
+        .unwrap();
+    report("1.15: registered and stored (registration + vault alive)");
+    drop(registration);
+    report("1.15: after drop(registration) (vault alive)");
+    {
+        let view = vault.entry(passkey_entry).unwrap();
+        let key = view.passkey_key().unwrap();
+        let info = view.passkey().unwrap();
+        let signed = passkey::assert(
+            &key,
+            &info.relying_party,
+            &PASSKEY_CLIENT_HASH,
+            &info.assertion_options(),
+        )
+        .unwrap();
+        assert_eq!(
+            signed.signature, needles.passkey.signature,
+            "the assertion is the one the nonce needles were made from"
+        );
+        report("1.15: assertion signed with the key of the entry (key + vault alive)");
+    }
+    report("1.15: after the assertion, key dropped (vault alive)");
+    vault_file.save(SaveOptions::default()).unwrap();
+    report("1.15: saved with a passkey (vault alive)");
+    let on_disk = std::fs::read(vault_file.path()).unwrap();
+    let in_passkey_file = needles.counts_in(&on_disk);
+    drop(on_disk);
+    vault_file.lock();
+    report("1.15: after the save, lock()");
+
     std::fs::remove_dir_all(&dir).unwrap();
     report("1.3: after removing the files");
 
@@ -710,6 +898,13 @@ fn no_secret_left_in_memory_after_lock() {
         "TOTP key (new)",
         "TOTP text (old)",
         "TOTP text (new)",
+        "passkey scalar",
+        "passkey scalar (limbs)",
+        "passkey PEM",
+        "nonce k",
+        "nonce k (limbs)",
+        "k^-1",
+        "k^-1 (limbs)",
     ];
     println!("| stage | {} |", header.join(" | "));
     println!("|---|{}", "---|".repeat(header.len()));
@@ -726,6 +921,7 @@ fn no_secret_left_in_memory_after_lock() {
         ("(in the file saved after step 1.5 edits)", in_edited_file),
         ("(in the file saved with an attachment)", in_attached_file),
         ("(in the file saved with a TOTP)", in_totp_file),
+        ("(in the file saved with a passkey)", in_passkey_file),
     ] {
         line(label, &c);
     }
@@ -748,6 +944,10 @@ fn no_secret_left_in_memory_after_lock() {
     assert_eq!(
         in_totp_file, [0; COLUMNS],
         "the file saved with a TOTP holds no plaintext secret"
+    );
+    assert_eq!(
+        in_passkey_file, [0; COLUMNS],
+        "the file saved with a passkey holds no plaintext secret"
     );
 
     let at = |stage: &str| rows.iter().find(|(s, _)| *s == stage).unwrap().1;
@@ -862,6 +1062,75 @@ fn no_secret_left_in_memory_after_lock() {
         [0; 3],
         "attachment content left in memory: 1.3: after removing the files"
     );
+    assert_eq!(
+        at("1.3: after removing the files")[18..],
+        [0; 7],
+        "passkey secrets left in memory: 1.3: after removing the files"
+    );
+    // step 1.15: the scalar is wiped as soon as the key is dropped, the nonce as soon as the
+    // signature is returned; the vault holds only the PEM, until lock()
+    assert_eq!(
+        at("start")[18..],
+        [0; 7],
+        "making the passkey needles left a secret behind"
+    );
+    let alive = at("1.15: key and its PKCS#8 DER (both alive)");
+    assert!(
+        alive[18] >= 1 && alive[19] >= 1,
+        "scan finds the scalar in the DER and in the key: {:?}",
+        &alive[18..]
+    );
+    assert_eq!(
+        at("1.15: after drop(key, DER)")[18..],
+        [0; 7],
+        "a dropped key or DER left the scalar in memory"
+    );
+    let registered = at("1.15: registered and stored (registration + vault alive)");
+    assert!(
+        registered[19] >= 1 && registered[20] >= 1,
+        "scan finds the key of the registration and the PEM of the entry"
+    );
+    assert_eq!(
+        registered[18], 0,
+        "storing the passkey left the scalar's bytes in memory"
+    );
+    let stored = at("1.15: after drop(registration) (vault alive)");
+    assert!(stored[20] >= 1, "the vault holds the PEM");
+    assert_eq!(
+        [stored[18], stored[19]],
+        [0, 0],
+        "the scalar outlived the registration"
+    );
+    let signing = at("1.15: assertion signed with the key of the entry (key + vault alive)");
+    assert!(signing[19] >= 1, "scan finds the key read from the entry");
+    assert_eq!(
+        [
+            signing[18],
+            signing[21],
+            signing[22],
+            signing[23],
+            signing[24]
+        ],
+        [0; 5],
+        "signing left the scalar's bytes or the nonce in memory"
+    );
+    for stage in [
+        "1.15: after the assertion, key dropped (vault alive)",
+        "1.15: saved with a passkey (vault alive)",
+    ] {
+        let c = at(stage);
+        assert!(c[20] >= 1, "the vault holds the PEM: {stage}");
+        assert_eq!(
+            [c[18], c[19], c[21], c[22], c[23], c[24]],
+            [0; 6],
+            "passkey scalar or nonce left in memory: {stage}"
+        );
+    }
+    assert_eq!(
+        at("1.15: after the save, lock()")[18..],
+        [0; 7],
+        "passkey secrets left in memory after lock()"
+    );
     // step 1.6: attachment content is wiped as soon as the vault and the caller let go of it
     let added = at("1.6: attachment added (vault alive)");
     assert_eq!(
@@ -966,7 +1235,7 @@ fn no_secret_left_in_memory_after_lock() {
         "the save left a decoded key in memory"
     );
     assert_eq!(
-        at("1.7: after the save, lock()")[14..],
+        at("1.7: after the save, lock()")[14..18],
         [0; 4],
         "TOTP secrets left in memory after lock()"
     );
