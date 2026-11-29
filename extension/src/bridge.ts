@@ -172,8 +172,8 @@ export interface ProposalTarget {
 }
 
 export type ProposalView =
-  /** Save a new login. */
-  | { kind: "save"; host: string; username: string }
+  /** Save a new login. `username` null: the bar is on a page of another host and does not show it (D108/612). */
+  | { kind: "save"; host: string; username: string | null }
   /** Replace the password of one of `targets` (one, or several to choose from). */
   | { kind: "update"; host: string; username: string | null; targets: ProposalTarget[] }
   /** The database is locked: the credentials wait for the user to unlock it. */
@@ -221,7 +221,7 @@ export function parseProposalReply(reply: unknown): ProposalReply {
   const { kind, host, username } = reply.view;
   switch (kind) {
     case "save":
-      return typeof username === "string" ? { state: "ok", view: { kind, host, username } } : { state: "error" };
+      return typeof username === "string" || username === null ? { state: "ok", view: { kind, host, username } } : { state: "error" };
     case "update": {
       const targets = parseTargets(reply.view.targets);
       if (!targets || targets.length === 0 || (username !== null && typeof username !== "string")) return { state: "error" };
