@@ -21,10 +21,10 @@ pub const HOST_NAME: &str = "com.aegis.nm";
 /// The Firefox id of the extension until it is published on AMO (D94/411).
 pub const FIREFOX_EXTENSION_ID: &str = "aegis@aegis.local";
 
-/// The Chrome / Edge ids of the extension. Empty: an unpacked extension has an id that depends on
-/// its folder, so Chrome and Edge are not registered until the manifest of the extension has a
-/// fixed `key` (question 460).
-pub const CHROME_EXTENSION_IDS: &[&str] = &[];
+/// The Chrome / Edge id of the extension: derived from the public `key` in
+/// `extension/manifest/chrome.json` and `edge.json` (same key, same id; D97, D103). A test
+/// recomputes it from the manifests. The private key is kept outside the repository.
+pub const CHROME_EXTENSION_IDS: &[&str] = &["ljjmblabdfpibdlpgpkpekhpckaceede"];
 
 /// The program the browsers start, next to the executable.
 pub const HOST_EXE_NAME: &str = "aegis-nm-host.exe";
@@ -136,6 +136,48 @@ mod tests {
         assert_eq!(setup.firefox_extension_ids, ["aegis@aegis.local"]);
         assert_eq!(setup.host_exe, Path::new(r"C:\Aegis\aegis-nm-host.exe"));
         assert_eq!(setup.manifest_dir, Path::new(r"C:\Data\native-messaging"));
+    }
+
+    #[test]
+    fn chrome_and_edge_are_registered_with_the_fixed_id() {
+        let setup = setup(Path::new(r"C:\Aegis"), Path::new(r"C:\Data"));
+        let json = setup
+            .manifest_json(aegis_platform::nativehost::NativeHostBrowser::Chrome)
+            .expect("Chrome has an id");
+        assert!(json.contains("chrome-extension://ljjmblabdfpibdlpgpkpekhpckaceede/"));
+    }
+
+    fn manifest_key(name: &str) -> String {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../extension/manifest")
+            .join(name);
+        let text = std::fs::read_to_string(path).expect("manifest");
+        let rest = text.split("\"key\": \"").nth(1).expect("a key field");
+        rest.split('"').next().expect("closing quote").to_owned()
+    }
+
+    /// The id is what Chrome derives from the `key` of the manifest: the first 32 hex digits of
+    /// the SHA-256 of the DER public key, with 0-f written as a-p.
+    #[test]
+    fn the_id_is_derived_from_the_key_in_the_manifests() {
+        use base64::Engine as _;
+        use sha2::{Digest, Sha256};
+        let key = manifest_key("chrome.json");
+        assert_eq!(
+            key,
+            manifest_key("edge.json"),
+            "Chrome and Edge share the key"
+        );
+        let der = base64::engine::general_purpose::STANDARD
+            .decode(&key)
+            .expect("base64");
+        let digest = Sha256::digest(&der);
+        let id: String = digest[..16]
+            .iter()
+            .flat_map(|byte| [byte >> 4, byte & 0x0f])
+            .map(|nibble| char::from(b'a' + nibble))
+            .collect();
+        assert_eq!(CHROME_EXTENSION_IDS, [id.as_str()]);
     }
 
     #[test]
