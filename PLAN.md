@@ -219,7 +219,7 @@ Obiettivo: trovare il framework con **la grafica migliore tra quelli che stanno 
 | 5.3 | `nm-host`: ponte stdio ↔ pipe | sonnet | 5.1 | Eseguibile < 300 KB | ✅ (178 KB; domande 390–391) |
 | 5.4 | Registrazione native messaging per Firefox, Chrome, Edge + approvazione del browser nell'app | sonnet | 5.2, 5.3 | — | ✅ (solo Firefox registrato finché Chrome/Edge non hanno un id fisso; allineamento a ogni avvio dell'istanza di default; da provare a mano: ping/pong da Firefox; domande 460–464) |
 | 5.5 | Adeguamento deciso con D94/390: `nm-host` con l'app spenta risponde col codice apposito `app_unavailable` (protocollo, `docs/protocol.md`, estensione) | sonnet | 5.3, 6.1 | Test | ✅ (nm-host 181 KB; ritenta la pipe a ogni messaggio; D95) |
-| 5.7 | Adeguamenti decisi con D102: richiesta `check_password` nel protocollo (`ipc`, `docs/protocol.md`, app), confronto fatto dall'app senza far uscire la password salvata (531); l'estensione la usa al posto di `get_credentials` nelle proposte del 6.6; messaggio "app spenta" una volta per sessione del browser (536); etichetta "2FA" accanto alle voci con TOTP nel popup (D104/548) | opus | 6.6, 5.2 | Test | ⬜ |
+| 5.7 | Adeguamenti decisi con D102: richiesta `check_password` nel protocollo (`ipc`, `docs/protocol.md`, app), confronto fatto dall'app senza far uscire la password salvata (531); l'estensione la usa al posto di `get_credentials` nelle proposte del 6.6; messaggio "app spenta" una volta per sessione del browser (536); etichetta "2FA" accanto alle voci con TOTP nel popup (D104/548) | opus | 6.6, 5.2 | Test | 🔄 |
 | 5.6 | Id fisso per Chrome ed Edge (D96/460): chiave pubblica `key` nel manifest Chrome/Edge, id ricavato dalla chiave, registrazione del native host anche per Chrome ed Edge | sonnet | 5.4, D97, D103 | Test; id calcolato uguale a quello mostrato dal browser | 🔄 unito il 2026-11-29 (id `ljjmblabdfpibdlpgpkpekhpckaceede`; domande 550–553 chiuse, D105); da chiudere: prova in Chrome ed Edge veri |
 
 ### Fase 6 — Estensione (`extension/`) — priorità Firefox, poi Chrome ed Edge
@@ -278,12 +278,12 @@ Obiettivo: trovare il framework con **la grafica migliore tra quelli che stanno 
 
 ## Domande aperte
 
-Le nuove domande vanno aggiunte qui, numerate da 472 in poi (560–569 riservate all'1.14, 570–579 al 4.14).
+Le nuove domande vanno aggiunte qui, numerate da 472 in poi (560–569 riservate all'1.14, 580–589 al 5.7).
 
 | # | Domanda | Opzioni | Raccomandazione |
 |---|---------|---------|-----------------|
 | 529 | (6.5) Se nei browser veri `activeTab` non basta per leggere l'URL della scheda | A) aggiungere il permesso `tabs` (avviso all'installazione); B) far leggere l'URL al content script (meno sicuro: l'URL non verrebbe più dal browser) | da decidere dopo la prova a mano |
 
-In corso: 1.14.
+In corso: 1.14, 5.7.
 
 ---
