@@ -219,7 +219,11 @@ fn unsaved_changes_keep_the_model_until_they_are_saved() {
     h.send(Action::Main(MainAction::DeleteEntry(h.entry("Shop"))));
     assert!(h.app(|a| a.has_unsaved_changes()));
     to_tray(&h);
-    assert!(!parked(&h), "provisional, question 431");
+    assert!(!parked(&h), "unsaved changes keep the model (D96/431)");
+    assert_eq!(h.memory.releases(), 1, "but the memory is still trimmed");
+    // further inputs in the tray do not trim again
+    h.advance(POLL);
+    assert_eq!(h.memory.releases(), 1);
     h.event(Event::ShowMainWindow);
     h.send(Action::App(AppAction::Save));
     h.app(|a| a.pump());
@@ -233,7 +237,8 @@ fn an_open_editor_keeps_the_model_even_with_nothing_typed() {
     h.send(Action::Main(MainAction::EditEntry(h.entry("Bank"))));
     assert!(h.is_open(Surface::Editor));
     to_tray(&h);
-    assert!(!parked(&h), "provisional, question 431");
+    assert!(!parked(&h), "an open draft keeps the model (D96/431)");
+    assert_eq!(h.memory.releases(), 1, "but the memory is still trimmed");
     h.event(Event::ShowMainWindow);
     assert!(h.is_open(Surface::Editor));
     h.send(Action::Editor(EditorAction::Cancel));
@@ -248,7 +253,21 @@ fn open_database_settings_keep_the_model() {
     h.send(Action::App(AppAction::OpenDatabaseSettings));
     assert!(h.is_open(Surface::DatabaseSettings));
     to_tray(&h);
-    assert!(!parked(&h), "provisional, question 431");
+    assert!(!parked(&h), "an open draft keeps the model (D96/431)");
+    assert_eq!(h.memory.releases(), 1, "but the memory is still trimmed");
+    // out of the tray and back: trimmed again, once
+    h.event(Event::ShowMainWindow);
+    to_tray(&h);
+    assert_eq!(h.memory.releases(), 2);
+}
+
+#[test]
+fn in_the_tray_without_a_database_nothing_is_trimmed() {
+    let h = Harness::new();
+    h.start();
+    h.event(Event::HideToTray);
+    h.advance(POLL);
+    assert_eq!(h.memory.releases(), 0, "D96/434");
 }
 
 #[test]

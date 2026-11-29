@@ -581,11 +581,83 @@ fn requests_are_served_while_the_window_is_in_the_tray() {
         !h.app(|a| a.gui_is_built()),
         "the link did not bring the window back"
     );
-    assert!(h.app(|a| a.is_parked()), "parked again after the answer");
+    assert!(
+        !h.app(|a| a.is_parked()),
+        "the model stays in memory after the answer (D96/433)"
+    );
+    h.advance(31);
+    assert!(h.app(|a| a.is_parked()), "parked again after 30 s");
     assert_eq!(peer.events(), vec![], "no lock or unlock event");
     // a lock while in the tray still reaches the extension
     h.event(Event::ScreenLocked);
     assert_eq!(peer.events(), vec![WireEvent::Locked]);
+}
+
+#[test]
+fn the_model_stays_30_seconds_after_the_last_request_served_while_parked() {
+    let (h, link, _) = app_with_browser();
+    open_db(&h);
+    let (pid, key) = pair(&h, &link, 1);
+    let mut peer = Peer::open(&h, &link, 2, &pid, &key);
+    h.event(Event::HideToTray);
+    assert!(h.app(|a| a.is_parked()));
+    let ask = |peer: &mut Peer| {
+        let Response::Logins(_) = peer.ask(&Request::GetLogins {
+            url: "https://bank.example.com/login".into(),
+        }) else {
+            panic!("logins");
+        };
+    };
+    ask(&mut peer);
+    assert!(!h.app(|a| a.is_parked()));
+    assert!(
+        h.app(|a| a.pending_timers())
+            .iter()
+            .any(|(t, _)| *t == aegis_app::Timer::ParkHold)
+    );
+    h.advance(20);
+    assert!(!h.app(|a| a.is_parked()));
+    // a further request restarts the 30 s
+    ask(&mut peer);
+    h.advance(20);
+    assert!(!h.app(|a| a.is_parked()), "20 s after the second request");
+    h.advance(11);
+    assert!(h.app(|a| a.is_parked()), "31 s after the second request");
+    assert!(
+        !h.app(|a| a.pending_timers())
+            .iter()
+            .any(|(t, _)| *t == aegis_app::Timer::ParkHold)
+    );
+    // a request that needs no database does not hold the model
+    assert_eq!(
+        peer.ask(&Request::Status),
+        Response::Status { locked: false }
+    );
+    assert!(h.app(|a| a.is_parked()));
+}
+
+#[test]
+fn a_lock_during_the_hold_wipes_everything() {
+    let (h, link, _) = app_with_browser();
+    open_db(&h);
+    let (pid, key) = pair(&h, &link, 1);
+    let mut peer = Peer::open(&h, &link, 2, &pid, &key);
+    h.event(Event::HideToTray);
+    let _ = peer.ask(&Request::GetLogins {
+        url: "https://bank.example.com/login".into(),
+    });
+    h.event(Event::ScreenLocked);
+    assert!(!h.app(|a| a.is_parked()));
+    assert!(
+        !h.app(|a| a.pending_timers())
+            .iter()
+            .any(|(t, _)| *t == aegis_app::Timer::ParkHold)
+    );
+    h.advance(31);
+    assert!(
+        !h.app(|a| a.is_parked()),
+        "a locked app is not parked again"
+    );
 }
 
 #[test]
