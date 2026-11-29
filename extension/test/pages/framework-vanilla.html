@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Validation on keyup</title></head>
+<body>
+  <form id="login">
+    <label for="u">Username</label>
+    <input id="u" name="username" type="text" autocomplete="username">
+    <label for="p">Password</label>
+    <input id="p" name="password" type="password" autocomplete="current-password">
+    <button id="go" type="submit" disabled>Sign in</button>
+  </form>
+<script>
+// A page with no input or change listener at all: it validates on keyup and counts keydown and
+// blur. Only key events enable the button.
+(function () {
+  var u = document.getElementById("u");
+  var p = document.getElementById("p");
+  window.model = { keyups: 0, keydowns: 0, blurs: 0 };
+  function check() {
+    document.getElementById("go").disabled = !(u.value.trim() !== "" && p.value.length >= 8);
+  }
+  [u, p].forEach(function (n) {
+    n.addEventListener("keydown", function () { window.model.keydowns++; });
+    n.addEventListener("keyup", function () { window.model.keyups++; check(); });
+    n.addEventListener("blur", function () { window.model.blurs++; });
+  });
+})();
+</script>
+</body></html>

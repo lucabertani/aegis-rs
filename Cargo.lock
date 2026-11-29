@@ -33,6 +33,8 @@ dependencies = [
  "aegis-platform",
  "aegis-ui-api",
  "aegis-ui-slint",
+ "base64 0.23.1",
+ "sha2",
 ]
 
 [[package]]

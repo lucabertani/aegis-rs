@@ -1,8 +1,8 @@
-// Builds extension/dist/<browser>/ (background.js + manifest.json) for each browser.
+// Builds extension/dist/<browser>/ (background.js, content.js, popup.js, popup.html, popup.css, manifest.json) for each browser.
 // Usage: node build.mjs [firefox|chrome|edge ...]   (no argument: all three)
 
 import { build } from "esbuild";
-import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -23,8 +23,8 @@ for (const browser of browsers) {
   await rm(out, { recursive: true, force: true });
   await mkdir(out, { recursive: true });
   await build({
-    entryPoints: [join(root, "src/background.ts")],
-    outfile: join(out, "background.js"),
+    entryPoints: { background: join(root, "src/background.ts"), content: join(root, "src/content.ts"), popup: join(root, "src/popup/main.ts") },
+    outdir: out,
     bundle: true,
     format: "iife",
     target: "es2022",
@@ -33,6 +33,7 @@ for (const browser of browsers) {
     define: { __AEGIS_BROWSER__: JSON.stringify(browser), __AEGIS_VERSION__: JSON.stringify(version) },
     logLevel: "warning",
   });
+  for (const file of ["popup.html", "popup.css"]) await copyFile(join(root, "src/popup", file), join(out, file));
   const manifest = { ...base, ...(await readJson(`manifest/${browser}.json`)), version };
   await writeFile(join(out, "manifest.json"), JSON.stringify(manifest, null, 2) + "\n");
   console.log(`built dist/${browser}`);

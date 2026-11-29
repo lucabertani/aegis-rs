@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Controlled inputs (React-like)</title></head>
+<body>
+  <div id="root">
+    <form id="login">
+      <label for="u">Username</label>
+      <input id="u" name="username" type="text" autocomplete="username">
+      <label for="p">Password</label>
+      <input id="p" name="password" type="password" autocomplete="current-password">
+      <button id="go" type="submit" disabled>Sign in</button>
+    </form>
+  </div>
+<script>
+// Reproduces what React does with a controlled <input>, without React:
+//  - the node gets an own `value` property that remembers the last value React saw (the "value
+//    tracker"); the native setter of the prototype bypasses it;
+//  - one listener at the root hears `input` and `change`; the event counts only if the node's value
+//    differs from the tracked one;
+//  - the state is the single truth: after every render the node is forced back to the state.
+(function () {
+  var state = { u: "", p: "" };
+  window.model = state;
+  window.renders = 0;
+  var trackers = new Map();
+
+  function track(node) {
+    var proto = Object.getPrototypeOf(node);
+    var desc = Object.getOwnPropertyDescriptor(proto, "value");
+    var seen = "" + node.value;
+    Object.defineProperty(node, "value", {
+      configurable: true,
+      get: function () { return desc.get.call(this); },
+      set: function (v) { seen = "" + v; desc.set.call(this, v); }
+    });
+    trackers.set(node, { get: function () { return seen; }, set: function (v) { seen = v; } });
+  }
+
+  var nodes = { u: document.getElementById("u"), p: document.getElementById("p") };
+  track(nodes.u);
+  track(nodes.p);
+
+  var queued = false;
+  function render() {
+    queued = false;
+    window.renders++;
+    for (var k in nodes) if (nodes[k].value !== state[k]) nodes[k].value = state[k];
+    document.getElementById("go").disabled = !(state.u !== "" && state.p.length >= 8);
+  }
+  function schedule() { if (!queued) { queued = true; queueMicrotask(render); } }
+
+  function onChange(e) {
+    var node = e.target;
+    var tracker = trackers.get(node);
+    if (!tracker) return;
+    if (tracker.get() === node.value) return; // "nothing changed": the event is dropped
+    tracker.set(node.value);
+    state[node === nodes.u ? "u" : "p"] = node.value;
+    schedule();
+  }
+  document.getElementById("root").addEventListener("input", onChange);
+  document.getElementById("root").addEventListener("change", onChange);
+  render();
+})();
+</script>
+</body></html>

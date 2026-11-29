@@ -1,0 +1,10 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Two-factor code, one field</title></head>
+<body>
+  <form action="/verify" method="post">
+    <h1>Two-factor authentication</h1>
+    <label for="c">Authentication code</label>
+    <input id="c" name="verification" type="text" autocomplete="one-time-code">
+    <button type="submit">Verify</button>
+  </form>
+</body></html>

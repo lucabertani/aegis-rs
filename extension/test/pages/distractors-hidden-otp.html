@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Hidden, disabled and one-time code fields</title>
+<style>.gone { display: none; } .invisible { visibility: hidden; }</style></head>
+<body>
+  <form id="hidden" action="/x">
+    <input type="hidden" name="username" value="u">
+    <input type="password" class="gone" name="password">
+    <div class="gone"><input type="text" name="user"><input type="password" name="pw"></div>
+    <div hidden><input type="text" name="login"><input type="password" name="pw2"></div>
+    <input type="text" name="username2" class="invisible"><input type="password" name="pw3" class="invisible">
+  </form>
+  <form id="disabled" action="/y">
+    <input type="text" name="username" disabled>
+    <input type="password" name="password" disabled>
+  </form>
+  <form id="fieldset" action="/z"><fieldset disabled><input type="text" name="username"><input type="password" name="password"></fieldset></form>
+  <form id="otp" action="/verify">
+    <label>Enter the code we sent you</label>
+    <input type="text" name="code" autocomplete="one-time-code" inputmode="numeric" maxlength="6">
+    <button>Verify</button>
+  </form>
+  <form id="otp2" action="/2fa">
+    <input type="text" name="otp" maxlength="6"><input type="text" name="totp_code">
+    <button>Continue</button>
+  </form>
+</body></html>

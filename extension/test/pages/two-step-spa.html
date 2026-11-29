@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Two-step login in one page (SPA)</title></head>
+<body>
+  <div id="app"></div>
+  <script>
+    // Same document, views replaced by script: the identifier view, then the password view.
+    const app = document.getElementById("app");
+    function viewOne() {
+      app.innerHTML = '<form id="v1"><input id="id" name="username" type="text">' +
+        '<button id="next" type="button">Continue</button></form>';
+      document.getElementById("next").addEventListener("click", viewTwo);
+    }
+    function viewTwo() {
+      app.innerHTML = '<form id="v2"><input id="pw" type="password" name="password">' +
+        '<button type="submit">Sign in</button></form>';
+    }
+    window.viewOne = viewOne;
+    window.viewTwo = viewTwo;
+    viewOne();
+  </script>
+</body></html>

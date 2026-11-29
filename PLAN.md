@@ -13,7 +13,7 @@ Password manager personale su archivio `.kdbx`: app desktop nativa in Rust + est
 ## Stato attuale
 
 - **Fase corrente:** Fasi 4–7 in parallelo. Fasi 0–3 complete. Uniti a `main` il 2026-11-26: 4.11, 5.1, 4.5, 4.10, 4.6, 7.1, 5.3, 4.7, 6.1, 7.2 (rapporti dei subagent nel Log). Chiusi del tutto: 5.1, 5.3, 7.1, 7.2. Uniti il 2026-11-28 e chiusi: 5.2, 4.12, 5.5, 4.8, 5.4. Uniti ma da chiudere: 4.5, 4.6, 4.7, 4.10, 4.11 (prove con la tastiera dell'orchestratore), 6.1 (ping/pong da Firefox, ora possibile dopo il 5.4), 7.5 (prova sull'eseguibile vero). Prossimi: 4.13, 6.2.
-- **Ripreso il 2026-11-28.** Domande 430–435 e 460–464 chiuse (D96): nuovi step 4.14 e 5.6, domanda 470. **In corso:** 4.13 (`opus`, domande 480–489) e 6.2 (`sonnet`, domande 490–499), in parallelo nei loro worktree. Poi: 4.14, 5.6 (dopo la 470), prove con la tastiera dell'orchestratore. Da togliere a mano: `.claude/worktrees/agent-a08c08ab54b3531a6` (64 MB di `target/`; cancellazione negata dai permessi). **Attenzione (5.4, D96/461):** un avvio di `aegis` senza `--data-dir` scrive in silenzio nel registro dell'utente la registrazione native messaging di Firefox.
+- **Ripreso il 2026-11-28.** Domande 430–435 e 460–464 chiuse (D96): nuovi step 4.14 e 5.6; domanda 470 chiusa (D97). Uniti e chiusi lo stesso giorno: 6.2 (D98), 6.3 (D99), 6.4 (D100), 6.5 (D101; resta la 529, dopo la prova in un browser vero). 6.6 chiuso il 2026-11-29 (D102). **Ripreso il 2026-11-29:** il subagent del 4.13 si era interrotto (commit `a1d2a07` più modifiche non committate nel worktree `agent-a4cafdfd1ed70507e`); rilanciato con `opus` nello stesso worktree. 6.7 chiuso il 2026-11-29 (D104). 5.6 unito il 2026-11-29, da chiudere (domande 550–553). **In pausa dal 2026-11-29 su richiesta dell'utente (PC spento).** 4.13 interrotto durante i gate finali (era arrivato a `cargo build`): nel worktree `agent-a4cafdfd1ed70507e` tre commit (`a1d2a07`, `a01a660`, `49873b2` "segment heap for the aegis executable"), nessuna modifica non committata, nessun rapporto. **Ripresa:** rilanciare il 4.13 (`opus`) nello stesso worktree solo per finire i gate (fmt, build release, clippy, test, memcheck con 0/499/5.000 voci e tray) e scrivere il rapporto con le domande 480–489; poi verifica e unione. Domande aperte da far vedere all'utente: 529, 550–553. Poi: 4.14; 5.7 (dopo il 6.7, che tocca gli stessi file dell'estensione); 5.6 (chiave privata in `D:\workspace\personal\rust\resources\aegis-data`, D103); 6.7; prova dell'estensione in Firefox (ping/pong del 6.1 e passi 6.2–6.6); prove con la tastiera dell'orchestratore. Da togliere a mano, in `.claude/worktrees/`: `agent-a08c08ab54b3531a6`, `agent-a08916e3111ccc213`, `agent-a7e43ddf4a01f7ba7` (file bloccati, cancellazione negata dai permessi). **Attenzione (5.4, D96/461):** un avvio di `aegis` senza `--data-dir` scrive in silenzio nel registro dell'utente la registrazione native messaging di Firefox.
 - **Scelte di fondo:** GUI Slint 1.18.1 con renderer software (D33), crate `ui-slint`; KDBX con la copia nostra di `keepass` 0.17.0 in `vendor/keepass` (D36); `platform` usa solo la crate `windows` (D66); toolchain Rust 1.100.0; codice nostro sempre formattato con `cargo fmt`, `vendor/keepass` escluso (D69).
 - **Problema noto:** con 5.000 voci V1 è superato (26,4 MB aperta, misura del 4.8): step 4.13. V2 con un db aperto risolto dal 4.8 (memcheck dell'orchestratore su `main` (`2be6e93`) a macchina scarica: 499 voci 17,3 MB aperta, **1,9 MB in tray**; senza db 12,5 MB aperta, 3,2 MB in tray; avvio 58 ms; eseguibile 17,0 MB). Con 5.000 voci la riapertura del popup dal db parcheggiato costa ~90 ms lato app (V4: domanda 430). Dal 4.11 in poi i subagent misurano circa 12,5 MB aperta senza db contro gli 8,3 MB del 4.4b, con la macchina carica; rimisurato dall'orchestratore il 2026-11-27 a macchina scarica su `main` (`7d6eeea`): **13,1 MB aperta, 3,9 MB in tray**, avvio 123 ms, eseguibile 16,0 MB. L'aumento è reale (dentro V1 e V2), causa non indagata.
 - **Demo della GUI** (`cargo run --release -p aegis-ui-slint --example <nome>`): `gallery` (componenti, `docs/gui-4.1/`); `main_window_demo` (`-- --entries 5000 --light --italian --dialog --notice`, `docs/gui-4.2/`); `unlock_demo` (`-- --light --italian --create --busy --error --hello --key-file`, password `demo`, `docs/gui-4.3/`, `docs/gui-4.11/`); `editor_demo` (`-- --editor --new --light --italian --select --generator --code --left <n>`, `docs/gui-4.4a/`, `docs/gui-4.4b/`, `docs/gui-4.5/`); `settings_demo` (`docs/gui-4.6/`); `dbsettings_demo` (`-- --custody`, `docs/gui-4.10/`); `quick_demo` (`-- --stay --entries 200 --italian --light --locked --measure N`, `docs/gui-4.7/`).
@@ -218,19 +218,20 @@ Obiettivo: trovare il framework con **la grafica migliore tra quelli che stanno 
 | 5.3 | `nm-host`: ponte stdio ↔ pipe | sonnet | 5.1 | Eseguibile < 300 KB | ✅ (178 KB; domande 390–391) |
 | 5.4 | Registrazione native messaging per Firefox, Chrome, Edge + approvazione del browser nell'app | sonnet | 5.2, 5.3 | — | ✅ (solo Firefox registrato finché Chrome/Edge non hanno un id fisso; allineamento a ogni avvio dell'istanza di default; da provare a mano: ping/pong da Firefox; domande 460–464) |
 | 5.5 | Adeguamento deciso con D94/390: `nm-host` con l'app spenta risponde col codice apposito `app_unavailable` (protocollo, `docs/protocol.md`, estensione) | sonnet | 5.3, 6.1 | Test | ✅ (nm-host 181 KB; ritenta la pipe a ogni messaggio; D95) |
-| 5.6 | Id fisso per Chrome ed Edge (D96/460): chiave pubblica `key` nel manifest Chrome/Edge, id ricavato dalla chiave, registrazione del native host anche per Chrome ed Edge | sonnet | 5.4, domanda 470 | Test; id calcolato uguale a quello mostrato dal browser | ⬜ |
+| 5.7 | Adeguamenti decisi con D102: richiesta `check_password` nel protocollo (`ipc`, `docs/protocol.md`, app), confronto fatto dall'app senza far uscire la password salvata (531); l'estensione la usa al posto di `get_credentials` nelle proposte del 6.6; messaggio "app spenta" una volta per sessione del browser (536); etichetta "2FA" accanto alle voci con TOTP nel popup (D104/548) | opus | 6.6, 5.2 | Test | ⬜ |
+| 5.6 | Id fisso per Chrome ed Edge (D96/460): chiave pubblica `key` nel manifest Chrome/Edge, id ricavato dalla chiave, registrazione del native host anche per Chrome ed Edge | sonnet | 5.4, D97, D103 | Test; id calcolato uguale a quello mostrato dal browser | 🔄 unito il 2026-11-29 (id `ljjmblabdfpibdlpgpkpekhpckaceede`); da chiudere: domande 550–553, prova in Chrome ed Edge veri |
 
 ### Fase 6 — Estensione (`extension/`) — priorità Firefox, poi Chrome ed Edge
 
 | ID | Step | Modello | Dipende | Accettazione | Stato |
 |----|------|---------|---------|--------------|-------|
 | 6.1 | Scaffolding Manifest V3, build, connessione al native host | haiku | 5.3, D32 | Ping/pong con l'app da Firefox | 🔄 unito il 2026-11-26 (eseguito da sonnet; 28 test con gli stessi byte di `ipc`); ping/pong da Firefox dopo 5.2 e 5.4; domande 410–411 |
-| 6.2 | Rilevamento campi username/password: pagine dinamiche, iframe, login in due passaggi | sonnet | 6.1 | Suite di pagine di prova locali | 🔄 |
-| 6.3 | Iconcina nel campo + menu a tendina; con una sola corrispondenza compila direttamente | sonnet | 6.2 | UI isolata dalla pagina | ⬜ |
-| 6.4 | Compilazione compatibile con React / Vue / Angular | sonnet | 6.3 | Pagine di prova | ⬜ |
-| 6.5 | Popup dell'estensione: stato connessione, db bloccato (comportamento da D23), entry del sito; con `app_unavailable` decidere se ritentare mentre il popup è aperto (D95/450) | sonnet | 6.1, D23 | — | ⬜ |
-| 6.6 | Proposta di salvataggio di nuove credenziali e di aggiornamento della password cambiata | sonnet | 6.4 | — | ⬜ |
-| 6.7 | Compilazione del TOTP nei campi del secondo fattore | sonnet | 6.4 | — | ⬜ |
+| 6.2 | Rilevamento campi username/password: pagine dinamiche, iframe, login in due passaggi | sonnet | 6.1 | Suite di pagine di prova locali | ✅ (49 test; non provato in un browser vero; D98) |
+| 6.3 | Iconcina nel campo + menu a tendina; con una sola corrispondenza compila direttamente | sonnet | 6.2 | UI isolata dalla pagina | ✅ (81 test; D99; prova in un browser vero insieme al ping/pong del 6.1) |
+| 6.4 | Compilazione compatibile con React / Vue / Angular | sonnet | 6.3 | Pagine di prova | ✅ (96 test; D100; prova in un browser vero insieme al ping/pong del 6.1) |
+| 6.5 | Popup dell'estensione: stato connessione, db bloccato (comportamento da D23), entry del sito; con `app_unavailable` decidere se ritentare mentre il popup è aperto (D95/450); comando configurabile `commands` per aprire il menu (D99/501); voce del primo passo in `storage.session` (D99/505) | sonnet | 6.1, D23 | — | ✅ (121 test; D101; prova in un browser vero insieme al ping/pong del 6.1, poi domanda 529) |
+| 6.6 | Proposta di salvataggio di nuove credenziali e di aggiornamento della password cambiata | sonnet | 6.4 | — | ✅ (151 test; D102; prova in un browser vero insieme al ping/pong del 6.1; da adeguare a D102/536 e al 5.7) |
+| 6.7 | Compilazione del TOTP nei campi del secondo fattore | sonnet | 6.4 | — | ✅ (177 test; D104; prova in un browser vero insieme al ping/pong del 6.1) |
 | 6.8 | Revisione di sicurezza: phishing per dominio, iframe di altra origine, permessi minimi | opus | 6.6 | Report + correzioni | ⬜ |
 | 6.9 | Verifica completa su Chrome ed Edge | sonnet | 6.8 | Stesse pagine di prova | ⬜ |
 
@@ -249,7 +250,7 @@ Obiettivo: trovare il framework con **la grafica migliore tra quelli che stanno 
 | ID | Step | Modello | Dipende | Accettazione | Stato |
 |----|------|---------|---------|--------------|-------|
 | 8.1 | Pacchetto Windows (forma da D29), registrazione native host e avvio automatico | sonnet | 5.4, D29 | Installazione su macchina pulita; la disinstallazione toglie la registrazione del native host (D96/462); D29 rivisto: due eseguibili (D96/463) | ⬜ |
-| 8.2 | Estensione: pacchetto per caricamento locale su Chrome/Edge; firma privata Firefox con l'account dell'utente (da configurare insieme) | haiku | 6.9 | — | ⬜ |
+| 8.2 | Estensione: icona per la barra del browser disegnata da zero (D101/526); pacchetto per caricamento locale su Chrome/Edge; elenco "Mai per questo sito" con rimozione dal popup (D102/533); firma privata Firefox con l'account dell'utente (da configurare insieme) | haiku | 6.9 | — | ⬜ |
 | 8.3 | Verifica finale V1–V8 con numeri nel Log | sonnet | tutto | — | ⬜ |
 
 ### Fase 9 — macOS (rimandata)
@@ -276,12 +277,16 @@ Obiettivo: trovare il framework con **la grafica migliore tra quelli che stanno 
 
 ## Domande aperte
 
-Le nuove domande vanno aggiunte qui, numerate da 471 in poi (480–489 riservate al 4.13, 490–499 al 6.2).
+Le nuove domande vanno aggiunte qui, numerate da 471 in poi (480–489 riservate al 4.13, 540–549 al 6.7, 550–559 al 5.6).
 
 | # | Domanda | Opzioni | Raccomandazione |
 |---|---------|---------|-----------------|
-| 470 | (5.6) Chi genera la coppia di chiavi per l'id fisso di Chrome ed Edge. Nel manifest va solo la chiave pubblica; la privata serve solo a firmare un pacchetto `.crx` (8.2) | A) la genera lo step 5.6 con `openssl` o con le crate RustCrypto già approvate, salvando la privata fuori dal repository (in una cartella che indichi tu) e mai committata; B) la generi tu e passi la sola chiave pubblica | A |
+| 529 | (6.5) Se nei browser veri `activeTab` non basta per leggere l'URL della scheda | A) aggiungere il permesso `tabs` (avviso all'installazione); B) far leggere l'URL al content script (meno sicuro: l'URL non verrebbe più dal browser) | da decidere dopo la prova a mano |
+| 550 | (5.6) Dipendenze del test che ricalcola l'id | A) tenere `sha2` e `base64` come sole dev-dependencies di `crates/aegis` (stesse versioni già nel `Cargo.lock`, nessuna crate nuova); B) spostare il test in `core` o `ipc`; C) togliere il test e tenere la costante | A |
+| 551 | (5.6) Dove sta la `key` del manifest | A) in `chrome.json` ed `edge.json`, non in `base.json` (Firefox non la usa); B) in `base.json` | A |
+| 552 | (5.6) Copia di riserva della chiave privata (se si perde, l'id cambia per sempre) | A) copiarla anche in un secondo posto fuori dal repository (gestore di password o disco esterno), a mano dall'utente; B) nessuna copia | A |
+| 553 | (5.6) Id assegnato dal Chrome Web Store / Edge Add-ons, che ignorano la `key` | A) aggiungerlo a `CHROME_EXTENSION_IDS` quando si pubblica; B) prevedere già ora un secondo id | A |
 
-In corso: 4.13 e 6.2.
+In corso: 4.13.
 
 ---

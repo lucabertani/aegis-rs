@@ -3,7 +3,31 @@
   "name": "Aegis",
   "description": "Aegis password manager: connects the browser to the Aegis app.",
   "permissions": [
+    "activeTab",
     "nativeMessaging",
     "storage"
+  ],
+  "action": {
+    "default_title": "Aegis",
+    "default_popup": "popup.html"
+  },
+  "commands": {
+    "aegis-open-menu": {
+      "description": "Open the Aegis menu of the login field with the focus"
+    }
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "http://*/*",
+        "https://*/*"
+      ],
+      "js": [
+        "content.js"
+      ],
+      "all_frames": true,
+      "match_about_blank": true,
+      "run_at": "document_idle"
+    }
   ]
 }
