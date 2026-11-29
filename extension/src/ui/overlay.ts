@@ -23,7 +23,11 @@ export interface MenuItem {
 
 export type MenuView =
   | { kind: "loading" }
-  | { kind: "items"; items: readonly MenuItem[] }
+  /**
+   * `host`: the page's host, written above the list (D108/610) when a single login was not filled at
+   * once because it matches only by domain or the page is `http`. In Punycode, as the background gives it.
+   */
+  | { kind: "items"; items: readonly MenuItem[]; host?: string }
   | { kind: "empty" }
   | { kind: "no_totp" }
   | { kind: "no_code" }
@@ -66,6 +70,7 @@ const CSS = `
 .title { display: block; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .user { display: block; color: #52606d; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .note { padding: 8px 10px; }
+.site { display: block; padding: 6px 10px 4px; color: #52606d; overflow-wrap: anywhere; border-bottom: 1px solid #e4e9ee; margin-bottom: 2px; }
 .note .title { white-space: normal; }
 .note .body { display: block; color: #52606d; }
 @media (prefers-color-scheme: dark) {
@@ -73,7 +78,8 @@ const CSS = `
   .icon:hover, .icon.open { background: rgba(147, 180, 255, .18); }
   .menu { background: #1e252d; color: #e4e9ee; border-color: #3b4652; box-shadow: 0 6px 22px rgba(0, 0, 0, .6); }
   .item.active { background: #26405f; }
-  .user, .note .body { color: #aab4be; }
+  .user, .note .body, .site { color: #aab4be; }
+  .site { border-bottom-color: #3b4652; }
 }
 `;
 
@@ -241,6 +247,12 @@ export class Overlay {
   #fill(menu: HTMLElement, view: MenuView): void {
     const s = this.#strings;
     if (view.kind === "items") {
+      if (view.host !== undefined) {
+        const site = this.#doc.createElement("div");
+        site.className = "site";
+        site.textContent = s.fillOn(view.host);
+        menu.appendChild(site);
+      }
       view.items.forEach((item, index) => {
         const row = this.#doc.createElement("div");
         row.className = "item";

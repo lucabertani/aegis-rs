@@ -47,6 +47,72 @@ test("several logins: the menu lists title and username, the choice fills both f
   assert.equal(p.doc.activeElement, p.field("#u"), "the click on the icon focused the field, not the overlay");
 });
 
+test("D108/610: a single login that matches only by domain opens the menu with the page's host; the choice fills", async () => {
+  const b = new Browser();
+  b.state.logins = [login(A, "Only one", "solo", "domain")];
+  const p = await b.open("classic-form.html", { url: "https://u123.example.test/login" });
+  p.click(p.iconOf(p.field("#p")));
+  await until(() => p.items.length === 1, "menu with the one login");
+  assert.match(p.menuText, /Fill on u123\.example\.test\?/);
+  assert.equal(p.field("#p").value, "");
+  assert.deepEqual(b.app.requests.map((r) => r.type), ["get_logins"], "no credentials before the choice");
+  p.click(p.items[0]!);
+  await until(() => p.field("#p").value !== "", "filled after the choice");
+  assert.equal(p.menu, null);
+
+  // The keyboard does the same: Alt+ArrowDown opens the menu, it does not fill.
+  const q = await b.open("classic-form.html", { url: "https://u123.example.test/login", tabId: 2 });
+  q.key(q.field("#u"), "ArrowDown", { altKey: true });
+  await until(() => q.items.length === 1, "menu from the key");
+  assert.equal(q.field("#u").value, "");
+});
+
+test("D108/610: on an `http` page a single login, even of the same host, opens the menu with the host (and its port)", async () => {
+  const b = new Browser();
+  b.state.logins = [login(A, "Only one", "solo", "path")];
+  const p = await b.open("classic-form.html", { url: "http://example.test:8080/login" });
+  p.click(p.iconOf(p.field("#u")));
+  await until(() => p.items.length === 1, "menu");
+  assert.match(p.menuText, /Fill on example\.test:8080\?/);
+  assert.equal(p.field("#u").value, "");
+});
+
+test("D108/610: the host above the menu is in Punycode, as the background read it from the sender's URL", async () => {
+  const b = new Browser();
+  b.state.logins = [login(A, "Only one", "solo", "domain")];
+  const p = await b.open("classic-form.html", { url: "https://login.exаmple.test/" });
+  p.click(p.iconOf(p.field("#u")));
+  await until(() => p.items.length === 1, "menu");
+  assert.match(p.menuText, /Fill on login\.xn--exmple-4nf\.test\?/);
+  assert.doesNotMatch(p.menuText, /exаmple/);
+});
+
+test("D108/610: several logins show no host line; the same host on `https` still fills at once (`host` and `path`)", async () => {
+  const b = new Browser();
+  b.state.logins = [login(A, "One", "a", "domain"), login(B, "Two", "b", "host")];
+  const p = await b.open("classic-form.html");
+  p.click(p.iconOf(p.field("#u")));
+  await until(() => p.items.length === 2, "menu");
+  assert.doesNotMatch(p.menuText, /Fill on/);
+  for (const match of ["host", "path"] as const) {
+    const c = new Browser();
+    c.state.logins = [login(A, "Only one", "solo", match)];
+    const q = await c.open("classic-form.html");
+    q.click(q.iconOf(q.field("#p")));
+    await until(() => q.field("#p").value !== "", `filled at once (${match})`);
+    assert.equal(q.menu, null);
+  }
+});
+
+test("D108/610: in Italian the host line reads `Compilare su …?`", async () => {
+  const b = new Browser();
+  b.state.logins = [login(A, "Only one", "solo", "domain")];
+  const p = await b.open("classic-form.html", { url: "https://a.example.test/", language: "it-IT" });
+  p.click(p.iconOf(p.field("#u")));
+  await until(() => p.items.length === 1, "menu");
+  assert.match(p.menuText, /Compilare su a\.example\.test\?/);
+});
+
 test("a single match: the click fills at once, with no menu", async () => {
   const b = new Browser();
   b.state.logins = [login(A, "Only one", "solo")];

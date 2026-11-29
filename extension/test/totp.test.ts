@@ -70,6 +70,19 @@ test("one login with a TOTP: the icon fills the field at once, and the code is a
   assert.equal(b.app.requests.some((r) => r.type === "get_credentials"), false, "no password was asked for");
 });
 
+test("D108/610: one login with a TOTP that matches only by domain: the menu opens with the page's host, nothing asked first", async () => {
+  const b = mixed();
+  b.state.logins = [{ ...loginTotp(A, "Example work", "alice@work.test"), match: "domain" }, login(B, "Example home", "bob@home.test")];
+  const p = await b.open("otp-single.html", { url: "https://other.example.test/otp" });
+  p.click(p.iconOf(p.field("#c")));
+  await until(() => p.items.length === 1, "menu with the one login");
+  assert.match(p.menuText, /Fill on other\.example\.test\?/);
+  assert.deepEqual(b.state.totpAsked, [], "no code before the choice");
+  p.click(p.items[0]!);
+  await until(() => p.field("#c").value !== "", "code filled after the choice");
+  assert.equal(p.field("#c").value, CODE);
+});
+
 test("a generic name with maxlength 6: filled, and not taken for the first step of a login", async () => {
   const b = mixed();
   const p = await b.open("otp-code6.html");

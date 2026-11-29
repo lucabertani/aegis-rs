@@ -9,6 +9,7 @@ import {
   type CaptureReply,
   type CredentialsReply,
   type LoginsReply,
+  type PageSite,
   type Problem,
   type ProposalReply,
   type Push,
@@ -78,6 +79,15 @@ export function isServedUrl(url: unknown): url is string {
   } catch {
     return false;
   }
+}
+
+/**
+ * The page as the menu may name it (D108/610): `URL.host` of the sender's URL, which the URL parser
+ * gives in Punycode (`xn--…`) with the port when it is not the default, and whether it is `https`.
+ */
+export function siteOf(url: string): PageSite {
+  const parsed = new URL(url);
+  return { host: parsed.host, secure: parsed.protocol === "https:" };
 }
 
 const targetKey = (t: Target) => `${t.tabId}:${t.frameId}`;
@@ -185,9 +195,14 @@ export class Gateway {
       return { state: "locked" };
     }
     if (response.type !== "logins") return { state: "error" };
-    const logins = response.logins.map(({ entry, title, username, totp }) => ({ entry, title, username, totp }));
+    const logins = response.logins.map(({ entry, title, username, totp, match }) => ({ entry, title, username, totp, match }));
     const remembered = await this.#recall(where.target.tabId);
-    return { state: "ok", logins, remembered: remembered !== null && logins.some((l) => l.entry === remembered) ? remembered : null };
+    return {
+      state: "ok",
+      logins,
+      remembered: remembered !== null && logins.some((l) => l.entry === remembered) ? remembered : null,
+      site: siteOf(where.url),
+    };
   }
 
   async #credentials(message: Extract<ToBackground, { kind: "aegis.credentials" }>, where: Where): Promise<CredentialsReply> {
