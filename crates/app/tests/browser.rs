@@ -494,6 +494,44 @@ fn saving_and_updating_a_login_changes_the_database_and_the_history() {
 }
 
 #[test]
+fn a_saved_login_keeps_no_query_fragment_or_credentials_of_the_page_url() {
+    // D108/613: the app trims the URL, whatever the client sends
+    let (h, link, _) = app_with_browser();
+    open_db(&h);
+    let (pid, key) = pair(&h, &link, 1);
+    let mut peer = Peer::open(&h, &link, 2, &pid, &key);
+    let Response::Saved { entry } = peer.ask(&Request::SaveLogin {
+        url: "https://dora:hunter2@news.example.org:8443/sign-in?token=one-time#access_token=t0k"
+            .into(),
+        title: None,
+        username: "dora".into(),
+        password: Secret::new("n3w-pass".into()),
+    }) else {
+        panic!("saved");
+    };
+    let row = h.row("news.example.org");
+    assert_eq!(row.id.as_bytes(), &entry.0, "titled with the host only");
+    h.send(Action::Main(aegis_ui_api::MainAction::SelectEntry(Some(
+        row.id,
+    ))));
+    let detail = h
+        .snapshot()
+        .main
+        .expect("main")
+        .detail
+        .expect("a detail pane");
+    assert_eq!(detail.url, "https://news.example.org:8443/sign-in");
+    // the trimmed URL still serves the page it came from, with the path ranking it first
+    let Response::Logins(logins) = peer.ask(&Request::GetLogins {
+        url: "https://news.example.org:8443/sign-in?again=1".into(),
+    }) else {
+        panic!("logins");
+    };
+    let saved = logins.iter().find(|l| l.entry == entry).expect("found");
+    assert_eq!(saved.quality, MatchQuality::SameHostAndPath);
+}
+
+#[test]
 fn check_password_answers_only_yes_or_no_with_the_url_rules() {
     let (h, link, _) = app_with_browser();
     let path = open_db(&h);

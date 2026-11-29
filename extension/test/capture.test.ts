@@ -673,6 +673,22 @@ test("the credentials save for the site they were typed on, even if the bar is d
   assert.deepEqual(b.state.stored[0], { type: "save_login", url: URL_A, username: "carol@new.test", password: "pw-redirect" }, "the username is still saved");
 });
 
+test("D108/613: save_login carries scheme, host, port and path only: no query, fragment or credentials of the URL", async () => {
+  const b = new Browser();
+  const p = await b.open("classic-form.html", { url: "https://dora:pw@example.test:8443/sign-in?token=one-time#access_token=t0k" });
+  p.type("#u", "carol@new.test");
+  p.type("#p", "pw-carol");
+  p.submit("#login");
+  await answered(p);
+  const next = await navigate(b, "welcome.html", "https://example.test:8443/home");
+  await until(() => next.bar !== null, "the bar");
+  next.click(next.barButton(/^Save$/));
+  await until(() => b.state.stored.length === 1, "saved");
+  assert.deepEqual(b.state.stored[0], { type: "save_login", url: "https://example.test:8443/sign-in", username: "carol@new.test", password: "pw-carol" });
+  // The site's logins and the comparison still use the page's own URL, as the browser gave it.
+  assert.equal((b.app.requests[0] as { url: string }).url, "https://dora:pw@example.test:8443/sign-in?token=one-time#access_token=t0k");
+});
+
 test("D108/612: on a page of another host the update bar has no username and no titles; a choice among several is not drawn", async () => {
   // One entry to update: drawn, without the username or the title, and it updates that entry.
   const b = new Browser();

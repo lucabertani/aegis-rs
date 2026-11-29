@@ -118,7 +118,7 @@ Richiesta: `{"id": n, "type": "...", ...}`, `n` da 1 crescente. Risposta: stesso
 | `get_logins` | `url` | `logins {logins: [{entry, title, username, match, totp}]}` | D20, step 1.10 (`Vault::find_entries_for_url`): stesso dominio registrabile, migliori prima. `match` = `path` / `host` / `domain`. **Senza password** |
 | `get_credentials` | `url`, `entry` | `credentials {entry, username, password, totp?}` | Compilazione. L'app ricontrolla che la voce corrisponda all'`url`, altrimenti `url_mismatch` |
 | `get_totp` | `url`, `entry` | `totp {code, expires_in}` | D22, seconda pagina di accesso; `no_totp` se manca |
-| `save_login` | `url`, `title?`, `username`, `password` | `saved {entry}` | D22: solo dopo che l'utente ha scelto "salva" nell'estensione |
+| `save_login` | `url`, `title?`, `username`, `password` | `saved {entry}` | D22: solo dopo che l'utente ha scelto "salva" nell'estensione. D108/613: la voce nuova riceve solo `schema://host[:porta]/percorso` dell'`url` (niente credenziali prima di `@`, query, frammento; percorso vuoto = `/`), tagliato dall'**app** qualunque cosa mandi il client; l'estensione manda già l'URL tagliato. Titolo predefinito: l'host |
 | `update_password` | `url`, `entry`, `password` | `saved {entry}` | D22; la vecchia password va nella cronologia della voce |
 | `check_password` | `url`, `entry`, `password` | `password_checked {entry, same}` | Step 5.7 (D102/531): `same` vero se `password` è quella salvata nella voce. Vedi §5.4 |
 | `passkey_create` | vedi §5.2 | `passkey_created` | Step 7.2: registra una passkey nuova |

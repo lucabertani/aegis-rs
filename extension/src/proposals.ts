@@ -112,6 +112,19 @@ function siteKey(url: string): string {
   }
 }
 
+/**
+ * The URL a new entry is saved with (D108/613): `scheme://host[:port]/path`, without user information,
+ * query or fragment. `URL.host` is in Punycode and leaves out the default port, as the browser shows it.
+ */
+export function savedUrl(url: string): string {
+  try {
+    const u = new URL(url);
+    return `${u.protocol}//${u.host}${u.pathname}`;
+  } catch {
+    return url;
+  }
+}
+
 /** The bar for a page of another host: no username, no titles of entries (D108/612). Null: it cannot be drawn there. */
 function forAnotherSite(view: ProposalView): ProposalView | null {
   switch (view.kind) {
@@ -276,7 +289,8 @@ export class Proposals {
     let request: Request;
     if (p.stage === "save") {
       if (p.username === null) return { state: "gone" };
-      request = { type: "save_login", url: p.url, username: p.username, password };
+      // Only what the entry keeps (D108/613): the app trims the URL too, this keeps the rest off the pipe.
+      request = { type: "save_login", url: savedUrl(p.url), username: p.username, password };
     } else {
       const entry = chosen ?? (p.targets.length === 1 ? (p.targets[0]?.entry ?? null) : null);
       if (entry === null || !p.targets.some((t) => t.entry === entry)) return { state: "error" };
