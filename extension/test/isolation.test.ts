@@ -135,8 +135,19 @@ test("a page that removes the host does not break the menu: it comes back on the
   const b = new Browser();
   const p = await b.open("classic-form.html");
   p.host.remove();
+  // A detached icon cannot be seen (nor clicked by a real user): the click puts the host back and does
+  // nothing else (step 6.8, guard.ts); the next click opens the menu.
+  p.click(p.iconOf(p.field("#u")));
+  await sleep(20);
+  assert.ok(p.host.isConnected);
+  assert.equal(p.menu, null);
   p.click(p.iconOf(p.field("#u")));
   await until(() => p.items.length === 2, "menu open");
+  // The keyboard brings it back too.
+  p.key(p.field("#u"), "Escape");
+  p.host.remove();
+  p.key(p.field("#u"), "ArrowDown", { altKey: true });
+  await until(() => p.items.length === 2, "menu open from the keyboard");
   assert.ok(p.host.isConnected);
 });
 

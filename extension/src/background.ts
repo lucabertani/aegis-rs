@@ -6,7 +6,7 @@ import { onCommand } from "./commands.ts";
 import { Gateway } from "./gateway.ts";
 import { Connection, HOST_NAME, appStateAfter, chromeStorage, type AppState, type NativePort } from "./native.ts";
 import { POPUP_CHANGED } from "./popup-protocol.ts";
-import { PopupService, type PairingWatch } from "./popup-service.ts";
+import { PopupService, fromExtensionPage, type PairingWatch } from "./popup-service.ts";
 import { sessionOnce } from "./once.ts";
 import { sessionRemembered } from "./remembered.ts";
 
@@ -145,7 +145,13 @@ chrome.runtime.onMessage.addListener((message: unknown, sender, sendResponse) =>
     );
     return true;
   }
-  if (typeof message === "object" && message !== null && (message as { type?: unknown }).type === "aegis.ping") {
+  // Only from the extension's own pages: a content script (a page's renderer) has no business here (step 6.8).
+  if (
+    typeof message === "object" &&
+    message !== null &&
+    (message as { type?: unknown }).type === "aegis.ping" &&
+    fromExtensionPage(sender, chrome.runtime.id, chrome.runtime.getURL(""))
+  ) {
     ping().then(
       (result) => sendResponse({ ok: true, ...result }),
       (e: unknown) => sendResponse({ ok: false, state: appState, error: (e as Error).message }),

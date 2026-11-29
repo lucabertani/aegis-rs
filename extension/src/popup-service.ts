@@ -43,6 +43,14 @@ export interface PopupServiceOptions {
   tellTab: (tabId: number, command: PageCommand) => Promise<unknown>;
 }
 
+/**
+ * True for a page of this extension that is not in a tab (the popup, the background's own console):
+ * never a content script, which always has `sender.tab`, and never another extension.
+ */
+export function fromExtensionPage(sender: PopupSender, extensionId: string, extensionOrigin: string): boolean {
+  return sender.id === extensionId && sender.tab === undefined && typeof sender.url === "string" && sender.url.startsWith(extensionOrigin);
+}
+
 export class PopupService {
   readonly #options: PopupServiceOptions;
 
@@ -52,7 +60,7 @@ export class PopupService {
 
   /** True for the popup (an extension page: not a tab, so not a content script, and not another extension). */
   #fromPopup(sender: PopupSender): boolean {
-    return sender.id === this.#options.extensionId && sender.tab === undefined && typeof sender.url === "string" && sender.url.startsWith(this.#options.extensionOrigin);
+    return fromExtensionPage(sender, this.#options.extensionId, this.#options.extensionOrigin);
   }
 
   /** Answers a message from the popup, or null when it is not for us. */
