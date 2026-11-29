@@ -38,6 +38,8 @@ use p256::{
 use sha2::{Digest, Sha256};
 use zeroize::{Zeroize, Zeroizing};
 
+use crate::secure;
+
 /// The COSE algorithm identifier of ES256 (ECDSA with SHA-256 on P-256).
 pub const ES256: i64 = -7;
 
@@ -140,7 +142,17 @@ impl std::error::Error for Error {}
 
 /// The private key of a passkey (ES256). The scalar is wiped when the value is dropped; `Debug`
 /// never shows it.
-pub struct PasskeyKey(SigningKey);
+///
+/// The signing key lives on the heap, in one place: a move of a `PasskeyKey` (out of a `Result`,
+/// into a [`Registration`], ...) copies only the pointer. Kept by value, every move left a bitwise
+/// copy of the whole `SigningKey` (the scalar as `p256` limbs, then the public point) in the
+/// frame it was moved out of, which its drop never wipes (step 1.15, `tests/hygiene.rs`: 1 such
+/// copy after `lock()` in a release build, 7 in a debug build; none with the box). Building the
+/// key, exporting it and signing also run in [`secure::scrubbed`], for the temporaries of
+/// `p256`/`ecdsa` (the scalar being parsed and moved into the box, the nonce, its inverse and the
+/// RFC 6979 state, which `ecdsa` does not wipe). Defensive: with the box alone the test found
+/// none of them either.
+pub struct PasskeyKey(Box<SigningKey>);
 
 impl PasskeyKey {
     /// A new random key.
@@ -166,8 +178,10 @@ impl PasskeyKey {
     ///
     /// [`Error::InvalidKey`] for zero or a value not below the group order.
     pub fn from_scalar(bytes: &[u8; 32]) -> Result<Self, Error> {
-        let secret = SecretKey::from_slice(bytes).map_err(|_| Error::InvalidKey)?;
-        Ok(Self(SigningKey::from(&secret)))
+        secure::scrubbed(|| {
+            let secret = SecretKey::from_slice(bytes).map_err(|_| Error::InvalidKey)?;
+            Ok(Self(Box::new(SigningKey::from(&secret))))
+        })
     }
 
     /// Reads a PKCS#8 DER private key (P-256, with or without the public key inside).
@@ -176,8 +190,10 @@ impl PasskeyKey {
     ///
     /// [`Error::InvalidPem`] when the bytes are not such a key.
     pub fn from_pkcs8_der(der: &[u8]) -> Result<Self, Error> {
-        let secret = SecretKey::from_pkcs8_der(der).map_err(|_| Error::InvalidPem)?;
-        Ok(Self(SigningKey::from(&secret)))
+        secure::scrubbed(|| {
+            let secret = SecretKey::from_pkcs8_der(der).map_err(|_| Error::InvalidPem)?;
+            Ok(Self(Box::new(SigningKey::from(&secret))))
+        })
     }
 
     /// Reads the PEM text KeePassXC stores (`-----BEGIN PRIVATE KEY-----`, PKCS#8 inside).
@@ -205,13 +221,16 @@ impl PasskeyKey {
     /// The key as PKCS#8 DER (138 bytes: the algorithm identifier with the P-256 OID, then the
     /// `ECPrivateKey` with the scalar and the public key), in a buffer wiped when dropped.
     pub fn to_pkcs8_der(&self) -> Zeroizing<Vec<u8>> {
-        let scalar = Zeroizing::new(self.0.to_bytes());
         let point = self.public_key_sec1();
         let mut out = Zeroizing::new(Vec::with_capacity(
             PKCS8_PREFIX.len() + 32 + PKCS8_MIDDLE.len() + point.len(),
         ));
         out.extend_from_slice(&PKCS8_PREFIX);
-        out.extend_from_slice(scalar.as_slice());
+        // `to_bytes` returns the scalar by value: its copies stay in the scrubbed frames
+        secure::scrubbed(|| {
+            let scalar = Zeroizing::new(self.0.to_bytes());
+            out.extend_from_slice(scalar.as_slice());
+        });
         out.extend_from_slice(&PKCS8_MIDDLE);
         out.extend_from_slice(&point);
         out
@@ -277,8 +296,11 @@ impl PasskeyKey {
     /// The ES256 signature of `message` (SHA-256, then ECDSA with the deterministic nonce of
     /// RFC 6979), DER encoded (`SEQUENCE { r INTEGER, s INTEGER }`) as WebAuthn wants it.
     pub fn sign_der(&self, message: &[u8]) -> Vec<u8> {
-        let signature: Signature = self.0.sign(message);
-        signature.to_der().as_bytes().to_vec()
+        // `ecdsa` keeps the nonce, its inverse and the HMAC-DRBG state in locals it does not wipe
+        secure::scrubbed(|| {
+            let signature: Signature = self.0.sign(message);
+            signature.to_der().as_bytes().to_vec()
+        })
     }
 }
 
