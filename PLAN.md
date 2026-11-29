@@ -278,7 +278,7 @@ Obiettivo: trovare il framework con **la grafica migliore tra quelli che stanno 
 
 ## Domande aperte
 
-Le nuove domande vanno aggiunte qui, numerate da 472 in poi .
+Le nuove domande vanno aggiunte qui, numerate da 590 in poi.
 
 | # | Domanda | Opzioni | Raccomandazione |
 |---|---------|---------|-----------------|
