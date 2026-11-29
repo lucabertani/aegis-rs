@@ -1,0 +1,42 @@
+// Step 6.8: the manifest of each browser, as build.mjs makes it (base.json + <browser>.json), keeps the
+// surface the security review checked. A change here must go through a new review.
+
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { test } from "node:test";
+import { fileURLToPath } from "node:url";
+
+const root = join(dirname(fileURLToPath(import.meta.url)), "..");
+const read = (name: string) => JSON.parse(readFileSync(join(root, "manifest", name), "utf8")) as Record<string, any>;
+const merged = (browser: string) => ({ ...read("base.json"), ...read(`${browser}.json`) });
+
+for (const browser of ["firefox", "chrome", "edge"]) {
+  test(`manifest (${browser}): minimal permissions, nothing exposed to pages, default CSP`, () => {
+    const m = merged(browser);
+    assert.equal(m.manifest_version, 3);
+    assert.deepEqual([...m.permissions].sort(), ["activeTab", "nativeMessaging", "storage"]);
+    for (const key of ["host_permissions", "optional_permissions", "optional_host_permissions"]) assert.equal(m[key], undefined, key);
+    // No resource a page could load to learn the extension is installed, and no page or other extension may message it.
+    assert.equal(m.web_accessible_resources, undefined);
+    assert.equal(m.externally_connectable, undefined);
+    // The browsers' default extension CSP (no remote or inline script, no eval) is not relaxed.
+    assert.equal(m.content_security_policy, undefined);
+    // Content scripts only on http(s) pages (and their about:blank frames); the background serves only the top frame.
+    assert.equal(m.content_scripts.length, 1);
+    assert.deepEqual(m.content_scripts[0].matches, ["http://*/*", "https://*/*"]);
+    assert.deepEqual(m.content_scripts[0].js, ["content.js"]);
+  });
+}
+
+test("manifest: Chrome and Edge carry the same public key (fixed id, D105/551); Firefox its add-on id", () => {
+  const chrome = merged("chrome");
+  const edge = merged("edge");
+  assert.equal(typeof chrome.key, "string");
+  assert.equal(chrome.key, edge.key);
+  assert.doesNotMatch(JSON.stringify(chrome), /PRIVATE/);
+  assert.equal(read("base.json").key, undefined);
+  const firefox = merged("firefox");
+  assert.equal(firefox.key, undefined);
+  assert.equal(firefox.browser_specific_settings.gecko.id, "aegis@aegis.local");
+});

@@ -6,6 +6,7 @@
 // host, the username and the titles of entries it may update, all of which the background decided.
 
 import type { ProposalTarget } from "../bridge.ts";
+import { drawnForUser } from "./guard.ts";
 import type { Strings } from "./strings.ts";
 
 export type BarView =
@@ -111,7 +112,7 @@ export class ProposalBar {
     this.#root.appendChild(bar);
     this.#bar = bar;
     this.#view = view;
-    if (!this.#host.isConnected) this.#doc.documentElement.appendChild(this.#host);
+    if (this.#host.parentNode !== this.#doc.documentElement) this.#doc.documentElement.appendChild(this.#host);
     if (reopened) this.#doc.addEventListener("keydown", this.#onKey, true);
     if (autoCloseMs !== undefined) this.#timer = this.#win.setTimeout(() => this.#close(), autoCloseMs);
   }
@@ -181,6 +182,10 @@ export class ProposalBar {
     parent.appendChild(span);
   }
 
+  /**
+   * A button of the bar. Its action runs only for the user's click while the bar is really drawn
+   * (`guard.ts`, step 6.8): a page that makes the bar see-through cannot have "Save" clicked unseen.
+   */
   #button(actions: HTMLElement, label: string, primary: boolean, act: () => void): void {
     const b = this.#doc.createElement("button");
     b.type = "button";
@@ -188,6 +193,12 @@ export class ProposalBar {
     b.textContent = label;
     b.addEventListener("click", (e) => {
       if (!this.#trusted(e)) return;
+      const host = this.#host;
+      if (!host || !drawnForUser(host)) {
+        // Moved by the page into an element of its own: back under <html>; the click does nothing.
+        if (host && host.parentNode !== this.#doc.documentElement) this.#doc.documentElement.appendChild(host);
+        return;
+      }
       e.preventDefault();
       e.stopPropagation();
       act();

@@ -5,11 +5,14 @@
 //   tree it can query), nor style them (own stylesheet, `all: initial` on the host with !important);
 // - the page cannot drive the menu: every click and key that acts on it must be `isTrusted`;
 //   events the page dispatches (`dispatchEvent`, `click()`) are ignored;
+// - the page cannot have it clicked unseen: a click or a key acts only while the host is a child of
+//   `<html>` and nothing makes it see-through (`guard.ts`, step 6.8);
 // - no global, no `postMessage`, no custom event: nothing here is announced to the page.
 // What the page can still see: that a (childless, attribute-less) element exists, hit-testing at the
 // icon and the menu, and the focus staying on its own field. Titles and usernames are rendered only
 // here, after the user chose to open the menu; passwords never get here.
 
+import { drawnForUser } from "./guard.ts";
 import type { Strings } from "./strings.ts";
 
 export interface MenuItem {
@@ -130,7 +133,16 @@ export class Overlay {
   }
 
   #ensureAttached(): void {
-    if (!this.#host.isConnected) this.#doc.documentElement.appendChild(this.#host);
+    // Also when the page moved it inside an element of its own (which could make it see-through).
+    if (this.#host.parentNode !== this.#doc.documentElement) this.#doc.documentElement.appendChild(this.#host);
+  }
+
+  /** The event is the user's and the overlay is really drawn (not made see-through by the page). */
+  #acts(e: Event): boolean {
+    if (!this.#trusted(e)) return false;
+    if (drawnForUser(this.#host)) return true;
+    this.#ensureAttached();
+    return false;
   }
 
   /** The element that holds everything (tests and the page see only this, childless). */
@@ -175,7 +187,7 @@ export class Overlay {
     // The mouse press must not take the focus away from the field.
     icon.addEventListener("mousedown", (e) => e.preventDefault());
     icon.addEventListener("click", (e) => {
-      if (!this.#trusted(e)) return;
+      if (!this.#acts(e)) return;
       e.preventDefault();
       e.stopPropagation();
       this.#handlers.onIcon(field);
@@ -245,7 +257,7 @@ export class Overlay {
           this.#markActive();
         });
         row.addEventListener("click", (e) => {
-          if (!this.#trusted(e)) return;
+          if (!this.#acts(e)) return;
           e.preventDefault();
           e.stopPropagation();
           this.#handlers.onChoose(item.id);
@@ -359,7 +371,7 @@ export class Overlay {
         }
         break;
       case "Enter":
-        if (this.#active >= 0 && this.#active < n) {
+        if (this.#active >= 0 && this.#active < n && this.#acts(e)) {
           take();
           const id = this.#ids[this.#active];
           if (id !== undefined) this.#handlers.onChoose(id);
