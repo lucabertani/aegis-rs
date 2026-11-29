@@ -6,6 +6,8 @@ export interface LoginItem {
   entry: string;
   title: string;
   username: string;
+  /** The entry has a TOTP: it can fill the code field of a second factor (step 6.7). The secret never travels. */
+  totp: boolean;
 }
 
 /** Which parts of the credentials the content script is allowed to receive. */
@@ -16,6 +18,11 @@ export type ToBackground =
   | { kind: "aegis.logins"; unlock: boolean }
   /** The credentials of one entry; `remember`: keep the choice for the second step of this tab. */
   | { kind: "aegis.credentials"; entry: string; part: Part; remember: boolean }
+  /**
+   * The current TOTP code of one entry, for the code field of a second factor (step 6.7). Asked only at the
+   * moment of filling; the background hands it over once and keeps nothing.
+   */
+  | { kind: "aegis.totp"; entry: string }
   /** The menu closed: no more pushes. */
   | { kind: "aegis.close" }
   /**
@@ -41,6 +48,8 @@ export type Problem = "locked" | "app_unavailable" | "blocked" | "error";
 
 export type LoginsReply = { state: "ok"; logins: LoginItem[]; remembered: string | null } | { state: Problem };
 
+export type TotpReply = { state: "ok"; code: string; expiresIn: number } | { state: Problem | "no_totp" };
+
 export type CredentialsReply = { state: "ok"; username?: string; password?: string } | { state: Problem };
 
 /** Background to content script, by `tabs.sendMessage` to the frames that have a menu open. */
@@ -65,6 +74,8 @@ export function parseToBackground(message: unknown): ToBackground | null {
       if (typeof remember !== "boolean") return null;
       return { kind: "aegis.credentials", entry, part, remember };
     }
+    case "aegis.totp":
+      return typeof message.entry === "string" && UUID.test(message.entry) ? { kind: "aegis.totp", entry: message.entry } : null;
     case "aegis.close":
       return { kind: "aegis.close" };
     case "aegis.capture": {
@@ -111,9 +122,17 @@ export function parseLoginsReply(reply: unknown): LoginsReply {
   const logins: LoginItem[] = [];
   for (const item of reply.logins) {
     if (!isRecord(item) || typeof item.entry !== "string" || typeof item.title !== "string" || typeof item.username !== "string") return { state: "error" };
-    logins.push({ entry: item.entry, title: item.title, username: item.username });
+    logins.push({ entry: item.entry, title: item.title, username: item.username, totp: item.totp === true });
   }
   return { state: "ok", logins, remembered: typeof reply.remembered === "string" ? reply.remembered : null };
+}
+
+/** Reads the background's answer to `aegis.totp`; a malformed one counts as `error`. */
+export function parseTotpReply(reply: unknown): TotpReply {
+  if (isRecord(reply) && reply.state === "no_totp") return { state: "no_totp" };
+  if (!isRecord(reply) || reply.state !== "ok") return { state: problem(isRecord(reply) ? reply.state : null) };
+  if (typeof reply.code !== "string" || reply.code === "" || typeof reply.expiresIn !== "number" || !Number.isFinite(reply.expiresIn)) return { state: "error" };
+  return { state: "ok", code: reply.code, expiresIn: reply.expiresIn };
 }
 
 export function parseCredentialsReply(reply: unknown): CredentialsReply {
@@ -220,8 +239,10 @@ export function parsePageCommand(message: unknown): PageCommand | null {
 /** What the content script answers to `aegis.fill`. */
 export type FillReply =
   | { state: "ok" }
-  /** The page has no login field. */
+  /** The page has no login field (and no field for a code). */
   | { state: "no_fields" }
+  /** The page asks for a code and the chosen login has no TOTP. */
+  | { state: "no_totp" }
   /** A field already held another value and was left as it is (D100/511). */
   | { state: "kept" }
   | { state: "too_long"; limit: number }
@@ -232,6 +253,7 @@ export function parseFillReply(reply: unknown): FillReply {
   switch (reply.state) {
     case "ok":
     case "no_fields":
+    case "no_totp":
     case "kept":
       return { state: reply.state };
     case "too_long":

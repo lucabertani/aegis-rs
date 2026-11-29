@@ -172,6 +172,9 @@ export class PopupView {
       case "no_fields":
         this.#note.textContent = s.noFields;
         return;
+      case "no_totp":
+        this.#note.textContent = s.noTotp;
+        return;
       case "too_long":
         this.#note.textContent = this.#strings.tooLong(reply.limit);
         return;

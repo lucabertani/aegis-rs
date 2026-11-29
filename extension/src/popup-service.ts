@@ -109,7 +109,7 @@ export class PopupService {
       const response = await link.request({ type: "get_logins", url });
       if (response.type === "error") return response.code === "locked" ? { conn: "connected", locked: true, site } : { conn: "error" };
       if (response.type !== "logins") return { conn: "error" };
-      const logins: LoginItem[] = response.logins.map(({ entry, title, username }) => ({ entry, title, username }));
+      const logins: LoginItem[] = response.logins.map(({ entry, title, username, totp }) => ({ entry, title, username, totp }));
       return { conn: "connected", locked: false, site, logins };
     } catch {
       return { conn: "error" };

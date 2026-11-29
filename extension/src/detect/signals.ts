@@ -32,6 +32,27 @@ export const NEWSLETTER = set("newsletter", "subscribe", "subscription", "iscriv
 export const OTP = set(
   "otp", "totp", "hotp", "2fa", "mfa", "verification", "captcha", "pin", "passcode", "onetimecode", "codice",
 );
+/** Names that say "this is the code of a second factor" (step 6.7). */
+export const OTP_STRONG = set(
+  "otp", "totp", "hotp", "2fa", "mfa", "tfa", "2sv", "twofactor", "twofa", "authenticator", "onetimecode",
+  "onetimepassword", "otc", "authcode",
+);
+/** Names that fit a code field but also many others: they need a second hint (length, digits, context). */
+export const OTP_WEAK = set(
+  "code", "token", "verification", "verify", "codice", "passcode", "securitycode", "authentication",
+  "autenticazione", "verifica", "digit", "digits", "cifre",
+);
+/** Words around the field that make a code field likely (a heading, a label, the form's id). */
+export const OTP_CONTEXT = set(
+  "authenticator", "totp", "otp", "2fa", "mfa", "twofactor", "twostep", "2step", "autenticatore", "verification",
+  "verifica", "autenticazione",
+);
+/** Fields that ask for a code, or a number of the same shape, that is not a TOTP: SMS, phone, card, postcode, ... */
+export const NOT_OTP = set(
+  "sms", "phone", "telephone", "tel", "mobile", "cell", "cellulare", "telefono", "card", "cc", "cvv", "cvc", "csc",
+  "zip", "zipcode", "postal", "postcode", "cap", "iban", "coupon", "promo", "voucher", "gift", "referral", "invite",
+  "invitation", "captcha", "search", "newsletter", "email", "mail", "pin", "discount", "vat", "prefix", "country",
+);
 export const OTHER_DATA = set(
   "coupon", "promo", "voucher", "zip", "zipcode", "postal", "postcode", "city", "address", "firstname",
   "lastname", "fname", "lname", "fullname", "surname", "nome", "cognome", "company",

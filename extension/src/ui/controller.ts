@@ -4,26 +4,34 @@
 //
 // The content script never holds a password before the user has chosen: the background sends
 // the credentials only for `aegis.credentials`, and only the part the step needs.
+//
+// The field for the code of a second factor (step 6.7) works the same way, with logins that have a TOTP:
+// the code is asked of the app (`aegis.totp`) only when the user has chosen, written into the field and
+// dropped; it is never stored.
 
 import {
   parseCredentialsReply,
   parseLoginsReply,
   parsePageCommand,
   parsePush,
+  parseTotpReply,
   type Bridge,
   type FillReply,
+  type LoginItem,
   type Part,
   type Problem,
   type ToBackground,
+  type TotpReply,
 } from "../bridge.ts";
+import type { OtpGroup } from "../detect/classify.ts";
 import type { FieldDetector, FieldInfo } from "../detect/detector.ts";
-import { fillGroup, type FilledRegistry } from "./fill.ts";
+import { fillGroup, fillOtp, type FilledRegistry, type OtpResult } from "./fill.ts";
 import { Overlay, type MenuView } from "./overlay.ts";
 import { stringsFor } from "./strings.ts";
 
 export interface ControllerOptions {
   doc: Document;
-  detector: Pick<FieldDetector, "groups" | "infoFor" | "onChange">;
+  detector: Pick<FieldDetector, "groups" | "infoFor" | "onChange" | "otpGroups" | "otpFor">;
   bridge: Bridge;
   /** The browser's UI language (`chrome.i18n.getUILanguage()`). */
   language?: string;
@@ -33,7 +41,18 @@ export interface ControllerOptions {
   filled?: FilledRegistry;
   /** Waiting time before the "looking" message shows. */
   loadingDelayMs?: number;
+  /**
+   * A code with fewer seconds left than this is not written: the next one is asked for instead, once it
+   * has started (question 540). 0 writes whatever the app gives.
+   */
+  minCodeSeconds?: number;
+  /** Extra wait after the old code's expiry before asking for the next one, in ms. */
+  codeSlackMs?: number;
 }
+
+/** Default for `minCodeSeconds`. */
+export const MIN_CODE_SECONDS = 3;
+const CODE_SLACK_MS = 500;
 
 const PART: Record<FieldInfo["step"], Part> = { single: "both", first: "username", second: "password" };
 
@@ -110,20 +129,33 @@ export class Controller {
     return this.#fillFor(command.entry);
   }
 
-  /** The detected field with the focus, looking through open shadow roots. */
-  #focusedField(): Element | null {
+  /** The element with the focus, looking through open shadow roots. */
+  #active(): Element | null {
     let active: Element | null = this.#options.doc.activeElement;
     while (active?.shadowRoot?.activeElement) active = active.shadowRoot.activeElement;
-    return active && this.#options.detector.infoFor(active) ? active : null;
+    return active;
   }
 
-  /** The popup chose `entry`: fill the group with the focus, or else the first group of the page. */
+  /** The detected field with the focus (for a code in boxes: its first box, where the icon is). */
+  #focusedField(): Element | null {
+    const active = this.#active();
+    if (!active) return null;
+    if (this.#options.detector.infoFor(active)) return active;
+    return this.#options.detector.otpFor(active)?.fields[0] ?? null;
+  }
+
+  /** The popup chose `entry`: fill the group with the focus, or else the first group of the page (login fields first, then the code). */
   async #fillFor(entry: string): Promise<FillReply> {
-    const groups = this.#options.detector.groups();
-    const focused = this.#focusedField();
-    const group = groups.find((g) => g.username === focused || g.password === focused) ?? groups[0];
+    const { detector } = this.#options;
+    const groups = detector.groups();
+    const active = this.#active();
+    const focusedCode = active ? detector.otpFor(active) : null;
+    const focusedLogin = groups.find((g) => g.username === active || g.password === active);
+    const code = focusedCode ?? (focusedLogin || groups.length > 0 ? null : (detector.otpGroups()[0] ?? null));
+    if (code) return this.#fillCodeFor(code, entry);
+    const group = focusedLogin ?? groups[0];
     const field = group?.username ?? group?.password;
-    const info = field ? this.#options.detector.infoFor(field) : null;
+    const info = field ? detector.infoFor(field) : null;
     if (!field || !info) return { state: "no_fields" };
     const token = ++this.#token;
     const reply = parseCredentialsReply(await this.#send({ kind: "aegis.credentials", entry, part: PART[info.step], remember: info.step === "first" }));
@@ -137,12 +169,63 @@ export class Controller {
     return { state: "ok" };
   }
 
+  /** The popup's choice for the code field: the TOTP of `entry`, written into `group`. */
+  async #fillCodeFor(group: OtpGroup, entry: string): Promise<FillReply> {
+    const token = ++this.#token;
+    const anchor = group.fields[0];
+    const reply = await this.#obtainCode(entry, token, anchor);
+    if (reply === null) return { state: "error" };
+    if (reply.state !== "ok") return { state: reply.state };
+    const now = anchor ? this.#options.detector.otpFor(anchor) : null;
+    if (!now) return { state: "no_fields" };
+    return this.#codeReply(fillOtp(now, reply.code, { registry: this.#options.filled }));
+  }
+
+  #codeReply(result: OtpResult): FillReply {
+    switch (result.outcome) {
+      case "too_long":
+        return { state: "too_long", limit: result.limit ?? 0 };
+      case "kept":
+        return { state: "kept" };
+      case "mismatch":
+        return { state: "error" };
+      case "none":
+        return { state: "no_fields" };
+      default:
+        return { state: "ok" };
+    }
+  }
+
+  /**
+   * The code of `entry` from the app, or null when the answer is no longer wanted. A code with fewer than
+   * `minCodeSeconds` left is dropped and the next one is asked for once the clock has turned over.
+   */
+  async #obtainCode(entry: string, token: number, field: Element | undefined): Promise<TotpReply | null> {
+    const ask = async (): Promise<TotpReply | null> => {
+      const reply = parseTotpReply(await this.#send({ kind: "aegis.totp", entry }));
+      return token === this.#token ? reply : null;
+    };
+    let reply = await ask();
+    const min = this.#options.minCodeSeconds ?? MIN_CODE_SECONDS;
+    if (reply?.state === "ok" && min > 0 && reply.expiresIn < min) {
+      const wait = Math.max(0, reply.expiresIn) * 1000 + (this.#options.codeSlackMs ?? CODE_SLACK_MS);
+      reply = null; // the old code is not kept while waiting
+      if (field) this.#show(field, "loading");
+      await new Promise((resolve) => setTimeout(resolve, wait));
+      if (token !== this.#token) return null;
+      reply = await ask();
+    }
+    return reply;
+  }
+
   #sync(): void {
     const fields: Element[] = [];
     for (const g of this.#options.detector.groups()) {
       if (g.username) fields.push(g.username);
       if (g.password) fields.push(g.password);
     }
+    // The code field of a second factor: one icon, on its first box.
+    for (const g of this.#options.detector.otpGroups()) if (g.fields[0]) fields.push(g.fields[0]);
     this.#overlay.setFields(fields);
     if (!this.#overlay.isMenuOpen && this.#view !== null) this.#afterClose();
   }
@@ -151,10 +234,13 @@ export class Controller {
     if (e.key !== "ArrowDown" || !e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
     if (!this.#trusted(e) || this.#overlay.isMenuOpen) return;
     const target = e.composedPath()[0];
-    if (!target || (target as Node).nodeType !== 1 || !this.#options.detector.infoFor(target as Element)) return;
+    if (!target || (target as Node).nodeType !== 1) return;
+    const { detector } = this.#options;
+    const field = detector.infoFor(target as Element) ? (target as Element) : (detector.otpFor(target as Element)?.fields[0] ?? null);
+    if (!field) return;
     e.preventDefault();
     e.stopPropagation();
-    void this.#activate(target as Element, true);
+    void this.#activate(field, true);
   };
 
   #onIcon(field: Element): void {
@@ -192,7 +278,8 @@ export class Controller {
    */
   async #activate(field: Element, fresh: boolean): Promise<void> {
     const info = this.#options.detector.infoFor(field);
-    if (!info) return;
+    const isCode = info === null && this.#options.detector.otpFor(field) !== null;
+    if (!info && !isCode) return;
     const token = ++this.#token;
     this.#field = field;
     const delay = this.#options.loadingDelayMs ?? 250;
@@ -204,8 +291,9 @@ export class Controller {
     if (token !== this.#token) return;
     if (reply.state !== "ok") return this.#show(field, reply.state);
     const { logins, remembered } = reply;
+    if (isCode) return this.#offerCodes(field, logins, remembered, fresh, token);
     // Second step of a two-step login: the entry chosen on the first step, when there is one.
-    const known = fresh && info.step === "second" && remembered !== null ? remembered : null;
+    const known = fresh && info?.step === "second" && remembered !== null ? remembered : null;
     if (known !== null) return void (await this.#fill(field, known, token));
     if (logins.length === 0) return this.#show(field, "empty");
     const [only] = logins;
@@ -213,10 +301,39 @@ export class Controller {
     this.#show(field, "items", { kind: "items", items: logins.map((l) => ({ id: l.entry, title: l.title, username: l.username })) });
   }
 
+  /** The menu of a code field: the logins that have a TOTP; the one remembered from the login page or the only one fills at once. */
+  async #offerCodes(field: Element, logins: LoginItem[], remembered: string | null, fresh: boolean, token: number): Promise<void> {
+    const withCode = logins.filter((l) => l.totp);
+    const known = fresh && remembered !== null && withCode.some((l) => l.entry === remembered) ? remembered : null;
+    if (known !== null) return void (await this.#fillCode(field, known, token));
+    const [only] = withCode;
+    if (!only) return this.#show(field, logins.length === 0 ? "empty" : "no_totp");
+    if (fresh && withCode.length === 1) return void (await this.#fillCode(field, only.entry, token));
+    this.#show(field, "items", { kind: "items", items: withCode.map((l) => ({ id: l.entry, title: l.title, username: l.username })) });
+  }
+
   async #choose(entry: string): Promise<void> {
     const field = this.#field;
     if (!field) return;
-    await this.#fill(field, entry, ++this.#token);
+    const token = ++this.#token;
+    if (this.#options.detector.otpFor(field)) await this.#fillCode(field, entry, token);
+    else await this.#fill(field, entry, token);
+  }
+
+  async #fillCode(field: Element, entry: string, token: number): Promise<void> {
+    const reply = await this.#obtainCode(entry, token, field);
+    if (reply === null) return;
+    if (reply.state === "no_totp") return this.#show(field, "no_code");
+    if (reply.state !== "ok") return this.#show(field, reply.state satisfies Problem);
+    const group = this.#options.detector.otpFor(field);
+    if (group) {
+      const result = fillOtp(group, reply.code, { registry: this.#options.filled });
+      if (result.outcome === "too_long") return this.#show(field, "too_long", { kind: "too_long", limit: result.limit ?? 0 });
+      if (result.outcome === "kept") return this.#show(field, "kept");
+      if (result.outcome === "mismatch") return this.#show(field, "error");
+    }
+    this.#overlay.closeMenu();
+    this.#afterClose();
   }
 
   async #fill(field: Element, entry: string, token: number): Promise<void> {

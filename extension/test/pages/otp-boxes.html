@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Code in six boxes</title></head>
+<body>
+  <form action="/verify" method="post">
+    <h1>Enter the 6-digit code</h1>
+    <div id="boxes">
+      <input class="d" type="text" inputmode="numeric" maxlength="1" aria-label="Digit 1">
+      <input class="d" type="text" inputmode="numeric" maxlength="1" aria-label="Digit 2">
+      <input class="d" type="text" inputmode="numeric" maxlength="1" aria-label="Digit 3">
+      <input class="d" type="text" inputmode="numeric" maxlength="1" aria-label="Digit 4">
+      <input class="d" type="text" inputmode="numeric" maxlength="1" aria-label="Digit 5">
+      <input class="d" type="text" inputmode="numeric" maxlength="1" aria-label="Digit 6">
+    </div>
+    <button type="submit">Verify</button>
+  </form>
+  <script>
+    // The usual behaviour of such pages: a digit moves the focus to the next box.
+    var boxes = Array.prototype.slice.call(document.querySelectorAll(".d"));
+    boxes.forEach(function (box, i) {
+      box.addEventListener("input", function () {
+        if (box.value !== "" && boxes[i + 1]) boxes[i + 1].focus();
+      });
+    });
+  </script>
+</body></html>

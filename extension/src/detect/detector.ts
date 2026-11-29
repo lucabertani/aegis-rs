@@ -7,7 +7,7 @@
 //
 // Nothing here talks to the page: no events dispatched, no globals, no messages.
 
-import { classifyAll, type ClassifyOptions, type LoginGroup, type LoginStep, type PasswordForm } from "./classify.ts";
+import { classifyAll, type ClassifyOptions, type LoginGroup, type LoginStep, type OtpGroup, type PasswordForm } from "./classify.ts";
 import { collect, type CollectOptions } from "./collect.ts";
 
 export type FieldRole = "username" | "password";
@@ -29,7 +29,10 @@ export interface DetectorOptions extends CollectOptions {
 
 export type Listener = (groups: readonly LoginGroup[]) => void;
 
-const ATTRS = ["type", "disabled", "readonly", "hidden", "style", "class", "autocomplete", "name", "id", "open"];
+const ATTRS = [
+  "type", "disabled", "readonly", "hidden", "style", "class", "autocomplete", "name", "id", "open", "maxlength", "inputmode",
+  "placeholder",
+];
 
 export class FieldDetector {
   private readonly doc: Document;
@@ -41,6 +44,8 @@ export class FieldDetector {
   private readonly listeners = new Set<Listener>();
   private current: LoginGroup[] = [];
   private currentForms: PasswordForm[] = [];
+  private currentOtps: OtpGroup[] = [];
+  private otpByElement = new Map<Element, OtpGroup>();
   private byElement = new Map<Element, FieldInfo>();
   private timer: ReturnType<typeof setTimeout> | null = null;
   private firstPending = 0;
@@ -92,6 +97,16 @@ export class FieldDetector {
     return this.currentForms;
   }
 
+  /** The fields for the code of a second factor found by the last scan (step 6.7). */
+  otpGroups(): readonly OtpGroup[] {
+    return this.currentOtps;
+  }
+
+  /** The code group a field belongs to (any of its boxes), or null. */
+  otpFor(el: Element): OtpGroup | null {
+    return this.otpByElement.get(el) ?? null;
+  }
+
   /** Role of a field, or null when it is not a login field. */
   infoFor(el: Element): FieldInfo | null {
     return this.byElement.get(el) ?? null;
@@ -113,6 +128,7 @@ export class FieldDetector {
 
     const groups: LoginGroup[] = [];
     const forms: PasswordForm[] = [];
+    const otps: OtpGroup[] = [];
     const pathname = this.opts.pathname?.() ?? safePathname(this.doc);
     for (const d of found.documents) {
       if (d.inputs.length === 0) continue;
@@ -120,6 +136,7 @@ export class FieldDetector {
       const found = classifyAll(d.inputs, cls);
       groups.push(...found.logins);
       forms.push(...found.forms);
+      otps.push(...found.otps);
     }
 
     if (this.running) {
@@ -137,10 +154,14 @@ export class FieldDetector {
       }
     }
     for (const f of forms) this.known.add(f.fresh);
-    const changed = !sameFields(this.byElement, map) || !sameForms(this.currentForms, forms);
+    const otpMap = new Map<Element, OtpGroup>();
+    for (const g of otps) for (const f of g.fields) otpMap.set(f, g);
+    const changed = !sameFields(this.byElement, map) || !sameForms(this.currentForms, forms) || !sameOtps(this.currentOtps, otps);
     this.current = groups;
     this.currentForms = forms;
+    this.currentOtps = otps;
     this.byElement = map;
+    this.otpByElement = otpMap;
     this.lastScanEnd = Date.now();
     this.lastScanCost = this.lastScanEnd - t0;
     if (changed) for (const cb of [...this.listeners]) cb(groups);
@@ -157,7 +178,7 @@ export class FieldDetector {
 
   private readonly onFocus = (e: Event): void => {
     const t = e.target as Element | null;
-    if (t && t.localName === "input" && !this.byElement.has(t)) this.schedule();
+    if (t && t.localName === "input" && !this.byElement.has(t) && !this.otpByElement.has(t)) this.schedule();
   };
 
   private onMutations(records: MutationRecord[]): void {
@@ -221,6 +242,10 @@ function sameFields(a: Map<Element, FieldInfo>, b: Map<Element, FieldInfo>): boo
     if (!old || old.role !== info.role || old.step !== info.step) return false;
   }
   return true;
+}
+
+function sameOtps(a: readonly OtpGroup[], b: readonly OtpGroup[]): boolean {
+  return a.length === b.length && b.every((g, i) => a[i]!.fields.length === g.fields.length && g.fields.every((f, n) => a[i]!.fields[n] === f));
 }
 
 function sameForms(a: readonly PasswordForm[], b: readonly PasswordForm[]): boolean {

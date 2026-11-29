@@ -22,6 +22,8 @@ export type MenuView =
   | { kind: "loading" }
   | { kind: "items"; items: readonly MenuItem[] }
   | { kind: "empty" }
+  | { kind: "no_totp" }
+  | { kind: "no_code" }
   | { kind: "locked" }
   | { kind: "app_unavailable" }
   | { kind: "blocked" }
@@ -278,6 +280,10 @@ export class Overlay {
         return [null, s.loading];
       case "empty":
         return [null, s.noMatch];
+      case "no_totp":
+        return [null, s.noTotp];
+      case "no_code":
+        return [null, s.noCode];
       case "locked":
         return [s.lockedTitle, s.lockedBody];
       case "app_unavailable":

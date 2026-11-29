@@ -7,6 +7,10 @@ export interface Strings {
   menu: string;
   loading: string;
   noMatch: string;
+  /** A code field, and no login of this site has a TOTP (step 6.7). */
+  noTotp: string;
+  /** The login chosen for a code field has no TOTP (the list said it had one, the app says no). */
+  noCode: string;
   lockedTitle: string;
   lockedBody: string;
   unavailableTitle: string;
@@ -71,6 +75,8 @@ export interface PopupStrings {
   noLogins: string;
   unsupportedPage: string;
   noFields: string;
+  /** The chosen login has no TOTP, and the page asks for a code (step 6.7). */
+  noTotp: string;
   lockedAgain: string;
   fillFailed: string;
   /** Accessible name of the list of logins. */
@@ -82,6 +88,8 @@ const EN: Strings = {
   menu: "Aegis logins",
   loading: "Looking for logins…",
   noMatch: "No logins for this site.",
+  noTotp: "No login for this site has a verification code.",
+  noCode: "This login has no verification code.",
   lockedTitle: "Database locked",
   lockedBody: "Unlock it in the Aegis app.",
   unavailableTitle: "Aegis is not running",
@@ -109,6 +117,7 @@ const EN: Strings = {
     noLogins: "No logins for this site.",
     unsupportedPage: "Aegis does not fill this kind of page.",
     noFields: "No login fields found on this page.",
+    noTotp: "This login has no verification code.",
     lockedAgain: "The database was locked meanwhile. Unlock it in the app.",
     fillFailed: "Could not fill the page. Reload it and try again.",
     list: "Logins",
@@ -144,6 +153,8 @@ const IT: Strings = {
   menu: "Accessi di Aegis",
   loading: "Cerco gli accessi…",
   noMatch: "Nessun accesso per questo sito.",
+  noTotp: "Nessun accesso di questo sito ha un codice di verifica.",
+  noCode: "Questo accesso non ha un codice di verifica.",
   lockedTitle: "Database bloccato",
   lockedBody: "Sbloccalo nell'app Aegis.",
   unavailableTitle: "Aegis non è in esecuzione",
@@ -171,6 +182,7 @@ const IT: Strings = {
     noLogins: "Nessun accesso per questo sito.",
     unsupportedPage: "Aegis non compila questo tipo di pagina.",
     noFields: "Nessun campo di accesso in questa pagina.",
+    noTotp: "Questo accesso non ha un codice di verifica.",
     lockedAgain: "Nel frattempo il database è stato bloccato. Sbloccalo nell'app.",
     fillFailed: "Impossibile compilare la pagina. Ricaricala e riprova.",
     list: "Accessi",
