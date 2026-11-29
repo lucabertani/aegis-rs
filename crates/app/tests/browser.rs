@@ -494,6 +494,75 @@ fn saving_and_updating_a_login_changes_the_database_and_the_history() {
 }
 
 #[test]
+fn check_password_answers_only_yes_or_no_with_the_url_rules() {
+    let (h, link, _) = app_with_browser();
+    let path = open_db(&h);
+    let (pid, key) = pair(&h, &link, 1);
+    let mut peer = Peer::open(&h, &link, 2, &pid, &key);
+    let Response::Logins(logins) = peer.ask(&Request::GetLogins {
+        url: "https://bank.example.com/login".into(),
+    }) else {
+        panic!("logins");
+    };
+    let bank = logins[0].entry;
+    let mut check = |url: &str, entry: WireId, password: &str| {
+        peer.ask(&Request::CheckPassword {
+            url: url.into(),
+            entry,
+            password: Secret::new(password.into()),
+        })
+    };
+    let url = "https://bank.example.com/login";
+    assert_eq!(
+        check(url, bank, "bank-secret"),
+        Response::PasswordChecked {
+            entry: bank,
+            same: true
+        }
+    );
+    for other in [
+        "bank-secre",
+        "bank-secret ",
+        "Bank-secret",
+        "bank-secret2",
+        "",
+    ] {
+        assert_eq!(
+            check(url, bank, other),
+            Response::PasswordChecked {
+                entry: bank,
+                same: false
+            },
+            "{other:?}"
+        );
+    }
+    // the entry of another site is refused, and so is one that does not exist
+    assert_eq!(
+        check("https://evil.example/", bank, "bank-secret"),
+        Response::Error(ErrorCode::UrlMismatch)
+    );
+    assert_eq!(
+        check(url, WireId([7; 16]), "bank-secret"),
+        Response::Error(ErrorCode::NotFound)
+    );
+    // nothing was changed or saved by asking
+    assert!(!h.app(|a| a.has_unsaved_changes()));
+
+    // locked: no answer about the password
+    h.send(Action::App(AppAction::Lock));
+    assert_eq!(peer.events(), vec![WireEvent::Locked]);
+    assert_eq!(
+        peer.ask(&Request::CheckPassword {
+            url: url.into(),
+            entry: bank,
+            password: Secret::new("bank-secret".into()),
+        }),
+        Response::Error(ErrorCode::Locked)
+    );
+    h.unlock(&path, PASSWORD);
+}
+
+#[test]
 fn a_locked_database_answers_locked_and_the_events_follow_the_lock() {
     let (h, link, _) = app_with_browser();
     let path = open_db(&h);

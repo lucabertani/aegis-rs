@@ -13,6 +13,8 @@ export type Request =
   | { type: "get_totp"; url: string; entry: string }
   | { type: "save_login"; url: string; title?: string; username: string; password: string }
   | { type: "update_password"; url: string; entry: string; password: string }
+  /** Step 5.7 (D102/531): the app says whether `password` is the one saved in `entry`; the saved one never comes back. */
+  | { type: "check_password"; url: string; entry: string; password: string }
   | { type: "passkey_create" }
   | { type: "passkey_get" };
 
@@ -31,6 +33,7 @@ export type Response =
   | { type: "credentials"; entry: string; username: string; password: string; totp?: string }
   | { type: "totp"; code: string; expires_in: number }
   | { type: "saved"; entry: string }
+  | { type: "password_checked"; entry: string; same: boolean }
   | { type: "error"; code: ErrorCode };
 
 export type Event = { type: "locked" } | { type: "unlocked" };
@@ -115,6 +118,9 @@ export function decodeInbound(plaintext: Uint8Array): Inbound {
     }
     case "saved":
       response = { type, entry: entry(root, "entry") };
+      break;
+    case "password_checked":
+      response = { type, entry: entry(root, "entry"), same: bool(root, "same") };
       break;
     case "error":
       response = { type, code: errorCodeFromWire(root.code) };

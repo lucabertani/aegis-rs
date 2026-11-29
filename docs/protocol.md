@@ -1,6 +1,6 @@
 # Protocollo app ↔ estensione (`aegis-ipc`, versione 1)
 
-Stato: step 5.1, con i messaggi passkey dello step 7.2 (§5.2). Implementazione di riferimento: `crates/ipc` (Rust). Il server named pipe (step 5.2), `nm-host` (step 5.3) e l'estensione TypeScript (D32) seguono questo documento. I nomi dei campi e dei tipi qui sotto sono quelli sul filo; i test `envelope_wire_form_is_stable` e `*_round_trip` li fissano.
+Stato: step 5.1, con i messaggi passkey dello step 7.2 (§5.2) e `check_password` dello step 5.7 (§5.4). Implementazione di riferimento: `crates/ipc` (Rust). Il server named pipe (step 5.2), `nm-host` (step 5.3) e l'estensione TypeScript (D32) seguono questo documento. I nomi dei campi e dei tipi qui sotto sono quelli sul filo; i test `envelope_wire_form_is_stable` e `*_round_trip` li fissano.
 
 ## 1. Percorso dei messaggi
 
@@ -120,6 +120,7 @@ Richiesta: `{"id": n, "type": "...", ...}`, `n` da 1 crescente. Risposta: stesso
 | `get_totp` | `url`, `entry` | `totp {code, expires_in}` | D22, seconda pagina di accesso; `no_totp` se manca |
 | `save_login` | `url`, `title?`, `username`, `password` | `saved {entry}` | D22: solo dopo che l'utente ha scelto "salva" nell'estensione |
 | `update_password` | `url`, `entry`, `password` | `saved {entry}` | D22; la vecchia password va nella cronologia della voce |
+| `check_password` | `url`, `entry`, `password` | `password_checked {entry, same}` | Step 5.7 (D102/531): `same` vero se `password` è quella salvata nella voce. Vedi §5.4 |
 | `passkey_create` | vedi §5.2 | `passkey_created` | Step 7.2: registra una passkey nuova |
 | `passkey_get` | vedi §5.2 | `passkey_asserted` | Step 7.2: firma un'asserzione con una passkey esistente |
 
@@ -223,6 +224,22 @@ Unico codice che **non** viene dall'app ma da `nm-host`: la pipe non esiste o no
 - **Un tentativo a ogni messaggio.** Ogni frame in arrivo dal browser, finché l'app non risponde, fa riprovare l'apertura della pipe (con la breve attesa già prevista se la pipe è occupata) e, se fallisce, riceve un nuovo `app_unavailable`. Così un'app avviata dopo il browser viene trovata dal messaggio successivo, senza riavviare né il browser né `nm-host`. Alla prima apertura riuscita il primo frame va all'app e da lì `nm-host` torna alla semplice inoltro; se l'app chiude la pipe, `nm-host` termina (come prima) e l'estensione si riconnette da `hello`.
 - **Cosa fa l'estensione.** Tratta `app_unavailable` come errore di connessione, non di protocollo: **non** cancella l'associazione (a differenza di `not_associated`), **non** ritenta in un ciclo da sola, mostra lo stato "app non in esecuzione" (campo `state` della risposta `aegis.state`/`aegis.ping` del background; il popup dello step 6.5 lo mostrerà) e riprova a connettersi alla prossima azione dell'utente o della pagina (ogni nuova connessione riparte da `hello` e fa riprovare `nm-host`). Per un riprovo temporizzato (es. quando il popup è aperto) il ritmo non deve superare un tentativo ogni pochi secondi.
 - **Sicurezza.** La busta non è autenticata, come ogni `error` prima di `opened`: un processo che si spaccia per `nm-host` può solo far credere all'estensione che l'app sia spenta (nessun segreto passa, nessuna sessione si apre). Il passaggio inverso non è possibile: un'app falsa non supera `proof_s`.
+- **Messaggio all'utente (D102/536).** Quando la proposta di salvataggio dello step 6.6 trova l'app spenta, la barra "Aegis non è in esecuzione" compare **una volta per sessione del browser**; le volte successive la proposta si scarta in silenzio. Il segno "già mostrato" sta in `storage.session` (chiave `unavailableShown`), che il browser svuota alla chiusura. Lo stato del popup e il menu del campo, aperti dall'utente, lo dicono sempre.
+
+### 5.4 `check_password`: la password è cambiata? (step 5.7, D102/531)
+
+La proposta "aggiorna la password" dello step 6.6 deve sapere se la password appena inviata dalla pagina è diversa da quella salvata. Il confronto lo fa l'**app**: la password salvata non esce mai.
+
+```json
+{"id":4,"type":"check_password","url":"https://example.com/login","entry":"12345678-9abc-def0-0123-456789abcdef","password":"hunter2"}
+{"id":4,"type":"password_checked","entry":"12345678-9abc-def0-0123-456789abcdef","same":true}
+```
+
+- Stesse regole di `get_credentials`: `locked` con db bloccato, `not_found` per una voce che non c'è o è nel cestino, `url_mismatch` se la voce non corrisponde all'`url` (D20). Senza password nella voce, la password salvata vale la stringa vuota.
+- Confronto esatto dei byte UTF-8: spazi ai bordi e maiuscole contano. In tempo costante: le due password diventano HMAC-SHA-256 con una chiave fissa e i due tag si confrontano in tempo costante (`aegis_ipc::crypto::secrets_equal`), così il tempo non dice dove differiscono né la lunghezza di quella salvata oltre al tempo di hashing. La copia della password salvata e quella ricevuta sono azzerate dopo l'uso (`zeroize`).
+- La risposta non contiene la password: solo la voce e `same`. Il db non cambia.
+- Nuova richiesta nella versione 1 (§6): un'app vecchia risponde `unknown_type`; l'estensione lo legge come "diversa" (propone l'aggiornamento) e **non** ripiega su `get_credentials`.
+- Minaccia: chi ha la sessione può provare password una per una per una voce del sito (un oracolo). Non dà più di `get_credentials`, che la stessa sessione può già chiedere; il guadagno è che la password salvata non passa più per il background dell'estensione nel caso della proposta.
 
 
 ## 6. Versioni

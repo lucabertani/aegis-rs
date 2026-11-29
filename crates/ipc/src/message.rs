@@ -176,6 +176,17 @@ pub enum Request {
         /// New password.
         password: Secret,
     },
+    /// `check_password`: is this the password saved in the entry? (D102/531, step 5.7.) The
+    /// extension asks it before proposing to update a password; the app compares and answers
+    /// only yes or no, so the saved password never leaves the app.
+    CheckPassword {
+        /// Page URL; the entry must match it.
+        url: String,
+        /// The entry, from a previous `logins` response.
+        entry: EntryId,
+        /// The password typed in the page.
+        password: Secret,
+    },
     /// `passkey_create`: register a new passkey for the page (step 7.2; the app asks the user
     /// first, step 7.4).
     PasskeyCreate(Box<PasskeyCreate>),
@@ -217,6 +228,13 @@ pub enum Response {
     Saved {
         /// The entry.
         entry: EntryId,
+    },
+    /// `password_checked`: the answer to `check_password`.
+    PasswordChecked {
+        /// The entry.
+        entry: EntryId,
+        /// The password sent is the one saved in the entry.
+        same: bool,
     },
     /// `passkey_created`: the registration's result.
     PasskeyCreated(Box<PasskeyCreated>),
@@ -319,6 +337,7 @@ impl Request {
             Self::GetTotp { .. } => "get_totp",
             Self::SaveLogin { .. } => "save_login",
             Self::UpdatePassword { .. } => "update_password",
+            Self::CheckPassword { .. } => "check_password",
             Self::PasskeyCreate(_) => "passkey_create",
             Self::PasskeyGet(_) => "passkey_get",
         }
@@ -354,6 +373,11 @@ impl Request {
                 add("password", secret_value(password));
             }
             Self::UpdatePassword {
+                url,
+                entry,
+                password,
+            }
+            | Self::CheckPassword {
                 url,
                 entry,
                 password,
@@ -415,6 +439,14 @@ impl Request {
                     password,
                 }
             }
+            "check_password" => {
+                let password = secret(root, "password")?;
+                Self::CheckPassword {
+                    entry: entry(root, "entry")?,
+                    url: url(root)?,
+                    password,
+                }
+            }
             "passkey_create" => Self::PasskeyCreate(Box::new(PasskeyCreate::decode(root)?)),
             "passkey_get" => Self::PasskeyGet(Box::new(PasskeyGet::decode(root)?)),
             _ => {
@@ -437,6 +469,7 @@ impl Response {
             Self::Credentials { .. } => "credentials",
             Self::Totp { .. } => "totp",
             Self::Saved { .. } => "saved",
+            Self::PasswordChecked { .. } => "password_checked",
             Self::PasskeyCreated(_) => "passkey_created",
             Self::PasskeyAsserted(_) => "passkey_asserted",
             Self::Error(_) => "error",
@@ -488,6 +521,10 @@ impl Response {
                 add("expires_in", Value::Int(u64::from(*expires_in)));
             }
             Self::Saved { entry } => add("entry", Value::Str(entry.to_text())),
+            Self::PasswordChecked { entry, same } => {
+                add("entry", Value::Str(entry.to_text()));
+                add("same", Value::Bool(*same));
+            }
             Self::PasskeyCreated(r) => r.encode_into(&mut fields),
             Self::PasskeyAsserted(r) => r.encode_into(&mut fields),
             Self::Error(code) => add("code", Value::str(code.as_str())),
@@ -579,6 +616,13 @@ impl Inbound {
             },
             "saved" => Response::Saved {
                 entry: entry(&root, "entry")?,
+            },
+            "password_checked" => Response::PasswordChecked {
+                entry: entry(&root, "entry")?,
+                same: root
+                    .get("same")
+                    .and_then(Value::as_bool)
+                    .ok_or(Error::malformed("same"))?,
             },
             "passkey_created" => {
                 Response::PasskeyCreated(Box::new(PasskeyCreated::decode(&mut root)?))

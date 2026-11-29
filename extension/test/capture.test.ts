@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import type { Sender } from "../src/gateway.ts";
+import { sessionOnce } from "../src/once.ts";
 import { sessionRemembered, type SessionArea } from "../src/remembered.ts";
 import { A, B, Browser, EXTENSION_ID, login, sleep, until, type Page } from "./ui-harness.ts";
 
@@ -58,7 +59,8 @@ test("a new username on a login form: the bar proposes to save, after the naviga
 test("a known username with another password: the bar proposes to update that entry", async () => {
   const b = new Browser();
   await submitLogin(b, "alice@work.test", "a-new-one");
-  assert.deepEqual(b.app.requests.map((r) => r.type), ["get_logins", "get_credentials"], "the saved password is compared in the background");
+  assert.deepEqual(b.app.requests.map((r) => r.type), ["get_logins", "check_password"], "the app compares the password (D102/531)");
+  assert.deepEqual(b.app.requests[1], { id: 2, type: "check_password", url: URL_A, entry: A, password: "a-new-one" });
   const next = await navigate(b);
   await until(() => next.bar !== null, "the bar");
   assert.match(next.barText, /Update the password in Aegis\?/);
@@ -79,6 +81,50 @@ test("a known username with the saved password: nothing is proposed", async () =
   await sleep(30);
   assert.equal(next.bar, null);
   assert.deepEqual(b.state.stored, []);
+  // The app compared; the saved password was never asked for.
+  assert.deepEqual(b.app.requests.map((r) => r.type), ["get_logins", "check_password"]);
+});
+
+test("the saved password never comes to the extension: check_password only, never get_credentials (D102/531)", async () => {
+  const b = new Browser();
+  // Every response the app sends is recorded: none may carry the saved password.
+  const answers: string[] = [];
+  const respond = b.state.respond;
+  b.state.respond = (r) => {
+    const out = respond(r);
+    answers.push(JSON.stringify(out));
+    return out;
+  };
+  for (const [user, password] of [["alice@work.test", "changed-1"], ["alice@work.test", `secret-of-${A[0]}`], ["bob@home.test", "changed-2"]] as const) {
+    await submitLogin(b, user, password);
+  }
+  assert.equal(b.app.requests.some((r) => r.type === "get_credentials"), false);
+  assert.equal(b.app.requests.filter((r) => r.type === "check_password").length, 3);
+  assert.doesNotMatch(answers.join(" "), /secret-of-/);
+});
+
+test("an app without check_password (unknown_type): the update is proposed, with no fallback to get_credentials", async () => {
+  const b = new Browser();
+  const respond = b.state.respond;
+  b.state.respond = (r) => (r.type === "check_password" ? { type: "error", code: "unknown_type" } : respond(r));
+  await submitLogin(b, "alice@work.test", `secret-of-${A[0]}`);
+  assert.deepEqual(b.app.requests.map((r) => r.type), ["get_logins", "check_password"]);
+  const next = await navigate(b);
+  await until(() => next.bar !== null, "the bar");
+  assert.match(next.barText, /Update the password in Aegis\?/);
+});
+
+test("database locked while the password is checked: the bar says locked, and `unlocked` checks again", async () => {
+  const b = new Browser();
+  const respond = b.state.respond;
+  let lockedCheck = true;
+  b.state.respond = (r) => (r.type === "check_password" && lockedCheck ? { type: "error", code: "locked" } : respond(r));
+  await submitLogin(b, "alice@work.test", `secret-of-${A[0]}`);
+  assert.equal(b.gateway.proposals.held, 1, "kept until the app can answer");
+  lockedCheck = false;
+  await b.gateway.proposals.onAppEvent({ type: "unlocked" });
+  assert.equal(b.gateway.proposals.held, 0, "the same password: nothing to propose");
+  assert.equal(b.app.requests.filter((r) => r.type === "check_password").length, 2);
 });
 
 test("fields Aegis filled and the user left alone are not offered back; once edited they are", async () => {
@@ -405,6 +451,57 @@ test("app not running: the proposal is dropped with a message, and nothing polls
   assert.equal(b.state.connects, connects);
 });
 
+/** An in-memory stand-in for `chrome.storage.session`, shared by the backgrounds of one browser session. */
+function sessionArea(): SessionArea & { data: Record<string, unknown> } {
+  const data: Record<string, unknown> = {};
+  return {
+    data,
+    get: async (key) => (key in data ? { [key]: data[key] } : {}),
+    set: async (items) => void Object.assign(data, items),
+  };
+}
+
+async function offLogin(b: Browser, password: string): Promise<Page> {
+  b.state.off = true;
+  await submitLogin(b, "carol@new.test", password);
+  const next = await navigate(b);
+  await sleep(40);
+  return next;
+}
+
+test("app not running: the message once per browser session, then the proposals go without a word (D102/536)", async () => {
+  const area = sessionArea();
+  const b = new Browser({ unavailableOnce: sessionOnce(area, "unavailableShown") });
+  const first = await offLogin(b, "pw-1");
+  await until(() => first.bar !== null, "the first bar");
+  assert.match(first.barText, /Aegis is not running/);
+  assert.deepEqual(area.data, { unavailableShown: true }, "only a flag is kept: no site, no username");
+
+  const second = await offLogin(b, "pw-2");
+  assert.equal(second.bar, null, "the same session: no second message");
+  assert.equal(b.gateway.proposals.held, 0);
+
+  // A new background (the service worker was stopped) in the same browser session: still silent.
+  const again = new Browser({ unavailableOnce: sessionOnce(area, "unavailableShown") });
+  const third = await offLogin(again, "pw-3");
+  assert.equal(third.bar, null);
+
+  // A new browser session (storage.session is empty again): the message comes back once.
+  const next = new Browser({ unavailableOnce: sessionOnce(sessionArea(), "unavailableShown") });
+  const fourth = await offLogin(next, "pw-4");
+  await until(() => fourth.bar !== null, "the bar of the new session");
+  assert.match(fourth.barText, /Aegis is not running/);
+});
+
+test("the once-per-session flag: one winner among claims at the same time; a failing storage still shows", async () => {
+  const area = sessionArea();
+  const once = sessionOnce(area, "k");
+  assert.deepEqual(await Promise.all([once.claim(), once.claim(), once.claim()]), [true, false, false]);
+  assert.equal(await sessionOnce(area, "k").claim(), false);
+  const broken = sessionOnce({ get: async () => Promise.reject(new Error("no storage")), set: async () => undefined }, "k");
+  assert.equal(await broken.claim(), true);
+});
+
 test("app gone between the proposal and the click: the message, no password kept", async () => {
   const b = new Browser();
   await submitLogin(b, "carol@new.test", "pw-gone");
@@ -414,6 +511,18 @@ test("app gone between the proposal and the click: the message, no password kept
   next.click(next.barButton(/^Save$/));
   await until(() => /Aegis is not running/.test(next.barText), "unavailable");
   assert.equal(b.gateway.proposals.held, 0);
+});
+
+test("after the message was used up, a click on a bar already drawn still says the app is gone", async () => {
+  const area = sessionArea();
+  area.data.unavailableShown = true;
+  const b = new Browser({ unavailableOnce: sessionOnce(area, "unavailableShown") });
+  await submitLogin(b, "carol@new.test", "pw-gone");
+  const next = await navigate(b);
+  await until(() => next.bar !== null, "the bar");
+  b.state.off = true;
+  next.click(next.barButton(/^Save$/));
+  await until(() => /Aegis is not running/.test(next.barText), "unavailable: the user asked");
 });
 
 test("a save that fails keeps the proposal for another try", async () => {

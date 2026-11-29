@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 
 import { MAX_REMEMBERED, sessionRemembered } from "../src/remembered.ts";
 import { OPEN_MENU_COMMAND, onCommand } from "../src/commands.ts";
-import { A, B, Browser, EXTENSION_ID, POPUP_ORIGIN, POPUP_URL, login, sleep, until } from "./ui-harness.ts";
+import { A, B, Browser, EXTENSION_ID, POPUP_ORIGIN, POPUP_URL, login, loginTotp, sleep, until } from "./ui-harness.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = join(here, "..");
@@ -281,6 +281,26 @@ test("keyboard: the first button has the focus, arrows move between logins, Ente
   assert.equal(popup.doc.activeElement, second);
   assert.ok(popup.logins.every((x) => x.tagName === "BUTTON" && x.type === "button"), "real buttons: Enter and Space work natively");
   void page;
+});
+
+test("a login with a TOTP has the 2FA label, from the flag of get_logins only (D104/548)", async () => {
+  const b = paired();
+  b.state.logins = [loginTotp(A, "Example work", "alice@work.test"), login(B, "Example home", "bob@home.test")];
+  b.state.totps.set(A, { code: "424242", expires_in: 20 });
+  await b.open("classic-form.html");
+  const popup = await b.openPopup();
+  assert.equal(popup.state, "logins");
+  const [work, home] = popup.logins;
+  const badge = work!.querySelector<HTMLElement>(".login-2fa");
+  assert.equal(badge?.textContent, "2FA");
+  assert.equal(badge?.title, "Has a verification code (TOTP)");
+  assert.equal(home!.querySelector(".login-2fa"), null, "no label without a TOTP");
+  assert.match(work!.textContent!, /Example work.*2FA.*alice@work\.test/);
+  // Only the list was asked: no code, no secret reaches the popup.
+  assert.deepEqual(b.app.requests.map((r) => r.type), ["get_logins"]);
+  assert.doesNotMatch(popup.text, /424242/);
+  const it = await b.openPopup({ language: "it" });
+  assert.equal(it.logins[0]!.querySelector<HTMLElement>(".login-2fa")?.title, "Ha un codice di verifica (TOTP)");
 });
 
 test("texts follow the browser's language", async () => {

@@ -7,6 +7,7 @@ import { Gateway } from "./gateway.ts";
 import { Connection, HOST_NAME, appStateAfter, chromeStorage, type AppState, type NativePort } from "./native.ts";
 import { POPUP_CHANGED } from "./popup-protocol.ts";
 import { PopupService, type PairingWatch } from "./popup-service.ts";
+import { sessionOnce } from "./once.ts";
 import { sessionRemembered } from "./remembered.ts";
 
 const PAIRING_NAMES = { firefox: "Firefox", chrome: "Chrome", edge: "Edge" } as const;
@@ -76,6 +77,8 @@ const gateway = new Gateway({
   extensionId: chrome.runtime.id,
   // The first-step choice survives the termination of the background (D99/505).
   remembered: sessionRemembered(chrome.storage.session),
+  // "Aegis is not running" after a login: once per browser session (D102/536).
+  unavailableOnce: sessionOnce(chrome.storage.session, "unavailableShown"),
   push: (target, push) => chrome.tabs.sendMessage(target.tabId, push, { frameId: target.frameId }),
 });
 chrome.tabs.onRemoved.addListener((tabId) => gateway.forgetTab(tabId));

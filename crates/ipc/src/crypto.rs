@@ -134,6 +134,17 @@ fn hmac_verify(key: &[u8], parts: &[&[u8]], tag: &[u8]) -> bool {
     mac.verify_slice(tag).is_ok()
 }
 
+/// Whether two secrets (a password typed in a page and the saved one, `check_password`) are equal,
+/// in time that does not depend on where they differ. Both are reduced to an HMAC-SHA-256 under a
+/// fixed key and the two tags are compared in constant time, so secrets of different lengths are
+/// compared the same way (only the hashing time follows the lengths, as for any input).
+pub fn secrets_equal(a: &[u8], b: &[u8]) -> bool {
+    let tag = Zeroizing::new(hmac_sha256(SECRET_COMPARE_KEY, &[a]));
+    hmac_verify(SECRET_COMPARE_KEY, &[b], &tag[..])
+}
+
+const SECRET_COMPARE_KEY: &[u8] = b"aegis-ipc secret comparison";
+
 /// AES-256 in counter mode, in place. `counter` is the first counter block; its last 8 bytes
 /// are incremented as a big-endian integer (WebCrypto's `AES-CTR` with `length: 64`).
 pub fn aes256_ctr(key: &[u8; KEY_LEN], counter: [u8; 16], data: &mut [u8]) {
