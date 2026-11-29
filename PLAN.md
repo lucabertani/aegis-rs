@@ -208,7 +208,7 @@ Obiettivo: trovare il framework con **la grafica migliore tra quelli che stanno 
 | 4.10 | Finestra "impostazioni del database": nome, descrizione, cestino, cronologia, master password, file chiave, cifratura (D13, D85/292), riusando il componente di cifratura del 4.3 | sonnet | 4.3 | memcheck V1 | 🔄 unito il 2026-11-26; da chiudere: memcheck e prove su un db vero |
 | 4.12 | Adeguamento deciso con D94/330: campo `credentials_locked` in `DatabaseSettings` di `ui-api`; con un db aperto dalla sola custodia o da Hello la GUI disattiva in anticipo master password, file chiave e cifratura | sonnet | 4.10 | Test; memcheck V1 | ✅ (12,5 MB aperta senza db) |
 | 4.13 | V1 con 5.000 voci (23,7–27,7 MB aperta, D94/372): misura e riduzione partendo dal modello del core in `vendor/keepass` e dalla memoria lasciata dall'apertura | opus | 4.8 | memcheck V1 con 5.000 voci | ✅ (unito il 2026-11-29; 16,0 MB aperta con 5.000 voci, 0,8 MB in tray; 11,9 MB con 499 voci; nessuna domanda) |
-| 4.14 | Adeguamenti decisi con D96: con bozze aperte o modifiche non salvate, in tray si riduce comunque la memoria (opzione A di D94/370) senza parcheggiare (431); dopo una richiesta del browser col db parcheggiato il modello resta in memoria per 30 s prima di riparcheggiare (433) | sonnet | 4.13, 5.2 | Test per ogni punto; memcheck V2 | ⬜ |
+| 4.14 | Adeguamenti decisi con D96: con bozze aperte o modifiche non salvate, in tray si riduce comunque la memoria (opzione A di D94/370) senza parcheggiare (431); dopo una richiesta del browser col db parcheggiato il modello resta in memoria per 30 s prima di riparcheggiare (433) | sonnet | 4.13, 5.2 | Test per ogni punto; memcheck V2 | 🔄 |
 
 ### Fase 5 — Ponte app ↔ browser
 
