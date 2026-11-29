@@ -13,7 +13,7 @@ Password manager personale su archivio `.kdbx`: app desktop nativa in Rust + est
 ## Stato attuale
 
 - **Fase corrente:** Fasi 4–7 in parallelo. Fasi 0–3 complete. Uniti a `main` il 2026-11-26: 4.11, 5.1, 4.5, 4.10, 4.6, 7.1, 5.3, 4.7, 6.1, 7.2 (rapporti dei subagent nel Log). Chiusi del tutto: 5.1, 5.3, 7.1, 7.2. Uniti il 2026-11-28 e chiusi: 5.2, 4.12, 5.5, 4.8, 5.4. Uniti ma da chiudere: 4.5, 4.6, 4.7, 4.10, 4.11 (prove con la tastiera dell'orchestratore), 6.1 (ping/pong da Firefox, ora possibile dopo il 5.4), 7.5 (prova sull'eseguibile vero). Prossimi: 4.13, 6.2.
-- **Ripreso il 2026-11-28.** Domande 430–435 e 460–464 chiuse (D96): nuovi step 4.14 e 5.6; domanda 470 chiusa (D97). Uniti e chiusi lo stesso giorno: 6.2 (D98), 6.3 (D99), 6.4 (D100), 6.5 (D101; resta la 529, dopo la prova in un browser vero). Unito ma da chiudere: 6.6 (domande 530–539). **In corso:** 4.13 (`opus`, domande 480–489) nel suo worktree. Poi: 4.14; 5.6 (D97: prima chiedere all'utente la cartella della chiave privata); 6.7; prova dell'estensione in Firefox (ping/pong del 6.1 e passi 6.2–6.6); prove con la tastiera dell'orchestratore. Da togliere a mano, in `.claude/worktrees/`: `agent-a08c08ab54b3531a6`, `agent-a08916e3111ccc213`, `agent-a7e43ddf4a01f7ba7` (file bloccati, cancellazione negata dai permessi). **Attenzione (5.4, D96/461):** un avvio di `aegis` senza `--data-dir` scrive in silenzio nel registro dell'utente la registrazione native messaging di Firefox.
+- **Ripreso il 2026-11-28.** Domande 430–435 e 460–464 chiuse (D96): nuovi step 4.14 e 5.6; domanda 470 chiusa (D97). Uniti e chiusi lo stesso giorno: 6.2 (D98), 6.3 (D99), 6.4 (D100), 6.5 (D101; resta la 529, dopo la prova in un browser vero). Unito ma da chiudere: 6.6 (domande 530–539). **Ripreso il 2026-11-29:** il subagent del 4.13 si era interrotto (commit `a1d2a07` più modifiche non committate nel worktree `agent-a4cafdfd1ed70507e`); rilanciato con `opus` nello stesso worktree. **In corso:** 4.13 (`opus`, domande 480–489) e 6.7 (`sonnet`, domande 540–549, solo `extension/`). Poi: 4.14; 5.6 (D97: prima chiedere all'utente la cartella della chiave privata); 6.7; prova dell'estensione in Firefox (ping/pong del 6.1 e passi 6.2–6.6); prove con la tastiera dell'orchestratore. Da togliere a mano, in `.claude/worktrees/`: `agent-a08c08ab54b3531a6`, `agent-a08916e3111ccc213`, `agent-a7e43ddf4a01f7ba7` (file bloccati, cancellazione negata dai permessi). **Attenzione (5.4, D96/461):** un avvio di `aegis` senza `--data-dir` scrive in silenzio nel registro dell'utente la registrazione native messaging di Firefox.
 - **Scelte di fondo:** GUI Slint 1.18.1 con renderer software (D33), crate `ui-slint`; KDBX con la copia nostra di `keepass` 0.17.0 in `vendor/keepass` (D36); `platform` usa solo la crate `windows` (D66); toolchain Rust 1.100.0; codice nostro sempre formattato con `cargo fmt`, `vendor/keepass` escluso (D69).
 - **Problema noto:** con 5.000 voci V1 è superato (26,4 MB aperta, misura del 4.8): step 4.13. V2 con un db aperto risolto dal 4.8 (memcheck dell'orchestratore su `main` (`2be6e93`) a macchina scarica: 499 voci 17,3 MB aperta, **1,9 MB in tray**; senza db 12,5 MB aperta, 3,2 MB in tray; avvio 58 ms; eseguibile 17,0 MB). Con 5.000 voci la riapertura del popup dal db parcheggiato costa ~90 ms lato app (V4: domanda 430). Dal 4.11 in poi i subagent misurano circa 12,5 MB aperta senza db contro gli 8,3 MB del 4.4b, con la macchina carica; rimisurato dall'orchestratore il 2026-11-27 a macchina scarica su `main` (`7d6eeea`): **13,1 MB aperta, 3,9 MB in tray**, avvio 123 ms, eseguibile 16,0 MB. L'aumento è reale (dentro V1 e V2), causa non indagata.
 - **Demo della GUI** (`cargo run --release -p aegis-ui-slint --example <nome>`): `gallery` (componenti, `docs/gui-4.1/`); `main_window_demo` (`-- --entries 5000 --light --italian --dialog --notice`, `docs/gui-4.2/`); `unlock_demo` (`-- --light --italian --create --busy --error --hello --key-file`, password `demo`, `docs/gui-4.3/`, `docs/gui-4.11/`); `editor_demo` (`-- --editor --new --light --italian --select --generator --code --left <n>`, `docs/gui-4.4a/`, `docs/gui-4.4b/`, `docs/gui-4.5/`); `settings_demo` (`docs/gui-4.6/`); `dbsettings_demo` (`-- --custody`, `docs/gui-4.10/`); `quick_demo` (`-- --stay --entries 200 --italian --light --locked --measure N`, `docs/gui-4.7/`).
@@ -230,7 +230,7 @@ Obiettivo: trovare il framework con **la grafica migliore tra quelli che stanno 
 | 6.4 | Compilazione compatibile con React / Vue / Angular | sonnet | 6.3 | Pagine di prova | ✅ (96 test; D100; prova in un browser vero insieme al ping/pong del 6.1) |
 | 6.5 | Popup dell'estensione: stato connessione, db bloccato (comportamento da D23), entry del sito; con `app_unavailable` decidere se ritentare mentre il popup è aperto (D95/450); comando configurabile `commands` per aprire il menu (D99/501); voce del primo passo in `storage.session` (D99/505) | sonnet | 6.1, D23 | — | ✅ (121 test; D101; prova in un browser vero insieme al ping/pong del 6.1, poi domanda 529) |
 | 6.6 | Proposta di salvataggio di nuove credenziali e di aggiornamento della password cambiata | sonnet | 6.4 | — | 🔄 unito il 2026-11-28 (151 test); da chiudere: domande 530–539, prova in un browser vero |
-| 6.7 | Compilazione del TOTP nei campi del secondo fattore | sonnet | 6.4 | — | ⬜ |
+| 6.7 | Compilazione del TOTP nei campi del secondo fattore | sonnet | 6.4 | — | 🔄 |
 | 6.8 | Revisione di sicurezza: phishing per dominio, iframe di altra origine, permessi minimi | opus | 6.6 | Report + correzioni | ⬜ |
 | 6.9 | Verifica completa su Chrome ed Edge | sonnet | 6.8 | Stesse pagine di prova | ⬜ |
 
@@ -276,7 +276,7 @@ Obiettivo: trovare il framework con **la grafica migliore tra quelli che stanno 
 
 ## Domande aperte
 
-Le nuove domande vanno aggiunte qui, numerate da 471 in poi (480–489 riservate al 4.13, 530–539 al 6.6).
+Le nuove domande vanno aggiunte qui, numerate da 471 in poi (480–489 riservate al 4.13, 530–539 al 6.6, 540–549 al 6.7).
 
 | # | Domanda | Opzioni | Raccomandazione |
 |---|---------|---------|-----------------|
@@ -292,6 +292,6 @@ Le nuove domande vanno aggiunte qui, numerate da 471 in poi (480–489 riservate
 | 538 | (6.6) Confronto degli username | A) senza spazi ai bordi e senza distinguere maiuscole; B) esatto | A |
 | 539 | (6.6) Barra: posizione e tastiera | A) in alto a destra, 340 px, senza prendere il focus, Esc la chiude; B) prende il focus quando compare; C) un comando da tastiera per accettare | A, da rivedere dopo le prove a mano |
 
-In corso: 4.13.
+In corso: 4.13, 6.7.
 
 ---
