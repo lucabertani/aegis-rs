@@ -287,6 +287,6 @@ Le nuove domande vanno aggiunte qui, numerate da 630 in poi.
 |---|---------|---------|-----------------|
 | 529 | (6.5) Se nei browser veri `activeTab` non basta per leggere l'URL della scheda | A) aggiungere il permesso `tabs` (avviso all'installazione); B) far leggere l'URL al content script (meno sicuro: l'URL non verrebbe più dal browser) | da decidere dopo la prova a mano; la revisione 6.8 consiglia di restare con `activeTab`: `tabs` darebbe l'URL di tutte le schede, B va contro il §1 del protocollo |
 
-In corso: nessuno step.
+In corso: 6.11 (`sonnet`, domande 640–649) e 6.9 (`sonnet`, domande 630–639), in parallelo dal 2026-11-30.
 
 ---
