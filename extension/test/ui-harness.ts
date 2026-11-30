@@ -275,6 +275,8 @@ export interface PageOptions {
   dedupeMs?: number;
   /** Called with every message the content script sends, and the reply. */
   spy?: (message: ToBackground, reply: unknown) => void;
+  /** Runs on the page's window before the content script starts (step 6.13: stubs of the top layer). */
+  beforeStart?: (win: JSDOM["window"]) => void;
 }
 
 export class Page {
@@ -298,6 +300,7 @@ export class Page {
     browser.tabs.set(options.tabId ?? 1, { url, page: this, granted: true });
     this.win = dom.window;
     this.doc = dom.window.document;
+    options.beforeStart?.(this.win);
     // The page cannot reach a closed shadow root; the test spies on `attachShadow` to look inside.
     const box: { root: ShadowRoot | null } = { root: null };
     const roots = this.roots;

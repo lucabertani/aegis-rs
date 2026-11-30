@@ -1,12 +1,14 @@
 // The bar that proposes to save a new login or to update a changed password (step 6.6).
 //
 // Same isolation as the icon and the menu (overlay.ts), in a host of its own: a random custom-element
-// tag, a CLOSED shadow root, its own stylesheet, and every action only for an `isTrusted` event. The
+// tag, a CLOSED shadow root, its own stylesheet, and every action only for an `isTrusted` event. Same
+// place too (`layer.ts`, step 6.13): in the top layer, and inside the page's open modal dialog if any. The
 // page cannot find the bar, read its texts, or press its buttons. It holds no password: it shows the
 // host, the username and the titles of entries it may update, all of which the background decided.
 
 import type { ProposalTarget } from "../bridge.ts";
 import { drawnForUser } from "./guard.ts";
+import { HostLayer } from "./layer.ts";
 import type { Strings } from "./strings.ts";
 
 export type BarView =
@@ -71,6 +73,7 @@ export class ProposalBar {
   readonly #trusted: (event: Event) => boolean;
   #host: HTMLElement | null = null;
   #root: ShadowRoot | null = null;
+  #layer: HostLayer | null = null;
   #bar: HTMLElement | null = null;
   #view: BarView | null = null;
   #timer: number | null = null;
@@ -101,6 +104,7 @@ export class ProposalBar {
     if (!this.#host || !this.#root) {
       this.#host = this.#doc.createElement(randomTag(this.#win));
       this.#root = this.#host.attachShadow({ mode: "closed" });
+      this.#layer = new HostLayer(this.#doc, this.#host);
       this.#applyStyles(this.#root);
     }
     this.#bar?.remove();
@@ -112,7 +116,7 @@ export class ProposalBar {
     this.#root.appendChild(bar);
     this.#bar = bar;
     this.#view = view;
-    if (this.#host.parentNode !== this.#doc.documentElement) this.#doc.documentElement.appendChild(this.#host);
+    this.#layer?.attach();
     if (reopened) this.#doc.addEventListener("keydown", this.#onKey, true);
     if (autoCloseMs !== undefined) this.#timer = this.#win.setTimeout(() => this.#close(), autoCloseMs);
   }
@@ -123,7 +127,7 @@ export class ProposalBar {
     this.#bar?.remove();
     this.#bar = null;
     this.#view = null;
-    this.#host?.remove();
+    this.#layer?.detach();
     this.#doc.removeEventListener("keydown", this.#onKey, true);
   }
 
@@ -131,6 +135,7 @@ export class ProposalBar {
     this.close();
     this.#host = null;
     this.#root = null;
+    this.#layer = null;
   }
 
   /** The host element, once the bar has been shown (tests only look at it from the outside). */
@@ -194,9 +199,9 @@ export class ProposalBar {
     b.addEventListener("click", (e) => {
       if (!this.#trusted(e)) return;
       const host = this.#host;
-      if (!host || !drawnForUser(host)) {
-        // Moved by the page into an element of its own: back under <html>; the click does nothing.
-        if (host && host.parentNode !== this.#doc.documentElement) this.#doc.documentElement.appendChild(host);
+      if (!host || !drawnForUser(host, this.#layer?.modal ?? null)) {
+        // Moved by the page into an element of its own: back where it belongs; the click does nothing.
+        if (host) this.#layer?.attach();
         return;
       }
       e.preventDefault();

@@ -14,6 +14,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { extensionRoot, launch, serve, sleep } from "./lib.mjs";
+import { topLayerChecks } from "./checks-613.mjs";
 import { ensureExtension, EXT_ID, Page } from "./page.mjs";
 import { jsdomCounts } from "./parity.mjs";
 
@@ -132,7 +133,12 @@ async function runBrowser(name, srv) {
       check("content script runs in an isolated world", p.isoContext() !== null);
       const ov = await p.overlay();
       check("one overlay host, closed shadow root, 2 icons on the login form", ov.length === 1 && ov[0].mode === "closed" && ov[0].icons.length === 2, JSON.stringify(ov.map((h) => [h.mode, h.icons.length])));
-      check("the page sees an empty, attribute-less element (no id/class/children)", await p.page(`(() => { const h = document.documentElement.lastElementChild; return h.attributes.length === 0 && h.childElementCount === 0 && h.shadowRoot === null && /^x-[0-9a-f]{12}$/.test(h.localName); })()`));
+      check("the page sees an empty element with only popover=manual (no id/class/children)", await p.page(`(() => { const h = document.documentElement.lastElementChild; return h.attributes.length === 1 && h.getAttribute("popover") === "manual" && h.childElementCount === 0 && h.shadowRoot === null && /^x-[0-9a-f]{12}$/.test(h.localName); })()`));
+      check("the host is in the top layer (:popover-open) (6.13/631)", await p.page(`document.documentElement.lastElementChild.matches(":popover-open")`));
+      const box = await p.page(`(() => { const r = document.documentElement.lastElementChild.getBoundingClientRect(); return [r.left, r.top, r.width, r.height]; })()`);
+      check("the UA popover styles are neutralised: the host stays at (0,0), 0x0", JSON.stringify(box) === "[0,0,0,0]", JSON.stringify(box));
+      const u = await p.page(`(() => { const r = document.getElementById("u").getBoundingClientRect(); return [r.right, r.top + r.height / 2]; })()`);
+      check("icons are where they were before 6.13 (inside the right edge of the field)", Math.abs(ov[0].icons[0].x - (u[0] - 14)) <= 1 && Math.abs(ov[0].icons[0].y - u[1]) <= 1, JSON.stringify({ icon: ov[0].icons[0], field: u }));
       await p.close();
     });
 
@@ -374,20 +380,27 @@ async function runBrowser(name, srv) {
       await p.close();
     });
 
-    await area("modal <dialog> over the page (today's behaviour, D99/504)", async () => {
+    await area("top layer and modal <dialog> (6.13: D111/630-631, D99/504)", async () => {
+      await topLayerChecks({
+        open: async (path) => {
+          const p = await Page.open(b.cdp, `${origin}${path}`);
+          await can(p, { logins: TWO });
+          return p;
+        },
+        check,
+        info,
+        canned: true,
+      });
+      // The modal login of 6.9, kept as a picture.
       const p = await Page.open(b.cdp, `${origin}/check/modal.html`);
       await can(p, { logins: TWO });
       await p.page("document.getElementById('dlg').showModal()");
       await sleep(300);
-      const ov = await p.overlay();
-      const icon = ov[0]?.icons[0];
+      const icon = (await p.overlay()).find((h) => h.icons.length > 0)?.icons[0];
       const hit = icon ? await p.page(`(() => { const e = document.elementFromPoint(${icon.x}, ${icon.y}); return e ? e.localName + "#" + e.id : null; })()`) : null;
-      console.log("    elementFromPoint at the icon with the modal open:", hit);
       if (icon) await p.mouse(icon.x, icon.y);
-      await sleep(600);
-      const opened = (await p.overlay())[0]?.menu;
-      // Not a pass/fail: it records today's behaviour. `menu=none` means the extension is unusable on a login shown in a modal <dialog>.
-      info("icon of a field inside a modal dialog is clickable", `${Boolean(opened)} (elementFromPoint=${hit})`);
+      const opened = await overlayWhere(p, withMenu);
+      check("icon of a field inside a modal dialog is clickable (was not, before 6.13)", opened?.menu, `elementFromPoint=${hit}`);
       await p.screenshot(join(process.env.AEGIS_CHECK_OUT ?? tmpdir(), `modal-${name}.png`)).catch(() => {});
       await p.close();
     });

@@ -38,7 +38,7 @@ Per le prove "con l'app" la risposta del background è sostituita DENTRO il mond
 
 | Funzione | Pagine / prova | Esito |
 |---|---|---|
-| Caricamento | service worker attivo, content script nel mondo isolato, id fisso; l'host dell'overlay ha shadow root `closed` e la pagina vede solo un elemento `x-<12 hex>` senza attributi né figli | ok |
+| Caricamento | service worker attivo, content script nel mondo isolato, id fisso; l'host dell'overlay ha shadow root `closed` e la pagina vede solo un elemento `x-<12 hex>` senza attributi né figli (dal 6.13 con il solo attributo `popover="manual"`, §7) | ok |
 | Rilevamento campi | tutte le 26 pagine di `test/pages/`: numero di icone uguale a quello del rilevatore in jsdom (login classico, React/Vue/Angular/vanilla, OTP, shadow DOM aperte, SPA senza `<form>`, due passi, distrattori, registrazione e cambio password = 0); form aggiunto dopo il caricamento e modale rivelato da una classe ricevono le icone | ok |
 | Sotto-frame | `iframe-same-origin`: il documento dell'iframe ha il suo overlay; il background risponde `blocked` a `aegis.logins` dal sotto-frame e non `blocked` dal frame principale (D99/500) | ok |
 | Icona e menu (background vero, senza app) | clic vero sull'icona apre il menu "Could not reach Aegis" (nessun native host registrato: stato `error`, non `app_unavailable`, che richiede un `nm-host` registrato con l'app spenta); Esc chiude; Alt+Freccia giù apre | ok |
@@ -52,7 +52,7 @@ Per le prove "con l'app" la risposta del background è sostituita DENTRO il mond
 | Guardie S1 sui valori calcolati veri | `opacity` su `<html>`, `filter: opacity()`, `mask-image`, host spostato dalla pagina in un `div` con `opacity`: il clic vero sull'icona non fa nulla, l'host torna sotto `<html>`, e dopo aver tolto lo stile lo stesso clic funziona. Nessun falso allarme con `filter: invert(1) hue-rotate(180deg)` su `<html>` (tema scuro), con un filtro sul solo `<body>`, con una animazione di opacità finita. Su `<html>` normale: `opacity` 1, `filter` `none`, `mask-image` `none`, `-webkit-mask-image` `none` (§6 della revisione 6.8) | ok |
 | `storage` | `storage.session` NON accessibile dal content script; `storage.local` vuoto (la chiave sta in IndexedDB, 6.10); IndexedDB usabile nel service worker (nessun database finché non c'è un'associazione) | ok |
 | Popup | `popup.html` si apre e mostra lo stato "non raggiungibile", nessun errore in console | ok |
-| `<dialog>` modale (D99/504) | login dentro `showModal()`: l'icona NON è visibile né cliccabile (vedi §5, 630) | difetto noto, informativo |
+| `<dialog>` modale (D99/504) | login dentro `showModal()`: l'icona NON è visibile né cliccabile (vedi §5, 630) | difetto noto, informativo; **corretto nel 6.13** (§7) |
 
 Non è stato necessario correggere codice.
 
@@ -76,8 +76,8 @@ Dati completi: `npm run browser-check:top-layer -- --json out.json`.
 
 | # | Domanda | Opzioni | Raccomandazione |
 |---|---|---|---|
-| 630 | (D99/504) Oggi un login dentro un `<dialog>` aperto con `showModal()` non mostra l'icona né apre il menu (misurato in Chrome ed Edge: l'host sta sotto il top layer ed è inerte). Come risolvere? | A) accettare e documentare; B) se la pagina ha un `<dialog>` modale aperto, mettere l'host dentro quel dialog e riportarlo sotto `<html>` alla chiusura (con `guard.ts` adattato: genitore valido = `<html>` o il dialog aperto), ascoltando l'apertura/chiusura del dialog; C) solo Popover API: NON basta (misurato, resta inerte) | **B**: è l'unica tecnica che ha funzionato; a parte, da provare su siti veri |
-| 631 | (D108/611, S1/S2) Mettere l'host nel top layer con `popover="manual"` (azzerando gli stili UA) e ri-mostrarlo a ogni `toggle` di un popover della pagina | A) no, si resta con `guard.ts`; B) sì: chiude in Chrome ed Edge la `opacity`/`filter`/`mask` su `<html>` e i decoy `pointer-events: none` (S2); `guard.ts` resta per l'host spostato; Firefox: la Popover API c'è dalla 125 (minimo 128), da provare; C) solo il menu (non l'icona) nel top layer | **B**, dopo la prova in Firefox, insieme a 630-B |
+| 630 (D111: B, fatto nel 6.13) | (D99/504) Oggi un login dentro un `<dialog>` aperto con `showModal()` non mostra l'icona né apre il menu (misurato in Chrome ed Edge: l'host sta sotto il top layer ed è inerte). Come risolvere? | A) accettare e documentare; B) se la pagina ha un `<dialog>` modale aperto, mettere l'host dentro quel dialog e riportarlo sotto `<html>` alla chiusura (con `guard.ts` adattato: genitore valido = `<html>` o il dialog aperto), ascoltando l'apertura/chiusura del dialog; C) solo Popover API: NON basta (misurato, resta inerte) | **B**: è l'unica tecnica che ha funzionato; a parte, da provare su siti veri |
+| 631 (D111: B, fatto nel 6.13) | (D108/611, S1/S2) Mettere l'host nel top layer con `popover="manual"` (azzerando gli stili UA) e ri-mostrarlo a ogni `toggle` di un popover della pagina | A) no, si resta con `guard.ts`; B) sì: chiude in Chrome ed Edge la `opacity`/`filter`/`mask` su `<html>` e i decoy `pointer-events: none` (S2); `guard.ts` resta per l'host spostato; Firefox: la Popover API c'è dalla 125 (minimo 128), da provare; C) solo il menu (non l'icona) nel top layer | **B**, dopo la prova in Firefox, insieme a 630-B |
 | 632 | (D108/611) `IntersectionObserver` v2 come difesa | A) non adottarlo; B) come difesa unica: troppi falsi positivi (tema scuro, `transform`); C) in più a `guard.ts` (rifiuta il clic se `isVisible` è falso e S1 passa): con il top layer (631-B) non aggiunge nulla e riporterebbe i falsi allarmi | **A** (adottando 631-B; se 631 resta A, rivalutare C solo per i decoy `pointer-events: none`) |
 | 633 | La parte con l'app vera (native messaging) in Chrome ed Edge richiede la registrazione del native host nel registro di Windows (D96/461): non fatta, `app_unavailable` con host registrato e il giro completo non provati | A) la fai tu a mano con una cartella dati di prova, seguendo l'elenco in §6; B) uno script nostro che registra e poi toglie la chiave (da progettare, tocca il registro) | **A**: coerente con D96 |
 
@@ -89,4 +89,84 @@ Dati completi: `npm run browser-check:top-layer -- --json out.json`.
 - **Prerender** di Chrome (S14), **`sender.url` col frammento**, estensioni di tema scuro vere: solo il filtro CSS equivalente.
 - **Finestra visibile** (headful), **più monitor/zoom**, **pagine con CSP rigide** e **siti veri**: non provati.
 - **IntersectionObserver v2 dentro iframe di altra origine** (l'overlay è comunque solo nel frame principale per il compilare): non misurato.
-- **Firefox**: fuori ambito di questo step.
+- **Firefox**: fuori ambito di questo step; provato nel 6.13 (§7).
+
+## 7. Step 6.13: top layer e `<dialog>` modali (D111/630-631), anche in Firefox
+
+Data: 2026-11-30. Codice: `extension/src/ui/layer.ts` (nuovo), `ui/overlay.ts`, `ui/bar.ts`, `ui/guard.ts`. Domande nuove: 660-666 (§7.5).
+
+### 7.1 Firefox: ambiente e automazione
+
+| | Firefox |
+|---|---|
+| Versione | 161.0 (`C:\Program Files\Mozilla Firefox\firefox.exe`) |
+| Automazione | WebDriver BiDi (`--remote-debugging-port 0`, indirizzo letto da stderr) col `WebSocket` di Node: `browser-check/bidi.mjs` |
+| Come si carica l'estensione | comando BiDi `webExtension.install` (estensione temporanea da `dist/firefox`), id `aegis@aegis.local` |
+| Profilo | temporaneo (`%TEMP%\aegis-firefox-*`, `user.js` con le preferenze per i test), `--no-remote --new-instance --headless`; cancellato alla fine, processo chiuso con `browser.close` e `taskkill /T` |
+
+Nessuna dipendenza npm nuova, registro di Windows non toccato, `aegis` non avviato, profilo reale dell'utente non usato. Due limiti di BiDi rispetto a CDP: non si valuta codice nel mondo del content script, quindi in Firefox niente risposte finte del background (si prova che icona e menu sono disegnati, sopra e cliccabili, col menu "Impossibile contattare Aegis" del background vero; la compilazione resta provata in Chrome ed Edge); le shadow root chiuse si leggono chiedendo a BiDi di serializzarle (`includeShadowTree: "all"`). Il profilo prende la lingua di sistema: i testi sono in italiano.
+
+```text
+cd extension
+npm run build
+npm run browser-check:firefox-lab   # prova preliminare: Popover API e top layer (pagina e content script)
+npm run browser-check:firefox       # l'estensione vera in Firefox
+npm run browser-check               # Chrome ed Edge (ora con le prove del 6.13)
+```
+
+### 7.2 Prova preliminare in Firefox (`browser-check/firefox-lab.mjs`)
+
+Stesso laboratorio del 6.9 (`pages/lab.html`, con la logica spostata in `pages/lab-core.js`), eseguito due volte: nel mondo della pagina e nel mondo del content script di un'estensione-sonda temporanea (la sandbox Xray, dove vive l'overlay vero; comandi passati con un evento DOM). Per ogni caso: colore DIPINTO al menu (screenshot di un pixel), `elementFromPoint`, clic vero.
+
+Uguale a Chrome ed Edge, nei due mondi:
+
+- `showPopover`, `:popover-open`, `ToggleEvent` esistono e funzionano sull'host e sul `.menu` nella shadow root chiusa; `adoptedStyleSheets` funziona anche dalla sandbox.
+- Stili UA del popover sul `.menu`: lo spostano al centro (da (450,250) a (625,435)), come in Chrome. Sull'host non serve altro: `all: initial !important` li annulla già (host misurato a (0,0), 0×0, nei tre browser).
+- Nel top layer un `div` opaco a `z-index` massimo e l'esca con `pointer-events: none` (S2) non coprono più il menu; `opacity` e `mask-image` su `<html>` non lo raggiungono; clic ricevuto.
+- Host spostato dalla pagina in un `div` con `opacity`: esce dal top layer (popover chiuso) ed è sbiadito: il controllo `parentNode` di `guard.ts` resta necessario.
+- `<dialog>` modale aperto dopo: copre e rende inerte l'overlay; ri-mostrare il popover lo porta sopra ma resta inerte; dentro il dialog aperto funziona.
+- `popover="auto"` della pagina aperto dopo: copre; con l'ascoltatore `toggle` in cattura che ri-mostra il nostro torna sopra e cliccabile.
+
+**Diverso da Chrome ed Edge:** in Firefox un `filter` su `<html>` vale ANCHE per il top layer: `filter: opacity(.5)` sbiadisce il menu nel top layer, `brightness(0)` lo rende nero, `invert(1) hue-rotate(180deg)` ne cambia i colori (in Chrome il top layer non ne è toccato: misurato con `opacity()`, `brightness(0)`, `blur(8px)`, `invert`; righe aggiunte a `top-layer.mjs`). Non serve un ripiego: `guard.ts` controlla `filter: opacity()` su ogni antenato in ogni browser, quindi in Firefox quel caso resta bloccato come prima del 6.13, e gli altri filtri restano come prima del 6.13 (domanda 660). Il resto della soluzione vale anche in Firefox, quindi è stata applicata a tutti e tre.
+
+### 7.3 Cosa è cambiato
+
+- `ui/layer.ts` (`HostLayer`), usato dall'host dell'overlay (icona e menu) e da quello della barra di salvataggio (domanda 665):
+  - l'host ha `popover="manual"` ed è mostrato con `showPopover()` ogni volta che l'overlay si disegna; gli stili UA del popover sono già annullati da `:host { all: initial !important; position: fixed; top: 0; left: 0; ... }` (posizione invariata, misurata);
+  - ascoltatore `toggle` in cattura sul documento: quando un elemento che non è nostro passa a "open", l'host viene nascosto e mostrato di nuovo (torna in cima); i `toggle` dei nostri host (overlay e barra) sono ignorati, così non si rincorrono;
+  - `MutationObserver` sull'attributo `open` dei `<dialog>` (e su `childList`, per un dialog rimosso con l'host dentro): se la pagina ha un `<dialog>` modale aperto (`:modal`), l'host va DENTRO il più recente e torna sotto `<html>` quando si chiude (o nel dialog modale precedente, se ce n'è ancora uno aperto); i dialog già aperti all'avvio sono presi in ordine d'albero. Un `<dialog>` aperto con `show()` (non modale) non sposta nulla. Un host che la pagina sposta altrove non viene inseguito (lo rimette a posto la prossima azione, come prima);
+  - senza Popover API o senza `:modal` tutto resta come prima del 6.13; se la pagina annulla il `beforetoggle` o nasconde il nostro popover, l'host è disegnato come prima del 6.13 e decide `guard.ts` (domanda 666).
+- `ui/guard.ts`: `drawnForUser(host, modal)`: genitore valido = `<html>` oppure il `<dialog>` modale aperto che l'overlay stesso ha scelto (`HostLayer.modal`), e solo quello; tutti i controlli di trasparenza (`opacity`, `filter: opacity()`, `mask-image`) restano su ogni antenato, dialog compreso. Nuovo `isOpenModal`.
+- `ui/overlay.ts`, `ui/bar.ts`: rimettono l'host al suo posto con `HostLayer.attach()` invece di `<html>.appendChild`; il guard riceve il dialog scelto.
+- La pagina vede ora sull'host l'attributo `popover="manual"` e i suoi eventi `toggle` (domanda 661).
+- Script: `browser-check/bidi.mjs`, `firefox-lab.mjs`, `firefox-check.mjs`, `checks-613.mjs` (prove del 6.13 condivise da Chrome/Edge e Firefox), `pages/lab-core.js`; `page.mjs` trova l'host anche dentro un dialog; `lib.mjs` serve i `.js` come JavaScript; in `package.json` gli script `browser-check:firefox` e `browser-check:firefox-lab`.
+
+### 7.4 Esiti prima/dopo
+
+Le stesse prove (quelle del 6.9 più le nuove del 6.13) sul codice di `dd124e1` (prima) e del 6.13 (dopo):
+
+| Browser | Prima del 6.13 | Dopo |
+|---|---|---|
+| Chrome 158.0.8127.89 | 98 ok, 18 fallite | **118 ok, 0 fallite** |
+| Edge 158.0.4370.45 | 98 ok, 18 fallite | **118 ok, 0 fallite** |
+| Firefox 161.0 | 57 ok, 16 fallite | **77 ok, 0 fallite** |
+
+(Prima ci sono meno verifiche: dove il menu non si apre, quelle che lo usano non partono.)
+
+Fallite prima e superate dopo, nei tre browser salvo dove detto: host con solo `popover="manual"` e nel top layer (anche la barra, in Firefox); esca `pointer-events: none` sopra l'icona (prima si vedeva l'esca: colore misurato); elemento opaco a `z-index` massimo sopra l'icona (prima prendeva il clic e il menu non si apriva); popover della pagina aperto sopra il menu (prima lo copriva; in Chrome/Edge la voce cliccata ora compila); login dentro un `<dialog>` modale, semplice e centrato con `transform: translate(-50%,-50%)`: host dentro il dialog e nel top layer, icona sul campo, clic che apre il menu e, in Chrome/Edge, voce scelta che compila i campi del dialog (prima icona inerte, nessun menu); chiuso il dialog l'host torna sotto `<html>`; host spostato dalla pagina dal dialog in un suo `div` trasparente: clic ignorato e host rimesso nel dialog. La riga del 6.9 "icona di un campo in un dialog modale cliccabile" (prima informativa) ora è una verifica e passa.
+
+Superate prima e dopo: le guardie S1 (`opacity`, `filter: opacity()`, `mask-image` su `<html>`, host spostato in un `div` trasparente, ora provate anche in Firefox) e, con un `<dialog>` modale reso trasparente dalla pagina (`opacity: .05`), "il clic sull'icona dentro non fa nulla" (prima perché l'icona era inerte, ora per il guard); il controllo "tolto lo stile, lo stesso clic apre il menu" falliva prima e passa ora. In Firefox, col menu aperto dentro il dialog, Esc chiude il nostro menu e il dialog della pagina resta aperto.
+
+Test jsdom: 226 prima, 243 dopo (17 nuovi in `test/top-layer.test.ts`; `test/top-layer-stub.ts` imita Popover API, `showModal()`, `:modal`, `:popover-open` e l'ordine del top layer, che jsdom non ha).
+
+### 7.5 Domande aperte (660-666)
+
+| # | Domanda | Opzioni | Raccomandazione |
+|---|---|---|---|
+| 660 | (Firefox) Un `filter` su `<html>` vale anche per il top layer in Firefox (misurato: `opacity()`, `brightness(0)`, `invert`), non in Chrome/Edge. `filter: opacity()` resta bloccato dal guard; `brightness(0)`, `contrast(0)`, `blur()` rendono l'overlay illeggibile ma cliccabile, come prima del 6.13 in tutti i browser, ma in Firefox colpiscono allo stesso modo anche ogni esca della pagina (top layer compreso) | A) accettare il residuo in Firefox e documentarlo; B) nel guard bloccare anche `brightness`/`contrast` sotto una soglia e `blur` sopra una soglia su un antenato; C) bloccare ogni `filter` tranne un elenco (`invert`, `hue-rotate`, `grayscale`, `sepia`, `saturate`) | **A**: senza differenza tra overlay ed esca non c'è clickjacking; B/C rischiano falsi allarmi con i temi scuri |
+| 661 | L'host porta ora `popover="manual"` (prima nessun attributo) e la pagina vede i suoi eventi `toggle` | A) accettare (S11: la pagina sa già che c'è un elemento dell'estensione); B) togliere l'attributo dopo `showPopover()` (non si può: toglierlo chiude il popover) | **A** |
+| 662 | (S2 residuo) Una pagina può tornare sopra di noi: ri-mostrando il suo popover a ogni nostro `toggle` (si alternano senza fine), oppure col Fullscreen API (`requestFullscreen()` mette un suo elemento nel top layer senza `toggle`, dopo un gesto dell'utente) con un'esca `pointer-events: none` | A) accettare e documentare; B) ascoltare anche `fullscreenchange` e ri-mostrare l'host (da misurare: l'host fuori dall'elemento a schermo intero potrebbe non essere disegnato); C) B + rifiutare il clic se poco prima un elemento della pagina è entrato nel top layer | **B**, da misurare nei tre browser in uno step a parte; C solo se B non basta |
+| 663 | Popover e `<dialog>` dentro shadow root della pagina (componenti web): il `MutationObserver` sul documento non vede il loro `open` e il loro `toggle` (non `composed`) non arriva al documento: un login in un dialog modale dentro una shadow root resta come prima del 6.13 (inerte) | A) accettare per ora; B) osservare anche le shadow root aperte che il rilevatore già attraversa; C) a ogni sincronizzazione dei campi cercare il `<dialog>` modale aperto tra gli antenati "composti" dei campi | **C**, da provare su siti veri |
+| 664 | Con l'host nel top layer, le icone dei campi FUORI dal dialog modale aperto (inerti, sotto lo sfondo del dialog) sono disegnate sopra il dialog; così pure le icone sopra un popover della pagina (es. un menu a tendina che copre il campo). Prima del 6.13 restavano sotto | A) accettare; B) con un dialog modale aperto mostrare solo le icone dei campi dentro di esso; C) B + nascondere l'icona di un campo coperto da un popover della pagina | **B** (i campi fuori sono inerti: l'icona non serve e confonde); C dopo le prove su siti veri |
+| 665 | La barra di salvataggio ha avuto lo stesso trattamento dell'overlay (top layer, dentro il dialog modale): D111 parla dell'"host" | A) tenerlo anche per la barra; B) solo icona e menu | **A**: la barra ha gli stessi rischi (S1/S2 su "Salva") e sarebbe inerte sotto un dialog modale |
+| 666 | (S2, importante) La pagina può chiamare `hidePopover()` sul nostro host (lo vede nel DOM), annullarne il `beforetoggle` o togliergli l'attributo: l'host torna disegnato come prima del 6.13 (`z-index` massimo, fuori dal top layer) e l'esca `pointer-events: none` di S2 funziona di nuovo. Oggi lo rimettiamo in cima solo alla prossima azione (menu aperto, icone ridisegnate): un clic sull'icona con una sola voce `https` dello stesso host (compilazione immediata, D99/610) può passare sotto l'esca, e la pagina può nascondere di nuovo il menu appena aperto | A) lasciare com'è (S2 chiuso solo contro le pagine che non toccano il nostro popover); B) nel guard, dove c'è la Popover API, agire solo se l'host è `:popover-open` (altrimenti rimetterlo in cima e ignorare quel clic); C) B + ri-mostrare subito l'host a un nostro `toggle` "closed" non chiesto da noi | **B + C**: chiude S2 anche contro una pagina attiva; una pagina che annulla sempre il nostro popover rende l'overlay inutilizzabile solo su sé stessa |

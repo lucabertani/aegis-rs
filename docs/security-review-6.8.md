@@ -26,8 +26,8 @@ native messaging (stdio) ── nm-host (inoltra byte, nessuna chiave) ── na
 
 | # | Severità | Tema | Stato |
 |---|---|---|---|
-| S1 | Media | Overlay (icona, menu, barra) reso trasparente dalla pagina e cliccato senza che l'utente lo veda | **Corretto** (`src/ui/guard.ts`, 11 test nuovi) |
-| S2 | Media (residuo) | Esca disegnata **sopra** l'overlay con `pointer-events: none`, o top layer (`<dialog>` modale, popover) | Proposto: domanda **611** |
+| S1 | Media | Overlay (icona, menu, barra) reso trasparente dalla pagina e cliccato senza che l'utente lo veda | **Corretto** (`src/ui/guard.ts`, 11 test nuovi); nel 6.13 rinforzato dal top layer, guard invariato salvo il `<dialog>` modale (§10) |
+| S2 | Media (residuo) | Esca disegnata **sopra** l'overlay con `pointer-events: none`, o top layer (`<dialog>` modale, popover) | **In parte corretto nel 6.13** (D111/631: host nel top layer; 630: dentro il dialog modale). Resta contro una pagina che nasconde il nostro popover, si alterna con noi o usa il fullscreen: domande **662**, **666** (§10) |
 | S3 | Media | Compilazione immediata con una sola voce anche su un sottodominio (qualità `domain`) o su `http` | **Corretto nel 6.10** (D108/610: menu con l'host in Punycode) |
 | S4 | Bassa | `aegis.ping` servito a qualsiasi contesto dell'estensione, content script compresi | **Corretto** (solo pagine dell'estensione, test) |
 | S5 | Bassa | Chiave di associazione in `storage.local`, leggibile dai content script | **Corretto nel 6.10** (D108/614: IndexedDB dell'estensione, migrazione) |
@@ -62,7 +62,7 @@ Nessun problema trovato nelle regole di corrispondenza (D20/D50), nel trattament
 
 **Scenario.** Come S1, con l'esca opaca sopra al menu invece della pagina trasparente: l'utente crede di cliccare "Continua" e sceglie una voce.
 
-**Proposta.** Domanda 611.
+**Proposta.** Domanda 611. **Stato dopo il 6.13:** vedi §10.
 
 ### S3 — Compilazione immediata su un sottodominio o su `http` (Media; domanda 610)
 
@@ -164,7 +164,7 @@ La `key` di `chrome.json`/`edge.json` è pubblica: chiunque carichi in modalità
 
 **Messaggi.** `runtime.onMessage` riceve solo dai contesti di questa estensione (le pagine web non hanno `runtime.sendMessage` verso di essa e le altre estensioni arrivano a `onMessageExternal`, non ascoltato). Gateway: `sender.id`, `frameId`, `tab.id`, `sender.url`; nessun URL letto dal messaggio (test "a page that lies about itself"). Popup: senza scheda e con URL dell'estensione; l'URL della scheda lo legge il background. Content script: accetta solo dall'estensione, risponde solo ai comandi previsti. Ogni messaggio è letto da un parser stretto (tipi, UUID delle voci, lunghezze ≤ 16 KiB): un campo in più è ignorato, un valore sbagliato annulla il messaggio.
 
-**Isolamento della UI.** Shadow root chiusa, tag casuale, nessun attributo sull'host, foglio di stile costruito (non soggetto alla CSP della pagina), `all: initial !important`, ogni azione solo con `isTrusted` (gli eventi della pagina, `click()` e `dispatchEvent` non aprono né guidano nulla: test `isolation.test.ts`), e ora il controllo di S1. Il setter nativo di `value` e i prototipi usati dal content script sono quelli del mondo isolato (Chrome) o visti attraverso Xray (Firefox): la pagina non può intercettarli.
+**Isolamento della UI.** Shadow root chiusa, tag casuale, nessun attributo sull'host (dal 6.13 il solo `popover="manual"`, domanda 661), foglio di stile costruito (non soggetto alla CSP della pagina), `all: initial !important`, ogni azione solo con `isTrusted` (gli eventi della pagina, `click()` e `dispatchEvent` non aprono né guidano nulla: test `isolation.test.ts`), e ora il controllo di S1. Il setter nativo di `value` e i prototipi usati dal content script sono quelli del mondo isolato (Chrome) o visti attraverso Xray (Firefox): la pagina non può intercettarli.
 
 **Storage.** `storage.local`: solo `pairing` (S5); dal 6.10 vuoto, la chiave sta nell'IndexedDB dell'estensione. `storage.session`: `remembered` (id scheda → id voce e scadenza, al massimo 32) e `unavailableShown` (un booleano); niente username, URL o password. Le password non finiscono mai in `storage` (test).
 
@@ -210,3 +210,20 @@ Corretti S3 (610), S7 (612), S6 (613), S5 (614): dettagli sotto ciascun punto in
 ## 9. Esito della verifica in Chrome ed Edge (step 6.9)
 
 Il controllo di S1 sui valori calcolati veri, storage.session dal content script e il <dialog> modale (D99/504, domanda 611) sono stati provati in Chrome 158 ed Edge 158: vedi docs/browser-check-6.9.md (esiti, misure di Popover API e IntersectionObserver v2, domande 630-633, parti non provabili).
+
+## 10. Step 6.13: top layer e `<dialog>` modali (D111/630-631)
+
+Dettagli, misure ed esiti in `docs/browser-check-6.9.md` §7 (Chrome 158, Edge 158, Firefox 161).
+
+**Cosa è cambiato.** L'host dell'overlay e quello della barra sono un `popover="manual"` mostrato con `showPopover()` (`src/ui/layer.ts`) e tornano in cima a ogni `toggle` di apertura di un elemento della pagina. Se la pagina ha un `<dialog>` modale aperto, l'host sta DENTRO il più recente (un host fuori è inerte anche nel top layer) e torna sotto `<html>` alla chiusura. `guard.ts`: genitore valido = `<html>` oppure quel `<dialog>` modale aperto scelto dall'overlay, e solo quello; gli altri controlli (trasparenza su ogni antenato, dialog compreso) sono invariati. IntersectionObserver v2 non adottato (632).
+
+**S1 (corretto, rinforzato).** Il guard resta l'unica difesa per l'host spostato dalla pagina in un suo elemento (che esce dal top layer) e per un dialog modale reso trasparente dalla pagina (provato nei tre browser). In Chrome ed Edge `opacity`/`filter`/`mask` su `<html>` non raggiungono più il top layer: il guard li blocca comunque (prudente, nessun cambio di comportamento). In Firefox un `filter` su `<html>` vale anche per il top layer (misurato): `filter: opacity()` resta bloccato dal guard; gli altri filtri (`brightness(0)` e simili) restano come prima del 6.13, ma colpiscono allo stesso modo le esche della pagina (domanda 660).
+
+**S2 (in parte corretto).** Corretto contro le pagine che si limitano a disegnare: esca con `pointer-events: none` o elemento opaco a `z-index` massimo sopra l'icona o il menu, popover della pagina aperto dopo il nostro, `<dialog>` modale (prima: icona inerte). Provato nei tre browser (colore dipinto, `elementFromPoint`, clic veri). Residui, tutti con una pagina che agisce apposta:
+- la pagina chiama `hidePopover()` sul nostro host, ne annulla il `beforetoggle` o gli toglie l'attributo: l'host torna come prima del 6.13 (sotto un'esca possibile) fino alla prossima azione dell'overlay; con la compilazione immediata (una sola voce, `https`, stesso host) basta un clic: domanda **666** (raccomandato: il guard richiede `:popover-open` dove c'è la Popover API);
+- la pagina ri-mostra il suo popover a ogni nostro `toggle` (si alternano), o usa `requestFullscreen()`, che entra nel top layer senza `toggle`: domanda **662**;
+- popover e dialog dentro shadow root della pagina non sono visti: domanda **663** (per i dialog è un limite di funzione, non di sicurezza: l'host resta inerte come prima).
+
+**Effetti visibili.** La pagina vede `popover="manual"` sull'host e i suoi `toggle` (661). Le icone dei campi fuori dal dialog modale aperto, o coperti da un popover della pagina, ora sono disegnate sopra (664). La barra di salvataggio ha lo stesso trattamento (665).
+
+**Test.** `extension/test/top-layer.test.ts` (17, con `test/top-layer-stub.ts` al posto del top layer che jsdom non ha); prove nei browser veri in `extension/browser-check/checks-613.mjs` (Chrome, Edge, Firefox), `firefox-check.mjs`, `firefox-lab.mjs`.
