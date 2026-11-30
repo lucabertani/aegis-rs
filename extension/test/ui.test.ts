@@ -382,3 +382,46 @@ test("D110/621: the code page on another host asks with the host menu", async ()
   await until(() => code.items.length === 1, "menu on another host");
   assert.match(code.menuText, /Fill on u2\.example\.test\?/);
 });
+
+test("D111/640: the second step on https and the same host fills at once (first step on https)", async () => {
+  const b = new Browser();
+  b.state.logins = [login(A, "Only one", "solo", "domain")];
+  await firstStepOn(b, "https://u1.example.test:8443/login");
+  const second = await b.open("two-step-second.html", { url: "https://u1.example.test:8443/password", tabId: 1 });
+  second.click(second.iconOf(second.field("#pw")));
+  await until(() => second.field("#pw").value !== "", "password filled at once");
+  assert.equal(second.menu, null);
+});
+
+test("D111/640: both steps on http, same host: the menu with the host, the password does not leave", async () => {
+  const b = new Browser();
+  b.state.logins = [login(A, "Only one", "solo", "domain")];
+  await firstStepOn(b, "http://u1.example.test/login");
+  const second = await b.open("two-step-second.html", { url: "http://u1.example.test/password", tabId: 1 });
+  second.click(second.iconOf(second.field("#pw")));
+  await until(() => second.items.length === 1, "menu on http");
+  assert.match(second.menuText, /Fill on u1\.example\.test\?/);
+  assert.equal(second.field("#pw").value, "");
+  assert.equal(b.app.requests.filter((r) => r.type === "get_credentials").length, 1, "only the first step asked for credentials");
+});
+
+test("D111/640: downgrade https to http on the same host: the menu with the host", async () => {
+  const b = new Browser();
+  b.state.logins = [login(A, "Only one", "solo", "domain")];
+  await firstStepOn(b, "https://u1.example.test/login");
+  const second = await b.open("two-step-second.html", { url: "http://u1.example.test/password", tabId: 1 });
+  second.click(second.iconOf(second.field("#pw")));
+  await until(() => second.items.length === 1, "menu after the downgrade");
+  assert.match(second.menuText, /Fill on u1\.example\.test\?/);
+  assert.equal(second.field("#pw").value, "");
+});
+
+test("D111/640: the code page on http, same host: the menu with the host", async () => {
+  const b = new Browser();
+  b.state.logins = [{ ...login(A, "Only one", "solo", "domain"), totp: true }];
+  await firstStepOn(b, "http://u1.example.test/login");
+  const code = await b.open("two-step-second.html", { url: "http://u1.example.test/code", tabId: 1 });
+  code.click(code.iconOf(code.field("#pw")));
+  await until(() => code.items.length === 1, "menu on http");
+  assert.match(code.menuText, /Fill on u1\.example\.test\?/);
+});
