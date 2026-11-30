@@ -138,14 +138,20 @@ export class Page {
   }
 
   /**
-   * The UI Aegis drew: every child of <html> with a random `x-` tag and a (closed) shadow root, read through
-   * DevTools. Returns hosts with their icons, menu rows, notes and bar buttons, each with its text and centre
-   * in viewport pixels.
+   * The UI Aegis drew: every element with a random `x-` tag and a (closed) shadow root (a child of <html>, or
+   * of the page's open modal <dialog> since 6.13), read through DevTools. Returns hosts with their parent,
+   * icons, menu rows, notes and bar buttons, each with its text and centre in viewport pixels.
    */
   async overlay() {
     const { root } = await this.send("DOM.getDocument", { depth: -1, pierce: true });
     const html = root.children?.find((c) => c.localName === "html");
     const out = [];
+    const hosts = [];
+    const findHosts = (n, parent) => {
+      if (/^x-[0-9a-f]{12}$/.test(n.localName ?? "") && n.shadowRoots?.[0]) hosts.push([n, parent]);
+      for (const c of n.children ?? []) findHosts(c, n);
+    };
+    if (html) findHosts(html, null);
     const attr = (n, name) => {
       const a = n.attributes ?? [];
       for (let i = 0; i < a.length; i += 2) if (a[i] === name) return a[i + 1];
@@ -165,10 +171,9 @@ export class Page {
         return null;
       }
     };
-    for (const host of html?.children ?? []) {
-      const sr = host.shadowRoots?.[0];
-      if (!/^x-[0-9a-f]{12}$/.test(host.localName) || !sr) continue;
-      const h = { tag: host.localName, mode: sr.shadowRootType, icons: [], items: [], menu: null, site: null, bar: null, buttons: [] };
+    for (const [host, parent] of hosts) {
+      const sr = host.shadowRoots[0];
+      const h = { tag: host.localName, parent: parent?.localName ?? null, popover: attr(host, "popover"), mode: sr.shadowRootType, icons: [], items: [], menu: null, site: null, bar: null, buttons: [] };
       const jobs = [];
       walk(sr, (n) => {
         if (n.nodeType !== 1) return;

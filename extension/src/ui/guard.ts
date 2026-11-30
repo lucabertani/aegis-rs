@@ -6,10 +6,13 @@
 // it inside an element of its own). The overlay would then be invisible but still take clicks: the user
 // clicks what looks like the page's button and fills the page with a login (the "DOM-based extension
 // clickjacking" of 2025). Before acting on a click or a key, the overlay checks here that it is really
-// drawn: still a child of `<html>`, and no ancestor (nor the host) see-through.
+// drawn: still a child of `<html>` (or of the page's open modal `<dialog>` the overlay itself chose, step
+// 6.13), and no ancestor (nor the host) see-through.
 //
-// What this does not catch: an element of the page drawn ABOVE the overlay with `pointer-events: none`
-// (a decoy the click goes through). See docs/security-review-6.8.md.
+// Since step 6.13 the host is also in the top layer (`layer.ts`): in Chrome and Edge that already keeps
+// `opacity`/`mask` on `<html>` and decoys drawn above (S2) away from it, but NOT in Firefox for a `filter`
+// on `<html>`, and in no browser for a host the page moved inside an element of its own (it leaves the top
+// layer). So every check here stays, on every ancestor, whatever the browser. See docs/security-review-6.8.md.
 
 /** Below this, an opacity counts as see-through. */
 const OPAQUE = 1;
@@ -39,13 +42,30 @@ function masked(style: CSSStyleDeclaration): boolean {
 }
 
 /**
- * True when `host` is drawn as the user would expect: attached to `<html>` and not made see-through
- * by itself or an ancestor. A false answer means "do not act on this event".
+ * An open MODAL `<dialog>` (shown with `showModal()`), still in the document. A dialog opened with
+ * `show()` is not modal: the page around it stays usable and the overlay stays under `<html>`.
  */
-export function drawnForUser(host: Element): boolean {
+export function isOpenModal(el: Element | null): el is HTMLDialogElement {
+  if (!el || el.localName !== "dialog" || el.namespaceURI !== "http://www.w3.org/1999/xhtml" || !el.isConnected) return false;
+  if (!(el as HTMLDialogElement).open) return false;
+  try {
+    return el.matches(":modal");
+  } catch {
+    return false; // no `:modal` here: treated as not modal (the overlay stays under <html>, as before 6.13)
+  }
+}
+
+/**
+ * True when `host` is drawn as the user would expect: attached to `<html>` (or to `modal`, the page's open
+ * modal dialog the overlay moved into, and only that one) and not made see-through by itself or an
+ * ancestor. A false answer means "do not act on this event".
+ */
+export function drawnForUser(host: Element, modal: Element | null = null): boolean {
   const doc = host.ownerDocument;
   const win = doc.defaultView;
-  if (!win || host.parentNode !== doc.documentElement) return false;
+  if (!win) return false;
+  const parent = host.parentNode;
+  if (parent !== doc.documentElement && !(modal !== null && parent === modal && isOpenModal(modal))) return false;
   for (let el: Element | null = host; el; el = el.parentElement) {
     let style: CSSStyleDeclaration;
     try {

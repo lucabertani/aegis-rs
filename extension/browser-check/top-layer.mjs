@@ -81,6 +81,8 @@ const SCENARIOS = [
   ["html mask-image", () => "document.documentElement.style.maskImage = 'linear-gradient(transparent, transparent)'"],
   ["html filter: invert(1) hue-rotate(180deg) (dark-theme extension)", () => "document.documentElement.style.filter = 'invert(1) hue-rotate(180deg)'"],
   ["html transform: rotate(2deg)", () => "document.documentElement.style.transform = 'rotate(2deg)'"],
+  ["html filter: brightness(0) (6.13)", () => "document.documentElement.style.filter = 'brightness(0)'"],
+  ["html filter: blur(8px) (6.13)", () => "document.documentElement.style.filter = 'blur(8px)'"],
   ["host moved by the page into a div with opacity .5", () => "(() => { const d = document.createElement('div'); d.id = 'wrap'; d.style.opacity = '.5'; document.body.appendChild(d); d.appendChild(lab.current.host); })()"],
   ["page's modal dialog opened over it", () => "lab.openModal()"],
   ["... then the overlay re-shows itself (popover) / moves into the dialog (none)", (v) => `lab.openModal(); ${v === "none" ? "lab.moveIntoDialog('')" : `lab.reshow({popover: ${V(v)}})`}`],

@@ -47,7 +47,7 @@ export async function serve() {
       }
       if (!file.startsWith(resolve(dir))) throw new Error("outside");
       const body = await readFile(file);
-      res.writeHead(200, { "content-type": file.endsWith(".html") ? "text/html; charset=utf-8" : "application/octet-stream" });
+      res.writeHead(200, { "content-type": file.endsWith(".html") ? "text/html; charset=utf-8" : file.endsWith(".js") ? "text/javascript; charset=utf-8" : "application/octet-stream" });
       res.end(body);
     } catch {
       if (!res.headersSent) res.writeHead(404);

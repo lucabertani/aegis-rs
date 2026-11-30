@@ -6,13 +6,17 @@
 // - the page cannot drive the menu: every click and key that acts on it must be `isTrusted`;
 //   events the page dispatches (`dispatchEvent`, `click()`) are ignored;
 // - the page cannot have it clicked unseen: a click or a key acts only while the host is a child of
-//   `<html>` and nothing makes it see-through (`guard.ts`, step 6.8);
+//   `<html>` (or of the page's open modal dialog, step 6.13) and nothing makes it see-through (`guard.ts`,
+//   step 6.8);
+// - the host is in the top layer (a `popover="manual"`, `layer.ts`, step 6.13): nothing of the page is drawn
+//   above it, and while the page has a modal `<dialog>` open the host is inside it, so it stays usable;
 // - no global, no `postMessage`, no custom event: nothing here is announced to the page.
-// What the page can still see: that a (childless, attribute-less) element exists, hit-testing at the
-// icon and the menu, and the focus staying on its own field. Titles and usernames are rendered only
+// What the page can still see: that a childless element exists (with only `popover="manual"`, since 6.13),
+// hit-testing at the icon and the menu, the `toggle` events of the host, and the focus staying on its own field. Titles and usernames are rendered only
 // here, after the user chose to open the menu; passwords never get here.
 
 import { drawnForUser } from "./guard.ts";
+import { HostLayer } from "./layer.ts";
 import type { Strings } from "./strings.ts";
 
 export interface MenuItem {
@@ -98,6 +102,7 @@ export class Overlay {
   readonly #trusted: (event: Event) => boolean;
   readonly #host: HTMLElement;
   readonly #root: ShadowRoot;
+  readonly #layer: HostLayer;
   readonly #icons = new Map<Element, HTMLElement>();
   #menu: HTMLElement | null = null;
   #menuField: Element | null = null;
@@ -116,6 +121,7 @@ export class Overlay {
     this.#trusted = options.isTrusted ?? ((e) => e.isTrusted);
     this.#host = doc.createElement(randomTag(this.#win));
     this.#root = this.#host.attachShadow({ mode: "closed" });
+    this.#layer = new HostLayer(doc, this.#host);
     this.#applyStyles();
     // Position follows the page: scrolling anywhere (capture) and resizing.
     const o = { capture: true, passive: true } as const;
@@ -139,16 +145,22 @@ export class Overlay {
   }
 
   #ensureAttached(): void {
-    // Also when the page moved it inside an element of its own (which could make it see-through).
-    if (this.#host.parentNode !== this.#doc.documentElement) this.#doc.documentElement.appendChild(this.#host);
+    // Under <html> or in the page's open modal dialog, and in the top layer; also when the page moved it
+    // inside an element of its own (which could make it see-through).
+    this.#layer.attach();
   }
 
   /** The event is the user's and the overlay is really drawn (not made see-through by the page). */
   #acts(e: Event): boolean {
     if (!this.#trusted(e)) return false;
-    if (drawnForUser(this.#host)) return true;
+    if (drawnForUser(this.#host, this.#layer.modal)) return true;
     this.#ensureAttached();
     return false;
+  }
+
+  /** Where the host is and whether it is in the top layer (tests, checks). */
+  get layer(): HostLayer {
+    return this.#layer;
   }
 
   /** The element that holds everything (tests and the page see only this, childless). */
@@ -177,7 +189,7 @@ export class Overlay {
     for (const field of wanted) if (!this.#icons.has(field)) this.#icons.set(field, this.#makeIcon(field));
     if (this.#menuField && !wanted.has(this.#menuField)) this.closeMenu();
     if (this.#icons.size === 0) {
-      this.#host.remove();
+      this.#layer.detach();
       return;
     }
     this.#ensureAttached();
@@ -445,6 +457,6 @@ export class Overlay {
     this.#win.removeEventListener("scroll", this.#schedulePlace, true);
     this.#win.removeEventListener("resize", this.#schedulePlace, true);
     this.#icons.clear();
-    this.#host.remove();
+    this.#layer.detach();
   }
 }
