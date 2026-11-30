@@ -196,7 +196,9 @@ export class Gateway {
     }
     if (response.type !== "logins") return { state: "error" };
     const logins = response.logins.map(({ entry, title, username, totp, match }) => ({ entry, title, username, totp, match }));
-    const remembered = await this.#recall(where.target.tabId);
+    // D110/621: the remembered entry fills at once only on the host (and port) of the first step; on another
+    // one it is not offered, so the rule of D108/610 applies (menu with the host).
+    const remembered = await this.#recallOnSameHost(where);
     return {
       state: "ok",
       logins,
@@ -227,7 +229,7 @@ export class Gateway {
     }
     if (message.remember || codeMayFollow) {
       const now = this.#now();
-      await this.#remembered.set(where.target.tabId, message.entry, now + (this.#options.rememberMs ?? REMEMBER_MS), now).catch(() => undefined);
+      await this.#remembered.set(where.target.tabId, message.entry, now + (this.#options.rememberMs ?? REMEMBER_MS), now, siteOf(where.url).host).catch(() => undefined);
     }
     return out;
   }
@@ -258,6 +260,16 @@ export class Gateway {
   async #recall(tabId: number): Promise<string | null> {
     try {
       return await this.#remembered.get(tabId, this.#now());
+    } catch {
+      return null;
+    }
+  }
+
+  async #recallOnSameHost(where: Where): Promise<string | null> {
+    try {
+      const now = this.#now();
+      const host = await this.#remembered.getHost(where.target.tabId, now);
+      return host !== null && host === siteOf(where.url).host ? await this.#remembered.get(where.target.tabId, now) : null;
     } catch {
       return null;
     }
