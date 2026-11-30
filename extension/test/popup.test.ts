@@ -375,11 +375,12 @@ test("storage.session: the first-step choice survives a new background, holds on
   first.click(first.items[0]!);
   await until(() => first.field("#id").value !== "", "username filled");
 
-  // Nothing but the entry id, the expiry and the tab id is stored: no username, no password, no URL.
+  // Nothing but the entry id, the expiry, the tab id and the host is stored (D110/621): no username, no password, no URL.
   const stored = JSON.stringify([...area.data]);
   assert.match(stored, new RegExp(A));
-  assert.doesNotMatch(stored, /user-of|secret|example\.test|alice|bob/);
-  assert.deepEqual(Object.keys((area.data.get("remembered") as Record<string, object>)["5"]!).sort(), ["entry", "until"]);
+  assert.doesNotMatch(stored, /user-of|secret|https:|\/two-step|alice|bob/);
+  assert.deepEqual(Object.keys((area.data.get("remembered") as Record<string, object>)["5"]!).sort(), ["entry", "host", "until"]);
+  assert.equal((area.data.get("remembered") as Record<string, { host: string }>)["5"]!.host, "example.test");
 
   // The background is gone and a new one starts: same storage, nothing in memory.
   const two = new Browser({ remembered: sessionRemembered(area) });

@@ -327,3 +327,58 @@ test("a field that goes away takes its icon and menu with it", async () => {
   await until(() => p.icons.length === 0, "icons gone");
   assert.equal(p.menu, null);
 });
+
+/** The first step of a two-step login on `firstUrl` picks `A` (the username goes in), in tab 1. */
+async function firstStepOn(b: Browser, firstUrl: string): Promise<void> {
+  const first = await b.open("two-step-first.html", { url: firstUrl, tabId: 1 });
+  first.click(first.iconOf(first.field("#id")));
+  await until(() => first.items.length >= 1, "menu on the first step");
+  first.click(first.items[0]!);
+  await until(() => first.field("#id").value !== "", "username filled");
+}
+
+test("D110/621: the second step on the same host (and port) fills at once, even when the login matches only by domain", async () => {
+  const b = new Browser();
+  b.state.logins = [login(A, "Only one", "solo", "domain")];
+  await firstStepOn(b, "https://u1.example.test/login");
+  const second = await b.open("two-step-second.html", { url: "https://u1.example.test/password", tabId: 1 });
+  second.click(second.iconOf(second.field("#pw")));
+  await until(() => second.field("#pw").value !== "", "password filled at once");
+  assert.equal(second.menu, null);
+});
+
+test("D110/621: the second step on another host (subdomain or port) opens the menu with the host, nothing is filled", async () => {
+  for (const other of ["https://u2.example.test/password", "https://u1.example.test:8443/password"]) {
+    const b = new Browser();
+    b.state.logins = [login(A, "Only one", "solo", "domain")];
+    await firstStepOn(b, "https://u1.example.test/login");
+    const second = await b.open("two-step-second.html", { url: other, tabId: 1 });
+    second.click(second.iconOf(second.field("#pw")));
+    await until(() => second.items.length === 1, "menu on the other host");
+    assert.match(second.menuText, new RegExp(`Fill on ${new URL(other).host.replace(/\./g, "\.")}\?`));
+    assert.equal(second.field("#pw").value, "");
+    assert.equal(b.app.requests.filter((r) => r.type === "get_credentials").length, 1, "only the first step asked for credentials");
+    second.click(second.items[0]!);
+    await until(() => second.field("#pw").value !== "", "filled after the choice");
+  }
+});
+
+test("D110/621: with several logins, another host does not preselect the remembered one: the plain menu", async () => {
+  const b = new Browser();
+  await firstStepOn(b, "https://example.test/login");
+  const second = await b.open("two-step-second.html", { url: "https://other.example.test/password", tabId: 1 });
+  second.click(second.iconOf(second.field("#pw")));
+  await until(() => second.items.length === 2, "menu");
+  assert.equal(second.field("#pw").value, "");
+});
+
+test("D110/621: the code page on another host asks with the host menu", async () => {
+  const b = new Browser();
+  b.state.logins = [{ ...login(A, "Only one", "solo", "domain"), totp: true }];
+  await firstStepOn(b, "https://u1.example.test/login");
+  // Another host: the remembered choice is not used for the code either; the menu carries the host.
+  const code = await b.open("two-step-second.html", { url: "https://u2.example.test/code", tabId: 1 });
+  code.click(code.iconOf(code.field("#pw")));
+  await until(() => code.items.length === 1, "menu on another host");
+  assert.match(code.menuText, /Fill on u2\.example\.test\?/);
+});
