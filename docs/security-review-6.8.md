@@ -206,3 +206,7 @@ La `key` di `chrome.json`/`edge.json` è pubblica: chiunque carichi in modalità
 ## 8. Step 6.10 (D108)
 
 Corretti S3 (610), S7 (612), S6 (613), S5 (614): dettagli sotto ciascun punto in §3. File: `extension/src/bridge.ts`, `gateway.ts`, `ui/controller.ts`, `ui/overlay.ts`, `ui/strings.ts`, `ui/bar.ts`, `proposals.ts`, `pairing-store.ts` (nuovo), `native.ts`, `background.ts`; `crates/app/src/browser.rs`; `docs/protocol.md` §4.1 e §5. Test nuovi o estesi: `extension/test/pairing-store.test.ts` e `fake-idb.ts` (nuovi), `ui.test.ts`, `totp.test.ts`, `gateway.test.ts`, `capture.test.ts`; `crates/app/src/browser.rs` e `crates/app/tests/browser.rs`. Permessi e manifest invariati.
+
+## 9. Esito della verifica in Chrome ed Edge (step 6.9)
+
+Il controllo di S1 sui valori calcolati veri, storage.session dal content script e il <dialog> modale (D99/504, domanda 611) sono stati provati in Chrome 158 ed Edge 158: vedi docs/browser-check-6.9.md (esiti, misure di Popover API e IntersectionObserver v2, domande 630-633, parti non provabili).

@@ -10,7 +10,9 @@
   "scripts": {
     "build": "node build.mjs",
     "typecheck": "tsc --noEmit",
-    "test": "node --test \"test/**/*.test.ts\""
+    "test": "node --test \"test/**/*.test.ts\"",
+    "browser-check": "node browser-check/check.mjs",
+    "browser-check:top-layer": "node browser-check/top-layer.mjs"
   },
   "devDependencies": {
     "@types/chrome": "0.3.8",
