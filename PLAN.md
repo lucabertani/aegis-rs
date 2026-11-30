@@ -238,7 +238,7 @@ Obiettivo: trovare il framework con **la grafica migliore tra quelli che stanno 
 | 6.9 | Verifica completa su Chrome ed Edge; prova del menu nel top layer con la Popover API e di `IntersectionObserver` v2 (D108/611) | sonnet | 6.8 | Stesse pagine di prova | ✅ (unito il 2026-11-30; Chrome 158 ed Edge 158 headless, 91 verifiche ciascuno, `npm run browser-check`; `docs/browser-check-6.9.md`; app e native messaging veri non provati; domande 630–633 chiuse, D111) |
 | 6.10 | Adeguamenti decisi con D108: menu al posto della compilazione immediata con una sola voce che combacia solo per dominio o su `http`, host in Punycode (610); username del primo passo e barra di salvataggio legati all'host (612); `save_login` salva `schema://host[:porta]/percorso`, tagliato dall'app (613); chiave di associazione nell'IndexedDB dell'estensione con migrazione, `docs/protocol.md` §4.1 (614) | opus | 6.8 | Test per ogni punto | ✅ (unito il 2026-11-29; 222 test dell'estensione; da provare in un browser vero; domande 620–624 chiuse, D110) |
 | 6.11 | Adeguamento deciso con D110/621: la voce ricordata dal primo passo si compila subito al secondo passo solo se il secondo passo è sullo stesso host del primo; altrimenti vale la regola della 610 (menu con l'host) | sonnet | 6.10 | Test | ✅ (unito il 2026-11-30; 226 test dell'estensione; da provare in un browser vero; domande 640–642 chiuse, D111) |
-| 6.12 | Adeguamento deciso con D111/640: la voce ricordata si compila subito al secondo passo solo su `https` e sullo stesso host e porta del primo; altrimenti menu con l'host come nella 610 | sonnet | 6.11 | Test | ⬜ |
+| 6.12 | Adeguamento deciso con D111/640: la voce ricordata si compila subito al secondo passo solo su `https` e sullo stesso host e porta del primo; altrimenti menu con l'host come nella 610 | sonnet | 6.11 | Test | ✅ (unito il 2026-11-30; 230 test dell'estensione; da provare in un browser vero; domanda 650) |
 | 6.13 | Adeguamenti decisi con D111/630–631: prima una prova in Firefox della Popover API (script di `extension/browser-check/`); host dell'estensione con `popover="manual"`, stili UA azzerati, ri-mostrato a ogni `toggle` dei popover della pagina (631); con un `<dialog>` modale aperto l'host va dentro il dialog e torna sotto `<html>` alla chiusura, `guard.ts` adattato (630) | opus | 6.9 | Test; `npm run browser-check` in Chrome ed Edge; esito in Firefox | ⬜ |
 
 ### Fase 7 — Passkey
@@ -287,8 +287,9 @@ Le nuove domande vanno aggiunte qui, numerate da 630 in poi.
 
 | # | Domanda | Opzioni | Raccomandazione |
 |---|---------|---------|-----------------|
+| 650 | (6.12, 640) Primo passo su `http`, secondo su `https` con stesso host e porta: oggi la voce ricordata si compila subito, perché conta solo lo schema del secondo passo | A) subito: la password va solo su `https` e il primo passo non l'ha mandata; B) menu: servirebbe salvare anche lo schema del primo passo | A |
 | 529 | (6.5) Se nei browser veri `activeTab` non basta per leggere l'URL della scheda | A) aggiungere il permesso `tabs` (avviso all'installazione); B) far leggere l'URL al content script (meno sicuro: l'URL non verrebbe più dal browser) | da decidere dopo la prova a mano; la revisione 6.8 consiglia di restare con `activeTab`: `tabs` darebbe l'URL di tutte le schede, B va contro il §1 del protocollo |
 
-In corso: 6.12 (`sonnet`, domande 650–659) e 6.13 (`opus`, domande 660–669), in parallelo dal 2026-11-30.
+In corso: 6.13 (`opus`, domande 660–669), dal 2026-11-30.
 
 ---
