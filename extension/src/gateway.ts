@@ -196,8 +196,8 @@ export class Gateway {
     }
     if (response.type !== "logins") return { state: "error" };
     const logins = response.logins.map(({ entry, title, username, totp, match }) => ({ entry, title, username, totp, match }));
-    // D110/621: the remembered entry fills at once only on the host (and port) of the first step; on another
-    // one it is not offered, so the rule of D108/610 applies (menu with the host).
+    // D110/621, D111/640: the remembered entry fills at once only on https and on the host (and port) of the first
+    // step; otherwise it is not offered, so the rule of D108/610 applies (menu with the host).
     const remembered = await this.#recallOnSameHost(where);
     return {
       state: "ok",
@@ -268,8 +268,10 @@ export class Gateway {
   async #recallOnSameHost(where: Where): Promise<string | null> {
     try {
       const now = this.#now();
+      const site = siteOf(where.url);
+      if (!site.secure) return null; // D111/640: never at once on a page without https
       const host = await this.#remembered.getHost(where.target.tabId, now);
-      return host !== null && host === siteOf(where.url).host ? await this.#remembered.get(where.target.tabId, now) : null;
+      return host !== null && host === site.host ? await this.#remembered.get(where.target.tabId, now) : null;
     } catch {
       return null;
     }
