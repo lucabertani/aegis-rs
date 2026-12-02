@@ -12,8 +12,10 @@ use aegis_ipc::crypto::{PairingId, PairingKey};
 use aegis_ipc::frame::{self, FrameDecoder};
 use aegis_ipc::message::{EntryId as WireId, Event as WireEvent, Inbound, MatchQuality};
 use aegis_ipc::message::{Request, Response, Secret};
-use aegis_ipc::passkey::{PasskeyGet, UserVerification};
+use aegis_ipc::passkey::{PasskeyCreate, PasskeyGet, UserVerification};
 use aegis_ipc::session::ClientSession;
+use aegis_platform::VerificationOutcome::{self, Cancelled, Failed, Unavailable, Verified};
+use aegis_platform::VerifierAvailability;
 use aegis_platform::browser::{BrowserLink, BrowserLinkEvent, ConnectionId};
 use aegis_ui_api::{Action, AppAction, Lifecycle};
 use common::{Harness, PASSWORD, standard_db};
@@ -415,7 +417,7 @@ fn logins_credentials_and_totp_follow_the_url_rules() {
         }),
         Response::Error(ErrorCode::NoTotp)
     );
-    // passkeys wait for step 7.4
+    // a passkey request for a site without passkeys is refused before anyone is asked
     let get = PasskeyGet {
         url: "https://mail.example.net/".into(),
         rp_id: None,
@@ -426,7 +428,7 @@ fn logins_credentials_and_totp_follow_the_url_rules() {
     };
     assert_eq!(
         peer.ask(&Request::PasskeyGet(Box::new(get))),
-        Response::Error(ErrorCode::NotImplemented)
+        Response::Error(ErrorCode::NoCredentials)
     );
 }
 
@@ -778,4 +780,367 @@ fn a_browser_approved_in_the_tray_brings_the_window_for_the_question() {
     peer.write(&frame);
     assert!(h.app(|a| a.gui_is_built()));
     assert!(h.ui.top_dialog().is_some());
+}
+
+// ---- passkeys: Windows Hello at every use (step 7.4, D25) -----------------------------------
+
+const PASSKEY_SITE: &str = "https://login.example.org/signin";
+const PASSKEY_CREDENTIAL: &[u8] = b"credential-id-0001";
+
+impl Peer<'_> {
+    /// Sends a request and returns its id without waiting for the answer.
+    fn send(&mut self, request: &Request) -> aegis_ipc::message::RequestId {
+        let (id, frame) = self.client.request(request).unwrap();
+        self.write(&frame);
+        id
+    }
+
+    /// The answer to request `id`, if the app has sent it.
+    fn answer(&mut self, id: aegis_ipc::message::RequestId) -> Option<Response> {
+        let reply = self.read()?;
+        match self.client.receive(&reply).unwrap() {
+            Inbound::Response { id: got, response } => {
+                assert_eq!(got, id);
+                Some(response)
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+}
+
+fn create_request(rp: Option<&str>) -> Request {
+    Request::PasskeyCreate(Box::new(PasskeyCreate {
+        url: PASSKEY_SITE.into(),
+        rp_id: rp.map(str::to_owned),
+        rp_name: "Example".into(),
+        user_id: vec![9; 16],
+        user_name: "casey".into(),
+        challenge: vec![5; 32],
+        algorithms: vec![-7],
+        exclude: Vec::new(),
+        user_verification: UserVerification::Required,
+        cross_origin: false,
+    }))
+}
+
+fn get_request() -> Request {
+    Request::PasskeyGet(Box::new(PasskeyGet {
+        url: PASSKEY_SITE.into(),
+        rp_id: Some("example.org".into()),
+        challenge: vec![6; 32],
+        allow: Vec::new(),
+        user_verification: UserVerification::Required,
+        cross_origin: false,
+    }))
+}
+
+/// A database with one passkey for example.org (user casey), Hello available, a paired browser
+/// with an open session.
+fn passkey_setup() -> (Harness, FakeLink, std::path::PathBuf, PairingId, PairingKey) {
+    let (h, link, _) = app_with_browser();
+    let path = common::make_db(&h.dir, "pk.kdbx", PASSWORD, |vault| {
+        let root = vault.root().id();
+        let key = aegis_core::passkey::PasskeyKey::generate().expect("key");
+        vault
+            .create_passkey_entry(
+                root,
+                "Example (Passkey)",
+                "https://example.org",
+                &aegis_core::vault::NewPasskey {
+                    relying_party: "example.org",
+                    username: "casey",
+                    credential_id: PASSKEY_CREDENTIAL,
+                    user_handle: b"handle-0001",
+                    key: &key,
+                },
+                "Passkey",
+            )
+            .expect("passkey entry");
+    });
+    h.open(&path);
+    h.verifier.set_availability(VerifierAvailability::Available);
+    let (pid, key) = pair(&h, &link, 1);
+    (h, link, path, pid, key)
+}
+
+fn passkeys_on_disk(path: &std::path::Path, rp: &str) -> usize {
+    common::read_db(path).vault().passkey_entries(rp).len()
+}
+
+/// Flag byte of the authenticator data: bit 0x04 is "user verified".
+fn user_verified(authenticator_data: &[u8]) -> bool {
+    authenticator_data[32] & 0x04 != 0
+}
+
+#[test]
+fn a_confirmed_creation_asks_hello_saves_the_database_and_answers() {
+    let (h, link, path, pid, key) = passkey_setup();
+    let mut peer = Peer::open(&h, &link, 2, &pid, &key);
+    let id = peer.send(&create_request(None));
+    // nothing is answered, and no passkey exists, until Windows Hello says so
+    assert!(peer.answer(id).is_none());
+    assert_eq!(h.verifier.pending(), 1);
+    let requests = h.verifier.requests();
+    assert_eq!(requests[0].2, None, "attached to no window of Aegis");
+    assert!(
+        requests[0].1.contains("login.example.org"),
+        "{}",
+        requests[0].1
+    );
+    assert!(requests[0].1.contains("casey"), "{}", requests[0].1);
+    assert_eq!(passkeys_on_disk(&path, "login.example.org"), 0);
+
+    h.answer_verification(Verified);
+    let Some(Response::PasskeyCreated(created)) = peer.answer(id) else {
+        panic!("a created passkey");
+    };
+    assert!(user_verified(&created.authenticator_data));
+    // saved before the answer, whatever the setting of the automatic save
+    assert!(!h.app(|a| a.has_unsaved_changes()));
+    assert_eq!(passkeys_on_disk(&path, "login.example.org"), 1);
+    assert_eq!(
+        passkeys_on_disk(&path, "example.org"),
+        1,
+        "the old one stays"
+    );
+    // the GUI got no secret and no dialog
+    assert!(h.ui.top_dialog().is_none());
+    h.check_sync();
+}
+
+#[test]
+fn a_new_passkey_for_the_same_account_is_added_not_replaced() {
+    let (h, link, path, pid, key) = passkey_setup();
+    let mut peer = Peer::open(&h, &link, 2, &pid, &key);
+    for _ in 0..2 {
+        let id = peer.send(&create_request(Some("example.org")));
+        h.answer_verification(Verified);
+        assert!(matches!(peer.answer(id), Some(Response::PasskeyCreated(_))));
+    }
+    assert_eq!(passkeys_on_disk(&path, "example.org"), 3);
+}
+
+#[test]
+fn a_refused_or_failed_hello_creates_and_saves_nothing() {
+    let (h, link, path, pid, key) = passkey_setup();
+    let mut peer = Peer::open(&h, &link, 2, &pid, &key);
+    let outcomes: [VerificationOutcome; 3] =
+        [Cancelled, Failed("busy".into()), Unavailable("gone".into())];
+    for outcome in outcomes {
+        let id = peer.send(&create_request(None));
+        h.answer_verification(outcome);
+        assert_eq!(
+            peer.answer(id),
+            Some(Response::Error(ErrorCode::NotAllowed))
+        );
+        assert!(!h.app(|a| a.has_unsaved_changes()));
+        assert_eq!(passkeys_on_disk(&path, "login.example.org"), 0);
+    }
+}
+
+#[test]
+fn a_confirmed_use_signs_with_the_verification_flag() {
+    let (h, link, _, pid, key) = passkey_setup();
+    let mut peer = Peer::open(&h, &link, 2, &pid, &key);
+    let id = peer.send(&get_request());
+    assert!(peer.answer(id).is_none(), "nothing is signed before Hello");
+    assert!(h.verifier.requests()[0].1.contains("casey"));
+    h.answer_verification(Verified);
+    let Some(Response::PasskeyAsserted(asserted)) = peer.answer(id) else {
+        panic!("an assertion");
+    };
+    assert_eq!(asserted.credential_id, PASSKEY_CREDENTIAL);
+    assert!(user_verified(&asserted.authenticator_data));
+    assert!(!asserted.signature.is_empty());
+    // every use asks again
+    let id = peer.send(&get_request());
+    assert_eq!(h.verifier.pending(), 1);
+    h.answer_verification(Verified);
+    assert!(matches!(
+        peer.answer(id),
+        Some(Response::PasskeyAsserted(_))
+    ));
+    assert_eq!(h.verifier.requests().len(), 2);
+}
+
+#[test]
+fn a_refused_use_signs_nothing() {
+    let (h, link, _, pid, key) = passkey_setup();
+    let mut peer = Peer::open(&h, &link, 2, &pid, &key);
+    for outcome in [Cancelled, Failed("x".into()), Unavailable("x".into())] {
+        let id = peer.send(&get_request());
+        h.answer_verification(outcome);
+        assert_eq!(
+            peer.answer(id),
+            Some(Response::Error(ErrorCode::NotAllowed))
+        );
+    }
+}
+
+#[test]
+fn without_windows_hello_nothing_is_created_or_signed() {
+    for availability in [
+        VerifierAvailability::NotConfigured,
+        VerifierAvailability::DeviceNotPresent,
+        VerifierAvailability::DisabledByPolicy,
+        VerifierAvailability::DeviceBusy,
+        VerifierAvailability::Unknown,
+    ] {
+        let (h, link, path, pid, key) = passkey_setup();
+        h.verifier.set_availability(availability);
+        let mut peer = Peer::open(&h, &link, 2, &pid, &key);
+        for request in [create_request(None), get_request()] {
+            assert_eq!(
+                peer.ask(&request),
+                Response::Error(ErrorCode::NotAllowed),
+                "{availability:?}"
+            );
+        }
+        assert!(h.verifier.requests().is_empty());
+        assert_eq!(passkeys_on_disk(&path, "login.example.org"), 0);
+    }
+}
+
+#[test]
+fn a_hello_request_that_cannot_start_is_busy_and_makes_nothing() {
+    let (h, link, path, pid, key) = passkey_setup();
+    let mut peer = Peer::open(&h, &link, 2, &pid, &key);
+    h.verifier.set_refusing(true);
+    assert_eq!(
+        peer.ask(&create_request(None)),
+        Response::Error(ErrorCode::Busy)
+    );
+    h.verifier.set_refusing(false);
+    // one at a time: a second request while the first waits is busy, the first goes on
+    let first = peer.send(&create_request(None));
+    assert_eq!(peer.ask(&get_request()), Response::Error(ErrorCode::Busy));
+    h.answer_verification(Verified);
+    assert!(matches!(
+        peer.answer(first),
+        Some(Response::PasskeyCreated(_))
+    ));
+    assert_eq!(passkeys_on_disk(&path, "login.example.org"), 1);
+}
+
+#[test]
+fn a_locked_database_answers_locked_without_asking() {
+    let (h, link, _, pid, key) = passkey_setup();
+    let mut peer = Peer::open(&h, &link, 2, &pid, &key);
+    h.send(Action::App(AppAction::Lock));
+    peer.events();
+    for request in [create_request(None), get_request()] {
+        assert_eq!(peer.ask(&request), Response::Error(ErrorCode::Locked));
+    }
+    assert!(h.verifier.requests().is_empty());
+}
+
+#[test]
+fn locking_while_hello_is_asked_makes_nothing() {
+    let (h, link, _, pid, key) = passkey_setup();
+    let mut peer = Peer::open(&h, &link, 2, &pid, &key);
+    let id = peer.send(&create_request(None));
+    h.send(Action::App(AppAction::Lock));
+    peer.events();
+    h.answer_verification(Verified);
+    let reply = peer.answer(id);
+    assert_eq!(reply, Some(Response::Error(ErrorCode::Locked)));
+}
+
+#[test]
+fn a_parked_database_is_refused_without_asking() {
+    let (h, link, _, pid, key) = passkey_setup();
+    let mut peer = Peer::open(&h, &link, 2, &pid, &key);
+    h.event(Event::HideToTray);
+    assert!(h.app(|a| a.is_parked()));
+    for request in [create_request(None), get_request()] {
+        assert_eq!(peer.ask(&request), Response::Error(ErrorCode::NotAllowed));
+    }
+    assert!(h.verifier.requests().is_empty());
+    assert!(h.app(|a| a.is_parked()), "the request did not wake it");
+}
+
+#[test]
+fn a_request_that_would_fail_is_not_asked() {
+    let (h, link, _, pid, key) = passkey_setup();
+    let mut peer = Peer::open(&h, &link, 2, &pid, &key);
+    // the account already has this credential
+    let Request::PasskeyCreate(mut create) = create_request(Some("example.org")) else {
+        unreachable!()
+    };
+    create.exclude = vec![PASSKEY_CREDENTIAL.to_vec()];
+    assert_eq!(
+        peer.ask(&Request::PasskeyCreate(create)),
+        Response::Error(ErrorCode::Excluded)
+    );
+    // a relying party of another site
+    assert_eq!(
+        peer.ask(&create_request(Some("example.com"))),
+        Response::Error(ErrorCode::UrlMismatch)
+    );
+    // no passkey for the site
+    let Request::PasskeyGet(mut get) = get_request() else {
+        unreachable!()
+    };
+    get.rp_id = Some("login.example.org".into());
+    assert_eq!(
+        peer.ask(&Request::PasskeyGet(get)),
+        Response::Error(ErrorCode::NoCredentials)
+    );
+    assert!(h.verifier.requests().is_empty());
+}
+
+#[test]
+fn nothing_is_made_when_the_connection_closed_before_the_answer() {
+    let (h, link, path, pid, key) = passkey_setup();
+    let mut peer = Peer::open(&h, &link, 2, &pid, &key);
+    peer.send(&create_request(None));
+    h.event(Event::Browser(BrowserLinkEvent::Closed(2)));
+    h.answer_verification(Verified);
+    assert!(!h.app(|a| a.has_unsaved_changes()));
+    assert_eq!(passkeys_on_disk(&path, "login.example.org"), 0);
+    // and the next request is served
+    let mut again = Peer::open(&h, &link, 3, &pid, &key);
+    let id = again.send(&get_request());
+    h.answer_verification(Verified);
+    assert!(matches!(
+        again.answer(id),
+        Some(Response::PasskeyAsserted(_))
+    ));
+}
+
+// the attribute is the Windows read-only flag; the warning is about Unix permissions
+#[allow(clippy::permissions_set_readonly_false)]
+#[test]
+fn a_creation_that_cannot_be_saved_is_undone_and_answers_internal() {
+    let (h, link, path, pid, key) = passkey_setup();
+    let mut peer = Peer::open(&h, &link, 2, &pid, &key);
+    let id = peer.send(&create_request(None));
+    // the file turns read-only while Windows Hello waits
+    let mut permissions = std::fs::metadata(&path).unwrap().permissions();
+    permissions.set_readonly(true);
+    std::fs::set_permissions(&path, permissions.clone()).unwrap();
+    h.answer_verification(Verified);
+    permissions.set_readonly(false);
+    std::fs::set_permissions(&path, permissions).unwrap();
+    assert_eq!(peer.answer(id), Some(Response::Error(ErrorCode::Internal)));
+    assert_eq!(passkeys_on_disk(&path, "login.example.org"), 0);
+    // the page was told nothing of a passkey, and none is left in memory either
+    let id = peer.send(&get_request());
+    h.answer_verification(Verified);
+    assert!(matches!(
+        peer.answer(id),
+        Some(Response::PasskeyAsserted(_))
+    ));
+    let id = peer.send(&Request::PasskeyGet(Box::new(PasskeyGet {
+        url: PASSKEY_SITE.into(),
+        rp_id: None,
+        challenge: vec![1; 32],
+        allow: Vec::new(),
+        user_verification: UserVerification::Preferred,
+        cross_origin: false,
+    })));
+    assert_eq!(
+        peer.answer(id),
+        Some(Response::Error(ErrorCode::NoCredentials))
+    );
 }

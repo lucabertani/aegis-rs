@@ -32,7 +32,8 @@
 //!
 //! # Requests
 //!
-//! `status`, `unlock` and the passkey placeholders answer whatever the state; every other
+//! `status` and `unlock` answer whatever the state, the passkey requests have their own rules
+//! (the `passkey` module: Windows Hello at every use, D25); every other
 //! request gets `locked` while no database is unlocked. `get_credentials`, `get_totp`,
 //! `update_password` and `check_password` check again that the entry matches the page URL with
 //! the rules of D20 (`Vault::find_entries_for_url`) and answer `url_mismatch` otherwise: the extension is not
@@ -276,7 +277,7 @@ impl PairingStore for Known<'_> {
 }
 
 /// One connection of a client.
-struct Connection {
+pub(crate) struct Connection {
     session: ServerSession,
     decoder: FrameDecoder,
     /// Order of arrival, to find the oldest.
@@ -288,10 +289,12 @@ pub(crate) struct Bridge {
     link: Box<dyn BrowserLink>,
     storage: Box<dyn PairingStorage>,
     pairings: Vec<Pairing>,
-    connections: HashMap<ConnectionId, Connection>,
+    pub(crate) connections: HashMap<ConnectionId, Connection>,
     arrivals: u64,
     /// The connection whose approval dialog is open (one at a time).
     asking: Option<ConnectionId>,
+    /// The passkey request waiting for Windows Hello (one at a time, step 7.4).
+    pub(crate) passkey: Option<crate::passkey::PendingPasskey>,
     /// What the clients were last told about the lock: `Some(true)` locked. `None` before the
     /// first look.
     told_locked: Option<bool>,
@@ -400,6 +403,7 @@ impl App {
             connections: HashMap::new(),
             arrivals: 0,
             asking: None,
+            passkey: None,
             told_locked: None,
         });
         self.browser_sync_lock();
@@ -478,6 +482,14 @@ impl App {
             BrowserLinkEvent::Data(id, bytes) => self.browser_data(&mut bridge, id, &bytes),
             BrowserLinkEvent::Closed(id) => {
                 bridge.connections.remove(&id);
+                if bridge
+                    .passkey
+                    .as_ref()
+                    .is_some_and(|pending| pending.connection == id)
+                {
+                    // nobody to answer any more: the answer of Windows Hello will be ignored
+                    bridge.passkey = None;
+                }
                 if bridge.asking == Some(id) {
                     bridge.asking = None;
                     self.close_approval_dialog(id);
@@ -557,15 +569,20 @@ impl App {
                     id: request_id,
                     request,
                 } => {
-                    let response = self.browser_answer(request);
-                    self.browser_respond(bridge, id, request_id, response);
+                    if matches!(request, Request::PasskeyCreate(_) | Request::PasskeyGet(_)) {
+                        // answered later, after Windows Hello (step 7.4)
+                        self.passkey_request(bridge, id, request_id, request);
+                    } else {
+                        let response = self.browser_answer(request);
+                        self.browser_respond(bridge, id, request_id, response);
+                    }
                 }
             }
         }
     }
 
     /// Seals and sends `response`; a list too long for the protocol is cut until it fits.
-    fn browser_respond(
+    pub(crate) fn browser_respond(
         &mut self,
         bridge: &mut Bridge,
         id: ConnectionId,
@@ -744,9 +761,9 @@ impl App {
                 }
                 Response::UnlockShown
             }
-            // step 7.4: passkey requests need the confirmation of D25
+            // answered by `passkey_request` (step 7.4): never reaches here
             Request::PasskeyCreate(_) | Request::PasskeyGet(_) => {
-                Response::Error(ErrorCode::NotImplemented)
+                Response::Error(ErrorCode::Internal)
             }
             _ if self.db.is_none() => Response::Error(ErrorCode::Locked),
             Request::GetLogins { url } => self.browser_logins(&url),
