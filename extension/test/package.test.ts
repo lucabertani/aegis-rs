@@ -52,7 +52,8 @@ test("icon: transparent corners, an opaque shield, a keyhole in the middle; the 
   assert.equal(px(127, 127)[3], 0);
   assert.deepEqual(px(40, 40), [29, 78, 216, 255]);
   assert.deepEqual(px(64, 50), [255, 255, 255, 255]);
-  assert.equal(readFileSync(join(root, "icons", "icon.svg"), "utf8"), svg());
+  // a Windows checkout may turn the line ends into CRLF (core.autocrlf)
+  assert.equal(readFileSync(join(root, "icons", "icon.svg"), "utf8").replace(/\r\n/g, "\n"), svg());
   assert.match(svg(), /^<svg xmlns="http:\/\/www\.w3\.org\/2000\/svg" viewBox="0 0 128 128"/);
   assert.doesNotMatch(svg(), /<script|href=|<image/);
 });
