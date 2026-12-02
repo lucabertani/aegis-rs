@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Login in a modal dialog inside a web component</title></head>
+<body>
+  <h1>Site with a web component modal</h1>
+  <p>Open it with <code>document.querySelector("login-box").open()</code>.</p>
+  <login-box></login-box>
+  <script>
+    customElements.define("login-box", class extends HTMLElement {
+      constructor() {
+        super();
+        const root = this.attachShadow({ mode: "open" });
+        root.innerHTML = `<style>dialog { width: 520px; padding: 24px; } dialog::backdrop { background: rgba(0,0,0,.5); }</style>
+          <dialog id="dlg">
+            <form method="dialog" id="login">
+              <label for="u">Username</label>
+              <input id="u" name="username" type="text" autocomplete="username">
+              <label for="p">Password</label>
+              <input id="p" name="password" type="password" autocomplete="current-password">
+              <button type="submit">Sign in</button>
+            </form>
+          </dialog>`;
+      }
+      open() { this.shadowRoot.getElementById("dlg").showModal(); }
+      close() { this.shadowRoot.getElementById("dlg").close(); }
+    });
+  </script>
+</body></html>

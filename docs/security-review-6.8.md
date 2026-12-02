@@ -27,7 +27,7 @@ native messaging (stdio) ── nm-host (inoltra byte, nessuna chiave) ── na
 | # | Severità | Tema | Stato |
 |---|---|---|---|
 | S1 | Media | Overlay (icona, menu, barra) reso trasparente dalla pagina e cliccato senza che l'utente lo veda | **Corretto** (`src/ui/guard.ts`, 11 test nuovi); nel 6.13 rinforzato dal top layer, guard invariato salvo il `<dialog>` modale (§10) |
-| S2 | Media (residuo) | Esca disegnata **sopra** l'overlay con `pointer-events: none`, o top layer (`<dialog>` modale, popover) | **In parte corretto nel 6.13** (D111/631: host nel top layer; 630: dentro il dialog modale). Resta contro una pagina che nasconde il nostro popover, si alterna con noi o usa il fullscreen: domande **662**, **666** (§10) |
+| S2 | Media (residuo) | Esca disegnata **sopra** l'overlay con `pointer-events: none`, o top layer (`<dialog>` modale, popover) | **In parte corretto nel 6.13** (D111/631: host nel top layer; 630: dentro il dialog modale). **6.14** (D112/666): il guard richiede l'host nel top layer e l'host è ri-mostrato subito (§11). Resta il fullscreen: domanda **662** (step 6.15) |
 | S3 | Media | Compilazione immediata con una sola voce anche su un sottodominio (qualità `domain`) o su `http` | **Corretto nel 6.10** (D108/610: menu con l'host in Punycode) |
 | S4 | Bassa | `aegis.ping` servito a qualsiasi contesto dell'estensione, content script compresi | **Corretto** (solo pagine dell'estensione, test) |
 | S5 | Bassa | Chiave di associazione in `storage.local`, leggibile dai content script | **Corretto nel 6.10** (D108/614: IndexedDB dell'estensione, migrazione) |
@@ -227,3 +227,16 @@ Dettagli, misure ed esiti in `docs/browser-check-6.9.md` §7 (Chrome 158, Edge 1
 **Effetti visibili.** La pagina vede `popover="manual"` sull'host e i suoi `toggle` (661). Le icone dei campi fuori dal dialog modale aperto, o coperti da un popover della pagina, ora sono disegnate sopra (664). La barra di salvataggio ha lo stesso trattamento (665).
 
 **Test.** `extension/test/top-layer.test.ts` (17, con `test/top-layer-stub.ts` al posto del top layer che jsdom non ha); prove nei browser veri in `extension/browser-check/checks-613.mjs` (Chrome, Edge, Firefox), `firefox-check.mjs`, `firefox-lab.mjs`.
+
+
+## 11. Step 6.14: guard sul top layer, dialog nelle shadow root, icone nel modale (D112/663, 664, 666)
+
+Dettagli ed esiti in `docs/browser-check-6.9.md` §8.
+
+**S2 (residui del 6.13 chiusi in parte).** Una pagina che nasconde il nostro popover, ne annulla il `beforetoggle` o gli toglie/cambia l'attributo non ottiene più un clic sotto un'esca: il guard agisce solo con l'host `:popover-open` dove c'è la Popover API, e l'host è ri-mostrato subito (anche in Firefox, dove togliere l'attributo non manda `toggle`: si osserva l'attributo). Una pagina che lo chiude sempre rende l'overlay inutilizzabile solo su sé stessa (al più 10 ri-mostrate al secondo, domanda 670). Resta il fullscreen (662, step 6.15).
+
+**663.** Un `<dialog>` modale in una shadow root aperta che contiene i campi prende l'host (e la barra); il guard percorre gli antenati nel flat tree. Restano fuori: le shadow root chiuse e i dialog di shadow root che non contengono campi rilevati (domanda 673).
+
+**664.** Con un dialog modale aperto le icone dei campi inerti fuori dal dialog non sono disegnate e non agiscono.
+
+**Test.** `extension/test/top-layer-614.test.ts` (15); `extension/browser-check/checks-614.mjs` (Chrome, Edge, Firefox).

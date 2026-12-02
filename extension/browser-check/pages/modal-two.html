@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>A login in the page and another in a modal dialog</title>
+<style>dialog { width: 520px; padding: 24px; } dialog::backdrop { background: rgba(0,0,0,.5); }</style></head>
+<body>
+  <h1>Site with two logins</h1>
+  <form id="page-login" action="/login" method="post">
+    <label for="u0">Username</label>
+    <input id="u0" name="username" type="text" autocomplete="username">
+    <label for="p0">Password</label>
+    <input id="p0" name="password" type="password" autocomplete="current-password">
+    <button type="submit">Sign in</button>
+  </form>
+  <dialog id="dlg">
+    <form method="dialog" id="login">
+      <label for="u">Username</label>
+      <input id="u" name="username" type="text" autocomplete="username">
+      <label for="p">Password</label>
+      <input id="p" name="password" type="password" autocomplete="current-password">
+      <button type="submit">Sign in</button>
+    </form>
+  </dialog>
+</body></html>

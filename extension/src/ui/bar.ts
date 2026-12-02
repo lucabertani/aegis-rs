@@ -2,7 +2,8 @@
 //
 // Same isolation as the icon and the menu (overlay.ts), in a host of its own: a random custom-element
 // tag, a CLOSED shadow root, its own stylesheet, and every action only for an `isTrusted` event. Same
-// place too (`layer.ts`, step 6.13): in the top layer, and inside the page's open modal dialog if any. The
+// place too (`layer.ts`, steps 6.13 and 6.14): in the top layer, shown again at once if the page closes it, and
+// inside the page's open modal dialog if any (also one the overlay found in a shadow root of the page). The
 // page cannot find the bar, read its texts, or press its buttons. It holds no password: it shows the
 // host, the username and the titles of entries it may update, all of which the background decided.
 
