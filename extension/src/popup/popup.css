@@ -41,4 +41,12 @@ button.login:hover { background: var(--hover); }
 .login-title { display: block; flex: 1 1 auto; min-width: 0; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .login-2fa { flex: none; padding: 0 5px; border: 1px solid var(--line); border-radius: 4px; color: var(--muted); font-size: 11px; font-weight: 600; line-height: 16px; }
 .login-user { display: block; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.never { margin-top: 12px; padding-top: 8px; border-top: 1px solid var(--line); }
+.never .title { margin-bottom: 2px; }
+.hint { color: var(--muted); font-size: 12px; }
+.never-list { max-height: 140px; }
+.never-list li { display: flex; align-items: center; gap: 6px; padding: 2px 0; }
+.never-site { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+button.never-remove { flex: none; padding: 2px 8px; border: 1px solid var(--line); border-radius: 6px; background: none; }
+button.never-remove:hover { background: var(--hover); }
 button:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }

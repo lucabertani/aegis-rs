@@ -3,7 +3,7 @@
 // (never `innerHTML`), so nothing from the app or the page is ever read as markup.
 
 import type { FillReply } from "../bridge.ts";
-import { parseSnapshot, parseUnlockReply, type PopupRequest, type Snapshot } from "../popup-protocol.ts";
+import { parseNeverReply, parseSnapshot, parseUnlockReply, type PopupRequest, type Snapshot } from "../popup-protocol.ts";
 import { parseFillReply } from "../bridge.ts";
 import { stringsFor, type Strings } from "../ui/strings.ts";
 
@@ -26,6 +26,7 @@ export class PopupView {
   readonly #strings: Strings;
   readonly #body: HTMLElement;
   readonly #note: HTMLElement;
+  readonly #never: HTMLElement;
   #token = 0;
   #shown = "";
 
@@ -44,7 +45,11 @@ export class PopupView {
     this.#note = doc.createElement("p");
     this.#note.className = "note";
     this.#note.setAttribute("role", "status");
-    main.append(h1, this.#body, this.#note);
+    // The "Never for this site" list (step 8.2): empty (and hidden) until a site is on it.
+    this.#never = doc.createElement("section");
+    this.#never.className = "never";
+    this.#never.hidden = true;
+    main.append(h1, this.#body, this.#never, this.#note);
     doc.body.replaceChildren(main);
     doc.addEventListener("keydown", (e) => this.#onKey(e));
   }
@@ -56,6 +61,34 @@ export class PopupView {
     const snapshot = parseSnapshot(await this.#send({ kind: "aegis.popup.snapshot" }));
     if (token !== this.#token) return;
     this.#render(snapshot);
+    this.#drawNever(snapshot.never);
+  }
+
+  /** The sites the user said "never" to, each with a button that takes it off the list. */
+  #drawNever(sites: readonly string[]): void {
+    const s = this.#s;
+    this.#never.hidden = sites.length === 0;
+    if (sites.length === 0) return void this.#never.replaceChildren();
+    const list = this.#doc.createElement("ul");
+    list.className = "never-list";
+    list.setAttribute("aria-label", s.neverList);
+    for (const site of sites) {
+      const li = this.#doc.createElement("li");
+      const name = this.#doc.createElement("span");
+      name.className = "never-site";
+      name.textContent = site;
+      const remove = this.#button(s.neverRemove, () => void this.#removeNever(site), "never-remove");
+      remove.setAttribute("aria-label", s.neverRemoveFor(site));
+      li.append(name, remove);
+      list.append(li);
+    }
+    const title = this.#p(s.neverTitle, "title");
+    this.#never.replaceChildren(title, this.#p(s.neverHint, "hint"), list);
+  }
+
+  async #removeNever(site: string): Promise<void> {
+    const reply = await this.#send({ kind: "aegis.popup.never_remove", site });
+    this.#drawNever(parseNeverReply(reply).never);
   }
 
   #send(request: PopupRequest): Promise<unknown> {

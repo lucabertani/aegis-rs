@@ -236,7 +236,7 @@ test("663/665: the save bar goes into the shadow dialog the overlay found", asyn
   const bar = new ProposalBar(p.doc, {
     strings: stringsFor("en"),
     isTrusted: () => true,
-    handlers: { onAccept: () => void accepted++, onUnlock: () => {}, onDismiss: () => {}, onClosed: () => {} },
+    handlers: { onAccept: () => void accepted++, onUnlock: () => {}, onDismiss: () => {}, onNever: () => {}, onClosed: () => {} },
   });
   bar.show({ kind: "save", host: "example.test", username: "carol" });
   assert.equal(bar.host!.parentNode, shadowDialog(p));

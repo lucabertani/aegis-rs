@@ -33,6 +33,7 @@ import type { AnswerReply, CaptureForm, CaptureReply, ProposalReply, ProposalTar
 import type { Link, Target, Where } from "./gateway.ts";
 import type { Event, Login, Request, Response } from "./message.ts";
 import { isAppUnavailable } from "./native.ts";
+import { MemoryNever, type NeverStore } from "./never.ts";
 import { MemoryOnce, type OnceFlag } from "./once.ts";
 
 export interface ProposalsOptions {
@@ -53,6 +54,8 @@ export interface ProposalsOptions {
   retryMs?: number;
   /** "Aegis is not running" was shown in this browser session (D102/536); default: memory. */
   unavailableOnce?: OnceFlag;
+  /** The sites the user said "never" to (step 8.2): a submission there is not even held. Default: memory. */
+  never?: NeverStore;
 }
 
 export const PENDING_MS = 2 * 60 * 1000;
@@ -145,9 +148,11 @@ export class Proposals {
   readonly #pending = new Map<number, Pending>();
   readonly #steps = new Map<number, { username: string; site: string; until: number }>();
   readonly #unavailableOnce: OnceFlag;
+  readonly #never: NeverStore;
 
   constructor(options: ProposalsOptions) {
     this.#options = options;
+    this.#never = options.never ?? new MemoryNever();
     this.#unavailableOnce = options.unavailableOnce ?? new MemoryOnce();
   }
 
@@ -163,6 +168,8 @@ export class Proposals {
     const now = this.#options.now();
     const tab = where.target.tabId;
     this.#drop(tab);
+    // "Never for this site" (step 8.2): nothing is held, the app is not asked, no bar is drawn.
+    if (await this.#isNever(where.url)) return { state: "ok", pending: false };
     while (this.#pending.size >= MAX_PENDING) {
       const oldest = this.#pending.keys().next().value;
       if (oldest === undefined) break;
@@ -193,6 +200,14 @@ export class Proposals {
     p.ready = this.#analyse(p).catch(() => this.#fail(p, "error"));
     await p.ready;
     return { state: "ok", pending: this.#pending.get(tab) === p };
+  }
+
+  async #isNever(url: string): Promise<boolean> {
+    try {
+      return await this.#never.has(siteKey(url));
+    } catch {
+      return false; // the list cannot be read: the bar asks as usual
+    }
   }
 
   /** The first step of a two-step login was submitted: only the username is kept, until the second step. */
@@ -255,6 +270,16 @@ export class Proposals {
     if (message.answer === "dismiss") {
       this.#drop(tab);
       return { state: "done" };
+    }
+    if (message.answer === "never") {
+      // The site the credentials were typed on, the one the bar names (not the page the bar may be drawn on).
+      const site = p.site;
+      this.#drop(tab);
+      try {
+        return (await this.#never.add(site)) ? { state: "done" } : { state: "error" };
+      } catch {
+        return { state: "error" };
+      }
     }
     await p.ready;
     if (this.#pending.get(tab) !== p) return { state: "gone" };

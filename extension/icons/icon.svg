@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
+  <title>Aegis</title>
+  <path d="M64 6 L112 22 C112 72 94 104 64 122 C34 104 16 72 16 22 Z" fill="#1d4ed8"/>
+  <circle cx="64" cy="50" r="12" fill="#ffffff"/>
+  <polygon points="57 58 71 58 76 90 52 90" fill="#ffffff"/>
+</svg>

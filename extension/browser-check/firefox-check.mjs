@@ -9,6 +9,7 @@
 // script's world, so no login can be listed or filled here; the checks show that the icon and the menu are
 // drawn, on top, and clickable (or ignored when the guard says so). Filling is checked in Chrome and Edge.
 
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { FxPage, installExtension, launchFirefox } from "./bidi.mjs";
@@ -73,6 +74,17 @@ try {
     const icon = ov?.[0]?.icons[0];
     check("icons are inside the right edge of the field (as before 6.13)", icon && Math.abs(icon.x - (u[0] - 14)) <= 1 && Math.abs(icon.y - u[1]) <= 1, JSON.stringify({ icon, field: u }));
     await p.close();
+  });
+
+  await area("icon (8.2: D101/526)", async () => {
+    // The add-on loaded with the icons named by its manifest (the toolbar button itself is outside what BiDi can see).
+    const dir = join(extensionRoot, "dist", "firefox");
+    const m = JSON.parse(readFileSync(join(dir, "manifest.json"), "utf8"));
+    const sizes = Object.entries({ ...m.icons, ...m.action.default_icon }).map(([n, path]) => {
+      const png = readFileSync(join(dir, path));
+      return `${n}:${png.readUInt32BE(16)}x${png.readUInt32BE(20)}`;
+    });
+    check("the manifest names PNG icons of 16, 32, 48, 96 and 128 pixels, all in the add-on", sizes.every((s) => s.split(":")[0] === s.split(":")[1].split("x")[0]) && sizes.length === 5, sizes.join(" "));
   });
 
   await area("detection (real background)", async () => {

@@ -12,6 +12,7 @@ import { FieldDetector } from "../src/detect/detector.ts";
 import { Gateway, type Sender, type Target } from "../src/gateway.ts";
 import type { Login, Request, Response } from "../src/message.ts";
 import { Connection, type PairingStorage } from "../src/native.ts";
+import { MemoryNever } from "../src/never.ts";
 import type { OnceFlag } from "../src/once.ts";
 import { PopupService, type PairingWatch } from "../src/popup-service.ts";
 import { PopupView } from "../src/popup/view.ts";
@@ -141,6 +142,8 @@ export class Browser {
   readonly tabs = new Map<number, FakeTab>();
   activeTabId = 1;
   readonly storage: PairingStorage = new MemoryStorage();
+  /** The "Never for this site" list, shared by the proposals and the popup (step 8.2). */
+  readonly never = new MemoryNever();
   readonly pairings = new Map<string, Bytes>();
   readonly popup: PopupService;
   readonly popups: PopupView[] = [];
@@ -167,6 +170,7 @@ export class Browser {
       extensionId: EXTENSION_ID,
       extensionOrigin: POPUP_ORIGIN,
       pairing,
+      never: this.never,
       activeTab: async () => {
         const tab = this.tabs.get(this.activeTabId);
         return tab ? { id: this.activeTabId, url: tab.granted ? tab.url : undefined } : null;
@@ -184,6 +188,7 @@ export class Browser {
       pendingMs: options.pendingMs,
       navigationMs: options.navigationMs,
       unavailableOnce: options.unavailableOnce,
+      never: this.never,
       retryMs: 5,
       connect: () => this.#connect(),
       push: (target, push) => {

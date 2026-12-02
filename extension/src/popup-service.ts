@@ -7,7 +7,8 @@
 import { parseFillReply, type FillReply, type LoginItem, type PageCommand } from "./bridge.ts";
 import { isServedUrl, type Link } from "./gateway.ts";
 import { isAppUnavailable } from "./native.ts";
-import { parsePopupRequest, type Snapshot, type UnlockReply } from "./popup-protocol.ts";
+import { MemoryNever, type NeverStore } from "./never.ts";
+import { parsePopupRequest, type NeverReply, type Snapshot, type SnapshotState, type UnlockReply } from "./popup-protocol.ts";
 import { RemoteError } from "./wire.ts";
 
 /** The part of a `runtime.MessageSender` used here. */
@@ -41,6 +42,8 @@ export interface PopupServiceOptions {
   activeTab: () => Promise<ActiveTab | null>;
   /** Sends a command to the main frame (frame 0) of a tab and resolves with the content script's answer. */
   tellTab: (tabId: number, command: PageCommand) => Promise<unknown>;
+  /** The "Never for this site" list (step 8.2), the same the proposals use. Default: memory. */
+  never?: NeverStore;
 }
 
 /**
@@ -53,9 +56,11 @@ export function fromExtensionPage(sender: PopupSender, extensionId: string, exte
 
 export class PopupService {
   readonly #options: PopupServiceOptions;
+  readonly #never: NeverStore;
 
   constructor(options: PopupServiceOptions) {
     this.#options = options;
+    this.#never = options.never ?? new MemoryNever();
   }
 
   /** True for the popup (an extension page: not a tab, so not a content script, and not another extension). */
@@ -64,7 +69,7 @@ export class PopupService {
   }
 
   /** Answers a message from the popup, or null when it is not for us. */
-  async handle(message: unknown, sender: PopupSender): Promise<Snapshot | UnlockReply | FillReply | null> {
+  async handle(message: unknown, sender: PopupSender): Promise<Snapshot | UnlockReply | FillReply | NeverReply | null> {
     if (!this.#fromPopup(sender)) return null;
     const request = parsePopupRequest(message);
     if (!request) return null;
@@ -75,10 +80,26 @@ export class PopupService {
         return this.unlock();
       case "aegis.popup.fill":
         return this.fill(request.entry);
+      case "aegis.popup.never_remove":
+        await this.#never.remove(request.site);
+        return { never: await this.#neverList() };
     }
   }
 
   async snapshot(): Promise<Snapshot> {
+    const [state, never] = await Promise.all([this.#state(), this.#neverList()]);
+    return { ...state, never };
+  }
+
+  async #neverList(): Promise<string[]> {
+    try {
+      return await this.#never.list();
+    } catch {
+      return [];
+    }
+  }
+
+  async #state(): Promise<SnapshotState> {
     const tab = await this.#tab();
     const url = isServedUrl(tab?.url) ? tab.url : null;
     const site = url === null ? null : new URL(url).host;
@@ -107,7 +128,7 @@ export class PopupService {
     return this.#connected(first.link, url, site);
   }
 
-  async #connected(link: Link, url: string | null, site: string | null): Promise<Snapshot> {
+  async #connected(link: Link, url: string | null, site: string | null): Promise<SnapshotState> {
     try {
       if (url === null) {
         const status = await link.request({ type: "status" });
@@ -161,7 +182,7 @@ export class PopupService {
   }
 }
 
-function connectionProblem(error: unknown): Snapshot {
+function connectionProblem(error: unknown): SnapshotState {
   if (isAppUnavailable(error)) return { conn: "app_unavailable" };
   if (error instanceof RemoteError && error.code === "denied") return { conn: "denied" };
   return { conn: "error" };
