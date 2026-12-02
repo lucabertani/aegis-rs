@@ -204,7 +204,7 @@ test("change password, three fields: one login is updated, several are offered, 
   next = await navigate(two);
   await until(() => next.bar !== null, "the bar");
   assert.match(next.barText, /Which login on example\.test did you change\?/);
-  assert.equal(next.barButtons.length, 3, "two logins and Not now");
+  assert.equal(next.barButtons.length, 4, "two logins, Not now and Never for this site");
   next.click(next.barButton(/Example home \(bob@home\.test\)/));
   await until(() => two.state.stored.length === 1, "updated");
   assert.deepEqual(two.state.stored[0], { type: "update_password", url: "https://example.test/change-password.html", entry: B, password: "brand-new" });

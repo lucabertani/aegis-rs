@@ -6,6 +6,7 @@ import { onCommand } from "./commands.ts";
 import { Gateway } from "./gateway.ts";
 import { Connection, HOST_NAME, appStateAfter, type AppState, type NativePort } from "./native.ts";
 import { indexedDbStore, pairingStorage } from "./pairing-store.ts";
+import { keyStoreNever, NEVER_RECORD } from "./never.ts";
 import { Passkeys } from "./passkeys.ts";
 import { POPUP_CHANGED } from "./popup-protocol.ts";
 import { PopupService, fromExtensionPage, type PairingWatch } from "./popup-service.ts";
@@ -80,7 +81,11 @@ function connection(): Promise<Connection> {
   return current;
 }
 
+/** The sites the user said "never" to (step 8.2): the same IndexedDB as the pairing key, never the content scripts' reach. */
+const never = keyStoreNever(indexedDbStore(indexedDB, NEVER_RECORD));
+
 const gateway = new Gateway({
+  never,
   connect: connection,
   extensionId: chrome.runtime.id,
   // The first-step choice survives the termination of the background (D99/505).
@@ -110,6 +115,7 @@ const popup = new PopupService({
   extensionId: chrome.runtime.id,
   extensionOrigin: chrome.runtime.getURL(""),
   pairing,
+  never,
   activeTab,
   tellTab: (tabId, command) => chrome.tabs.sendMessage(tabId, command, { frameId: 0 }),
 });

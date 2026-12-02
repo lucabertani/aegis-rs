@@ -55,7 +55,8 @@ export type ToBackground =
   | { kind: "aegis.answer"; answer: Answer; entry: string | null };
 
 export type CaptureForm = "login" | "register" | "change";
-export type Answer = "accept" | "dismiss" | "unlock";
+/** `never`: do not propose again for this site (D102/533, step 8.2). */
+export type Answer = "accept" | "dismiss" | "unlock" | "never";
 
 /** Limit on the text of a username or a password taken from a page (the protocol allows 16 KiB). */
 export const MAX_CAPTURED = 16 * 1024;
@@ -111,7 +112,7 @@ export function parseToBackground(message: unknown): ToBackground | null {
       return { kind: "aegis.pending" };
     case "aegis.answer": {
       const { answer, entry } = message;
-      if (answer !== "accept" && answer !== "dismiss" && answer !== "unlock") return null;
+      if (answer !== "accept" && answer !== "dismiss" && answer !== "unlock" && answer !== "never") return null;
       if (entry !== null && (typeof entry !== "string" || !UUID.test(entry))) return null;
       return { kind: "aegis.answer", answer, entry: entry ?? null };
     }

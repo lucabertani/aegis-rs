@@ -59,6 +59,7 @@ export class ProposalController {
         onAccept: (entry) => void this.#accept(entry),
         onUnlock: () => void this.#unlock(),
         onDismiss: () => void this.#send({ kind: "aegis.answer", answer: "dismiss", entry: null }),
+        onNever: () => void this.#send({ kind: "aegis.answer", answer: "never", entry: null }),
         onClosed: () => void this.#send({ kind: "aegis.answer", answer: "dismiss", entry: null }),
       },
     });

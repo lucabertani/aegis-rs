@@ -45,6 +45,8 @@ export interface BarStrings {
   /** One button per login when several could be updated. */
   updateEntry: (title: string, username: string) => string;
   notNow: string;
+  /** Stops the proposals for this site (step 8.2, D102/533); the popup lists the sites to undo it. */
+  never: string;
   close: string;
   retry: string;
   unlock: string;
@@ -86,6 +88,12 @@ export interface PopupStrings {
   /** The label next to a login with a TOTP (D104/548), and its longer description. */
   twoFactor: string;
   twoFactorHint: string;
+  /** The "Never for this site" list (step 8.2). */
+  neverTitle: string;
+  neverHint: string;
+  neverRemove: string;
+  neverRemoveFor: (site: string) => string;
+  neverList: string;
 }
 
 const EN: Strings = {
@@ -129,6 +137,11 @@ const EN: Strings = {
     list: "Logins",
     twoFactor: "2FA",
     twoFactorHint: "Has a verification code (TOTP)",
+    neverTitle: "Never for this site",
+    neverHint: "Aegis does not offer to save logins on these sites.",
+    neverRemove: "Remove",
+    neverRemoveFor: (site) => `Remove ${site} from the list`,
+    neverList: "Sites without save offers",
   },
   bar: {
     label: "Aegis",
@@ -141,6 +154,7 @@ const EN: Strings = {
     update: "Update password",
     updateEntry: (title, username) => (username === "" ? title : `${title} (${username})`),
     notNow: "Not now",
+    never: "Never for this site",
     close: "Close",
     retry: "Try again",
     unlock: "Unlock",
@@ -197,6 +211,11 @@ const IT: Strings = {
     list: "Accessi",
     twoFactor: "2FA",
     twoFactorHint: "Ha un codice di verifica (TOTP)",
+    neverTitle: "Mai per questo sito",
+    neverHint: "Aegis non propone di salvare gli accessi su questi siti.",
+    neverRemove: "Togli",
+    neverRemoveFor: (site) => `Togli ${site} dall'elenco`,
+    neverList: "Siti senza proposte di salvataggio",
   },
   bar: {
     label: "Aegis",
@@ -209,6 +228,7 @@ const IT: Strings = {
     update: "Aggiorna la password",
     updateEntry: (title, username) => (username === "" ? title : `${title} (${username})`),
     notNow: "Non ora",
+    never: "Mai per questo sito",
     close: "Chiudi",
     retry: "Riprova",
     unlock: "Sblocca",

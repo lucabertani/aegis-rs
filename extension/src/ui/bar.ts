@@ -29,6 +29,8 @@ export interface BarHandlers {
   onUnlock(): void;
   /** "Not now" or Esc: the proposal is dropped. */
   onDismiss(): void;
+  /** "Never for this site": the proposals for the site stop (step 8.2). */
+  onNever(): void;
   /** The bar closed by itself or by "Close": nothing more to tell the background. */
   onClosed(): void;
 }
@@ -176,6 +178,11 @@ export class ProposalBar {
     this.#dismiss();
   };
 
+  #never(): void {
+    this.close();
+    this.#handlers.onNever();
+  }
+
   #dismiss(): void {
     this.close();
     this.#handlers.onDismiss();
@@ -217,6 +224,7 @@ export class ProposalBar {
     const actions = this.#doc.createElement("div");
     actions.className = "actions";
     const notNow = () => this.#button(actions, s.notNow, false, () => this.#dismiss());
+    const never = () => this.#button(actions, s.never, false, () => this.#never());
     const closeButton = () => this.#button(actions, s.close, false, () => this.#close());
     switch (view.kind) {
       case "save":
@@ -224,6 +232,7 @@ export class ProposalBar {
         this.#text(bar, "body", s.saveBody(view.username, view.host));
         this.#button(actions, s.save, true, () => this.#handlers.onAccept(null));
         notNow();
+        never();
         break;
       case "update":
         this.#text(bar, "title", view.targets.length > 1 ? s.chooseTitle(view.host) : s.updateTitle);
@@ -236,6 +245,7 @@ export class ProposalBar {
           for (const t of view.targets) this.#button(actions, s.updateEntry(t.title, t.username), false, () => this.#handlers.onAccept(t.entry));
         }
         notNow();
+        never();
         break;
       case "locked":
         this.#text(bar, "title", s.lockedTitle);

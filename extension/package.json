@@ -10,6 +10,8 @@
   "scripts": {
     "build": "node build.mjs",
     "typecheck": "tsc --noEmit",
+    "icons": "node tools/icons.ts",
+    "package": "node tools/package.ts",
     "test": "node --test \"test/**/*.test.ts\"",
     "browser-check": "node browser-check/check.mjs",
     "browser-check:top-layer": "node browser-check/top-layer.mjs",

@@ -24,6 +24,7 @@
   "include": [
     "src",
     "test",
-    "build.mjs"
+    "build.mjs",
+    "tools"
   ]
 }

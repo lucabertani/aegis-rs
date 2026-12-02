@@ -16,6 +16,7 @@ import { join } from "node:path";
 import { extensionRoot, launch, serve, sleep } from "./lib.mjs";
 import { topLayerChecks } from "./checks-613.mjs";
 import { checks614 } from "./checks-614.mjs";
+import { iconAndNeverChecks } from "./checks-82.mjs";
 import { chromePasskeyChecks } from "./checks-passkey.mjs";
 import { ensureExtension, EXT_ID, Page } from "./page.mjs";
 import { jsdomCounts } from "./parity.mjs";
@@ -279,6 +280,23 @@ async function runBrowser(name, srv) {
       await p.close();
     });
 
+    await area("save bar: \"Never for this site\" (8.2, canned background)", async () => {
+      const p = await Page.open(b.cdp, `${origin}/spa-login.html`);
+      await can(p, { logins: [] });
+      await typeInto(p, "#u", "erin@new.test");
+      await typeInto(p, "#p", "Brand-New-Pass-88");
+      const go = await p.page("(() => { const r = document.getElementById('go').getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; })()");
+      await p.mouse(go[0], go[1]);
+      const h = await overlayWhere(p, (x) => x.bar !== null, 6000);
+      const never = h?.buttons.find((x) => /never for this site/i.test(x.text));
+      check("the bar offers \"Never for this site\" next to \"Not now\"", never && h.buttons.some((x) => /not now/i.test(x.text)), JSON.stringify(h?.buttons));
+      if (never) await p.mouse(never.x, never.y);
+      await sleep(500);
+      const c = await calls(p);
+      check("a click on it sends answer=never and the bar closes", c.some((m) => m.kind === "aegis.answer" && m.answer === "never") && !(await p.overlay()).some((x) => x.bar), JSON.stringify(c.map((m) => m.answer ?? m.kind)));
+      await p.close();
+    });
+
     await area("save bar through the REAL background (page loads after the POST)", async () => {
       const p = await Page.open(b.cdp, `${origin}/classic-form.html`);
       await typeInto(p, "#u", "dave@new.test");
@@ -380,6 +398,11 @@ async function runBrowser(name, srv) {
       console.log("    popup text:", text.replace(/\s+/g, " ").slice(0, 160));
       check("popup has no console error", !p.console.some((m) => m.startsWith("EXC")), p.console.join(" | "));
       await p.close();
+    });
+
+    await area("icon and the \"Never for this site\" list in the popup (8.2: D101/526, D102/533)", async () => {
+      const url = `chrome-extension://${EXT_ID}/popup.html`;
+      await iconAndNeverChecks({ openPopup: () => Page.open(b.cdp, url, { width: 380, height: 500 }), url, check });
     });
 
     await area("top layer and modal <dialog> (6.13: D111/630-631, D99/504)", async () => {

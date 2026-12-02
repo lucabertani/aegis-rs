@@ -1,9 +1,9 @@
 // Builds extension/dist/<browser>/ (background.js, content.js, passkey-relay.js, passkey-page.js, popup.js, popup.html,
-// popup.css, manifest.json) for each browser.
+// popup.css, icons/*.png, manifest.json) for each browser.
 // Usage: node build.mjs [firefox|chrome|edge ...]   (no argument: all three)
 
 import { build } from "esbuild";
-import { copyFile, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -42,6 +42,9 @@ for (const browser of browsers) {
     logLevel: "warning",
   });
   for (const file of ["popup.html", "popup.css"]) await copyFile(join(root, "src/popup", file), join(out, file));
+  // The icon (step 8.2): the PNGs the manifest names, no more.
+  await mkdir(join(out, "icons"), { recursive: true });
+  for (const file of (await readdir(join(root, "icons"))).filter((f) => f.endsWith(".png"))) await copyFile(join(root, "icons", file), join(out, "icons", file));
   const manifest = { ...base, ...(await readJson(`manifest/${browser}.json`)), version };
   await writeFile(join(out, "manifest.json"), JSON.stringify(manifest, null, 2) + "\n");
   console.log(`built dist/${browser}`);
