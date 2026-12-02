@@ -18,6 +18,7 @@ import { topLayerChecks } from "./checks-613.mjs";
 import { checks614 } from "./checks-614.mjs";
 import { iconAndNeverChecks } from "./checks-82.mjs";
 import { chromePasskeyChecks } from "./checks-passkey.mjs";
+import { checks615 } from "./checks-615.mjs";
 import { ensureExtension, EXT_ID, Page } from "./page.mjs";
 import { jsdomCounts } from "./parity.mjs";
 
@@ -446,6 +447,20 @@ async function runBrowser(name, srv) {
 
     await area("passkeys (7.3): page script, relay, background; app absent or canned", async () => {
       await chromePasskeyChecks({ open: (path) => Page.open(b.cdp, `${origin}${path}`), origin, check, info });
+    });
+
+    await area("6.15: the page above our host in the top layer, fullscreen and popover ping-pong (D112/662)", async () => {
+      await checks615({
+        open: async (path) => {
+          const p = await Page.open(b.cdp, `${origin}${path}`);
+          await can(p, { logins: TWO });
+          return p;
+        },
+        check,
+        info,
+        canned: true,
+        calls,
+      });
     });
   } finally {
     await b.stop();

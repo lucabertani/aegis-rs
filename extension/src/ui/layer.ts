@@ -21,6 +21,20 @@
 //   attribute away, a light dismiss) shows it again at once; the guard refuses to act while it is not open.
 //   A page that keeps closing it gets at most RESHOW_MAX re-shows a second, then none until the next action.
 //
+// Step 6.15 (D112/662):
+// - The Fullscreen API puts the page's element in the top layer without a `toggle`: on every `fullscreenchange`
+//   that enters fullscreen the host is shown again, like after a `toggle`, so the page's fullscreen element no
+//   longer hides it. Measured in Chrome, Edge and Firefox: the host is then drawn above it, but, outside the
+//   fullscreen element, it is INERT (like outside a modal dialog): no click reaches it, before or after this step,
+//   so a decoy made fullscreen cannot lead a click to the overlay (question 701 for the icons drawn there). With
+//   `<html>` itself fullscreen the host is inside it and works as before. Only the unprefixed event is needed (the
+//   three browsers fire it for `requestFullscreen()`). Chrome and Edge still have `webkitRequestFullscreen()`,
+//   which fires only `webkitfullscreenchange`: both events are listened to, and an element is raised over once.
+// - Ping-pong: a page that shows its popover again at every `toggle` of ours (or asks fullscreen again) would
+//   alternate with us without end (measured before 6.15: tens of thousands of rounds a second). The raises are
+//   bounded like the re-shows of 666: at most RESHOW_MAX in RESHOW_WINDOW_MS, then none until the next action.
+//   The page then stays above the host: a residual for the user (question 700), not handled here.
+//
 // None of this replaces `guard.ts`: the page can still move the host into an element of its own (which takes
 // it out of the top layer), hide the popover, or cancel its `beforetoggle`; then the host is drawn as before
 // 6.13 and the guard decides, as before. Where the Popover API or `:modal` is missing, the same.
@@ -62,6 +76,9 @@ export function within(node: Node, ancestor: Element): boolean {
 }
 
 type What = "modals" | "dom" | "raise";
+
+/** `webkitfullscreenchange`: Chrome and Edge fire only this one for `webkitRequestFullscreen()` (step 6.15). */
+const FULLSCREEN_EVENTS = ["fullscreenchange", "webkitfullscreenchange"] as const;
 type Listener = (what: What) => void;
 
 /**
@@ -90,6 +107,8 @@ class PageModals {
   #watched = new WeakSet<Node>();
   #roots: ShadowRoot[] = [];
   #running = false;
+  /** The page's fullscreen element last seen (step 6.15). */
+  #fullscreen: Element | null = null;
 
   private constructor(doc: Document) {
     this.#doc = doc;
@@ -139,6 +158,8 @@ class PageModals {
     this.#observer?.disconnect();
     this.#observer = null;
     this.#doc.removeEventListener("toggle", this.#onToggle, true);
+    for (const type of FULLSCREEN_EVENTS) this.#doc.removeEventListener(type, this.#onFullscreen, true);
+    this.#fullscreen = null;
     for (const r of this.#roots) r.removeEventListener("toggle", this.#onToggle, true);
     this.#roots = [];
     this.#watched = new WeakSet();
@@ -153,6 +174,9 @@ class PageModals {
     this.#observer?.observe(root, { subtree: true, childList: true, attributes: true, attributeFilter: ["open"] });
     root.addEventListener("toggle", this.#onToggle, true);
     if (root !== this.#doc) this.#roots.push(root as ShadowRoot);
+    // The page's element going fullscreen enters the top layer above us (step 6.15). The event is `composed`: an
+    // element in a shadow root reaches the document too.
+    else for (const type of FULLSCREEN_EVENTS) root.addEventListener(type, this.#onFullscreen, true);
   }
 
   /** The flat-tree ancestors of the fields, in this document: their shadow roots are watched, an open modal dialog is taken. */
@@ -189,6 +213,18 @@ class PageModals {
     this.#notify("raise");
   };
 
+  /**
+   * Entering fullscreen (not leaving it: the element leaves the top layer then) puts the page above us. Once per
+   * element: Chrome and Edge may fire both events for the same change.
+   */
+  readonly #onFullscreen = (): void => {
+    const doc = this.#doc as Document & { webkitFullscreenElement?: Element | null };
+    const el = doc.fullscreenElement ?? doc.webkitFullscreenElement ?? null;
+    if (el === this.#fullscreen) return;
+    this.#fullscreen = el;
+    if (el) this.#notify("raise");
+  };
+
   #notify(what: What): void {
     for (const fn of [...this.#listeners]) fn(what);
   }
@@ -205,6 +241,8 @@ export class HostLayer {
   /** Inside our own showPopover/hidePopover: the `toggle` events they fire (synchronously in tests) are ours. */
   #busy = false;
   #reshows: number[] = [];
+  /** Raises above the page's top-layer elements (step 6.15): bounded like the re-shows, against a ping-pong. */
+  #raises: number[] = [];
 
   constructor(doc: Document, host: HTMLElement, onModal?: () => void) {
     this.#doc = doc;
@@ -250,6 +288,7 @@ export class HostLayer {
       this.#modals.subscribe(this.#onPage);
     }
     this.#reshows = []; // an action of the user or of the overlay: the re-shows start again
+    this.#raises = [];
     this.#settle();
   }
 
@@ -267,7 +306,7 @@ export class HostLayer {
   readonly #onPage = (what: What): void => {
     if (!this.#attached) return;
     if (what === "raise") {
-      if (this.#host.isConnected) this.#show(true);
+      if (this.#host.isConnected && HostLayer.#allow(this.#raises)) this.#show(true);
       return;
     }
     // A dialog opened or closed, or the host left the page (the open dialog it was in was removed). A host the
@@ -328,10 +367,18 @@ export class HostLayer {
   readonly #onOwnToggle = (): void => {
     if (this.#busy || !this.#attached || !this.#host.isConnected) return;
     if (this.onTop && this.#host.getAttribute("popover") === "manual") return;
-    const now = Date.now();
-    this.#reshows = this.#reshows.filter((t) => now - t < RESHOW_WINDOW_MS);
-    if (this.#reshows.length >= RESHOW_MAX) return;
-    this.#reshows.push(now);
+    if (!HostLayer.#allow(this.#reshows)) return;
     this.#show(false);
   };
+
+  /** Records one more re-show in `times` unless RESHOW_MAX happened in the last RESHOW_WINDOW_MS (then false). */
+  static #allow(times: number[]): boolean {
+    const now = Date.now();
+    let i = 0;
+    while (i < times.length && now - (times[i] ?? 0) >= RESHOW_WINDOW_MS) i++;
+    times.splice(0, i);
+    if (times.length >= RESHOW_MAX) return false;
+    times.push(now);
+    return true;
+  }
 }

@@ -200,3 +200,48 @@ Test jsdom: 247 prima, 262 dopo (15 nuovi in `test/top-layer-614.test.ts`; in `t
 ### 8.3 Non provato
 
 Siti veri con componenti web (la 663 chiedeva una prova su siti veri: non fatta, solo pagine di prova); shadow root chiuse della pagina (invisibili per costruzione); finestra visibile (headful); `fullscreenchange` (step 6.15).
+
+## 9. Step 6.15: la pagina sopra il nostro host nel top layer, fullscreen e ping-pong dei popover (D112/662)
+
+Data: 2026-12-02. Codice: `extension/src/ui/layer.ts`. Prove: `browser-check/checks-615.mjs` (Chrome, Edge, Firefox; area "6.15" di `check.mjs` e `firefox-check.mjs`); jsdom: `test/top-layer-615.test.ts` (lo stub `test/top-layer-stub.ts` ha ora `requestFullscreen()`, `webkitRequestFullscreen()`, `exitFullscreen()`, `fullscreenElement`). Il fullscreen è chiesto dalla pagina con un clic vero su un suo pulsante (serve un gesto dell'utente); funziona nei tre browser headless.
+
+### 9.1 Cosa è cambiato
+
+- **Fullscreen.** `PageModals` ascolta in cattura sul documento `fullscreenchange` e `webkitfullscreenchange`: quando un elemento della pagina entra in fullscreen (cioè nel top layer, senza `toggle`) l'host viene nascosto e mostrato di nuovo, come dopo un `toggle` di un popover della pagina, e torna sopra. Una volta per elemento (Chrome ed Edge possono mandare tutti e due gli eventi); l'uscita dal fullscreen non fa nulla. `webkitfullscreenchange` serve: **con `webkitRequestFullscreen()` Chrome ed Edge mandano solo l'evento con prefisso** (misurato: `[0,1]`); con `requestFullscreen()` solo quello senza (`[1,0]`); Firefox non ha più il metodo con prefisso.
+- **Ping-pong.** Le ri-mostrate per stare sopra la pagina ("raise": `toggle` di apertura di un popover della pagina, fullscreen) hanno lo stesso limite delle ri-mostrate della 666/670: al più 10 in un secondo, poi nessuna fino alla prossima azione dell'overlay (contatori separati, azzerati da `attach()`). Prima del 6.15 non c'era limite.
+
+### 9.2 Misure (prima/dopo)
+
+| Caso | Prima del 6.15 | Dopo |
+|---|---|---|
+| Esca a schermo intero (`div` verde, `pointer-events: none`, `requestFullscreen()`) sopra l'icona | si vede l'esca (verde); l'host resta `:popover-open` ma sotto | l'icona è disegnata sopra l'esca (colore misurato), nei tre browser |
+| ... clic sull'icona attraverso l'esca | **nessun effetto** nei tre browser: `elementFromPoint` = `html`, nessun menu, nessuna richiesta al background | uguale: **fuori dall'elemento a schermo intero tutto è inerte, top layer compreso** (come fuori da un `<dialog>` modale); l'icona si vede ma non agisce (domanda 701) |
+| Lo stesso con `webkitRequestFullscreen()` (Chrome, Edge) | esca sopra l'icona | icona sopra (solo grazie all'ascolto di `webkitfullscreenchange`), clic senza effetto |
+| `<html>` a schermo intero + esca `pointer-events: none` a `z-index` massimo | icona sopra, clic apre il menu (l'host è dentro `<html>`) | uguale |
+| Uscita dal fullscreen | host aperto nel top layer | uguale |
+| La pagina chiede di nuovo il fullscreen (altro elemento) a ogni nostro `toggle` | nessuna richiesta (l'host non si muoveva) | 1 richiesta, **rifiutata** nei tre browser (serve un nuovo gesto dell'utente): niente ciclo |
+| Ping-pong di popover: la pagina ri-mostra il suo popover verde (`pointer-events: none`) sopra l'icona a ogni nostro `toggle` | **ciclo senza fine**: in 1,5 s 14.681–18.753 giri in Chrome/Edge, 91.377–105.126 in Firefox, e altri 4.264–36.661 nei 500 ms dopo; in Chrome ed Edge il clic di prova non viene consegnato in 5 s (la scheda non risponde più agli input) | **al più 10 giri**, poi il ciclo si ferma; resta sopra il popover della pagina (verde al punto dell'icona) |
+| ... clic attraverso quel popover sull'icona | (Firefox) apre il nostro menu; (Chrome/Edge) non consegnato | **apre il nostro menu** e chiede le voci al background nei tre browser: **residuo S2** (domanda 700) |
+
+Esiti complessivi, stesse verifiche sul codice di `61cfa55` (prima) e del 6.15 (dopo):
+
+| Browser | Prima del 6.15 | Dopo |
+|---|---|---|
+| Chrome 158.0.8127.108 + Edge 158.0.4370.45 (`npm run browser-check`) | 324 ok, 6 fallite (3 per browser) | **332 ok, 0 fallite** |
+| Firefox 161.0 (`npm run browser-check:firefox`) | 116 ok, 2 fallite | **118 ok, 0 fallite** |
+
+(Le righe `info` contano tra le ok, come nelle sezioni precedenti; prima in Chrome/Edge mancano 2 righe perché il clic del ping-pong non veniva consegnato.) Fallite prima e superate dopo: icona disegnata sopra l'esca a schermo intero (`requestFullscreen()` nei tre browser, `webkitRequestFullscreen()` in Chrome/Edge); ping-pong di popover limitato. Il residuo del ping-pong (clic che passa) è registrato come `info`, non come verifica: è la domanda 700.
+
+Test jsdom: 262 prima, 270 dopo (8 nuovi in `test/top-layer-615.test.ts`: fullscreen di un elemento, di `<html>` e dentro una shadow root; `webkitRequestFullscreen()` e un solo raise per i due eventi; uscita; host staccato; ping-pong di popover e di fullscreen limitati; raise distribuiti nel tempo non limitati). Senza la modifica a `layer.ts` 5 di questi falliscono.
+
+### 9.3 Domande aperte (700-702)
+
+| # | Domanda | Opzioni | Raccomandazione |
+|---|---|---|---|
+| 700 | (S2, residuo misurato) Una pagina che ri-mostra il suo popover a ogni nostro `toggle` resta sopra il nostro host dopo 10 giri (prima del 6.15 il ciclo era senza fine, e il risultato lo stesso: a ogni istante uno dei due sopra). Con un popover-esca `pointer-events: none` sopra l'icona, il clic dell'utente arriva all'icona: menu aperto e voci chieste al background nei tre browser; con la compilazione immediata (D99/610) basta un clic. Il guard non lo vede: l'host è `:popover-open` | A) accettare e documentare; B) il guard rifiuta clic e tasti mentre la pagina è "sopra di noi": stato acceso quando un raise è rifiutato dal limite (un elemento della pagina è entrato nel top layer dopo il nostro ultimo show), spento al prossimo show riuscito; il clic rifiutato rimette l'host in cima (come 666); C) B + rifiutare per N ms (es. 500) dopo ogni ingresso di un elemento della pagina nel top layer, anche se l'abbiamo superato; D) passato il limite, togliere l'overlay da quella pagina fino al ricaricamento | **B**: chiude il caso misurato con una regola precisa (una pagina che fa ping-pong rende l'overlay inutilizzabile solo su sé stessa, come 670); C solo se si trovano corse reali (un'esca deve restare visibile prima del clic, quindi deve battere il nostro raise in modo stabile, cioè passare il limite) |
+| 701 | (fullscreen) Misurato nei tre browser: con un elemento della pagina (non `<html>`) a schermo intero tutto ciò che è fuori è inerte, top layer compreso. Nessun clic raggiunge l'host, né prima né dopo il 6.15 (il fullscreen non porta clic all'overlay). Dopo il 6.15 però le icone dei campi della pagina sono **disegnate sopra** l'elemento a schermo intero (es. un video), visibili ma inerti; prima erano coperte. Un login dentro un'app a schermo intero resta inutilizzabile in tutti e due i casi | A) tenere com'è (D112/662: ri-mostrare l'host); B) non ri-mostrare l'host al fullscreen (come prima del 6.15: icone coperte); C) come per i `<dialog>` modali (6.13, 664): con un elemento a schermo intero diverso da `<html>` l'host va DENTRO di esso (il guard accetta quel genitore, come il dialog), solo le icone dei campi dentro sono disegnate; D) nascondere tutte le icone (e chiudere il menu) finché un elemento diverso da `<html>` è a schermo intero | **C** (nessuna icona morta sopra un video, login a schermo intero usabile); D se si vuole il minimo. Intanto è rimasto A, come deciso in D112 (per la sicurezza A e B si equivalgono: misurato) |
+| 702 | Limite dei raise: 10 al secondo come le ri-mostrate della 670, contatori separati, azzerati alla prossima azione dell'overlay. Una pagina che apre legittimamente più di 10 popover in un secondo (tooltip veloci) lascia le icone sotto i suoi popover fino alla prossima azione | A) tenere 10/s; B) limite più alto (es. 30/s); C) nessun limite (ciclo senza fine: misurato sopra, Chrome ed Edge smettono di consegnare gli input alla scheda) | **A** |
+
+### 9.4 Non provato
+
+Siti veri con video a schermo intero o app a schermo intero con login; finestra visibile (headful: in headless il fullscreen non cambia la dimensione della finestra); fullscreen dentro un iframe (l'iframe a schermo intero nel documento padre; il content script del frame ha il suo documento); `<dialog>` modale aperto insieme al fullscreen; Edge e Chrome con `webkitRequestFullscreen()` su `<html>`.
