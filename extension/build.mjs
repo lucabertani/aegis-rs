@@ -1,4 +1,5 @@
-// Builds extension/dist/<browser>/ (background.js, content.js, popup.js, popup.html, popup.css, manifest.json) for each browser.
+// Builds extension/dist/<browser>/ (background.js, content.js, passkey-relay.js, passkey-page.js, popup.js, popup.html,
+// popup.css, manifest.json) for each browser.
 // Usage: node build.mjs [firefox|chrome|edge ...]   (no argument: all three)
 
 import { build } from "esbuild";
@@ -23,7 +24,14 @@ for (const browser of browsers) {
   await rm(out, { recursive: true, force: true });
   await mkdir(out, { recursive: true });
   await build({
-    entryPoints: { background: join(root, "src/background.ts"), content: join(root, "src/content.ts"), popup: join(root, "src/popup/main.ts") },
+    entryPoints: {
+      background: join(root, "src/background.ts"),
+      content: join(root, "src/content.ts"),
+      popup: join(root, "src/popup/main.ts"),
+      // Passkeys (step 7.3): the relay in the isolated world, the page script in the main world (top frame only).
+      "passkey-relay": join(root, "src/passkey-relay.ts"),
+      "passkey-page": join(root, "src/passkey-page.ts"),
+    },
     outdir: out,
     bundle: true,
     format: "iife",

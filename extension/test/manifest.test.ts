@@ -23,9 +23,14 @@ for (const browser of ["firefox", "chrome", "edge"]) {
     // The browsers' default extension CSP (no remote or inline script, no eval) is not relaxed.
     assert.equal(m.content_security_policy, undefined);
     // Content scripts only on http(s) pages (and their about:blank frames); the background serves only the top frame.
-    assert.equal(m.content_scripts.length, 1);
-    assert.deepEqual(m.content_scripts[0].matches, ["http://*/*", "https://*/*"]);
+    assert.equal(m.content_scripts.length, 3);
+    for (const cs of m.content_scripts) assert.deepEqual(cs.matches, ["http://*/*", "https://*/*"]);
     assert.deepEqual(m.content_scripts[0].js, ["content.js"]);
+    // Passkeys (step 7.3): the relay (isolated world) and the page script (main world), top frame only, before the
+    // page's scripts (document_start), so that `navigator.credentials` is replaced before the page takes it.
+    const [, relay, main] = m.content_scripts;
+    assert.deepEqual(relay, { matches: ["http://*/*", "https://*/*"], js: ["passkey-relay.js"], run_at: "document_start" });
+    assert.deepEqual(main, { matches: ["http://*/*", "https://*/*"], js: ["passkey-page.js"], run_at: "document_start", world: "MAIN" });
   });
 }
 

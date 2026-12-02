@@ -186,7 +186,7 @@ Errori (sempre risposta `error`, la sessione resta aperta):
 | `url_mismatch` | URL non valido o non sicuro (http fuori da localhost, IP), o rp id non compatibile con l'origine | `SecurityError` |
 | `not_supported` | `algorithms` non vuoto e senza ES256 (-7). RS256 e gli altri: D-351 in attesa | `NotSupportedError` |
 | `excluded` | una credenziale di `exclude` esiste già per quell'rp id | `InvalidStateError` |
-| `no_credentials` | `passkey_get` senza passkey per l'rp id (o nessuna in `allow`) | `NotAllowedError` (WebAuthn non distingue) o ripiego sull'autenticatore di sistema (step 7.3) |
+| `no_credentials` | `passkey_get` senza passkey per l'rp id (o nessuna in `allow`) | ripiego sull'autenticatore di sistema (step 7.3) |
 | `denied` | non usato dalle passkey: un rifiuto dell'utente è `not_allowed` (step 7.4, WebAuthn non distingue) | `NotAllowedError` |
 | `not_allowed` | Windows Hello rifiutato, annullato o fallito; Windows Hello non disponibile o non configurato; database parcheggiato nella tray (domande 680–681); `user_verification: required` e l'utente non è stato verificato; scelta non valida | `NotAllowedError` |
 | `busy` | un'altra richiesta di passkey è in attesa di Windows Hello (una alla volta), o Windows Hello non può partire ora | l'estensione può riprovare |
@@ -222,6 +222,14 @@ Minacce:
 | Il sito scopre che l'utente ha una passkey | `excluded` e `no_credentials` lo rivelano, ma solo alla pagina dell'rp id giusto, che lo saprebbe comunque (WebAuthn lo ammette) |
 | Passkey usata senza che l'utente se ne accorga | Step 7.4 (D25): conferma a ogni uso. Finché non c'è, il chiamante non deve collegare `respond` a un'app che risponde da sola |
 | Sessione dell'estensione compromessa | Come `get_credentials`: chi ha la chiave di associazione può chiedere; la conferma dell'utente in 7.4 è la difesa |
+
+**Lato estensione (step 7.3).** Tre pezzi, solo nel frame principale delle pagine `http(s)`:
+
+- `passkey-page.js` (`src/passkey/shim.ts`), nel *main world* della pagina a `document_start`, prima degli script della pagina: sostituisce `CredentialsContainer.prototype.create/get` tenendo le funzioni originali. Prende solo le richieste `publicKey` modali che l'app può servire; il resto va alla funzione originale del browser con gli stessi argomenti: mediation `conditional` (autofill) e `silent`, insieme ad altri tipi di credenziale, `authenticatorAttachment: "cross-platform"`, `hints` senza `client-device`, `pubKeyCredParams` senza ES256, `largeBlob` richiesto, opzioni oltre i limiti sopra, segnale già annullato. Restituisce oggetti con il prototipo di `PublicKeyCredential` / `AuthenticatorAttestationResponse` / `AuthenticatorAssertionResponse` (`instanceof` vale), con `toJSON()`, `getTransports()` = `["internal"]`, `authenticatorAttachment` = `platform`, `credProps.rk` = vero se chiesto. Una richiesta alla volta per documento (la seconda: `NotAllowedError`); un `AbortSignal` rifiuta subito con il suo motivo e la risposta che arriva dopo si scarta. `isUserVerifyingPlatformAuthenticatorAvailable`, `isConditionalMediationAvailable` e `getClientCapabilities` restano quelle del browser.
+- `passkey-relay.js` (`src/passkey/relay.ts`), content script nel mondo isolato, `document_start`: riceve le richieste come `CustomEvent` `aegis-passkey-request` (testo JSON), risponde subito con un `ack` (senza, lo script della pagina passa all'originale) e poi con `aegis-passkey-reply`. Inoltra solo se il documento ha il focus ed è visibile (come pretendono i browser), altrimenti risponde "originale". Non aggiunge URL.
+- Il background (`src/passkeys.ts`) serve solo `frameId` 0 con scheda e URL `http(s)` (altrimenti "originale", D94/403), manda all'app `url` = `sender.url` e `cross_origin: false`, aspetta fino al `timeout` della pagina tra 30 s e 10 min (5 min senza), e ricontrolla che `clientDataJSON` abbia tipo, challenge e origine dell'URL del browser e, con `allow`, che la credenziale usata sia tra quelle.
+
+Esiti per la pagina: `excluded` → `InvalidStateError`; `busy`, tempo scaduto, risposta incoerente → `NotAllowedError` (l'app potrebbe stare ancora chiedendo: niente seconda finestra); tutti gli altri errori (`not_allowed`, `no_credentials`, `locked`, `url_mismatch`, `not_supported`, `internal`, `unknown_type`…), app spenta o irraggiungibile, frame non servito → la funzione originale del browser (autenticatore di sistema). Niente di ciò che passa per gli eventi è segreto per la pagina: sono le sue opzioni e la credenziale che ha chiesto per la propria origine; una pagina che falsifica i messaggi inganna solo sé stessa, e i frame di altre origini non possono generare eventi in questo documento.
 
 ### 5.3 `app_unavailable`: l'app è spenta (D94/390)
 

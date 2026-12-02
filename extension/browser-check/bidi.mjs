@@ -76,6 +76,10 @@ const PREFS = {
   "ui.prefersReducedMotion": 1,
   // The menu follows the OS theme; keep the light one, as the Chrome checks do (headless default).
   "ui.systemUsesDarkTheme": 0,
+  // Passkeys (step 7.3): the browser's own authenticator is Firefox's software token for tests, never Windows Hello
+  // or a USB key (the checks must not open a dialog of the system).
+  "security.webauth.webauthn_enable_softtoken": true,
+  "security.webauth.webauthn_enable_usbtoken": false,
 };
 
 /** Starts Firefox with a temporary profile and opens a BiDi session. Returns `{bidi, version, stop}`. */

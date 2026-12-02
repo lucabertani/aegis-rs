@@ -209,10 +209,13 @@ export class Connection {
     this.#options.onClose?.(reason);
   }
 
-  /** Sends a request and resolves with the app's response (which may be an `error` response). */
-  async request(request: Request): Promise<Response> {
+  /**
+   * Sends a request and resolves with the app's response (which may be an `error` response). `timeoutMs`
+   * overrides the connection's wait for this request (passkeys wait for Windows Hello, step 7.3).
+   */
+  async request(request: Request, options: { timeoutMs?: number } = {}): Promise<Response> {
     if (this.#closed) throw new Error("connection closed");
-    const timeoutMs = this.#options.requestTimeoutMs ?? 30_000;
+    const timeoutMs = options.timeoutMs ?? this.#options.requestTimeoutMs ?? 30_000;
     return new Promise<Response>((resolve, reject) => {
       this.#session
         .request(request, (frame, id) => {

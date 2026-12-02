@@ -1,6 +1,7 @@
 // Application messages carried in sealed envelopes (docs/protocol.md, section 5).
 // Field order follows crates/ipc/src/message.rs, so the bytes match the Rust encoder.
 
+import { fromBase64, type Bytes } from "./bytes.ts";
 import { ProtocolError, errorCodeFromWire, type ErrorCode } from "./wire.ts";
 
 export const MAX_REQUEST_ID = Number.MAX_SAFE_INTEGER;
@@ -15,8 +16,66 @@ export type Request =
   | { type: "update_password"; url: string; entry: string; password: string }
   /** Step 5.7 (D102/531): the app says whether `password` is the one saved in `entry`; the saved one never comes back. */
   | { type: "check_password"; url: string; entry: string; password: string }
-  | { type: "passkey_create" }
-  | { type: "passkey_get" };
+  | PasskeyCreateRequest
+  | PasskeyGetRequest;
+
+/** WebAuthn's `userVerification` (docs/protocol.md §5.2). */
+export type UserVerification = "required" | "preferred" | "discouraged";
+
+/**
+ * `passkey_create` (step 7.2, sent since step 7.3). Binary fields are standard base64; `algorithms` are COSE
+ * identifiers as canonical decimal strings. Build it with the fields in this order: it is the Rust encoder's.
+ */
+export interface PasskeyCreateRequest {
+  type: "passkey_create";
+  url: string;
+  rp_id?: string;
+  rp_name: string;
+  user_id: string;
+  user_name: string;
+  challenge: string;
+  algorithms: string[];
+  exclude: string[];
+  user_verification: UserVerification;
+  cross_origin: boolean;
+}
+
+/** `passkey_get`: `allow` empty means any passkey of the rp id (discoverable credentials). */
+export interface PasskeyGetRequest {
+  type: "passkey_get";
+  url: string;
+  rp_id?: string;
+  challenge: string;
+  allow: string[];
+  user_verification: UserVerification;
+  cross_origin: boolean;
+}
+
+/** `passkey_created`: the bytes of the new credential, as the app built them (clientDataJSON included). */
+export interface PasskeyCreated {
+  type: "passkey_created";
+  credential_id: Bytes;
+  client_data_json: Bytes;
+  authenticator_data: Bytes;
+  attestation_object: Bytes;
+  public_key: Bytes;
+  algorithm: number;
+}
+
+/** `passkey_asserted`: the assertion; `user_handle` absent when the passkey has none. */
+export interface PasskeyAsserted {
+  type: "passkey_asserted";
+  credential_id: Bytes;
+  client_data_json: Bytes;
+  authenticator_data: Bytes;
+  signature: Bytes;
+  user_handle?: Bytes;
+}
+
+/** Longest credential id (WebAuthn: 1023 bytes), user handle (64) and other binary field of a passkey response. */
+export const MAX_CREDENTIAL_ID_LEN = 1023;
+export const MAX_USER_HANDLE_LEN = 64;
+const MAX_PASSKEY_FIELD = 64 * 1024;
 
 export interface Login {
   entry: string;
@@ -34,6 +93,8 @@ export type Response =
   | { type: "totp"; code: string; expires_in: number }
   | { type: "saved"; entry: string }
   | { type: "password_checked"; entry: string; same: boolean }
+  | PasskeyCreated
+  | PasskeyAsserted
   | { type: "error"; code: ErrorCode };
 
 export type Event = { type: "locked" } | { type: "unlocked" };
@@ -68,6 +129,22 @@ function bool(root: Record<string, unknown>, key: string): boolean {
   const b = root[key];
   if (typeof b !== "boolean") throw new ProtocolError("malformed", key);
   return b;
+}
+
+/** A non-empty canonical base64 field of at most `max` bytes. */
+function binary(root: Record<string, unknown>, key: string, max: number): Bytes {
+  const s = root[key];
+  const out = typeof s === "string" ? fromBase64(s) : null;
+  if (out === null || out.length === 0) throw new ProtocolError("malformed", key);
+  if (out.length > max) throw new ProtocolError("too_large", key);
+  return out;
+}
+
+/** A COSE algorithm identifier: a decimal integer in canonical form (`"-7"`, never `"-07"` or `"+7"`). */
+export function coseAlgorithm(s: unknown): number | null {
+  if (typeof s !== "string" || !/^-?(0|[1-9][0-9]{0,15})$/.test(s) || s === "-0") return null;
+  const n = Number(s);
+  return Number.isSafeInteger(n) ? n : null;
 }
 
 /** Reads what the app sent: a response (has `id`) or an event. */
@@ -121,6 +198,30 @@ export function decodeInbound(plaintext: Uint8Array): Inbound {
       break;
     case "password_checked":
       response = { type, entry: entry(root, "entry"), same: bool(root, "same") };
+      break;
+    case "passkey_created": {
+      const algorithm = coseAlgorithm(root.algorithm);
+      if (algorithm === null) throw new ProtocolError("malformed", "algorithm");
+      response = {
+        type,
+        credential_id: binary(root, "credential_id", MAX_CREDENTIAL_ID_LEN),
+        client_data_json: binary(root, "client_data_json", MAX_PASSKEY_FIELD),
+        authenticator_data: binary(root, "authenticator_data", MAX_PASSKEY_FIELD),
+        attestation_object: binary(root, "attestation_object", MAX_PASSKEY_FIELD),
+        public_key: binary(root, "public_key", MAX_PASSKEY_FIELD),
+        algorithm,
+      };
+      break;
+    }
+    case "passkey_asserted":
+      response = {
+        type,
+        credential_id: binary(root, "credential_id", MAX_CREDENTIAL_ID_LEN),
+        client_data_json: binary(root, "client_data_json", MAX_PASSKEY_FIELD),
+        authenticator_data: binary(root, "authenticator_data", MAX_PASSKEY_FIELD),
+        signature: binary(root, "signature", MAX_PASSKEY_FIELD),
+      };
+      if (root.user_handle !== undefined) response.user_handle = binary(root, "user_handle", MAX_USER_HANDLE_LEN);
       break;
     case "error":
       response = { type, code: errorCodeFromWire(root.code) };

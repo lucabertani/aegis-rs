@@ -11,6 +11,9 @@ use crate::crypto::{Direction, PairingId, PairingKey, SessionKeys};
 use crate::encoding::{base64_encode, hex_encode};
 use crate::error::ErrorCode;
 use crate::message::{EntryId, Login, MatchQuality, Request, Response, Secret};
+use crate::passkey::{
+    PasskeyAsserted, PasskeyCreate, PasskeyCreated, PasskeyGet, UserVerification,
+};
 use crate::session::{ClientSession, ServerAction, ServerSession};
 use crate::wire::Envelope;
 
@@ -92,6 +95,27 @@ fn generate() -> String {
             entry,
             password: Secret::from("hunter2"),
         },
+        // Step 7.2, as the extension sends them since step 7.3.
+        Request::PasskeyCreate(Box::new(PasskeyCreate {
+            url: url.into(),
+            rp_id: Some("example.com".into()),
+            rp_name: "Example".into(),
+            user_id: vec![1, 2, 3, 4],
+            user_name: "alice".into(),
+            challenge: (0..16u8).collect(),
+            algorithms: vec![-7, -257],
+            exclude: vec![vec![9; 16]],
+            user_verification: UserVerification::Required,
+            cross_origin: false,
+        })),
+        Request::PasskeyGet(Box::new(PasskeyGet {
+            url: url.into(),
+            rp_id: None,
+            challenge: (16..32u8).collect(),
+            allow: Vec::new(),
+            user_verification: UserVerification::Preferred,
+            cross_origin: false,
+        })),
     ];
     let mut client_frames = Vec::new();
     for request in &requests {
@@ -122,6 +146,21 @@ fn generate() -> String {
             totp: None,
         },
         Response::PasswordChecked { entry, same: true },
+        Response::PasskeyCreated(Box::new(PasskeyCreated {
+            credential_id: vec![0x11; 16],
+            client_data_json: br#"{"type":"webauthn.create"}"#.to_vec(),
+            authenticator_data: vec![0x22; 37],
+            attestation_object: vec![0x33; 8],
+            public_key: vec![0x44; 91],
+            algorithm: -7,
+        })),
+        Response::PasskeyAsserted(Box::new(PasskeyAsserted {
+            credential_id: vec![0x11; 16],
+            client_data_json: br#"{"type":"webauthn.get"}"#.to_vec(),
+            authenticator_data: vec![0x22; 37],
+            signature: vec![0x55; 70],
+            user_handle: Some(vec![1, 2, 3, 4]),
+        })),
     ];
     let mut server_frames = Vec::new();
     for (i, response) in responses.iter().enumerate() {

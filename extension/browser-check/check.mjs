@@ -16,6 +16,7 @@ import { join } from "node:path";
 import { extensionRoot, launch, serve, sleep } from "./lib.mjs";
 import { topLayerChecks } from "./checks-613.mjs";
 import { checks614 } from "./checks-614.mjs";
+import { chromePasskeyChecks } from "./checks-passkey.mjs";
 import { ensureExtension, EXT_ID, Page } from "./page.mjs";
 import { jsdomCounts } from "./parity.mjs";
 
@@ -418,6 +419,10 @@ async function runBrowser(name, srv) {
         canned: true,
         calls,
       });
+    });
+
+    await area("passkeys (7.3): page script, relay, background; app absent or canned", async () => {
+      await chromePasskeyChecks({ open: (path) => Page.open(b.cdp, `${origin}${path}`), origin, check, info });
     });
   } finally {
     await b.stop();
