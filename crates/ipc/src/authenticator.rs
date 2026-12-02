@@ -118,6 +118,16 @@ fn stored(vault: &Vault, rp_id: &str) -> Vec<(VaultEntryId, Vec<u8>)> {
         .collect()
 }
 
+/// The relying party ID a request for `url` and `rp_id` (as the page gave it, or none) resolves
+/// to, after the origin and the ID were checked: what a confirmation dialog should name.
+///
+/// # Errors
+///
+/// `url_mismatch`.
+pub fn relying_party(url: &str, rp_id: Option<&str>) -> Result<String, ErrorCode> {
+    site(url, rp_id).map(|site| site.rp_id)
+}
+
 /// Everything `passkey_create` checks before it makes anything: the origin and relying party ID,
 /// the algorithms, the verification, and `exclude`. The caller can run it before asking the user,
 /// so that nobody is asked about something that will fail.

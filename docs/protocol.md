@@ -1,6 +1,6 @@
 # Protocollo app ↔ estensione (`aegis-ipc`, versione 1)
 
-Stato: step 5.1, con i messaggi passkey dello step 7.2 (§5.2) e `check_password` dello step 5.7 (§5.4). Implementazione di riferimento: `crates/ipc` (Rust). Il server named pipe (step 5.2), `nm-host` (step 5.3) e l'estensione TypeScript (D32) seguono questo documento. I nomi dei campi e dei tipi qui sotto sono quelli sul filo; i test `envelope_wire_form_is_stable` e `*_round_trip` li fissano.
+Stato: step 5.1, con i messaggi passkey dello step 7.2 (§5.2, conferma con Windows Hello dello step 7.4) e `check_password` dello step 5.7 (§5.4). Implementazione di riferimento: `crates/ipc` (Rust). Il server named pipe (step 5.2), `nm-host` (step 5.3) e l'estensione TypeScript (D32) seguono questo documento. I nomi dei campi e dei tipi qui sotto sono quelli sul filo; i test `envelope_wire_form_is_stable` e `*_round_trip` li fissano.
 
 ## 1. Percorso dei messaggi
 
@@ -187,8 +187,9 @@ Errori (sempre risposta `error`, la sessione resta aperta):
 | `not_supported` | `algorithms` non vuoto e senza ES256 (-7). RS256 e gli altri: D-351 in attesa | `NotSupportedError` |
 | `excluded` | una credenziale di `exclude` esiste già per quell'rp id | `InvalidStateError` |
 | `no_credentials` | `passkey_get` senza passkey per l'rp id (o nessuna in `allow`) | `NotAllowedError` (WebAuthn non distingue) o ripiego sull'autenticatore di sistema (step 7.3) |
-| `denied` | l'utente ha rifiutato (step 7.4) | `NotAllowedError` |
-| `not_allowed` | `user_verification: required` e l'utente non è stato verificato; scelta non valida | `NotAllowedError` |
+| `denied` | non usato dalle passkey: un rifiuto dell'utente è `not_allowed` (step 7.4, WebAuthn non distingue) | `NotAllowedError` |
+| `not_allowed` | Windows Hello rifiutato, annullato o fallito; Windows Hello non disponibile o non configurato; database parcheggiato nella tray (domande 680–681); `user_verification: required` e l'utente non è stato verificato; scelta non valida | `NotAllowedError` |
+| `busy` | un'altra richiesta di passkey è in attesa di Windows Hello (una alla volta), o Windows Hello non può partire ora | l'estensione può riprovare |
 | `locked` | db bloccato (§5) | l'estensione può mandare `unlock` |
 | `malformed`, `too_large` | campo non valido (testo che il file non può contenere compreso) | `TypeError` / `NotAllowedError` |
 | `internal` | altro | `UnknownError` |
@@ -200,7 +201,7 @@ pagina: navigator.credentials.create({publicKey})
   content script ──▶ background: (opzioni, il browser conosce l'URL del frame)
   background ──▶ app:  passkey_create {url, rp_id, rp_name, user_id, user_name, challenge, algorithms, exclude, …}
                        app: controlla origine e rp id, algoritmi, exclude
-                       app: (step 7.4) chiede conferma all'utente, Windows Hello  → UV
+                       app: (step 7.4) chiede conferma con Windows Hello (a ogni uso) → UV
                        app: genera la chiave, crea la voce, SALVA il db
   background ◀── app:  passkey_created {credential_id, client_data_json, authenticator_data, attestation_object, public_key, algorithm}
   background: costruisce PublicKeyCredential con questi byte; la pagina li invia al sito
@@ -208,7 +209,7 @@ pagina: navigator.credentials.create({publicKey})
 
 L'app salva il database **prima** di rispondere: se il salvataggio fallisce risponde `internal` e il sito non conosce una passkey che l'utente non ha.
 
-Funzione lato app: `aegis_ipc::authenticator` (funzionalità cargo `authenticator`, spenta di serie perché `nm-host` non linki il codice del db): `respond(vault, request, approval)` risponde ai due messaggi usando l'autenticatore dello step 7.1, **senza chiedere nulla all'utente**: la conferma è dello step 7.4 e arriva nel parametro `Approval { user_verified, entry }`. `user_verified` finisce nel bit UV dei dati dell'autenticatore (senza conferma resta falso, nessuna verifica millantata) e soddisfa `required`; `entry` è la passkey scelta dall'utente tra `candidates(...)` quando ce n'è più d'una (assente = la prima nell'ordine del db). `check_create` e `candidates` si possono chiamare prima di chiedere conferma, così non si chiede all'utente qualcosa che fallirebbe. Limiti: ogni registrazione crea una voce nuova nella cartella radice (non sostituisce una passkey dello stesso account); contatore sempre 0 (come KeePassXC).
+Funzione lato app: `aegis_ipc::authenticator` (funzionalità cargo `authenticator`, spenta di serie perché `nm-host` non linki il codice del db): `respond(vault, request, approval)` risponde ai due messaggi usando l'autenticatore dello step 7.1, **senza chiedere nulla all'utente**: la conferma è dell'app (step 7.4, `crates/app/src/passkey.rs`: Windows Hello a ogni creazione e a ogni uso, qualunque sia l'impostazione di sblocco con Hello; prima di chiedere esegue `check_create` / `candidates`; la risposta arriva dopo l'esito di Hello, quindi più tardi della richiesta; il db si salva prima di rispondere a una creazione e, se non si salva, la voce nuova si toglie e la risposta è `internal`; db bloccato = `locked` senza chiedere; connessione chiusa prima dell'esito = nulla viene fatto) e arriva nel parametro `Approval { user_verified, entry }`. `user_verified` finisce nel bit UV dei dati dell'autenticatore (senza conferma resta falso, nessuna verifica millantata) e soddisfa `required`; `entry` è la passkey scelta dall'utente tra `candidates(...)` quando ce n'è più d'una (assente = la prima nell'ordine del db). `check_create` e `candidates` si possono chiamare prima di chiedere conferma, così non si chiede all'utente qualcosa che fallirebbe. Limiti: ogni registrazione crea una voce nuova nella cartella radice (non sostituisce una passkey dello stesso account: domanda 682); con più passkey per lo stesso sito l'app usa la prima nell'ordine del db e il prompt di Hello ne nomina l'account (domanda 683); contatore sempre 0 (come KeePassXC).
 
 Minacce:
 

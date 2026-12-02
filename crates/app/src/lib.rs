@@ -25,6 +25,7 @@ mod hello;
 mod inactivity;
 mod main_window;
 mod park;
+mod passkey;
 mod persist;
 mod quick;
 pub mod runner;
