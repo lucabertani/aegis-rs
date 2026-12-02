@@ -3,7 +3,7 @@
 // browser-check/firefox-lab.mjs and top-layer.mjs): `showPopover()` / `hidePopover()` with their checks,
 // `:popover-open`, `showModal()` / `show()` / `close()` with the `open` attribute, `:modal`, and the top layer
 // as an ordered list (the last element is drawn above the others). A node that leaves the document leaves the
-// top layer. `toggle` events are fired synchronously (the browsers queue them: the order is the same).
+// top layer. Taking the `popover` attribute away or changing it closes the popover. `toggle` events are fired synchronously (the browsers queue them: the order is the same).
 // What it cannot show (inertness, painting, hit-testing) is checked in the real browsers.
 
 import type { JSDOM } from "jsdom";
@@ -72,6 +72,26 @@ export function installTopLayer(win: Win): TopLayer {
     popoverOpen.delete(this);
     remove(this);
     toggle(this, "closed");
+  };
+  // Taking the attribute away, or changing its state (manual/auto), closes an open popover and fires "closed".
+  const eproto = win.Element.prototype as unknown as Record<string, unknown>;
+  const setAttribute = win.Element.prototype.setAttribute;
+  const removeAttribute = win.Element.prototype.removeAttribute;
+  const closeIfChanged = (el: Element, before: string | null) => {
+    if (!popoverOpen.has(el) || el.getAttribute("popover") === before) return;
+    popoverOpen.delete(el);
+    remove(el);
+    toggle(el, "closed");
+  };
+  eproto.setAttribute = function (this: Element, name: string, value: string) {
+    const before = this.getAttribute("popover");
+    setAttribute.call(this, name, value);
+    if (name.toLowerCase() === "popover") closeIfChanged(this, before);
+  };
+  eproto.removeAttribute = function (this: Element, name: string) {
+    const before = this.getAttribute("popover");
+    removeAttribute.call(this, name);
+    if (name.toLowerCase() === "popover") closeIfChanged(this, before);
   };
   const dproto = win.HTMLDialogElement.prototype as unknown as Record<string, unknown>;
   dproto.showModal = function (this: HTMLDialogElement) {

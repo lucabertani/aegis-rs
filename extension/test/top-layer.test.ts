@@ -118,12 +118,18 @@ test("a modal dialog open before the overlay appears: the host starts inside it"
   assert.equal(top(tl!), p.host);
 });
 
-test("any open modal dialog takes the host, even when the field is not inside it", async () => {
+test("any open modal dialog takes the host, even when the field is not inside it (then its icons are hidden, 664)", async () => {
   const { p } = await open();
   const dialog = p.doc.createElement("dialog");
   p.doc.body.appendChild(dialog);
   dialog.showModal();
   await until(() => p.host.parentNode === dialog, "host inside the dialog");
+  assert.deepEqual(
+    p.controller.overlay.iconStates.map((s) => s.shown),
+    [false, false],
+  );
+  dialog.close();
+  await until(() => p.controller.overlay.iconStates.every((s) => s.shown), "icons back once it closes");
 });
 
 test("a dialog opened with show() (not modal) leaves the host under <html>", async () => {
@@ -182,10 +188,10 @@ test("the guard: the open modal dialog is a valid parent only when it is the one
 
 test("the page moves the host into another open modal dialog: ignored, then put back in the chosen one", async () => {
   const { p } = await open();
-  const older = loginInDialog(p);
+  const older = p.doc.createElement("dialog");
+  p.doc.body.appendChild(older);
   older.showModal();
-  const newer = p.doc.createElement("dialog");
-  p.doc.body.appendChild(newer);
+  const newer = loginInDialog(p);
   newer.showModal();
   await until(() => p.host.parentNode === newer, "in the most recent");
   older.appendChild(p.host); // the page's move
@@ -228,7 +234,7 @@ test("a see-through modal dialog (the page's own style): the host inside it does
   await until(() => p.items.length === 2, "menu open once opaque");
 });
 
-test("the page cancels our popover (beforetoggle): the host stays under <html> as before 6.13, still guarded", async () => {
+test("the page cancels our popover (beforetoggle): the host stays under <html> out of the top layer, and the overlay does not act (666)", async () => {
   const b = new Browser();
   let tl: TopLayer | null = null;
   const p = await b.open("classic-form.html", {
@@ -245,13 +251,25 @@ test("the page cancels our popover (beforetoggle): the host stays under <html> a
   assert.equal(p.menu, null, "the guard still decides");
   p.doc.documentElement.style.opacity = "";
   p.click(p.iconOf(p.field("#u")));
+  await sleep(50);
+  assert.equal(p.menu, null, "not in the top layer: still ignored (666)");
+  assert.deepEqual(p.sent.filter((m) => m.kind === "aegis.logins"), []);
+  // The page stops cancelling: the next click shows the host again (and is ignored), the one after acts.
+  tl!.cancel = null;
+  p.click(p.iconOf(p.field("#u")));
+  await sleep(30);
+  assert.equal(p.menu, null);
+  assert.equal(top(tl!), p.host, "shown again by the ignored click");
+  p.click(p.iconOf(p.field("#u")));
   await until(() => p.items.length === 2, "menu open");
 });
 
-test("the page hides our popover: it is shown again the next time the overlay draws", async () => {
+test("the page hides our popover: it is shown again at once (666)", async () => {
   const { p, tl } = await open();
+  const before = tl.shows(p.host);
   (p.host as unknown as { hidePopover(): void }).hidePopover();
-  assert.equal(tl.order.includes(p.host), false);
+  assert.equal(top(tl), p.host, "shown again on its own toggle");
+  assert.equal(tl.shows(p.host), before + 1);
   p.click(p.iconOf(p.field("#u")));
   await until(() => p.items.length === 2, "menu open");
   assert.equal(top(tl), p.host, "back in the top layer");

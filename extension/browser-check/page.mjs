@@ -139,7 +139,8 @@ export class Page {
 
   /**
    * The UI Aegis drew: every element with a random `x-` tag and a (closed) shadow root (a child of <html>, or
-   * of the page's open modal <dialog> since 6.13), read through DevTools. Returns hosts with their parent,
+   * of the page's open modal <dialog> since 6.13, also in a shadow root of the page since 6.14), read through
+ * DevTools. Icons the overlay hides (6.14/664) are not listed. Returns hosts with their parent,
    * icons, menu rows, notes and bar buttons, each with its text and centre in viewport pixels.
    */
   async overlay() {
@@ -149,7 +150,8 @@ export class Page {
     const hosts = [];
     const findHosts = (n, parent) => {
       if (/^x-[0-9a-f]{12}$/.test(n.localName ?? "") && n.shadowRoots?.[0]) hosts.push([n, parent]);
-      for (const c of n.children ?? []) findHosts(c, n);
+      // Since 6.14 the host can be inside a dialog in one of the page's shadow roots.
+      for (const c of [...(n.children ?? []), ...(n.shadowRoots ?? [])]) findHosts(c, n);
     };
     if (html) findHosts(html, null);
     const attr = (n, name) => {
@@ -178,7 +180,8 @@ export class Page {
       walk(sr, (n) => {
         if (n.nodeType !== 1) return;
         const cls = (attr(n, "class") ?? "").split(/\s+/);
-        if (cls.includes("icon")) jobs.push(box(n).then((b) => h.icons.push({ ...b, open: cls.includes("open") })));
+        // An icon hidden by the overlay (display: none, 6.14/664) has no box: it is not drawn, so not listed.
+        if (cls.includes("icon")) jobs.push(box(n).then((b) => b && h.icons.push({ ...b, open: cls.includes("open") })));
         else if (cls.includes("item")) jobs.push(box(n).then((b) => h.items.push({ ...b, text: text(n) })));
         else if (cls.includes("menu")) jobs.push(box(n).then((b) => (h.menu = { ...b, text: text(n) })));
         else if (cls.includes("site")) h.site = text(n);

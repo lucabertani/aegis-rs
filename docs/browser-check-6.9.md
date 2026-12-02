@@ -170,3 +170,33 @@ Test jsdom: 226 prima, 243 dopo (17 nuovi in `test/top-layer.test.ts`; `test/top
 | 664 | Con l'host nel top layer, le icone dei campi FUORI dal dialog modale aperto (inerti, sotto lo sfondo del dialog) sono disegnate sopra il dialog; così pure le icone sopra un popover della pagina (es. un menu a tendina che copre il campo). Prima del 6.13 restavano sotto | A) accettare; B) con un dialog modale aperto mostrare solo le icone dei campi dentro di esso; C) B + nascondere l'icona di un campo coperto da un popover della pagina | **B** (i campi fuori sono inerti: l'icona non serve e confonde); C dopo le prove su siti veri |
 | 665 | La barra di salvataggio ha avuto lo stesso trattamento dell'overlay (top layer, dentro il dialog modale): D111 parla dell'"host" | A) tenerlo anche per la barra; B) solo icona e menu | **A**: la barra ha gli stessi rischi (S1/S2 su "Salva") e sarebbe inerte sotto un dialog modale |
 | 666 | (S2, importante) La pagina può chiamare `hidePopover()` sul nostro host (lo vede nel DOM), annullarne il `beforetoggle` o togliergli l'attributo: l'host torna disegnato come prima del 6.13 (`z-index` massimo, fuori dal top layer) e l'esca `pointer-events: none` di S2 funziona di nuovo. Oggi lo rimettiamo in cima solo alla prossima azione (menu aperto, icone ridisegnate): un clic sull'icona con una sola voce `https` dello stesso host (compilazione immediata, D99/610) può passare sotto l'esca, e la pagina può nascondere di nuovo il menu appena aperto | A) lasciare com'è (S2 chiuso solo contro le pagine che non toccano il nostro popover); B) nel guard, dove c'è la Popover API, agire solo se l'host è `:popover-open` (altrimenti rimetterlo in cima e ignorare quel clic); C) B + ri-mostrare subito l'host a un nostro `toggle` "closed" non chiesto da noi | **B + C**: chiude S2 anche contro una pagina attiva; una pagina che annulla sempre il nostro popover rende l'overlay inutilizzabile solo su sé stessa |
+
+
+## 8. Step 6.14: guard sul top layer, dialog nelle shadow root, icone nel modale (D112/663, 664, 666)
+
+Data: 2026-12-02. Codice: `extension/src/ui/layer.ts`, `ui/guard.ts`, `ui/overlay.ts` (commento in `ui/bar.ts`). Prove: `browser-check/checks-614.mjs` (Chrome, Edge, Firefox), pagine `browser-check/pages/shadow-modal.html` e `modal-two.html`; jsdom: `test/top-layer-614.test.ts`.
+
+### 8.1 Cosa è cambiato
+
+- **666** `guard.ts`: dove c'è la Popover API l'overlay e la barra agiscono solo se l'host è `:popover-open`; altrimenti l'evento è ignorato e l'host è rimesso al suo posto e mostrato di nuovo (il clic successivo agisce). `layer.ts`: a un `toggle` del nostro host, o a un cambio del suo attributo `popover` (`MutationObserver` sull'host: **Firefox chiude il popover senza `toggle` quando la pagina toglie l'attributo**, misurato), se l'host dovrebbe essere mostrato e non lo è (o non è più `manual`) è rimesso `manual` e ri-mostrato subito. Lo stato si legge all'arrivo dell'evento (i browser accodano e uniscono i `toggle`), quindi il nostro nascondi-e-mostra non conta. Al più 10 ri-mostrate al secondo, poi nessuna fino alla prossima azione (domanda 670).
+- **663** `layer.ts` (`PageModals`, uno per documento, condiviso da overlay e barra): l'overlay passa i suoi campi (`anchor`); tra i loro antenati nel *flat tree* (slot assegnati, host delle shadow root) si cerca il `<dialog>` modale aperto, e ogni shadow root aperta incontrata è osservata come il documento (`open` dei dialog, `toggle` dei popover della pagina). `guard.ts`: gli antenati dell'host sono percorsi nel flat tree (`flatParent`), quindi anche la trasparenza dell'host della shadow root che contiene il dialog blocca il clic.
+- **664** `overlay.ts`: con un dialog modale aperto si disegnano solo le icone dei campi dentro di esso (anche attraverso shadow root e iframe dello stesso documento); le altre sono nascoste (`display: none`) e ignorano gli eventi; il menu aperto su un campo rimasto fuori si chiude (il background riceve `aegis.close`). Alla chiusura del dialog tornano tutte.
+- **665** la barra usa lo stesso `HostLayer`: guard sul top layer, ri-mostrata subito, dentro il dialog modale trovato dall'overlay anche in una shadow root.
+- Script: `page.mjs` e `bidi.mjs` trovano l'host anche dentro le shadow root della pagina e non elencano le icone nascoste.
+
+### 8.2 Esiti prima/dopo
+
+Le stesse prove (quelle del 6.13 più le nuove del 6.14) sul codice di `e682bcf` (prima) e del 6.14 (dopo):
+
+| Browser | Prima del 6.14 | Dopo |
+|---|---|---|
+| Chrome 158.0.8127.108 + Edge 158.0.4370.45 (`npm run browser-check`) | 256 ok, 28 fallite (14 per browser) | **286 ok, 0 fallite** |
+| Firefox 161.0 (`npm run browser-check:firefox`) | 87 ok, 13 fallite | **100 ok, 0 fallite** |
+
+Fallite prima e superate dopo: host nascosto dalla pagina (`hidePopover()`, attributo tolto, `popover="auto"`) di nuovo nel top layer senza azioni dell'utente; con il ri-mostrare annullato dalla pagina e un'esca `pointer-events: none` sopra l'icona (l'utente vede l'esca: colore misurato) il clic non fa nulla e non chiede nulla al background; smesso l'annullamento il primo clic rimette l'host in cima ed è ignorato, il secondo apre il menu; una pagina che chiude sempre il nostro popover ottiene al più 10 ri-mostrate e nessun clic agisce; login in un `<dialog>` modale dentro una shadow root aperta: host dentro quel dialog e nel top layer, icona sul campo, menu, compilazione (Chrome/Edge), ritorno sotto `<html>` alla chiusura; componente reso trasparente dalla pagina: clic ignorato, controllo opaco ok; pagina con un login fuori e uno nel dialog modale: aperto il dialog solo le 2 icone dei suoi campi, chiuso tornano le 2 della pagina.
+
+Test jsdom: 247 prima, 262 dopo (15 nuovi in `test/top-layer-614.test.ts`; in `test/top-layer.test.ts` 4 test adattati al nuovo comportamento; lo stub chiude il popover quando la pagina toglie o cambia l'attributo).
+
+### 8.3 Non provato
+
+Siti veri con componenti web (la 663 chiedeva una prova su siti veri: non fatta, solo pagine di prova); shadow root chiuse della pagina (invisibili per costruzione); finestra visibile (headful); `fullscreenchange` (step 6.15).

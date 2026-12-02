@@ -181,7 +181,8 @@ export class FxPage {
    */
   async withShadowRoots(fn) {
     const r = await this.bidi.send("script.evaluate", {
-      expression: "[...document.querySelectorAll('*')].filter((e) => /^x-[0-9a-f]{12}$/.test(e.localName))",
+      // Also inside the page's open shadow roots (a host in a web component's dialog, 6.14).
+      expression: "(() => { const out = []; const walk = (r) => { for (const e of r.querySelectorAll('*')) { if (/^x-[0-9a-f]{12}$/.test(e.localName)) out.push(e); if (e.shadowRoot) walk(e.shadowRoot); } }; walk(document); return out; })()",
       target: { context: this.context },
       awaitPromise: false,
       resultOwnership: "root",
@@ -253,7 +254,7 @@ export class FxPage {
           tag: host.localName,
           parent: host.parentElement ? host.parentElement.localName : null,
           popover: host.getAttribute("popover"),
-          icons: [...root.querySelectorAll(".icon")].map((i) => ({ ...c(i), open: i.classList.contains("open") })),
+          icons: [...root.querySelectorAll(".icon")].filter((i) => i.getClientRects().length > 0).map((i) => ({ ...c(i), open: i.classList.contains("open") })),
           items: [...root.querySelectorAll(".item")].map((i) => ({ ...c(i), text: t(i) })),
           menu: menu ? { ...c(menu), text: t(menu) } : null,
           site: site ? t(site) : null,

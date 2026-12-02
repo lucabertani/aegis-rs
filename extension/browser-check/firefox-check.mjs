@@ -13,6 +13,7 @@ import { join } from "node:path";
 
 import { FxPage, installExtension, launchFirefox } from "./bidi.mjs";
 import { guardChecks, topLayerChecks } from "./checks-613.mjs";
+import { checks614 } from "./checks-614.mjs";
 import { extensionRoot, serve, sleep } from "./lib.mjs";
 import { jsdomCounts } from "./parity.mjs";
 
@@ -124,6 +125,10 @@ try {
 
   await area("top layer and modal <dialog> (6.13: D111/630-631, D99/504)", async () => {
     await topLayerChecks({ open, check, info, canned: false });
+  });
+
+  await area("6.14: guard on the top layer, shadow-root dialogs, icons in the modal (D112/663, 664, 666)", async () => {
+    await checks614({ open, check, info, canned: false });
   });
 } finally {
   await b.stop();

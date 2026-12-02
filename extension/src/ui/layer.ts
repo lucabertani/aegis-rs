@@ -11,43 +11,221 @@
 //   6.9). While the page has one open, the host goes INSIDE the most recent one, and back under `<html>` when
 //   it closes; the openings and closings are watched with a MutationObserver on the `open` attribute.
 //
+// Step 6.14 (D112):
+// - 663: the page's `<dialog>` may live in one of its shadow roots (web components), where the document's
+//   MutationObserver and `toggle` listener do not reach. The overlay hands its fields over (`anchor`); their
+//   flat-tree ancestors are searched for an open modal dialog, and every open shadow root on the way is watched
+//   like the document (`open` attribute, `toggle` of the page's popovers). Shared by every host of the document
+//   (`PageModals`), so the save bar follows the same dialog (665).
+// - 666: a `toggle` "closed" of our own host that we did not ask for (the page called `hidePopover()`, took the
+//   attribute away, a light dismiss) shows it again at once; the guard refuses to act while it is not open.
+//   A page that keeps closing it gets at most RESHOW_MAX re-shows a second, then none until the next action.
+//
 // None of this replaces `guard.ts`: the page can still move the host into an element of its own (which takes
 // it out of the top layer), hide the popover, or cancel its `beforetoggle`; then the host is drawn as before
 // 6.13 and the guard decides, as before. Where the Popover API or `:modal` is missing, the same.
 
-import { isOpenModal } from "./guard.ts";
+import { flatParent, isOpenModal } from "./guard.ts";
 
 /** Every host this content script made: their own `toggle` events must not make the others jump (a loop). */
 const ours = new WeakSet<EventTarget>();
+
+/** Re-shows after a `toggle` "closed" nobody here asked for: at most this many in RESHOW_WINDOW_MS. */
+const RESHOW_MAX = 10;
+const RESHOW_WINDOW_MS = 1000;
 
 interface PopoverHost extends HTMLElement {
   showPopover(): void;
   hidePopover(): void;
 }
 
-export class HostLayer {
-  readonly #doc: Document;
-  readonly #host: HTMLElement;
-  readonly #popover: boolean;
-  /** The page's open modal dialogs, oldest first (the last one is on top). */
-  #modals: HTMLDialogElement[] = [];
-  #observer: MutationObserver | null = null;
+/**
+ * Whether `node` is `ancestor` or inside it, in the flat tree (through shadow roots) and through same-origin
+ * frames (a field in an iframe that is inside the dialog is inside it).
+ */
+export function within(node: Node, ancestor: Element): boolean {
+  let n: Node | null = node;
+  while (n) {
+    if (n === ancestor) return true;
+    const parent: Element | null = flatParent(n);
+    if (parent) {
+      n = parent;
+      continue;
+    }
+    try {
+      n = n.ownerDocument?.defaultView?.frameElement ?? null;
+    } catch {
+      n = null;
+    }
+  }
+  return false;
+}
 
-  constructor(doc: Document, host: HTMLElement) {
-    this.#doc = doc;
-    this.#host = host;
-    ours.add(host);
-    this.#popover = typeof (host as Partial<PopoverHost>).showPopover === "function" && typeof (host as Partial<PopoverHost>).hidePopover === "function";
-    if (this.#popover) host.setAttribute("popover", "manual");
+type What = "modals" | "dom" | "raise";
+type Listener = (what: What) => void;
+
+/**
+ * The page's open modal dialogs of one document, for every host of that document (overlay and bar): the ones of
+ * the document itself (MutationObserver on `open`) and the ones in the shadow roots on the way to the fields the
+ * overlay was given. Also tells when the page opens a popover of its own (`toggle` to "open").
+ */
+class PageModals {
+  static readonly #all = new WeakMap<Document, PageModals>();
+
+  static of(doc: Document): PageModals {
+    let m = PageModals.#all.get(doc);
+    if (!m) {
+      m = new PageModals(doc);
+      PageModals.#all.set(doc, m);
+    }
+    return m;
   }
 
-  /** The page's open modal dialog the host belongs in now (the most recent one), or null. */
-  get modal(): HTMLDialogElement | null {
+  readonly #doc: Document;
+  readonly #listeners = new Set<Listener>();
+  readonly #anchors = new Map<object, readonly Element[]>();
+  /** Open modal dialogs, oldest first (the last one is on top). */
+  #modals: HTMLDialogElement[] = [];
+  #observer: MutationObserver | null = null;
+  #watched = new WeakSet<Node>();
+  #roots: ShadowRoot[] = [];
+  #running = false;
+
+  private constructor(doc: Document) {
+    this.#doc = doc;
+  }
+
+  /** The most recent open modal dialog, or null. */
+  get top(): HTMLDialogElement | null {
     for (let i = this.#modals.length - 1; i >= 0; i--) {
       const d = this.#modals[i];
       if (d && isOpenModal(d)) return d;
     }
     return null;
+  }
+
+  subscribe(fn: Listener): void {
+    this.#listeners.add(fn);
+    if (!this.#running) this.#start();
+  }
+
+  unsubscribe(fn: Listener): void {
+    this.#listeners.delete(fn);
+    if (this.#listeners.size === 0) this.#stop();
+  }
+
+  /** The fields of `owner` (step 6.14, 663): where to look for a modal dialog in the page's shadow roots. */
+  anchor(owner: object, fields: readonly Element[]): void {
+    if (fields.length === 0) this.#anchors.delete(owner);
+    else this.#anchors.set(owner, fields);
+    if (!this.#running) return;
+    const before = this.top;
+    this.#scanAnchors();
+    if (this.top !== before) this.#notify("modals");
+  }
+
+  #start(): void {
+    this.#running = true;
+    const win = this.#doc.defaultView;
+    // The dialogs already open, in tree order (their real order is not known).
+    for (const d of this.#doc.querySelectorAll("dialog")) if (isOpenModal(d)) this.#modals.push(d);
+    if (win && typeof win.MutationObserver === "function") this.#observer = new win.MutationObserver((records) => this.#onMutations(records));
+    this.#watch(this.#doc);
+    this.#scanAnchors();
+  }
+
+  #stop(): void {
+    this.#running = false;
+    this.#observer?.disconnect();
+    this.#observer = null;
+    this.#doc.removeEventListener("toggle", this.#onToggle, true);
+    for (const r of this.#roots) r.removeEventListener("toggle", this.#onToggle, true);
+    this.#roots = [];
+    this.#watched = new WeakSet();
+    this.#modals = [];
+  }
+
+  /** The document or one of its shadow roots: `open` of its dialogs, removals, and the page's popovers. */
+  #watch(root: Document | ShadowRoot): void {
+    if (this.#watched.has(root)) return;
+    this.#watched.add(root);
+    // `childList` too: a dialog (with the host inside) removed from the page while open.
+    this.#observer?.observe(root, { subtree: true, childList: true, attributes: true, attributeFilter: ["open"] });
+    root.addEventListener("toggle", this.#onToggle, true);
+    if (root !== this.#doc) this.#roots.push(root as ShadowRoot);
+  }
+
+  /** The flat-tree ancestors of the fields, in this document: their shadow roots are watched, an open modal dialog is taken. */
+  #scanAnchors(): void {
+    for (const fields of this.#anchors.values()) {
+      for (const field of fields) {
+        if (field.ownerDocument !== this.#doc || !field.isConnected) continue;
+        for (let el: Element | null = field; el; el = flatParent(el)) {
+          const root = el.getRootNode();
+          if (root !== this.#doc && root.nodeType === 11) this.#watch(root as ShadowRoot);
+          if (isOpenModal(el) && !this.#modals.includes(el)) this.#modals.push(el);
+        }
+      }
+    }
+  }
+
+  #onMutations(records: MutationRecord[]): void {
+    let dialogs = false;
+    for (const r of records) {
+      if (r.type !== "attributes") continue;
+      const d = r.target as Element;
+      if (d.localName !== "dialog") continue;
+      dialogs = true;
+      this.#modals = this.#modals.filter((x) => x !== d);
+      if (isOpenModal(d)) this.#modals.push(d as HTMLDialogElement);
+    }
+    this.#modals = this.#modals.filter((d) => isOpenModal(d));
+    this.#notify(dialogs ? "modals" : "dom");
+  }
+
+  readonly #onToggle = (e: Event): void => {
+    if (ours.has(e.target as EventTarget)) return;
+    if ((e as Event & { newState?: string }).newState === "closed") return;
+    this.#notify("raise");
+  };
+
+  #notify(what: What): void {
+    for (const fn of [...this.#listeners]) fn(what);
+  }
+}
+
+export class HostLayer {
+  readonly #doc: Document;
+  readonly #host: HTMLElement;
+  readonly #popover: boolean;
+  readonly #modals: PageModals;
+  /** Called after the host moved because the page's open modal dialog changed (the overlay filters its icons). */
+  readonly #onModal: (() => void) | null;
+  #attached = false;
+  /** Inside our own showPopover/hidePopover: the `toggle` events they fire (synchronously in tests) are ours. */
+  #busy = false;
+  #reshows: number[] = [];
+
+  constructor(doc: Document, host: HTMLElement, onModal?: () => void) {
+    this.#doc = doc;
+    this.#host = host;
+    this.#onModal = onModal ?? null;
+    this.#modals = PageModals.of(doc);
+    ours.add(host);
+    this.#popover = typeof (host as Partial<PopoverHost>).showPopover === "function" && typeof (host as Partial<PopoverHost>).hidePopover === "function";
+    if (this.#popover) {
+      host.setAttribute("popover", "manual");
+      // On the host itself: a `toggle` does not leave a shadow root, and the host may be in one (663).
+      host.addEventListener("toggle", this.#onOwnToggle);
+      // The attribute taken away or changed: Firefox closes the popover without a `toggle` (measured, 6.14).
+      const win = doc.defaultView;
+      if (win && typeof win.MutationObserver === "function") new win.MutationObserver(this.#onOwnToggle).observe(host, { attributes: true, attributeFilter: ["popover"] });
+    }
+  }
+
+  /** The page's open modal dialog the host belongs in now (the most recent one), or null. */
+  get modal(): HTMLDialogElement | null {
+    return this.#modals.top;
   }
 
   /** Whether the host is in the top layer now (tests, checks). */
@@ -60,49 +238,45 @@ export class HostLayer {
     }
   }
 
+  /** The fields the host draws on (step 6.14, 663): a modal dialog among their ancestors takes the host. */
+  anchor(fields: readonly Element[]): void {
+    this.#modals.anchor(this, fields);
+  }
+
   /** Puts the host where it belongs (the open modal dialog or `<html>`) and on top; starts watching the page. */
   attach(): void {
-    if (!this.#observer) this.#start();
+    if (!this.#attached) {
+      this.#attached = true;
+      this.#modals.subscribe(this.#onPage);
+    }
+    this.#reshows = []; // an action of the user or of the overlay: the re-shows start again
     this.#settle();
   }
 
   /** Takes the host out of the page and stops watching. */
   detach(): void {
-    this.#observer?.disconnect();
-    this.#observer = null;
-    this.#modals = [];
-    this.#doc.removeEventListener("toggle", this.#onToggle, true);
+    if (this.#attached) {
+      this.#attached = false;
+      this.#modals.unsubscribe(this.#onPage);
+    }
+    this.#modals.anchor(this, []);
     this.#hide();
     this.#host.remove();
   }
 
-  #start(): void {
-    const win = this.#doc.defaultView;
-    // The dialogs already open when the overlay appears, in tree order (their real order is not known).
-    for (const d of this.#doc.querySelectorAll("dialog")) if (isOpenModal(d)) this.#modals.push(d);
-    if (win && typeof win.MutationObserver === "function") {
-      this.#observer = new win.MutationObserver((records) => this.#onMutations(records));
-      // `childList` too: a dialog (with the host inside) removed from the page while open.
-      this.#observer.observe(this.#doc, { subtree: true, childList: true, attributes: true, attributeFilter: ["open"] });
+  readonly #onPage = (what: What): void => {
+    if (!this.#attached) return;
+    if (what === "raise") {
+      if (this.#host.isConnected) this.#show(true);
+      return;
     }
-    this.#doc.addEventListener("toggle", this.#onToggle, true);
-  }
-
-  #onMutations(records: MutationRecord[]): void {
-    for (const r of records) {
-      if (r.type !== "attributes") continue;
-      const d = r.target as Element;
-      if (d.localName !== "dialog") continue;
-      this.#modals = this.#modals.filter((x) => x !== d);
-      if (isOpenModal(d)) this.#modals.push(d);
-    }
-    this.#modals = this.#modals.filter((d) => isOpenModal(d));
     // A dialog opened or closed, or the host left the page (the open dialog it was in was removed). A host the
     // page moved into an element of its own is left to the guard, as before 6.13 (no tug of war with the page).
-    let dialogs = false;
-    for (const r of records) if (r.type === "attributes" && (r.target as Element).localName === "dialog") dialogs = true;
-    if (dialogs || !this.#host.isConnected) this.#settle();
-  }
+    if (what === "modals") {
+      this.#settle();
+      this.#onModal?.();
+    } else if (!this.#host.isConnected) this.#settle();
+  };
 
   /** Moves the host under the parent it belongs to (which takes it out of the top layer) and shows it again. */
   #settle(): void {
@@ -118,30 +292,46 @@ export class HostLayer {
   #show(raise: boolean): void {
     if (!this.#popover || !this.#host.isConnected) return;
     const host = this.#host as PopoverHost;
+    this.#busy = true;
     try {
+      // Taken away or changed by the page (an `auto` popover would close at the next click elsewhere).
+      if (host.getAttribute("popover") !== "manual") host.setAttribute("popover", "manual");
       if (this.onTop) {
         if (!raise) return;
         host.hidePopover();
       }
       host.showPopover();
     } catch {
-      // The page cancelled `beforetoggle`, or removed the attribute: the host is drawn as before 6.13.
+      // The page cancelled `beforetoggle`: the host is drawn as before 6.13, and the guard refuses to act (666).
+    } finally {
+      this.#busy = false;
     }
   }
 
   #hide(): void {
     if (!this.onTop) return;
+    this.#busy = true;
     try {
       (this.#host as PopoverHost).hidePopover();
     } catch {
       // Nothing to do: it is not shown.
+    } finally {
+      this.#busy = false;
     }
   }
 
-  readonly #onToggle = (e: Event): void => {
-    if (ours.has(e.target as EventTarget)) return;
-    if ((e as Event & { newState?: string }).newState === "closed") return;
-    if (!this.#host.isConnected) return;
-    this.#show(true);
+  /**
+   * A `toggle` of our own host, or a change of its `popover` attribute (666): if it is closed now (or no longer a
+   * manual popover) while it should be shown, the page did it: show it again at once. The state is read when the event arrives (browsers queue and merge `toggle` events), so our own
+   * hide-and-show (raise, move) is not mistaken for the page's.
+   */
+  readonly #onOwnToggle = (): void => {
+    if (this.#busy || !this.#attached || !this.#host.isConnected) return;
+    if (this.onTop && this.#host.getAttribute("popover") === "manual") return;
+    const now = Date.now();
+    this.#reshows = this.#reshows.filter((t) => now - t < RESHOW_WINDOW_MS);
+    if (this.#reshows.length >= RESHOW_MAX) return;
+    this.#reshows.push(now);
+    this.#show(false);
   };
 }
