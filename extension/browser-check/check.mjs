@@ -16,6 +16,7 @@ import { join } from "node:path";
 import { extensionRoot, launch, serve, sleep } from "./lib.mjs";
 import { topLayerChecks } from "./checks-613.mjs";
 import { checks614 } from "./checks-614.mjs";
+import { checks615 } from "./checks-615.mjs";
 import { ensureExtension, EXT_ID, Page } from "./page.mjs";
 import { jsdomCounts } from "./parity.mjs";
 
@@ -408,6 +409,20 @@ async function runBrowser(name, srv) {
 
     await area("6.14: guard on the top layer, shadow-root dialogs, icons in the modal (D112/663, 664, 666)", async () => {
       await checks614({
+        open: async (path) => {
+          const p = await Page.open(b.cdp, `${origin}${path}`);
+          await can(p, { logins: TWO });
+          return p;
+        },
+        check,
+        info,
+        canned: true,
+        calls,
+      });
+    });
+
+    await area("6.15: the page above our host in the top layer, fullscreen and popover ping-pong (D112/662)", async () => {
+      await checks615({
         open: async (path) => {
           const p = await Page.open(b.cdp, `${origin}${path}`);
           await can(p, { logins: TWO });

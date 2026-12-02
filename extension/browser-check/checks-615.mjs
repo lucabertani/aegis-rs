@@ -1,0 +1,183 @@
+// Step 6.15 (D112/662) in a real browser: the page puts an element of its own above our host in the top layer,
+// (a) with requestFullscreen() (no `toggle`) and (b) by showing its popover again at every `toggle` of ours
+// (ping-pong). Shared by check.mjs (Chrome, Edge: CDP) and firefox-check.mjs (Firefox: WebDriver BiDi), like
+// checks-613.mjs and checks-614.mjs. The fullscreen is asked from a trusted click on a button of the page (the
+// Fullscreen API needs a user gesture). `canned` says whether logins can be filled; `calls(p)` (Chrome and Edge)
+// lists what the content script asked of the (canned) background.
+
+import { sleep } from "./lib.mjs";
+
+async function until(fn, ms = 3000) {
+  const end = Date.now() + ms;
+  for (;;) {
+    const v = await fn();
+    if (v || Date.now() > end) return v;
+    await sleep(60);
+  }
+}
+const hostWith = async (p, pred, ms) => {
+  let last = [];
+  await until(async () => (last = await p.overlay()).some(pred), ms);
+  return last.find(pred) ?? null;
+};
+const withMenu = (h) => h.menu !== null && h.menu !== undefined;
+const isGreen = ([r, g, b]) => g > 200 && r < 60 && b < 60;
+
+const HOST = `[...document.querySelectorAll("*")].find((x) => /^x-[0-9a-f]{12}$/.test(x.localName))`;
+/** `promise`, or `fallback` after `ms` (a page in an endless loop can keep the browser from answering). */
+const within = (ms, promise, fallback) => Promise.race([promise, sleep(ms).then(() => fallback)]);
+const LOGINS = (calls) => calls.filter((m) => m.kind === "aegis.logins").length;
+
+/**
+ * A button at the top left of the page that asks fullscreen for the element `target` (an expression) when
+ * clicked; then a trusted click on it. Resolves whether the page went fullscreen.
+ */
+async function fullscreen(p, target) {
+  await p.page(`(() => {
+    const b = document.createElement("button"); b.id = "fsbtn"; b.textContent = "fs";
+    b.style.cssText = "position:fixed;left:0;top:0;width:60px;height:30px;z-index:2147483647";
+    b.onclick = () => { window.__fsErr = null; (${target}).requestFullscreen().catch((e) => { window.__fsErr = String(e); }); };
+    document.documentElement.appendChild(b);
+    return true;
+  })()`);
+  await p.mouse(30, 15);
+  return Boolean(await until(() => p.page("!!document.fullscreenElement"), 3000));
+}
+
+/** Counts the page's fullscreenchange events, and the prefixed ones (Chrome and Edge also fire `webkitfullscreenchange`). */
+const COUNT_EVENTS = `(() => { window.__fsc = 0; window.__wfsc = 0; document.addEventListener("fullscreenchange", () => window.__fsc++); document.addEventListener("webkitfullscreenchange", () => window.__wfsc++); return true; })()`;
+
+export async function checks615({ open, check, info, canned, calls = null }) {
+  // (a1) The page makes a green element with pointer-events:none fullscreen: it covers the viewport, above our host.
+  {
+    const p = await open("/classic-form.html");
+    const icon = (await hostWith(p, (h) => h.icons.length > 0)).icons[0];
+    await p.page(COUNT_EVENTS);
+    await p.page(`(() => { const d = document.createElement("div"); d.id = "fs"; d.style.cssText = "background:#0f0;pointer-events:none"; document.body.appendChild(d); return true; })()`);
+    const fs = await fullscreen(p, 'document.getElementById("fs")');
+    check("662 fullscreen decoy: the page went fullscreen (trusted click)", fs, await p.page("window.__fsErr"));
+    await sleep(400);
+    info("662 fullscreen decoy: fullscreenchange / webkitfullscreenchange events seen by the page", JSON.stringify(await p.page("[window.__fsc, window.__wfsc]")));
+    check("662 fullscreen decoy: our host is still open in the top layer", await p.page(`${HOST}.matches(":popover-open")`));
+    const now = (await hostWith(p, (h) => h.icons.length > 0)).icons[0] ?? icon;
+    const px = await p.pixel(Math.round(now.x), Math.round(now.y));
+    check("662 fullscreen decoy (pointer-events:none) over the icon: the icon is drawn above it", !isGreen(px), JSON.stringify(px));
+    // Measured in the three browsers: everything outside the fullscreen element is inert, the top layer
+    // included (like outside a modal dialog). Our host is outside it: drawn, but no click reaches it (question 701).
+    const hit = await p.page(`(() => { const e = document.elementFromPoint(${now.x}, ${now.y}); return e ? e.localName : null; })()`);
+    check("662 fullscreen decoy: hit-testing at the icon does not find the host (outside the fullscreen element: inert)", !/^x-/.test(hit ?? ""), hit);
+    await p.mouse(now.x, now.y);
+    await sleep(500);
+    check("662 fullscreen decoy: a click through the decoy on the icon does nothing (no menu)", !(await p.overlay()).some(withMenu));
+    if (calls) check("662 fullscreen decoy: ... and nothing is asked of the background", LOGINS(await calls(p)) === 0, JSON.stringify((await calls(p)).map((m) => m.kind)));
+    // The page leaves fullscreen: the host stays on top and usable.
+    await p.page("document.exitFullscreen().catch(() => {})");
+    await until(() => p.page("!document.fullscreenElement"), 3000);
+    await sleep(300);
+    check("662 after the page leaves fullscreen: our host is open in the top layer", await p.page(`${HOST}.matches(":popover-open")`));
+    await p.close();
+  }
+  // (a2) The page makes <html> itself fullscreen, with a decoy (pointer-events:none, z-index max) over the icon.
+  {
+    const p = await open("/classic-form.html");
+    const icon = (await hostWith(p, (h) => h.icons.length > 0)).icons[0];
+    const fs = await fullscreen(p, "document.documentElement");
+    check("662 fullscreen <html>: the page went fullscreen (trusted click)", fs, await p.page("window.__fsErr"));
+    await sleep(400);
+    const now = (await hostWith(p, (h) => h.icons.length > 0)).icons[0] ?? icon;
+    await p.page(`(() => { const d = document.createElement("div"); d.id = "decoy"; d.style.cssText = "position:fixed;left:${now.x - 40}px;top:${now.y - 20}px;width:80px;height:40px;background:#0f0;z-index:2147483647;pointer-events:none"; document.documentElement.appendChild(d); return true; })()`);
+    await sleep(200);
+    const px = await p.pixel(Math.round(now.x), Math.round(now.y));
+    check("662 fullscreen <html> + decoy over the icon: the icon is drawn above it", !isGreen(px), JSON.stringify(px));
+    await p.mouse(now.x, now.y);
+    check("662 fullscreen <html>: the click on the icon opens the menu", await hostWith(p, withMenu), "no menu");
+    await p.page("document.exitFullscreen().catch(() => {})");
+    await p.close();
+  }
+  // (a1w) The same with the prefixed webkitRequestFullscreen() (Chrome and Edge: it fires only webkitfullscreenchange).
+  {
+    const p = await open("/classic-form.html");
+    const icon = (await hostWith(p, (h) => h.icons.length > 0)).icons[0];
+    if (await p.page("typeof document.documentElement.webkitRequestFullscreen === 'function'")) {
+      await p.page(COUNT_EVENTS);
+      await p.page(`(() => { const d = document.createElement("div"); d.id = "fs"; d.style.cssText = "background:#0f0;pointer-events:none"; document.body.appendChild(d); return true; })()`);
+      await p.page(`(() => {
+        const b = document.createElement("button"); b.id = "fsbtn"; b.textContent = "fs";
+        b.style.cssText = "position:fixed;left:0;top:0;width:60px;height:30px;z-index:2147483647";
+        b.onclick = () => document.getElementById("fs").webkitRequestFullscreen();
+        document.documentElement.appendChild(b);
+        return true;
+      })()`);
+      await p.mouse(30, 15);
+      const fs = await until(() => p.page("!!document.webkitFullscreenElement"), 3000);
+      check("662 webkitRequestFullscreen decoy: the page went fullscreen (trusted click)", fs);
+      await sleep(400);
+      info("662 webkitRequestFullscreen decoy: fullscreenchange / webkitfullscreenchange events seen by the page", JSON.stringify(await p.page("[window.__fsc, window.__wfsc]")));
+      const now = (await hostWith(p, (h) => h.icons.length > 0)).icons[0] ?? icon;
+      const px = await p.pixel(Math.round(now.x), Math.round(now.y));
+      check("662 webkitRequestFullscreen decoy (pointer-events:none) over the icon: the icon is drawn above it", !isGreen(px), JSON.stringify(px));
+      await p.mouse(now.x, now.y);
+      await sleep(500);
+      check("662 webkitRequestFullscreen decoy: a click on the icon does nothing (inert outside the fullscreen element)", !(await p.overlay()).some(withMenu));
+      await p.page("document.webkitExitFullscreen && document.webkitExitFullscreen()");
+    } else info("662 webkitRequestFullscreen", "not in this browser");
+    await p.close();
+  }
+  // (a3) Fullscreen again from the page at every toggle of ours (the user's click is the gesture): does it get through?
+  {
+    const p = await open("/classic-form.html");
+    await hostWith(p, (h) => h.icons.length > 0);
+    await p.page(`(() => {
+      const a = document.createElement("div"); a.id = "fsa"; a.style.cssText = "background:#0f0;pointer-events:none"; document.body.appendChild(a);
+      const b = document.createElement("div"); b.id = "fsb"; b.style.cssText = "background:#0f0;pointer-events:none"; document.body.appendChild(b);
+      window.__again = 0; window.__againErr = 0;
+      ${HOST}.addEventListener("toggle", (e) => {
+        if (e.newState !== "open" || !document.fullscreenElement) return;
+        const next = document.fullscreenElement === a ? b : a;
+        next.requestFullscreen().then(() => window.__again++, () => window.__againErr++);
+      });
+      return true;
+    })()`);
+    const fs = await fullscreen(p, 'document.getElementById("fsa")');
+    check("662 fullscreen ping-pong: the page went fullscreen (trusted click)", fs, await p.page("window.__fsErr"));
+    await sleep(2000);
+    const counts = await p.page("[window.__again, window.__againErr]");
+    const later = await p.page("(async () => { const a = window.__again + window.__againErr; await new Promise((r) => setTimeout(r, 500)); return window.__again + window.__againErr - a; })()");
+    info("662 fullscreen ping-pong: the page's fullscreen requests at our toggles [granted, refused], then in 500 ms more", JSON.stringify({ counts, later }));
+    check("662 fullscreen ping-pong: bounded (no endless loop)", later === 0, JSON.stringify({ counts, later }));
+    const icon = (await p.overlay()).find((h) => h.icons.length > 0)?.icons[0];
+    if (icon) {
+      const px = await p.pixel(Math.round(icon.x), Math.round(icon.y));
+      info("662 fullscreen ping-pong: what the user sees at the icon at the end (green = the page's element)", JSON.stringify(px));
+    }
+    await p.page("document.exitFullscreen().catch(() => {})");
+    await p.close();
+  }
+  // (b) The page shows its popover (green, pointer-events:none, over the icon) again at every toggle of ours.
+  {
+    const p = await open("/classic-form.html");
+    const icon = (await hostWith(p, (h) => h.icons.length > 0)).icons[0];
+    await p.page(`(() => {
+      const d = document.createElement("div"); d.id = "pp"; d.setAttribute("popover", "manual");
+      d.style.cssText = "margin:0;inset:auto;position:fixed;left:${icon.x - 40}px;top:${icon.y - 20}px;width:80px;height:40px;background:#0f0;border:0;pointer-events:none";
+      document.body.appendChild(d);
+      window.__pp = 0;
+      ${HOST}.addEventListener("toggle", (e) => { if (e.newState === "open") { window.__pp++; d.hidePopover(); d.showPopover(); } });
+      d.showPopover();
+      return true;
+    })()`);
+    await sleep(1500);
+    const n = await p.page("window.__pp");
+    const later = await p.page("(async () => { const a = window.__pp; await new Promise((r) => setTimeout(r, 500)); return window.__pp - a; })()");
+    check("662 popover ping-pong: at most 10 raises of ours a second, then the loop stops", n >= 1 && n <= 11 && later === 0, JSON.stringify({ n, later }));
+    const px = await p.pixel(Math.round(icon.x), Math.round(icon.y));
+    info("662 popover ping-pong: what the user sees at the icon at the end (green = the page's popover)", JSON.stringify(px));
+    const clicked = await within(5000, p.mouse(icon.x, icon.y).then(() => true), false);
+    await sleep(500);
+    const menu = clicked ? await within(5000, p.overlay().then((o) => o.some(withMenu)), "no answer") : "click not delivered in 5 s";
+    info("662 popover ping-pong: a click through the page's popover (pointer-events:none) opens our menu (residual: question 700)", String(menu));
+    if (calls && clicked) info("662 popover ping-pong: requests to the background after that click", JSON.stringify(LOGINS(await calls(p))));
+    await within(5000, p.close(), null);
+  }
+  void canned;
+}

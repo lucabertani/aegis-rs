@@ -62,7 +62,7 @@ Nessun problema trovato nelle regole di corrispondenza (D20/D50), nel trattament
 
 **Scenario.** Come S1, con l'esca opaca sopra al menu invece della pagina trasparente: l'utente crede di cliccare "Continua" e sceglie una voce.
 
-**Proposta.** Domanda 611. **Stato dopo il 6.13:** vedi §10.
+**Proposta.** Domanda 611. **Stato dopo il 6.13:** vedi §10 (poi §11 per il 6.14 e §12 per il 6.15).
 
 ### S3 — Compilazione immediata su un sottodominio o su `http` (Media; domanda 610)
 
@@ -240,3 +240,16 @@ Dettagli ed esiti in `docs/browser-check-6.9.md` §8.
 **664.** Con un dialog modale aperto le icone dei campi inerti fuori dal dialog non sono disegnate e non agiscono.
 
 **Test.** `extension/test/top-layer-614.test.ts` (15); `extension/browser-check/checks-614.mjs` (Chrome, Edge, Firefox).
+
+
+## 12. Step 6.15: fullscreen e ping-pong dei popover (D112/662)
+
+Dettagli, misure ed esiti in `docs/browser-check-6.9.md` §9.
+
+**Cosa è cambiato.** `layer.ts`: a `fullscreenchange` o `webkitfullscreenchange` di ingresso l'host è ri-mostrato (torna sopra l'elemento a schermo intero); i raise sono limitati a 10 al secondo, come le ri-mostrate della 670, così il ping-pong con la pagina si ferma (prima: decine di migliaia di giri al secondo, scheda che in Chrome ed Edge non rispondeva più agli input).
+
+**S2, fullscreen (non sfruttabile per i clic, misurato).** Fuori dall'elemento a schermo intero tutto è inerte nei tre browser, anche il top layer: un'esca a schermo intero con `pointer-events: none` non porta il clic all'overlay, né prima né dopo il 6.15. Con `<html>` a schermo intero l'host è dentro e funziona come prima. Effetto visibile del 6.15: le icone sono disegnate sopra l'elemento a schermo intero ma non agiscono (domanda 701).
+
+**S2, ping-pong di popover (residuo, misurato).** Dopo 10 giri la pagina resta sopra; un suo popover-esca con `pointer-events: none` fa arrivare il clic all'icona (menu aperto, voci chieste al background) nei tre browser. Il guard non lo vede (l'host è `:popover-open`). Rifiutare i clic in quello stato non è stato implementato: domanda **700** (raccomandato: il guard rifiuta finché un raise è stato negato dal limite). Limite dei raise: domanda 702.
+
+**Test.** `extension/test/top-layer-615.test.ts` (8); `extension/browser-check/checks-615.mjs` (Chrome, Edge, Firefox).

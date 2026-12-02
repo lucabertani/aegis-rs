@@ -4,6 +4,8 @@
 // `:popover-open`, `showModal()` / `show()` / `close()` with the `open` attribute, `:modal`, and the top layer
 // as an ordered list (the last element is drawn above the others). A node that leaves the document leaves the
 // top layer. Taking the `popover` attribute away or changing it closes the popover. `toggle` events are fired synchronously (the browsers queue them: the order is the same).
+// `requestFullscreen()` / `document.exitFullscreen()` with `document.fullscreenElement` and a synchronous
+// `fullscreenchange` (step 6.15; no user gesture needed here).
 // What it cannot show (inertness, painting, hit-testing) is checked in the real browsers.
 
 import type { JSDOM } from "jsdom";
@@ -115,6 +117,38 @@ export function installTopLayer(win: Win): TopLayer {
     if (selector === ":popover-open") return popoverOpen.has(this) && this.isConnected;
     if (selector === ":modal") return modal.has(this) && this.isConnected && this.hasAttribute("open");
     return matches.call(this, selector);
+  };
+  // Fullscreen (step 6.15): the element enters the top layer on top, and `fullscreenchange` is fired at it (bubbles, composed).
+  const doc = win.document;
+  let fullscreen: Element | null = null;
+  Object.defineProperty(doc, "fullscreenElement", { configurable: true, get: () => (fullscreen?.isConnected ? fullscreen : null) });
+  const fsChange = (el: Element) => {
+    const target = el.isConnected ? el : doc;
+    target.dispatchEvent(new win.Event("fullscreenchange", { bubbles: true, composed: true }));
+  };
+  Object.defineProperty(doc, "webkitFullscreenElement", { configurable: true, get: () => (fullscreen?.isConnected ? fullscreen : null) });
+  const enter = (el: Element, type: string) => {
+    prune();
+    if (fullscreen) remove(fullscreen);
+    fullscreen = el;
+    layer.push(el);
+    el.dispatchEvent(new win.Event(type, { bubbles: true, composed: true }));
+  };
+  eproto.requestFullscreen = function (this: Element) {
+    enter(this, "fullscreenchange");
+    return Promise.resolve();
+  };
+  // Chrome and Edge: the prefixed call fires only `webkitfullscreenchange`.
+  eproto.webkitRequestFullscreen = function (this: Element) {
+    enter(this, "webkitfullscreenchange");
+  };
+  (doc as unknown as Record<string, unknown>).exitFullscreen = () => {
+    const el = fullscreen;
+    if (!el) return Promise.resolve();
+    fullscreen = null;
+    remove(el);
+    fsChange(el);
+    return Promise.resolve();
   };
   return state;
 }
