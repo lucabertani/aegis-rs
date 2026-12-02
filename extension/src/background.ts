@@ -6,6 +6,7 @@ import { onCommand } from "./commands.ts";
 import { Gateway } from "./gateway.ts";
 import { Connection, HOST_NAME, appStateAfter, type AppState, type NativePort } from "./native.ts";
 import { indexedDbStore, pairingStorage } from "./pairing-store.ts";
+import { Passkeys } from "./passkeys.ts";
 import { POPUP_CHANGED } from "./popup-protocol.ts";
 import { PopupService, fromExtensionPage, type PairingWatch } from "./popup-service.ts";
 import { sessionOnce } from "./once.ts";
@@ -89,6 +90,9 @@ const gateway = new Gateway({
   push: (target, push) => chrome.tabs.sendMessage(target.tabId, push, { frameId: target.frameId }),
 });
 chrome.tabs.onRemoved.addListener((tabId) => gateway.forgetTab(tabId));
+
+// Passkeys (step 7.3): `navigator.credentials.create/get` of the top frames, relayed by passkey-relay.js.
+const passkeys = new Passkeys({ connect: connection, extensionId: chrome.runtime.id });
 // A page finished loading: a proposal to save the credentials just submitted is drawn there (step 6.6).
 // `status` is delivered without the `tabs` permission (the URL is not, and is not used).
 chrome.tabs.onUpdated.addListener((tabId, changeInfo) => {
@@ -141,6 +145,14 @@ chrome.runtime.onMessage.addListener((message: unknown, sender, sendResponse) =>
     popup.handle(message, sender).then(
       (reply) => sendResponse(reply),
       () => sendResponse({ conn: "error", state: "error" }),
+    );
+    return true;
+  }
+  // Passkey requests of the relay (step 7.3); the URL is the sender's. Malformed or not served: the browser's authenticator.
+  if (typeof message === "object" && message !== null && (message as { kind?: unknown }).kind === "aegis.passkey") {
+    passkeys.handle(message, sender).then(
+      (reply) => sendResponse(reply ?? { state: "fallback" }),
+      () => sendResponse({ state: "fallback" }),
     );
     return true;
   }

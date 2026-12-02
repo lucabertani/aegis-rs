@@ -38,6 +38,7 @@ const nonceS = hex(v.server_nonce);
 const json = (s: string): unknown => JSON.parse(s);
 
 const ENTRY = "12345678-9abc-def0-0123-456789abcdef";
+const range = (from: number, to: number) => Uint8Array.from({ length: to - from }, (_, i) => from + i);
 const URL_ = "https://example.com/login";
 
 test("the pairing code matches Rust", async () => {
@@ -85,6 +86,21 @@ test("open, requests and responses match Rust", async () => {
     { type: "get_logins", url: URL_ },
     { type: "get_credentials", url: URL_, entry: ENTRY },
     { type: "check_password", url: URL_, entry: ENTRY, password: "hunter2" },
+    // Step 7.3: what src/passkeys.ts sends.
+    {
+      type: "passkey_create",
+      url: URL_,
+      rp_id: "example.com",
+      rp_name: "Example",
+      user_id: toBase64(new Uint8Array([1, 2, 3, 4])),
+      user_name: "alice",
+      challenge: toBase64(range(0, 16)),
+      algorithms: ["-7", "-257"],
+      exclude: [toBase64(new Uint8Array(16).fill(9))],
+      user_verification: "required",
+      cross_origin: false,
+    },
+    { type: "passkey_get", url: URL_, challenge: toBase64(range(16, 32)), allow: [], user_verification: "preferred", cross_origin: false },
   ];
   assert.equal(requests.length, v.client_requests.length);
   for (const [i, request] of requests.entries()) {
@@ -99,6 +115,23 @@ test("open, requests and responses match Rust", async () => {
     { type: "logins", logins: [{ entry: ENTRY, title: "Example", username: "alice", match: "path", totp: true }] },
     { type: "credentials", entry: ENTRY, username: "alice", password: "hunter2" },
     { type: "password_checked", entry: ENTRY, same: true },
+    {
+      type: "passkey_created",
+      credential_id: new Uint8Array(16).fill(0x11),
+      client_data_json: new TextEncoder().encode('{"type":"webauthn.create"}'),
+      authenticator_data: new Uint8Array(37).fill(0x22),
+      attestation_object: new Uint8Array(8).fill(0x33),
+      public_key: new Uint8Array(91).fill(0x44),
+      algorithm: -7,
+    },
+    {
+      type: "passkey_asserted",
+      credential_id: new Uint8Array(16).fill(0x11),
+      client_data_json: new TextEncoder().encode('{"type":"webauthn.get"}'),
+      authenticator_data: new Uint8Array(37).fill(0x22),
+      signature: new Uint8Array(70).fill(0x55),
+      user_handle: new Uint8Array([1, 2, 3, 4]),
+    },
   ];
   assert.equal(expected.length, v.server_responses.length);
   for (const [i, response] of expected.entries()) {

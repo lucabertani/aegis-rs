@@ -24,6 +24,11 @@ export const ERROR_CODES = [
   "not_implemented",
   "busy",
   "internal",
+  // Passkeys (docs/protocol.md §5.2).
+  "not_allowed",
+  "no_credentials",
+  "not_supported",
+  "excluded",
   "app_unavailable",
 ] as const;
 export type ErrorCode = (typeof ERROR_CODES)[number];

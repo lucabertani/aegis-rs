@@ -15,6 +15,7 @@ import { join } from "node:path";
 
 import { extensionRoot, launch, serve, sleep } from "./lib.mjs";
 import { topLayerChecks } from "./checks-613.mjs";
+import { chromePasskeyChecks } from "./checks-passkey.mjs";
 import { ensureExtension, EXT_ID, Page } from "./page.mjs";
 import { jsdomCounts } from "./parity.mjs";
 
@@ -403,6 +404,10 @@ async function runBrowser(name, srv) {
       check("icon of a field inside a modal dialog is clickable (was not, before 6.13)", opened?.menu, `elementFromPoint=${hit}`);
       await p.screenshot(join(process.env.AEGIS_CHECK_OUT ?? tmpdir(), `modal-${name}.png`)).catch(() => {});
       await p.close();
+    });
+
+    await area("passkeys (7.3): page script, relay, background; app absent or canned", async () => {
+      await chromePasskeyChecks({ open: (path) => Page.open(b.cdp, `${origin}${path}`), origin, check, info });
     });
   } finally {
     await b.stop();

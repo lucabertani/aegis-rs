@@ -13,6 +13,7 @@ import { join } from "node:path";
 
 import { FxPage, installExtension, launchFirefox } from "./bidi.mjs";
 import { guardChecks, topLayerChecks } from "./checks-613.mjs";
+import { firefoxPasskeyChecks } from "./checks-passkey.mjs";
 import { extensionRoot, serve, sleep } from "./lib.mjs";
 import { jsdomCounts } from "./parity.mjs";
 
@@ -124,6 +125,10 @@ try {
 
   await area("top layer and modal <dialog> (6.13: D111/630-631, D99/504)", async () => {
     await topLayerChecks({ open, check, info, canned: false });
+  });
+
+  await area("passkeys (7.3): page script, relay, background; no app", async () => {
+    await firefoxPasskeyChecks({ open, origin: srv.origin, check, info });
   });
 } finally {
   await b.stop();

@@ -32,7 +32,7 @@ export interface Sender {
 
 /** The part of `Connection` used here. */
 export interface Link {
-  request(request: Request): Promise<Response>;
+  request(request: Request, options?: { timeoutMs?: number }): Promise<Response>;
 }
 
 export interface Target {
