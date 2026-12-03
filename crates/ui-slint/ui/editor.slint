@@ -701,21 +701,15 @@ export component EditorScreen inherits Rectangle {
     property <bool> tags-touched: false;
     property <int> tag-count: EditorState.tags.length;
     // The one-time password section swaps its controls (set up, then settings): the keyboard
-    // would be nowhere, so it goes to an anchor of the section a moment later.
+    // would be nowhere, so it goes a moment later to the code button (after set up) or to the
+    // address field (after remove).
     property <int> totp-state: EditorState.totp-state;
     property <bool> totp-touched: false;
+    property <bool> totp-pending: false;
     changed totp-state => {
         if root.totp-touched {
             root.totp-touched = false;
-            totp-timer.running = true;
-        }
-    }
-    totp-timer := Timer {
-        interval: 50ms;
-        running: false;
-        triggered => {
-            self.running = false;
-            totp-anchor.focus();
+            root.totp-pending = true;
         }
     }
     // (the keyboard is lost while the form lays itself out again, so it is given back a moment
@@ -1384,11 +1378,6 @@ export component EditorScreen inherits Rectangle {
                             text: EditorState.t.totp;
                         }
                         Separator { }
-                        totp-anchor := FocusScope {
-                            width: 0px;
-                            height: 0px;
-                            focus-on-tab-navigation: false;
-                        }
                         if EditorState.totp-state == 2: Text {
                             text: EditorState.t.totp-invalid;
                             color: Skin.danger;
@@ -1397,7 +1386,15 @@ export component EditorScreen inherits Rectangle {
                         }
                         if EditorState.totp-state != 1: HorizontalLayout {
                             spacing: Skin.space-m;
-                            PasswordField {
+                            Timer {
+                                interval: 50ms;
+                                running: root.totp-pending;
+                                triggered => {
+                                    root.totp-pending = false;
+                                    totp-input-field.focus();
+                                }
+                            }
+                            totp-input-field := PasswordField {
                                 horizontal-stretch: 1;
                                 text <=> EditorState.totp-input;
                                 revealed <=> EditorState.totp-input-revealed;
@@ -1431,7 +1428,15 @@ export component EditorScreen inherits Rectangle {
                             HorizontalLayout {
                                 spacing: Skin.space-m;
                                 alignment: start;
-                                Button {
+                                Timer {
+                                    interval: 50ms;
+                                    running: root.totp-pending;
+                                    triggered => {
+                                        root.totp-pending = false;
+                                        totp-code-button.focus();
+                                    }
+                                }
+                                totp-code-button := Button {
                                     text: EditorState.totp-code-shown ? EditorState.t.hide : EditorState.t.totp-show-code;
                                     icon: EditorState.totp-code-shown ? IconName.hide : IconName.show;
                                     changed has-focus => {

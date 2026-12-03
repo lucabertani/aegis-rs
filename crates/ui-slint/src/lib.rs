@@ -323,6 +323,23 @@ mod tests {
     }
 
     #[test]
+    fn no_hidden_stop_in_the_tab_ring_of_settings_and_the_totp_focus_goes_to_a_control() {
+        let settings = include_str!("../ui/settings.slint");
+        for name in ["SettingsScreen", "AboutScreen"] {
+            let screen = component(settings, name);
+            let scope = screen.find("FocusScope {").expect("focus scope");
+            let head = &screen[scope..scope + 200];
+            assert!(head.contains("focus-on-tab-navigation: false;"), "{name}");
+        }
+        let editor = include_str!("../ui/editor.slint");
+        assert!(!editor.contains("totp-anchor"));
+        assert!(editor.contains("totp-code-button.focus();"));
+        assert!(editor.contains("totp-input-field.focus();"));
+        assert!(editor.contains("totp-input-field := PasswordField"));
+        assert!(editor.contains("totp-code-button := Button"));
+    }
+
+    #[test]
     fn the_unlock_loader_runs_only_while_busy() {
         let unlock = include_str!("../ui/unlock.slint");
         // every use of the loader and of the button's spinner is under `if root.busy`
