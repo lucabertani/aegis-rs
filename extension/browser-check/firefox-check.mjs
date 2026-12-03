@@ -17,6 +17,7 @@ import { guardChecks, topLayerChecks } from "./checks-613.mjs";
 import { checks614 } from "./checks-614.mjs";
 import { firefoxPasskeyChecks } from "./checks-passkey.mjs";
 import { checks615 } from "./checks-615.mjs";
+import { checks617 } from "./checks-617.mjs";
 import { extensionRoot, serve, sleep } from "./lib.mjs";
 import { jsdomCounts } from "./parity.mjs";
 
@@ -151,6 +152,10 @@ try {
 
   await area("6.15: the page above our host in the top layer, fullscreen and popover ping-pong (D112/662)", async () => {
     await checks615({ open, check, info, canned: false });
+  });
+
+  await area("6.17: fullscreen takes the host inside, the popup's fill prefers the modal (D113/671, 701)", async () => {
+    await checks617({ open, check, info, canned: false });
   });
 } finally {
   await b.stop();

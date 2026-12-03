@@ -288,3 +288,33 @@ Test jsdom: 312 → 320 (8 nuovi in `test/top-layer-616.test.ts`: clic rifiutato
 ### 10.4 Non provato
 
 La barra di salvataggio coperta solo nei test jsdom (nei browser veri la prova è sull'icona e sul menu); siti veri; finestra visibile; ping-pong con il fullscreen insieme al clic (col fullscreen il clic non arriva comunque, §9); tastiera nei browser veri con l'host coperto (Invio coperto solo in jsdom).
+
+
+## 11. Step 6.17: fullscreen e riempimento dal popup (D113/671, 701)
+
+### 11.1 Cosa è cambiato
+
+- **701 (opzione C).** A schermo intero (Fullscreen API, anche `webkit*`) l'host va DENTRO l'elemento a schermo intero, come per i dialog modali (6.13/6.14), e disegna solo le icone dei campi lì dentro (`HostLayer.scope`, `layer.ts`); all'uscita torna sotto `<html>` (o nel dialog aperto). Il guard accetta come genitore anche l'elemento a schermo intero, ma solo finché è davvero quello della pagina (`fullscreenTarget` in `guard.ts`: cerca l'elemento vero attraverso le shadow root aperte). L'ingresso è limitato come un raise (10 al secondo): una pagina che richiede il fullscreen a ogni `toggle` nostro non crea un ping-pong (l'host resta dov'è e "coperto", 6.16).
+- **Elemento che non può contenere figli** (`<video>`, `<audio>`, `<img>`, `<canvas>`, `<iframe>`, `<embed>`, `<object>`, elementi void, non-HTML come `<svg>`, host di una shadow root aperta senza `<slot>` predefinito: `canHold`): nessun overlay. L'host è chiuso (`blocked`; anche la barra di salvataggio sparisce) e torna quando la pagina esce dal fullscreen. Domanda 741.
+- **Fullscreen e dialog modale insieme.** Vince il dialog (rende inerte tutto il resto, anche l'elemento a schermo intero), salvo che l'elemento a schermo intero sia dentro il dialog (un player in un dialog): allora vince l'elemento. Domanda 740.
+- **671 (opzione B).** Il riempimento chiesto dal popup senza campo a fuoco prende il primo gruppo (login o codice) dentro `scope` (dialog modale aperto o elemento a schermo intero), con la stessa ricerca delle icone (antenati composti, shadow root aperte); il campo a fuoco decide sempre. Se dentro non c'è nessun gruppo: `no_fields`, senza chiedere nulla al background (domanda 743).
+
+### 11.2 Misure (Chrome, Edge, Firefox; `checks-617.mjs`)
+
+- Fullscreen di un `<div>` con un login: host dentro il div, 2 icone (solo quelle dei suoi campi, dentro il div sullo schermo), hit-testing sull'icona trova l'host (non più inerte), il clic apre il menu e chiede i login; all'uscita host sotto `<html>`, 4 icone. Uguale con `webkitRequestFullscreen()` (Chrome, Edge; Firefox non l'ha).
+- Fullscreen di un `<video>`: nessuna icona, host non `:popover-open`, un clic al centro non fa nulla; all'uscita tutto torna.
+- Un'esca a schermo intero (`checks-615.mjs` a1, a1w): l'host è dentro l'esca, nessuna icona disegnata (il pixel è verde), il clic dove era l'icona non fa nulla.
+- Dialog modale aperto e un elemento FUORI dal dialog a schermo intero: l'host resta nel dialog. Chrome ed Edge: l'icona del dialog funziona (hit-testing trova l'host, il menu si apre). Firefox: il dialog diventa inerte (hit-testing trova il `<div>` a schermo intero, nessun menu): le icone sono disegnate ma non agiscono (domanda 744).
+- Un elemento DENTRO il dialog a schermo intero: host dentro l'elemento, 2 icone, il menu si apre; all'uscita l'host torna nel dialog.
+- Riempimento dal popup (`aegis.fill` inviato al tab dal background, solo Chrome ed Edge): con il dialog aperto e nessun campo a fuoco riempie il gruppo del dialog e non quello della pagina; durante il fullscreen di un `<div>` riempie i campi dentro.
+
+### 11.3 Domande aperte (740-744)
+
+Vedi PLAN.md (tabella "Domande aperte").
+
+### 11.4 Non provato
+
+- Fullscreen di un elemento in una shadow root CHIUSA (non si vede dal documento: l'host finirebbe nell'host della shadow root, dove si disegna solo se c'è uno slot): domanda 742. Con una shadow root aperta c'è solo il test jsdom (`fullscreenTarget` con un finto `fullscreenElement`), non una misura nei browser.
+- Barra di salvataggio a schermo intero in un browser vero (usa lo stesso `HostLayer`; coperta solo dai test dell'host dell'overlay).
+- Riempimento dal popup in Firefox (nessun modo di inviare `aegis.fill` alla pagina dal runner BiDi); coperto dai test jsdom e dalle misure in Chrome ed Edge.
+- Frame (iframe) a schermo intero con campi nell'iframe.

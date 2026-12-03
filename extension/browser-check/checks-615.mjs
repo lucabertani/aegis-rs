@@ -1,5 +1,5 @@
 // Step 6.15 (D112/662) in a real browser: the page puts an element of its own above our host in the top layer,
-// (a) with requestFullscreen() (no `toggle`) and (b) by showing its popover again at every `toggle` of ours
+// (a) with requestFullscreen() (no `toggle`; since step 6.17 the host goes inside that element: the scenarios below say what the user sees then) and (b) by showing its popover again at every `toggle` of ours
 // (ping-pong); step 6.16 (D113/700): the clicks refused while the page is above. Shared by check.mjs (Chrome, Edge: CDP) and firefox-check.mjs (Firefox: WebDriver BiDi), like
 // checks-613.mjs and checks-614.mjs. The fullscreen is asked from a trusted click on a button of the page (the
 // Fullscreen API needs a user gesture). `canned` says whether logins can be filled; `calls(p)` (Chrome and Edge)
@@ -59,13 +59,14 @@ export async function checks615({ open, check, info, canned, calls = null }) {
     await sleep(400);
     info("662 fullscreen decoy: fullscreenchange / webkitfullscreenchange events seen by the page", JSON.stringify(await p.page("[window.__fsc, window.__wfsc]")));
     check("662 fullscreen decoy: our host is still open in the top layer", await p.page(`${HOST}.matches(":popover-open")`));
-    const now = (await hostWith(p, (h) => h.icons.length > 0)).icons[0] ?? icon;
+    // Measured in the three browsers (6.15): everything outside the fullscreen element is inert, the top layer
+    // included (like outside a modal dialog). Since 6.17 (question 701) the host goes INSIDE the fullscreen element
+    // and draws only the icons of the fields there: the decoy has none, so no icon is drawn over it at all.
+    check("701 fullscreen decoy: the host moved inside the decoy", await until(async () => (await p.page(`(() => { const h = ${HOST}; return !!h && h.parentNode === document.getElementById("fs"); })()`))), "not inside");
+    check("701 fullscreen decoy: no icon is drawn (no field of the page is inside it)", (await p.overlay()).every((h) => h.icons.length === 0), JSON.stringify(await p.overlay()));
+    const now = icon;
     const px = await p.pixel(Math.round(now.x), Math.round(now.y));
-    check("662 fullscreen decoy (pointer-events:none) over the icon: the icon is drawn above it", !isGreen(px), JSON.stringify(px));
-    // Measured in the three browsers: everything outside the fullscreen element is inert, the top layer
-    // included (like outside a modal dialog). Our host is outside it: drawn, but no click reaches it (question 701).
-    const hit = await p.page(`(() => { const e = document.elementFromPoint(${now.x}, ${now.y}); return e ? e.localName : null; })()`);
-    check("662 fullscreen decoy: hit-testing at the icon does not find the host (outside the fullscreen element: inert)", !/^x-/.test(hit ?? ""), hit);
+    check("701 fullscreen decoy: the decoy (green) is what the user sees where the icon was: nothing of ours looks clickable", isGreen(px), JSON.stringify(px));
     await p.mouse(now.x, now.y);
     await sleep(500);
     check("662 fullscreen decoy: a click through the decoy on the icon does nothing (no menu)", !(await p.overlay()).some(withMenu));
@@ -75,6 +76,7 @@ export async function checks615({ open, check, info, canned, calls = null }) {
     await until(() => p.page("!document.fullscreenElement"), 3000);
     await sleep(300);
     check("662 after the page leaves fullscreen: our host is open in the top layer", await p.page(`${HOST}.matches(":popover-open")`));
+    check("701 after the page leaves fullscreen: the host is back under <html>, the icons are back", (await p.page(`${HOST}.parentNode === document.documentElement`)) && Boolean(await hostWith(p, (h) => h.icons.length > 0)));
     await p.close();
   }
   // (a2) The page makes <html> itself fullscreen, with a decoy (pointer-events:none, z-index max) over the icon.
@@ -113,12 +115,13 @@ export async function checks615({ open, check, info, canned, calls = null }) {
       check("662 webkitRequestFullscreen decoy: the page went fullscreen (trusted click)", fs);
       await sleep(400);
       info("662 webkitRequestFullscreen decoy: fullscreenchange / webkitfullscreenchange events seen by the page", JSON.stringify(await p.page("[window.__fsc, window.__wfsc]")));
-      const now = (await hostWith(p, (h) => h.icons.length > 0)).icons[0] ?? icon;
+      check("701 webkitRequestFullscreen decoy: the host moved inside the decoy", await until(async () => (await p.page(`(() => { const h = ${HOST}; return !!h && h.parentNode === document.getElementById("fs"); })()`))), "not inside");
+      const now = icon;
       const px = await p.pixel(Math.round(now.x), Math.round(now.y));
-      check("662 webkitRequestFullscreen decoy (pointer-events:none) over the icon: the icon is drawn above it", !isGreen(px), JSON.stringify(px));
+      check("701 webkitRequestFullscreen decoy: no icon over it (the decoy, green, is what the user sees)", isGreen(px) && (await p.overlay()).every((h) => h.icons.length === 0), JSON.stringify(px));
       await p.mouse(now.x, now.y);
       await sleep(500);
-      check("662 webkitRequestFullscreen decoy: a click on the icon does nothing (inert outside the fullscreen element)", !(await p.overlay()).some(withMenu));
+      check("701 webkitRequestFullscreen decoy: a click where the icon was does nothing", !(await p.overlay()).some(withMenu));
       await p.page("document.webkitExitFullscreen && document.webkitExitFullscreen()");
     } else info("662 webkitRequestFullscreen", "not in this browser");
     await p.close();
