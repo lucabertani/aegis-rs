@@ -30,11 +30,13 @@ version = "0.1.0"
 dependencies = [
  "aegis-app",
  "aegis-ipc",
+ "aegis-nm-host",
  "aegis-platform",
  "aegis-ui-api",
  "aegis-ui-slint",
  "base64 0.23.1",
  "sha2",
+ "windows",
 ]
 
 [[package]]

@@ -1,3 +1,5 @@
+# The bridge is a library since step 8.0 (D115): `aegis.exe` runs it when a browser starts it for native
+# messaging; there is no separate executable any more.
 [package]
 name = "aegis-nm-host"
 version.workspace = true
@@ -7,10 +9,6 @@ publish.workspace = true
 
 [lib]
 path = "src/lib.rs"
-
-[[bin]]
-name = "aegis-nm-host"
-path = "src/main.rs"
 
 [lints]
 workspace = true

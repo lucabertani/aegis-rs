@@ -1,5 +1,9 @@
 //! Native-messaging bridge: browser stdio <-> the app's named pipe.
 //!
+//! A library since step 8.0 (D115): `aegis.exe` calls [`run_on_stdio`] when a browser starts it
+//! for native messaging (see `crates/aegis/src/bridge.rs`), before anything else of the program
+//! is set up.
+//!
 //! Both sides speak the same framing (4-byte little-endian length, then payload; see
 //! `aegis_ipc::frame`), so the bridge relays whole frames without looking inside them: the
 //! encryption is between the extension and the app and the bridge holds no keys. It only
@@ -156,6 +160,20 @@ where
             Outcome::Failed
         }
     }
+}
+
+/// Runs the bridge on the standard streams of the process, against the pipe at `pipe_path`
+/// (what a browser started: its stdin and stdout are the native-messaging channel). Windows only;
+/// elsewhere the app has no pipe and the browser gets `app_unavailable`.
+pub fn run_on_stdio(pipe_path: &str) -> Outcome {
+    #[cfg(windows)]
+    let connect = || pipe::connect(pipe_path);
+    #[cfg(not(windows))]
+    let connect = || -> io::Result<(io::Empty, io::Sink)> {
+        let _ = pipe_path;
+        Err(io::Error::new(io::ErrorKind::Unsupported, "Windows only"))
+    };
+    run(connect, io::stdin(), io::stdout())
 }
 
 #[cfg(test)]

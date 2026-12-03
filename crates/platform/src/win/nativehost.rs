@@ -340,7 +340,7 @@ mod tests {
         let scratch = Scratch::new("setup");
         let folder = std::env::temp_dir().join(format!("aegis-nh-win-{}", std::process::id()));
         std::fs::create_dir_all(&folder).unwrap();
-        let exe = folder.join("aegis-nm-host.exe");
+        let exe = folder.join("aegis.exe");
         std::fs::write(&exe, b"x").unwrap();
         let setup = NativeHostSetup {
             host_name: "com.aegis.nm".into(),
