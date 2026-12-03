@@ -189,6 +189,7 @@ Le Fasi 0–3 sono complete: tabelle ed esito della Fase 0 in [`docs/plan/steps-
 | 7.4 | App: conferma a ogni creazione/uso (modalità da D25) | sonnet | 7.2, D25 | — | 🔄 unito il 2026-12-02 (Hello a ogni creazione e uso, rifiuto = `not_allowed`, creazione salvata prima della risposta; 13 test nuovi); da chiudere: richiesta vera di Hello; domande 680–684 |
 | 7.5 | GUI: elenco passkey, dettaglio, eliminazione | sonnet | 7.1, 4.4 | — | 🔄 unito il 2026-11-28; da chiudere: prova sull'eseguibile vero |
 | 7.6 | Adeguamento deciso con D113/681: con l'app in tray e il db parcheggiato (4.8) una richiesta passkey riapre il db, chiede Hello e tiene il modello 30 s come D96/433; la 692 (db bloccato) si rivede dopo | opus | 7.4, 4.14 | Test; memcheck V2 dopo i 30 s | 🔄 unito il 2026-12-03 (`browser_wake()` in `browser.rs`, nessun parcheggio mentre Hello aspetta, 30 s dall'esito; test `browser.rs` 30 → 37); da chiudere: memcheck V2 dopo i 30 s e Hello vero con l'app in tray; domande 730–731 |
+| 7.7 | Adeguamenti decisi con D122/D124: passkey senza Windows Hello, flag UV acceso; prova end-to-end automatica con l'app vera e Chrome/Edge veri (compilazione, salvataggio, passkey creata e usata, riavvio dell'app senza riavviare il browser, app avviata dopo il browser, tray, webauthn.io) | sonnet | 7.6 | Script e2e verde; test; prova a mano con l'utente | 🔄 |
 
 ### Fase 8 — Distribuzione Windows
 
@@ -219,6 +220,6 @@ Le nuove domande vanno aggiunte qui, numerate da 720 in poi.
 | 698 | (7.3) Rifiuto in Windows Hello → autenticatore di sistema, come chiede lo step: Windows mostra subito un secondo dialogo | A) così (oggi); B) ripiego solo per `no_credentials`, app spenta e db bloccato; il rifiuto dà `NotAllowedError` | da decidere dopo la prova a mano |
 | 529 | (6.5) Se nei browser veri `activeTab` non basta per leggere l'URL della scheda | A) aggiungere il permesso `tabs` (avviso all'installazione); B) far leggere l'URL al content script (meno sicuro: l'URL non verrebbe più dal browser) | da decidere dopo la prova a mano; la revisione 6.8 consiglia di restare con `activeTab`: `tabs` darebbe l'URL di tutte le schede, B va contro il §1 del protocollo |
 
-In corso: 4.17 (subagent sonnet, worktree). Da provare con la tastiera: 4.15.
+In corso: 4.17 e 7.7 (subagent sonnet, worktree). Da provare con la tastiera: 4.15.
 
 ---
