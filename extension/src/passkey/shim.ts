@@ -4,7 +4,7 @@
 //
 // Rules (docs/protocol.md §5.2, step 7.3):
 // - Only `publicKey` requests Aegis can serve are taken; everything else, and every request Aegis does not serve
-//   (refused or failed Windows Hello, no passkey for the site, app off, database locked…), goes to the browser's own
+//   (no passkey for the site, app off, database locked…), goes to the browser's own
 //   function, called with the page's original arguments (the system authenticator).
 // - The page is hostile: nothing here is trusted by the background (it takes the URL from the browser), and nothing
 //   the page could learn from this script is more than what it passed in or asked for its own origin.

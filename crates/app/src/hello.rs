@@ -241,9 +241,6 @@ impl App {
 
     /// Windows Hello answered.
     pub(crate) fn on_verification(&mut self, answer: Verification) {
-        if self.passkey_verification(&answer) {
-            return;
-        }
         if self.hello.asking != Some(answer.token) {
             // not the request the app waits for (abandoned, or never asked): ignored
             return;

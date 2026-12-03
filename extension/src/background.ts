@@ -4,7 +4,7 @@
 
 import { onCommand } from "./commands.ts";
 import { Gateway } from "./gateway.ts";
-import { Connection, HOST_NAME, appStateAfter, type AppState, type NativePort } from "./native.ts";
+import { Connection, HOST_NAME, appStateAfter, retryingConnect, type AppState, type NativePort } from "./native.ts";
 import { indexedDbStore, pairingStorage } from "./pairing-store.ts";
 import { keyStoreNever, NEVER_RECORD } from "./never.ts";
 import { Passkeys } from "./passkeys.ts";
@@ -81,12 +81,18 @@ function connection(): Promise<Connection> {
   return current;
 }
 
+/**
+ * What the other parts use to reach the app: a request that finds the connection closed (the app was restarted) is made
+ * again on a new one, so the extension keeps working across a restart of the app without restarting the browser.
+ */
+const appLink = retryingConnect(connection);
+
 /** The sites the user said "never" to (step 8.2): the same IndexedDB as the pairing key, never the content scripts' reach. */
 const never = keyStoreNever(indexedDbStore(indexedDB, NEVER_RECORD));
 
 const gateway = new Gateway({
   never,
-  connect: connection,
+  connect: appLink,
   extensionId: chrome.runtime.id,
   // The first-step choice survives the termination of the background (D99/505).
   remembered: sessionRemembered(chrome.storage.session),
@@ -97,7 +103,7 @@ const gateway = new Gateway({
 chrome.tabs.onRemoved.addListener((tabId) => gateway.forgetTab(tabId));
 
 // Passkeys (step 7.3): `navigator.credentials.create/get` of the top frames, relayed by passkey-relay.js.
-const passkeys = new Passkeys({ connect: connection, extensionId: chrome.runtime.id });
+const passkeys = new Passkeys({ connect: appLink, extensionId: chrome.runtime.id });
 // A page finished loading: a proposal to save the credentials just submitted is drawn there (step 6.6).
 // `status` is delivered without the `tabs` permission (the URL is not, and is not used).
 chrome.tabs.onUpdated.addListener((tabId, changeInfo) => {
@@ -111,7 +117,7 @@ async function activeTab(): Promise<{ id?: number; url?: string } | null> {
 }
 
 const popup = new PopupService({
-  connect: connection,
+  connect: appLink,
   extensionId: chrome.runtime.id,
   extensionOrigin: chrome.runtime.getURL(""),
   pairing,

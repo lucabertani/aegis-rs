@@ -26,7 +26,7 @@
 //!   included); nothing is unsaved; no editor draft and no database-settings draft is open
 //!   (D96/431: the model stays, but the working set is still trimmed, once per stay in the
 //!   tray); no dialog, no file request, no
-//!   save, no reload, no background open and no passkey request (step 7.6) is pending; nothing is revealed or watched; the file
+//!   save, no reload and no background open is pending; nothing is revealed or watched; the file
 //!   on disk is still the one read (otherwise the change is handled first, by 2.7). Any refusal
 //!   (of the core or of the memory protection) simply keeps the model, as before this step.
 //! - **Reopened** ([`App::unpark`]) when something needs the database: the main window shown
@@ -38,8 +38,8 @@
 //!   changed while in the tray is handled as by step 2.7 (read again when nothing is local).
 //! - **Held** after a browser request served while parked (D96/433): the model stays in memory
 //!   for 30 s after the last request (each one restarts the 30 s), then the next tick parks
-//!   again ([`Timer::ParkHold`](crate::Timer)). The passkey requests too (step 7.6, D113/681):
-//!   never parked while Windows Hello is asked, and the 30 s start again at its answer.
+//!   again ([`Timer::ParkHold`](crate::Timer)). The passkey requests too (step 7.6, D113/681;
+//!   answered at once since D122, with no Windows Hello).
 //! - **Wiped** at every lock (the user's, the tray's, the inactivity time, the screen lock, the
 //!   suspend) and at quit: the bytes and the protected key go. As at every lock, the file key is
 //!   first kept for Windows Hello when its rules allow it (D76/246), straight from the parked key.
@@ -212,11 +212,6 @@ impl App {
             && self.key_job.is_none()
             && !self.watch.is_reloading()
             && !db.file.has_unsaved_changes()
-            // a passkey request waiting for Windows Hello (step 7.6)
-            && !self
-                .browser
-                .as_ref()
-                .is_some_and(|bridge| bridge.passkey.is_some())
     }
 
     /// Parks the open database when nothing needs it (see the module documentation). Called at

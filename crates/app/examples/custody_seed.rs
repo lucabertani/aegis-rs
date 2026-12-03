@@ -3,7 +3,11 @@
 //! memory measurements (step 4.8) on copies of the databases in `testdata/`: never on a real
 //! database.
 //!
-//! `cargo run --release -p aegis-app --example custody_seed -- <folder> <database> <password>`
+//! `cargo run --release -p aegis-app --example custody_seed -- <folder> <database> <password> [--add-login <url> <username> <login-password>]`
+//!
+//! With `--add-login` an entry for that URL is added to the database (a copy, see above) before
+//! the key is taken, so the browser checks (`extension/browser-check/e2e-app.mjs`, step 7.7) have a
+//! login that matches their local test page.
 //!
 //! Writes `settings.conf` (the database remembered, key custody and the tray on) and
 //! `key-custody.bin` (the file key of the database, protected by DPAPI for the current user, in
@@ -17,15 +21,39 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     use aegis_core::vault::{Credentials, VaultFile};
     use aegis_platform::{KeyProtector, WindowsKeyProtector};
 
+    use aegis_core::vault::{EntryFields, SaveOptions};
+
     let mut args = std::env::args().skip(1);
     let (Some(folder), Some(database), Some(password)) = (args.next(), args.next(), args.next())
     else {
-        return Err("usage: custody_seed <folder> <database> <password>".into());
+        return Err("usage: custody_seed <folder> <database> <password> [--add-login <url> <username> <login-password>]".into());
+    };
+    let login = match args.next().as_deref() {
+        None => None,
+        Some("--add-login") => match (args.next(), args.next(), args.next()) {
+            (Some(url), Some(user), Some(secret)) => Some((url, user, secret)),
+            _ => return Err("--add-login needs <url> <username> <login-password>".into()),
+        },
+        Some(other) => return Err(format!("unknown argument {other}").into()),
     };
     let folder = PathBuf::from(folder);
     let database = std::path::absolute(&database)?;
     let path = database.to_str().ok_or("the database path is not UTF-8")?;
 
+    if let Some((url, user, secret)) = login {
+        let mut file = VaultFile::open(&database, Credentials::new().with_password(&password))?;
+        let root = file.vault().root().id();
+        file.vault_mut().create_entry(
+            root,
+            &EntryFields::new()
+                .title("Aegis e2e local")
+                .username(&user)
+                .password(&secret)
+                .url(&url),
+        )?;
+        file.save(SaveOptions::default())?;
+    }
+    // opened after the save: a save may change the file key
     let file = VaultFile::open(&database, Credentials::new().with_password(&password))?;
     let key = file.file_key().ok_or("the database has no file key")?;
     let blob = WindowsKeyProtector::new().protect(key.expose_bytes())?;

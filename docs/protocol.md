@@ -1,6 +1,6 @@
 # Protocollo app ↔ estensione (`aegis-ipc`, versione 1)
 
-Stato: step 5.1, con i messaggi passkey dello step 7.2 (§5.2, conferma con Windows Hello dello step 7.4) e `check_password` dello step 5.7 (§5.4). Implementazione di riferimento: `crates/ipc` (Rust). Il server named pipe (step 5.2), `nm-host` (step 5.3) e l'estensione TypeScript (D32) seguono questo documento. I nomi dei campi e dei tipi qui sotto sono quelli sul filo; i test `envelope_wire_form_is_stable` e `*_round_trip` li fissano.
+Stato: step 5.1, con i messaggi passkey dello step 7.2 (§5.2, risposta immediata, senza Windows Hello, dello step 7.4 e di D122/D124) e `check_password` dello step 5.7 (§5.4). Implementazione di riferimento: `crates/ipc` (Rust). Il server named pipe (step 5.2), `nm-host` (step 5.3) e l'estensione TypeScript (D32) seguono questo documento. I nomi dei campi e dei tipi qui sotto sono quelli sul filo; i test `envelope_wire_form_is_stable` e `*_round_trip` li fissano.
 
 ## 1. Percorso dei messaggi
 
@@ -154,7 +154,7 @@ Fine della sessione (busta `error`, poi chiusura): qualsiasi frame non valido, t
 
 Modellate su `navigator.credentials.create()` / `get()`, ridotte a ciò che serve a un autenticatore. Sono nuove richieste nella versione 1 (§6): un'app vecchia risponde `unknown_type`.
 
-**Chi costruisce cosa.** L'estensione manda l'URL della pagina (quello del browser, §1) e le opzioni che la pagina ha passato. L'**app** ricava l'origine dall'URL, la confronta con l'rp id e costruisce lei `clientDataJSON`, che rimanda nella risposta perché la pagina ne ha bisogno byte per byte. Motivo: ciò che l'app firma o attesta è ciò che l'app ha verificato, e coincide con l'origine mostrata nella conferma (step 7.4); un background script compromesso non può far firmare un'origine diversa dall'URL che ha inviato. Alternativa scartata: costruirlo nell'estensione e mandare l'hash (l'app firmerebbe un hash che non può controllare) — domanda 400.
+**Chi costruisce cosa.** L'estensione manda l'URL della pagina (quello del browser, §1) e le opzioni che la pagina ha passato. L'**app** ricava l'origine dall'URL, la confronta con l'rp id e costruisce lei `clientDataJSON`, che rimanda nella risposta perché la pagina ne ha bisogno byte per byte. Motivo: ciò che l'app firma o attesta è ciò che l'app ha verificato, e coincide con l'origine che l'estensione ha mandato (step 7.4); un background script compromesso non può far firmare un'origine diversa dall'URL che ha inviato. Alternativa scartata: costruirlo nell'estensione e mandare l'hash (l'app firmerebbe un hash che non può controllare) — domanda 400.
 
 Codifica: binari in base64 standard (§2.1; l'estensione converte da/verso il base64url di WebAuthn); gli identificatori COSE degli algoritmi sono numeri negativi, che il JSON del protocollo non ha, quindi viaggiano come **stringhe decimali** canoniche (`"-7"`; `"-07"`, `"+7"`, `"-7.0"` rifiutati).
 
@@ -188,8 +188,8 @@ Errori (sempre risposta `error`, la sessione resta aperta):
 | `excluded` | una credenziale di `exclude` esiste già per quell'rp id | `InvalidStateError` |
 | `no_credentials` | `passkey_get` senza passkey per l'rp id (o nessuna in `allow`) | ripiego sull'autenticatore di sistema (step 7.3) |
 | `denied` | non usato dalle passkey: un rifiuto dell'utente è `not_allowed` (step 7.4, WebAuthn non distingue) | `NotAllowedError` |
-| `not_allowed` | Windows Hello rifiutato, annullato o fallito; Windows Hello non disponibile o non configurato (domanda 680); `user_verification: required` e l'utente non è stato verificato; scelta non valida | `NotAllowedError` |
-| `busy` | un'altra richiesta di passkey è in attesa di Windows Hello (una alla volta), o Windows Hello non può partire ora | l'estensione può riprovare |
+| `not_allowed` | scelta non valida. Dalla D122 non dipende più da Windows Hello (rifiuto, annullamento, assenza): non viene mai chiesto. `user_verification: required` è sempre soddisfatto, perché il bit UV è sempre acceso | `NotAllowedError` |
+| `busy` | non più mandato dall'app per le passkey (D122: le richieste sono servite una dopo l'altra, senza attesa di Hello); il codice resta nel protocollo. L'estensione lo tratta come `NotAllowedError` | l'estensione può riprovare |
 | `locked` | db bloccato (§5) | l'estensione può mandare `unlock` |
 | `malformed`, `too_large` | campo non valido (testo che il file non può contenere compreso) | `TypeError` / `NotAllowedError` |
 | `internal` | altro | `UnknownError` |
@@ -201,7 +201,7 @@ pagina: navigator.credentials.create({publicKey})
   content script ──▶ background: (opzioni, il browser conosce l'URL del frame)
   background ──▶ app:  passkey_create {url, rp_id, rp_name, user_id, user_name, challenge, algorithms, exclude, …}
                        app: controlla origine e rp id, algoritmi, exclude
-                       app: (step 7.4) chiede conferma con Windows Hello (a ogni uso) → UV
+                       app: (D122) nessuna conferma: lo sblocco del db è la verifica, UV acceso
                        app: genera la chiave, crea la voce, SALVA il db
   background ◀── app:  passkey_created {credential_id, client_data_json, authenticator_data, attestation_object, public_key, algorithm}
   background: costruisce PublicKeyCredential con questi byte; la pagina li invia al sito
@@ -209,7 +209,7 @@ pagina: navigator.credentials.create({publicKey})
 
 L'app salva il database **prima** di rispondere: se il salvataggio fallisce risponde `internal` e il sito non conosce una passkey che l'utente non ha.
 
-Funzione lato app: `aegis_ipc::authenticator` (funzionalità cargo `authenticator`, spenta di serie perché `nm-host` non linki il codice del db): `respond(vault, request, approval)` risponde ai due messaggi usando l'autenticatore dello step 7.1, **senza chiedere nulla all'utente**: la conferma è dell'app (step 7.4, `crates/app/src/passkey.rs`: Windows Hello a ogni creazione e a ogni uso, qualunque sia l'impostazione di sblocco con Hello; prima di chiedere esegue `check_create` / `candidates`; la risposta arriva dopo l'esito di Hello, quindi più tardi della richiesta; il db si salva prima di rispondere a una creazione e, se non si salva, la voce nuova si toglie e la risposta è `internal`; db parcheggiato nella tray = riaperto, poi come sopra, e tenuto in memoria 30 s dopo l'esito, come per le altre richieste (step 7.6, D113/681); db bloccato = `locked` senza chiedere; connessione chiusa prima dell'esito = nulla viene fatto) e arriva nel parametro `Approval { user_verified, entry }`. `user_verified` finisce nel bit UV dei dati dell'autenticatore (senza conferma resta falso, nessuna verifica millantata) e soddisfa `required`; `entry` è la passkey scelta dall'utente tra `candidates(...)` quando ce n'è più d'una (assente = la prima nell'ordine del db). `check_create` e `candidates` si possono chiamare prima di chiedere conferma, così non si chiede all'utente qualcosa che fallirebbe. Limiti: ogni registrazione crea una voce nuova nella cartella radice (non sostituisce una passkey dello stesso account: domanda 682); con più passkey per lo stesso sito l'app usa la prima nell'ordine del db e il prompt di Hello ne nomina l'account (domanda 683); contatore sempre 0 (come KeePassXC).
+Funzione lato app: `aegis_ipc::authenticator` (funzionalità cargo `authenticator`, spenta di serie perché `nm-host` non linki il codice del db): `respond(vault, request, approval)` risponde ai due messaggi usando l'autenticatore dello step 7.1, **senza chiedere nulla all'utente**. Dalla D122 (che rivede la D25, con la D124) non lo fa nemmeno l'app: `crates/app/src/passkey.rs` esegue la richiesta subito, senza Windows Hello e senza dialoghi, per ogni creazione e ogni uso (Windows Hello resta solo per lo sblocco, `hello_unlock`). La verifica dell'utente è lo sblocco del database con la password principale, come in 1Password e Bitwarden: `Approval { user_verified: true, entry: None }` e il bit UV dei dati dell'autenticatore è sempre acceso (soddisfa anche `required`). Restano i controlli di `respond` (origine, rp id, algoritmi, `exclude`, nessuna passkey: `check_create` / `candidates`); un db bloccato risponde `locked`, uno di sola lettura `internal` per una creazione; il db si salva prima di rispondere a una creazione e, se non si salva, la voce nuova si toglie e la risposta è `internal`; db parcheggiato nella tray = riaperto, poi come sopra, e tenuto in memoria 30 s dopo la richiesta, come per le altre richieste (step 7.6, D113/681). Il parametro `entry` (la passkey scelta tra `candidates(...)`, assente = la prima nell'ordine del db) resta nell'API per una scelta futura. Limiti: ogni registrazione crea una voce nuova nella cartella radice (non sostituisce una passkey dello stesso account: domanda 682); con più passkey per lo stesso sito l'app usa la prima nell'ordine del db (domanda 683; senza il prompt di Hello l'account non è più nominato da nessuna parte); contatore sempre 0 (come KeePassXC).
 
 Minacce:
 

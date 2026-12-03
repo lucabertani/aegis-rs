@@ -54,6 +54,45 @@ export interface ConnectOptions {
   nonce?: Bytes;
 }
 
+/**
+ * A request that did not get its answer because the connection to the app ended: the app was closed or restarted, or
+ * the browser's port to the native host went away. Not an answer, not a protocol error: the request can be made again
+ * on a new connection (see `retryingConnect`).
+ */
+export class ConnectionLost extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "ConnectionLost";
+  }
+}
+
+/** The part of a connection that sends requests. */
+export interface Requester {
+  request(request: Request, options?: { timeoutMs?: number }): Promise<Response>;
+}
+
+/**
+ * Makes a request that finds its connection closed (the app was restarted since the connection was opened, and the
+ * browser had not told the extension yet, or told it while the request was waiting) go through again on a new one.
+ * Once: when the new connection fails too, or the request fails for another reason (a timeout, a protocol error), the
+ * error is the caller's. The extension must not stop working because the app was restarted.
+ */
+export function retryingConnect<L extends Requester>(connect: () => Promise<L>): () => Promise<Requester> {
+  return async () => {
+    const first = await connect();
+    return {
+      async request(request, options) {
+        try {
+          return await first.request(request, options);
+        } catch (e) {
+          if (!(e instanceof ConnectionLost)) throw e;
+          return (await connect()).request(request, options);
+        }
+      },
+    };
+  };
+}
+
 /** A queue of port messages that handshake steps can wait on. */
 class Inbox {
   #items: unknown[] = [];
@@ -201,9 +240,11 @@ export class Connection {
     if (this.#closed) return;
     this.#closed = true;
     this.#session.close();
+    // a protocol error stays itself; a disconnection (the app closed or restarted) says the request can be made again
+    const lost = reason instanceof ProtocolError ? reason : new ConnectionLost(reason.message);
     for (const pending of this.#pending.values()) {
       clearTimeout(pending.timer);
-      pending.reject(reason);
+      pending.reject(lost);
     }
     this.#pending.clear();
     this.#options.onClose?.(reason);
@@ -211,10 +252,10 @@ export class Connection {
 
   /**
    * Sends a request and resolves with the app's response (which may be an `error` response). `timeoutMs`
-   * overrides the connection's wait for this request (passkeys wait for Windows Hello, step 7.3).
+   * overrides the connection's wait for this request (passkeys wait for the page's timeout, step 7.3).
    */
   async request(request: Request, options: { timeoutMs?: number } = {}): Promise<Response> {
-    if (this.#closed) throw new Error("connection closed");
+    if (this.#closed) throw new ConnectionLost("connection closed");
     const timeoutMs = options.timeoutMs ?? this.#options.requestTimeoutMs ?? 30_000;
     return new Promise<Response>((resolve, reject) => {
       this.#session

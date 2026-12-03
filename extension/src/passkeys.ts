@@ -7,7 +7,8 @@
 //   passkeys of another site.
 // - Only the top frame of a tab on http(s) is served; requests from other frames go to the browser's own
 //   authenticator (D94/403), and so do requests Aegis cannot or may not serve (see `outcome`).
-// - The user confirms every creation and use with Windows Hello in the app (D25, step 7.4).
+// - The app answers at once, with no Windows Hello and no dialog: the user verification is the unlock of the database
+//   (D122, D124; the answer still sets the "user verified" flag).
 
 import { fromBase64, toBase64, toBase64Url } from "./bytes.ts";
 import { isServedUrl, type Link, type Sender } from "./gateway.ts";
@@ -22,7 +23,7 @@ export interface PasskeysOptions {
   extensionId: string;
 }
 
-/** How long the app may take to answer (Windows Hello waits for the user): the page's `timeout`, within these bounds. */
+/** How long the app may take to answer (it answers at once; this is only the patience): the page's `timeout`, within these bounds. */
 export const DEFAULT_TIMEOUT_MS = 5 * 60_000;
 export const MIN_TIMEOUT_MS = 30_000;
 export const MAX_TIMEOUT_MS = 10 * 60_000;
@@ -38,7 +39,7 @@ const NOT_ALLOWED: PasskeyReply = { state: "error", name: "NotAllowedError" };
 /**
  * What the page gets for an error of the app.
  * - `excluded`: the user already has one of `excludeCredentials` in Aegis: `InvalidStateError`, as WebAuthn says.
- * - `busy`: another passkey request is waiting for Windows Hello: `NotAllowedError`, not a second dialog of the system.
+ * - `busy`: the app cannot take the request now (the protocol keeps the code; the app no longer sends it for passkeys since D122): `NotAllowedError`.
  * - everything else (refused or failed confirmation `not_allowed`, `no_credentials`, `locked`, `not_supported`,
  *   `url_mismatch`, an app that does not know passkeys, `internal`…): the browser's own authenticator.
  */

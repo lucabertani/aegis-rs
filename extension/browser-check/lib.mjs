@@ -99,10 +99,10 @@ export class Cdp {
 }
 
 /**
- * Starts the browser with a temporary profile and the unpacked extension. Returns `{cdp, version, stop}`.
+ * Starts the browser with a temporary profile and the unpacked extension. Returns `{cdp, exe, version, profile, stop}`.
  * `--load-extension` is switched off by default in branded Chrome/Edge >= 137, hence the feature switch.
  */
-export async function launch(name, extensionDir, { headless = true, extra = [] } = {}) {
+export async function launch(name, extensionDir, { headless = true, extra = [], env = {} } = {}) {
   const exe = findBrowser(name);
   if (!exe) throw new Error(`${name} is not installed`);
   const profile = await mkdtemp(join(tmpdir(), `aegis-${name}-`));
@@ -121,7 +121,8 @@ export async function launch(name, extensionDir, { headless = true, extra = [] }
     ...(headless ? ["--headless=new"] : []),
     "about:blank",
   ];
-  const child = spawn(exe, args, { stdio: "ignore" });
+  // `env` is inherited by the native messaging host the browser starts (step 7.7: USERNAME names the pipe).
+  const child = spawn(exe, args, { stdio: "ignore", env: { ...process.env, ...env } });
   const portFile = join(profile, "DevToolsActivePort");
   let tries = 0;
   while (!existsSync(portFile)) {

@@ -93,20 +93,6 @@ pub enum BrowserMsg {
     AssociateButton,
     /// The approval could not be written to disk: it holds for this run only.
     PairingNotSaved,
-    /// Windows Hello's prompt when a site creates a passkey (step 7.4, D25).
-    PasskeyCreatePrompt {
-        /// The relying party, shortened.
-        site: String,
-        /// The account's name, shortened.
-        user: String,
-    },
-    /// Windows Hello's prompt when a site asks to sign in with a passkey.
-    PasskeyUsePrompt {
-        /// The relying party, shortened.
-        site: String,
-        /// The account's name, shortened.
-        user: String,
-    },
 }
 
 /// A dynamic, translatable message.
@@ -1350,14 +1336,6 @@ mod tests {
             },
             BrowserMsg::AssociateButton,
             BrowserMsg::PairingNotSaved,
-            BrowserMsg::PasskeyCreatePrompt {
-                site: text(),
-                user: text(),
-            },
-            BrowserMsg::PasskeyUsePrompt {
-                site: text(),
-                user: text(),
-            },
         ] {
             all.push(Msg::Browser(browser));
         }
