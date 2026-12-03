@@ -603,6 +603,36 @@ pub(super) fn msg(msg: &Msg) -> String {
         }
         ButtonRemovePasskey => "Rimuovi".into(),
         PasskeyRemoved => "Passkey rimossa.".into(),
+        DeleteToBinTitle => "Sposta nel cestino".into(),
+        DeleteEntryToBinText(title) => {
+            format!("«{title}» verrà spostata nel cestino. Da lì potrai ripristinarla.")
+        }
+        DeleteGroupToBinText(name, entries) => format!(
+            "Il gruppo «{name}» e tutto ciò che contiene ({}) verranno spostati nel cestino. Da lì potrai ripristinarli.",
+            plural(*entries, "voce", "voci")
+        ),
+        RemoveFieldTitle => "Rimuovi il campo".into(),
+        RemoveFieldText(name) => {
+            format!("Il campo «{name}» e il suo valore verranno rimossi da questa voce.")
+        }
+        RemoveAttachmentTitle => "Rimuovi l'allegato".into(),
+        RemoveAttachmentText(name) => {
+            format!("L'allegato «{name}» verrà rimosso da questa voce.")
+        }
+        RemoveTagTitle => "Rimuovi l'etichetta".into(),
+        RemoveTagText(tag) => format!("L'etichetta «{tag}» verrà rimossa da questa voce."),
+        RemoveTotpTitle => "Rimuovi la password monouso".into(),
+        RemoveTotpText => {
+            "La password monouso di questa voce verrà rimossa. I suoi codici non verranno più generati.".into()
+        }
+        RemoveMasterPasswordTitle => "Rimuovi la password".into(),
+        RemoveMasterPasswordText => {
+            "La password principale verrà rimossa dal database, che si aprirà solo con il file chiave. La modifica si applica quando premi Applica.".into()
+        }
+        RemoveMasterKeyFileTitle => "Rimuovi il file chiave".into(),
+        RemoveMasterKeyFileText => {
+            "Il file chiave verrà rimosso dal database, che si aprirà solo con la password. La modifica si applica quando premi Applica.".into()
+        }
         TrayReopenFailed => {
             "Non è stato possibile riaprire il database all'uscita dalla tray ed è stato bloccato. Inserisci la master password.".into()
         }

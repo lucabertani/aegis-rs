@@ -313,7 +313,7 @@ fn custom_fields_are_added_renamed_protected_and_removed() {
             .as_deref(),
         Some("hush")
     );
-    h.send(ed(EditorAction::RemoveField(renamed_id)));
+    h.send_confirmed(ed(EditorAction::RemoveField(renamed_id)));
     h.send(ed(EditorAction::Save));
     save_file(&h);
     let file = read_db(&path);
@@ -394,11 +394,16 @@ fn tags_expiry_and_their_errors() {
 
     // a tag with a separator is refused when saving
     edit(&h, "Shop");
-    h.send(ed(EditorAction::SetTags(vec!["bad,tag".into()])));
+    h.send(ed(EditorAction::SetTags(vec![
+        "x".into(),
+        "y".into(),
+        "bad,tag".into(),
+    ])));
     h.send(ed(EditorAction::Save));
     assert!(h.is_open(Surface::Editor));
     assert!(editor(&h).errors.iter().any(|x| x.part == EditorPart::Tags));
-    h.send(ed(EditorAction::SetTags(vec!["good".into()])));
+    // dropping the bad tag is a removal: it asks first
+    h.send_confirmed(ed(EditorAction::SetTags(vec!["x".into(), "y".into()])));
     assert!(editor(&h).errors.is_empty());
     // no expiry again
     h.send(ed(EditorAction::SetExpiry(None)));
@@ -462,7 +467,7 @@ fn attachments_are_added_replaced_renamed_saved_and_removed_through_the_picker()
     drop(file);
     edit(&h, "Bank");
     let id = editor(&h).attachments[0].id;
-    h.send(ed(EditorAction::RemoveAttachment(id)));
+    h.send_confirmed(ed(EditorAction::RemoveAttachment(id)));
     h.send(ed(EditorAction::Save));
     save_file(&h);
     let file = read_db(&path);
@@ -585,7 +590,7 @@ fn the_totp_is_set_checked_shown_changed_and_removed_in_its_own_section() {
         editor(&h).totp.status,
         TotpStatus::Configured { period: 30 }
     );
-    h.send(ed(EditorAction::RemoveTotp));
+    h.send_confirmed(ed(EditorAction::RemoveTotp));
     assert_eq!(editor(&h).totp.status, TotpStatus::None);
     h.send(ed(EditorAction::Save));
     assert_eq!(

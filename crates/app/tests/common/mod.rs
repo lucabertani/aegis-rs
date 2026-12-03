@@ -1250,6 +1250,17 @@ impl Harness {
 
     /// Answers the oldest file-picker request with `path` (`None`: cancelled), as the platform
     /// would, and returns what was asked.
+    /// Sends an action that asks a question (D123) and answers it with the destructive choice.
+    pub fn send_confirmed(&self, action: Action) {
+        self.send(action);
+        assert!(
+            self.ui
+                .answer_top_dialog_with_role(aegis_ui_api::ChoiceRole::Destructive),
+            "the action asked nothing"
+        );
+        self.check_sync();
+    }
+
     pub fn answer_pick(&self, path: Option<&str>) -> PickRequest {
         let (token, request) = self
             .picker

@@ -123,6 +123,13 @@ export global EditorState {
 
     // changes when the keyboard must go back into the editor (a dialog closed)
     in-out property <int> refocus: 0;
+    // The control that asked a question (a removal asks first), so that the keyboard goes back
+    // to it when the question is cancelled: 0 none, 1 a custom field, 2 an attachment, 3 a tag,
+    // 4 the one-time password. For a row: its position and how many rows there were (when the
+    // answer was yes the row is gone, and the keyboard goes to the box of its list instead).
+    in-out property <int> opener-kind: 0;
+    in-out property <int> opener-at: -1;
+    in-out property <int> opener-count: 0;
 
     // every key the boxes do not take: Rust says whether it took it
     callback key(string, bool, bool, bool) -> bool;
@@ -787,8 +794,28 @@ export component EditorScreen inherits Rectangle {
     init => {
         title-box.focus();
     }
+    // the question was cancelled (or answered): the keyboard goes back to the control that asked
+    property <bool> opener-pending: false;
     changed refocus => {
-        title-box.focus();
+        if EditorState.opener-kind == 0 {
+            title-box.focus();
+        } else {
+            root.opener-pending = true;
+        }
+    }
+    // the controls that asked take the keyboard back at once (50 ms); this one clears what is
+    // left (the row was removed, and its list took the keyboard)
+    Timer {
+        interval: 150ms;
+        running: root.opener-pending;
+        triggered => {
+            root.opener-pending = false;
+            EditorState.opener-kind = 0;
+            root.fields-touched = false;
+            root.tags-touched = false;
+            root.attachments-touched = false;
+            root.totp-touched = false;
+        }
     }
 
     TouchArea { }
@@ -1034,8 +1061,18 @@ export component EditorScreen inherits Rectangle {
                             for tag[index] in EditorState.tags: TagChip {
                                 text: tag;
                                 remove-tooltip: EditorState.t.remove;
+                                take-focus: root.opener-pending && EditorState.opener-kind == 3
+                                    && EditorState.opener-at == index
+                                    && EditorState.opener-count == EditorState.tags.length;
+                                focus-taken => {
+                                    root.opener-pending = false;
+                                    EditorState.opener-kind = 0;
+                                }
                                 removed => {
                                     root.tags-touched = true;
+                                    EditorState.opener-kind = 3;
+                                    EditorState.opener-at = index;
+                                    EditorState.opener-count = EditorState.tags.length;
                                     EditorState.tag-remove(index);
                                 }
                             }
@@ -1305,7 +1342,18 @@ export component EditorScreen inherits Rectangle {
                                 }
                                 VerticalLayout {
                                     alignment: center;
-                                    IconButton {
+                                    Timer {
+                                        interval: 50ms;
+                                        running: root.opener-pending && EditorState.opener-kind == 1
+                                            && EditorState.opener-at == index
+                                            && EditorState.opener-count == EditorState.fields.length;
+                                        triggered => {
+                                            root.opener-pending = false;
+                                            EditorState.opener-kind = 0;
+                                            field-remove-button.focus();
+                                        }
+                                    }
+                                    field-remove-button := IconButton {
                                         icon: IconName.delete;
                                         kind: ButtonKind.danger;
                                         tooltip: EditorState.t.remove;
@@ -1316,6 +1364,9 @@ export component EditorScreen inherits Rectangle {
                                         }
                                         clicked => {
                                             root.fields-touched = true;
+                                            EditorState.opener-kind = 1;
+                                            EditorState.opener-at = index;
+                                            EditorState.opener-count = EditorState.fields.length;
                                             EditorState.field-remove(index);
                                         }
                                     }
@@ -1451,7 +1502,16 @@ export component EditorScreen inherits Rectangle {
                                         EditorState.totp-toggle-code();
                                     }
                                 }
-                                Button {
+                                Timer {
+                                    interval: 50ms;
+                                    running: root.opener-pending && EditorState.opener-kind == 4;
+                                    triggered => {
+                                        root.opener-pending = false;
+                                        EditorState.opener-kind = 0;
+                                        totp-remove-button.focus();
+                                    }
+                                }
+                                totp-remove-button := Button {
                                     text: EditorState.t.remove;
                                     icon: IconName.delete;
                                     kind: ButtonKind.danger;
@@ -1462,6 +1522,7 @@ export component EditorScreen inherits Rectangle {
                                     }
                                     clicked => {
                                         root.totp-touched = true;
+                                        EditorState.opener-kind = 4;
                                         EditorState.totp-remove();
                                     }
                                 }
@@ -1666,7 +1727,18 @@ export component EditorScreen inherits Rectangle {
                                 }
                                 VerticalLayout {
                                     alignment: center;
-                                    FormIconButton {
+                                    Timer {
+                                        interval: 50ms;
+                                        running: root.opener-pending && EditorState.opener-kind == 2
+                                            && EditorState.opener-at == index
+                                            && EditorState.opener-count == EditorState.attachments.length;
+                                        triggered => {
+                                            root.opener-pending = false;
+                                            EditorState.opener-kind = 0;
+                                            attachment-remove-button.focus();
+                                        }
+                                    }
+                                    attachment-remove-button := FormIconButton {
                                         icon: IconName.delete;
                                         kind: ButtonKind.danger;
                                         tooltip: EditorState.t.remove;
@@ -1675,6 +1747,9 @@ export component EditorScreen inherits Rectangle {
                                         }
                                         clicked => {
                                             root.attachments-touched = true;
+                                            EditorState.opener-kind = 2;
+                                            EditorState.opener-at = index;
+                                            EditorState.opener-count = EditorState.attachments.length;
                                             EditorState.attachment-remove(index);
                                         }
                                     }

@@ -170,7 +170,7 @@ fn deleting_an_entry_moves_it_to_the_recycle_bin_without_asking_and_restore_brin
     let h = open_standard();
     let bank = h.entry("Bank");
     select(&h, "Bank");
-    h.send(Action::Main(MainAction::DeleteEntry(bank)));
+    h.send_confirmed(Action::Main(MainAction::DeleteEntry(bank)));
     // D58/146: no question
     assert!(h.ui.dialogs().is_empty());
     assert_eq!(h.ui.main_titles(), ["Shop"]);
@@ -215,7 +215,7 @@ fn deleting_an_entry_conceals_its_revealed_values_and_totp_code_and_clears_the_s
             .is_some()
     );
 
-    h.send(Action::Main(MainAction::DeleteEntry(bank)));
+    h.send_confirmed(Action::Main(MainAction::DeleteEntry(bank)));
     assert_eq!(h.ui.revealed_count(), 0);
     assert_eq!(h.ui.totp_text(aegis_ui_api::TotpOwner::Entry(bank)), None);
     assert!(h.snapshot().main.unwrap().detail.is_none());
@@ -234,7 +234,7 @@ fn deleting_an_entry_conceals_its_revealed_values_and_totp_code_and_clears_the_s
 fn deleting_for_good_clears_the_selection_too() {
     let h = open_standard();
     let bank = h.entry("Bank");
-    h.send(Action::Main(MainAction::DeleteEntry(bank)));
+    h.send_confirmed(Action::Main(MainAction::DeleteEntry(bank)));
     let bin = group(&h, "Recycle Bin");
     h.send(Action::Main(MainAction::SelectGroup(bin)));
     let in_bin = h.row("Bank").id;
@@ -251,7 +251,7 @@ fn deleting_for_good_clears_the_selection_too() {
 fn deleting_an_entry_that_is_not_selected_leaves_the_selection_alone() {
     let h = open_standard();
     select(&h, "Shop");
-    h.send(Action::Main(MainAction::DeleteEntry(h.entry("Bank"))));
+    h.send_confirmed(Action::Main(MainAction::DeleteEntry(h.entry("Bank"))));
     assert_eq!(h.ui.selected_entry(), Some(h.entry("Shop")));
     assert_eq!(detail(&h).title, "Shop");
 }
@@ -264,7 +264,7 @@ fn deleting_the_group_that_is_listed_moves_the_list_to_its_parent_and_clears_the
     select(&h, "Mail account");
     assert!(h.snapshot().main.unwrap().detail.is_some());
 
-    h.send(Action::Main(MainAction::DeleteGroup(mail)));
+    h.send_confirmed(Action::Main(MainAction::DeleteGroup(mail)));
     let main = h.snapshot().main.unwrap();
     // question 167: the parent of the deleted group, not the group that is now in the bin
     assert_eq!(main.selected_group, Some(group(&h, "Root")));
@@ -280,7 +280,7 @@ fn deleting_a_group_clears_an_entry_selected_in_a_search_but_keeps_one_elsewhere
     // an entry of Mail selected while a search lists the whole database
     h.send(Action::Main(MainAction::Search("mail".into())));
     select(&h, "Mail account");
-    h.send(Action::Main(MainAction::DeleteGroup(mail)));
+    h.send_confirmed(Action::Main(MainAction::DeleteGroup(mail)));
     assert_eq!(h.ui.selected_entry(), None);
     assert!(h.snapshot().main.unwrap().detail.is_none());
 
@@ -288,7 +288,7 @@ fn deleting_a_group_clears_an_entry_selected_in_a_search_but_keeps_one_elsewhere
     let h = open_standard();
     let mail = group(&h, "Mail");
     select(&h, "Bank");
-    h.send(Action::Main(MainAction::DeleteGroup(mail)));
+    h.send_confirmed(Action::Main(MainAction::DeleteGroup(mail)));
     assert_eq!(h.ui.selected_entry(), Some(h.entry("Bank")));
     assert_eq!(
         h.snapshot().main.unwrap().selected_group,
@@ -307,7 +307,7 @@ fn deleting_a_group_for_good_also_moves_the_list_to_its_parent() {
     let inner = group(&h, "Inner");
     h.send(Action::Main(MainAction::SelectGroup(inner)));
     // deleting Mail recycles Inner with it: the list leaves the subtree
-    h.send(Action::Main(MainAction::DeleteGroup(group(&h, "Mail"))));
+    h.send_confirmed(Action::Main(MainAction::DeleteGroup(group(&h, "Mail"))));
     assert_eq!(h.snapshot().main.unwrap().selected_group, Some(root));
 
     // for good: delete a group that is already in the bin
@@ -329,7 +329,7 @@ fn deleting_a_group_for_good_also_moves_the_list_to_its_parent() {
 fn deleting_for_good_asks_first_and_cancel_keeps_the_entry() {
     let h = open_standard();
     let bank = h.entry("Bank");
-    h.send(Action::Main(MainAction::DeleteEntry(bank)));
+    h.send_confirmed(Action::Main(MainAction::DeleteEntry(bank)));
     let bin = group(&h, "Recycle Bin");
     h.send(Action::Main(MainAction::SelectGroup(bin)));
     let in_bin = h.row("Bank").id;
@@ -412,7 +412,7 @@ fn groups_can_be_created_renamed_moved_and_deleted_and_the_root_is_fixed() {
     assert_eq!(h.ui.main_titles(), ["Shop"]);
 
     // deleting a group with entries recycles it, entries included
-    h.send(Action::Main(MainAction::DeleteGroup(group(&h, "Office"))));
+    h.send_confirmed(Action::Main(MainAction::DeleteGroup(group(&h, "Office"))));
     assert!(h.ui.dialogs().is_empty());
     assert!(
         !group_names(&h).contains(&"Office".to_owned()),
@@ -448,8 +448,8 @@ fn emptying_the_bin_asks_and_removes_everything_in_it() {
     assert!(h.ui.dialogs().is_empty());
     assert!(h.ui.notice().is_some());
 
-    h.send(Action::Main(MainAction::DeleteEntry(h.entry("Bank"))));
-    h.send(Action::Main(MainAction::DeleteEntry(h.entry("Shop"))));
+    h.send_confirmed(Action::Main(MainAction::DeleteEntry(h.entry("Bank"))));
+    h.send_confirmed(Action::Main(MainAction::DeleteEntry(h.entry("Shop"))));
     h.send(Action::Main(MainAction::EmptyRecycleBin));
     let dialog = h.ui.top_dialog().expect("a confirmation");
     assert_eq!(dialog.kind, DialogKind::Confirm);

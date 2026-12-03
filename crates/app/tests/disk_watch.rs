@@ -35,7 +35,7 @@ fn external_entry(path: &Path, title: &str) {
 }
 
 fn delete(h: &Harness, title: &str) {
-    h.send(Action::Main(MainAction::DeleteEntry(h.entry(title))));
+    h.send_confirmed(Action::Main(MainAction::DeleteEntry(h.entry(title))));
 }
 
 fn unsaved(h: &Harness) -> bool {

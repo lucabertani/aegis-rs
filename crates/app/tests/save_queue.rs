@@ -53,7 +53,7 @@ fn counts(h: &Harness) -> (u32, u32) {
 }
 
 fn delete(h: &Harness, title: &str) {
-    h.send(Action::Main(MainAction::DeleteEntry(h.entry(title))));
+    h.send_confirmed(Action::Main(MainAction::DeleteEntry(h.entry(title))));
 }
 
 fn save(h: &Harness) {
@@ -102,8 +102,20 @@ fn many_requests_before_the_queue_runs_make_one_save_with_the_latest_state() {
     let bank = h.entry("Bank");
     let shop = h.entry("Shop");
     h.app(|app| {
-        app.handle(Action::Main(MainAction::DeleteEntry(bank)));
-        app.handle(Action::Main(MainAction::DeleteEntry(shop)));
+        // each deletion asks first; the answers are part of the requests before the pump
+        for entry in [bank, shop] {
+            app.handle(Action::Main(MainAction::DeleteEntry(entry)));
+            let dialog = h.ui.top_dialog().expect("the deletion asks first");
+            let choice = dialog
+                .choices
+                .iter()
+                .find(|c| c.role == ChoiceRole::Destructive)
+                .expect("a destructive choice");
+            app.handle(Action::Dialog {
+                dialog: dialog.id,
+                choice: choice.id,
+            });
+        }
         app.handle(Action::App(AppAction::Save));
         app.handle(Action::App(AppAction::Save));
         assert_eq!(
@@ -622,7 +634,7 @@ fn the_master_key_always_keeps_a_password_or_a_key_file() {
         KeyFileChoice::Generate(key.display().to_string()),
     )));
     assert!(h.snapshot().database_settings.unwrap().has_key_file);
-    h.send(dbs(DatabaseSettingsAction::RemovePassword));
+    h.send_confirmed(dbs(DatabaseSettingsAction::RemovePassword));
     let window = h.snapshot().database_settings.unwrap();
     assert!(!window.has_password && window.has_key_file && window.error.is_none());
     h.send(dbs(DatabaseSettingsAction::Apply));
@@ -675,7 +687,7 @@ fn the_settings_window_stays_in_step_with_the_database_and_is_closed_by_a_lock()
     h.send(Action::App(AppAction::CloseRequested(
         Surface::DatabaseSettings,
     )));
-    delete(&h, "Bank");
+    h.send(Action::Main(MainAction::DeleteEntry(h.entry("Bank"))));
     assert_eq!(h.ui.top_dialog().unwrap().kind, DialogKind::Confirm);
     assert!(h.ui.dismiss_top_dialog());
 

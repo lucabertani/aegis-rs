@@ -156,8 +156,8 @@ pub enum MainAction {
     },
     /// Open the editor for an entry.
     EditEntry(EntryId),
-    /// Delete an entry (to the recycle bin, or for good inside it; the app asks first if
-    /// needed).
+    /// Delete an entry (to the recycle bin, or for good inside it; the app always asks first,
+    /// D123).
     DeleteEntry(EntryId),
     /// Restore an entry from the recycle bin.
     RestoreEntry(EntryId),
@@ -225,7 +225,8 @@ pub enum EditorAction {
     SetNotes(String),
     /// Password typed (the whole new value).
     SetPassword(SecretText),
-    /// Tags replaced.
+    /// Tags replaced. A list that drops a tag is a removal: the app asks first and applies the
+    /// list only when the answer is yes (D123).
     SetTags(Vec<String>),
     /// Expiry set (`None`: never expires).
     SetExpiry(Option<CivilDateTime>),
@@ -270,7 +271,7 @@ pub enum EditorAction {
         /// Protected.
         protected: bool,
     },
-    /// Remove a custom field.
+    /// Remove a custom field (the app asks first, D123).
     RemoveField(FieldId),
     /// Add an attachment (the app opens a picker).
     AddAttachment,
@@ -285,7 +286,7 @@ pub enum EditorAction {
         /// The new name.
         name: String,
     },
-    /// Remove an attachment.
+    /// Remove an attachment (the app asks first, D123).
     RemoveAttachment(AttachmentId),
     /// Set the TOTP from an `otpauth://` URI or a base32 secret.
     SetTotpFromText(SecretText),
@@ -298,7 +299,7 @@ pub enum EditorAction {
     },
     /// Change the settings of the TOTP, keeping its secret.
     SetTotpParams(TotpParams),
-    /// Remove the TOTP.
+    /// Remove the TOTP (the app asks first, D123).
     RemoveTotp,
     /// Show a history version (read only) in the editor.
     ViewVersion(VersionId),
@@ -412,13 +413,13 @@ pub enum DatabaseSettingsAction {
         /// Typed again (the app compares).
         confirmation: SecretText,
     },
-    /// Remove the password from the master key (a key file must remain).
+    /// Remove the password from the master key (a key file must remain; the app asks first, D123).
     RemovePassword,
     /// Change the key file.
     ChangeKeyFile(KeyFileChoice),
     /// Choose a key file with a picker.
     BrowseKeyFile,
-    /// Remove the key file from the master key (a password must remain).
+    /// Remove the key file from the master key (a password must remain; the app asks first, D123).
     RemoveKeyFile,
     /// Apply the changes to the open database. The app saves the file right away only when the
     /// master key or the encryption settings changed (D46); the other changes (name,

@@ -29,9 +29,9 @@ use std::time::Duration;
 
 use aegis_platform::{TrayAction, TrayIcon, TrayView};
 use aegis_ui_api::{
-    Action, AppAction, Appearance, Catalog, ChoiceRole, DialogId, DialogKind, Language, Lifecycle,
-    MainAction, Notice, NoticeKind, Snapshot, StateUpdate, Surface, Transient, UiUpdate,
-    UpdateSink,
+    Action, AppAction, Appearance, Catalog, ChoiceRole, DatabaseSettingsAction, DialogId,
+    DialogKind, Language, Lifecycle, MainAction, Notice, NoticeKind, Snapshot, StateUpdate,
+    Surface, TextKey, Transient, UiUpdate, UpdateSink,
 };
 
 use crate::db::{Ctx, Db};
@@ -1181,6 +1181,28 @@ impl App {
         }
     }
 
+    /// Asks before a deletion or a removal (D123): the first choice destroys (danger style) and
+    /// is named `button`, the second is Cancel. Enter and Escape mean Cancel, so a stray Enter
+    /// never deletes.
+    pub(crate) fn ask_removal(&mut self, title: Msg, text: Msg, button: TextKey, then: Pending) {
+        self.open_dialog(
+            DialogKind::Confirm,
+            title,
+            text,
+            None,
+            vec![
+                (Label::Key(button), ChoiceRole::Destructive, then),
+                (
+                    Label::Key(TextKey::Cancel),
+                    ChoiceRole::Cancel,
+                    Pending::Nothing,
+                ),
+            ],
+            Some(1),
+            Some(1),
+        );
+    }
+
     fn on_dialog_answer(&mut self, dialog: DialogId, choice: aegis_ui_api::ChoiceId) {
         // only the top dialog takes input
         let Some(top) = self.dialogs.last() else {
@@ -1200,6 +1222,18 @@ impl App {
     fn run_pending(&mut self, pending: Pending) {
         match pending {
             Pending::Nothing => {}
+            Pending::DeleteEntryToBin(id) => self.delete_entry_to_bin(id),
+            Pending::DeleteGroupToBin(id) => self.delete_group_to_bin(id),
+            Pending::RemoveField(id) => self.remove_field_confirmed(id),
+            Pending::RemoveAttachment(id) => self.remove_attachment_confirmed(id),
+            Pending::ReplaceTags(tags) => self.replace_tags_confirmed(tags),
+            Pending::RemoveTotp => self.remove_totp_confirmed(),
+            Pending::RemoveMasterPassword => {
+                self.remove_master_credential_confirmed(DatabaseSettingsAction::RemovePassword);
+            }
+            Pending::RemoveMasterKeyFile => {
+                self.remove_master_credential_confirmed(DatabaseSettingsAction::RemoveKeyFile);
+            }
             Pending::DeleteEntryForever(id) => self.delete_entry_forever(id),
             Pending::DeleteGroupForever(id) => self.delete_group_forever(id),
             Pending::EmptyBin => self.empty_bin_confirmed(),

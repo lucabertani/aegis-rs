@@ -432,6 +432,36 @@ pub enum Msg {
     ButtonRemovePasskey,
     /// The passkey was removed.
     PasskeyRemoved,
+    /// Title of the move-to-bin question (D123).
+    DeleteToBinTitle,
+    /// Move an entry to the recycle bin (its title).
+    DeleteEntryToBinText(String),
+    /// Move a group to the recycle bin (its name, entries inside).
+    DeleteGroupToBinText(String, usize),
+    /// Title of the remove-field question.
+    RemoveFieldTitle,
+    /// Remove a custom field (its name).
+    RemoveFieldText(String),
+    /// Title of the remove-attachment question.
+    RemoveAttachmentTitle,
+    /// Remove an attachment (its name).
+    RemoveAttachmentText(String),
+    /// Title of the remove-tag question.
+    RemoveTagTitle,
+    /// Remove a tag (the tag).
+    RemoveTagText(String),
+    /// Title of the remove-one-time-password question.
+    RemoveTotpTitle,
+    /// Remove the one-time password of the entry.
+    RemoveTotpText,
+    /// Title of the remove-master-password question.
+    RemoveMasterPasswordTitle,
+    /// Remove the master password of the database.
+    RemoveMasterPasswordText,
+    /// Title of the remove-key-file question.
+    RemoveMasterKeyFileTitle,
+    /// Remove the key file of the database.
+    RemoveMasterKeyFileText,
     /// The database parked in the tray could not be opened again (step 4.8; not expected): it
     /// was locked.
     TrayReopenFailed,
@@ -1013,7 +1043,7 @@ mod tests {
     }
 
     /// Number of variants of [`Msg`]; [`position`] numbers them from 0.
-    const VARIANTS: usize = 155;
+    const VARIANTS: usize = 170;
 
     /// The number of each variant. No wildcard: a new variant does not compile until it is
     /// numbered here, and [`every_message_has_a_sample`] then checks that it has a sample.
@@ -1175,6 +1205,21 @@ mod tests {
             ButtonRemovePasskey => 152,
             PasskeyRemoved => 153,
             TrayReopenFailed => 154,
+            DeleteToBinTitle => 155,
+            DeleteEntryToBinText(_) => 156,
+            DeleteGroupToBinText(..) => 157,
+            RemoveFieldTitle => 158,
+            RemoveFieldText(_) => 159,
+            RemoveAttachmentTitle => 160,
+            RemoveAttachmentText(_) => 161,
+            RemoveTagTitle => 162,
+            RemoveTagText(_) => 163,
+            RemoveTotpTitle => 164,
+            RemoveTotpText => 165,
+            RemoveMasterPasswordTitle => 166,
+            RemoveMasterPasswordText => 167,
+            RemoveMasterKeyFileTitle => 168,
+            RemoveMasterKeyFileText => 169,
         }
     }
 
@@ -1335,6 +1380,21 @@ mod tests {
             Msg::PasskeyRemoveText(text(), text()),
             Msg::ButtonRemovePasskey,
             Msg::PasskeyRemoved,
+            Msg::DeleteToBinTitle,
+            Msg::DeleteEntryToBinText(text()),
+            Msg::DeleteGroupToBinText(text(), 3),
+            Msg::RemoveFieldTitle,
+            Msg::RemoveFieldText(text()),
+            Msg::RemoveAttachmentTitle,
+            Msg::RemoveAttachmentText(text()),
+            Msg::RemoveTagTitle,
+            Msg::RemoveTagText(text()),
+            Msg::RemoveTotpTitle,
+            Msg::RemoveTotpText,
+            Msg::RemoveMasterPasswordTitle,
+            Msg::RemoveMasterPasswordText,
+            Msg::RemoveMasterKeyFileTitle,
+            Msg::RemoveMasterKeyFileText,
             Msg::TrayReopenFailed,
             Msg::StartupTitle,
         ];

@@ -364,7 +364,17 @@ impl App {
             );
             return;
         }
-        // into the bin without asking (D58/146)
+        // into the bin: asked too (D123)
+        let title = entry.title().to_owned();
+        self.ask_removal(
+            Msg::DeleteToBinTitle,
+            Msg::DeleteEntryToBinText(title),
+            TextKey::Delete,
+            Pending::DeleteEntryToBin(id),
+        );
+    }
+
+    pub(crate) fn delete_entry_to_bin(&mut self, id: core::EntryId) {
         let result = self.vault_edit(|v| v.delete_entry(id));
         if result.is_ok() {
             // D60/157: what was deleted is no longer selected
@@ -449,6 +459,18 @@ impl App {
             );
             return;
         }
+        // into the bin: asked too (D123)
+        let name = view.name().to_owned();
+        let entries = subtree_counts(vault, group).0;
+        self.ask_removal(
+            Msg::DeleteToBinTitle,
+            Msg::DeleteGroupToBinText(name, entries),
+            TextKey::Delete,
+            Pending::DeleteGroupToBin(group),
+        );
+    }
+
+    pub(crate) fn delete_group_to_bin(&mut self, group: core::GroupId) {
         let effects = self.group_delete_effects(group);
         let result = self.vault_edit(|v| v.delete_group(group));
         if result.is_ok() {

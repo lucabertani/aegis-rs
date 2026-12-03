@@ -192,7 +192,7 @@ fn a_reopened_database_keeps_its_master_password_for_saves() {
     to_tray(&h);
     h.event(Event::ShowMainWindow);
     let shop = h.entry("Shop");
-    h.send(Action::Main(MainAction::DeleteEntry(shop)));
+    h.send_confirmed(Action::Main(MainAction::DeleteEntry(shop)));
     h.send(Action::App(AppAction::Save));
     h.app(|a| a.pump());
     assert!(!h.app(|a| a.has_unsaved_changes()));
@@ -216,7 +216,7 @@ fn a_reopened_database_keeps_its_master_password_for_saves() {
 #[test]
 fn unsaved_changes_keep_the_model_until_they_are_saved() {
     let (h, _) = open_standard();
-    h.send(Action::Main(MainAction::DeleteEntry(h.entry("Shop"))));
+    h.send_confirmed(Action::Main(MainAction::DeleteEntry(h.entry("Shop"))));
     assert!(h.app(|a| a.has_unsaved_changes()));
     to_tray(&h);
     assert!(!parked(&h), "unsaved changes keep the model (D96/431)");

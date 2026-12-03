@@ -172,7 +172,7 @@ fn new_root_and_recycle_bin_names_follow_the_language_and_existing_names_stay() 
     h.send(Action::App(AppAction::Lock));
     put_entry(&it_path, "Prova");
     h.unlock(&it_path, PASSWORD);
-    h.send(Action::Main(MainAction::DeleteEntry(h.entry("Prova"))));
+    h.send_confirmed(Action::Main(MainAction::DeleteEntry(h.entry("Prova"))));
     assert_eq!(group_names(&h), ["Radice", "Cestino"]);
     h.send(Action::App(AppAction::Save));
     assert_eq!(bin_name(&it_path).as_deref(), Some("Cestino"));
@@ -188,7 +188,7 @@ fn new_root_and_recycle_bin_names_follow_the_language_and_existing_names_stay() 
     h.send(Action::App(AppAction::Lock));
     put_entry(&en_path, "Test");
     h.unlock(&en_path, PASSWORD);
-    h.send(Action::Main(MainAction::DeleteEntry(h.entry("Test"))));
+    h.send_confirmed(Action::Main(MainAction::DeleteEntry(h.entry("Test"))));
     assert_eq!(group_names(&h), ["Root", "Recycle Bin"]);
     h.send(Action::App(AppAction::Save));
     assert_eq!(bin_name(&en_path).as_deref(), Some("Recycle Bin"));
