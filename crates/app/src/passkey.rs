@@ -30,10 +30,14 @@
 //!    timed out or was aborted, the extension closes the connection: nobody is waiting) and, with
 //!    the answer `not_allowed`, when the database is locked.
 //!
-//! The window has no timeout of its own and does not cancel when it loses the focus (D126): it is
-//! always on top, a notice that steals the focus must not cancel what the user is looking at, and
-//! Windows may refuse to give the focus to a window the user did not open. While it is open the
-//! database stays in memory; when it closes the 30 s of D96/433 start again.
+//! The window has a timeout of its own, 10 minutes ([`PASSKEY_TIMEOUT_MS`], the longest wait the
+//! extension allows a page, D127/851): at the deadline it closes like the other closings (the 30 s
+//! of D96/433 start again and the GUI is released when unneeded) and the request is answered
+//! `not_allowed` on its connection. The deadline is a [`Timer::PasskeyTimeout`](crate::Timer) of the app's
+//! clock, served by `tick`/`next_wakeup`. It does not cancel when it loses the focus (D126,
+//! D127/850): it is always on top, a notice that steals the focus must not cancel what the user
+//! is looking at, and Windows may refuse to give the focus to a window the user did not open.
+//! While it is open the database stays in memory; when it closes the 30 s of D96/433 start again.
 
 use aegis_ipc::ErrorCode;
 use aegis_ipc::authenticator::{self, Approval, Candidate};
@@ -60,7 +64,13 @@ pub(crate) struct PendingPasskey {
     /// The passkeys that can answer a use.
     candidates: Vec<Candidate>,
     selected: usize,
+    /// When the window gives up (monotonic ms of the app's clock).
+    deadline_ms: u64,
 }
+
+/// How long the window waits for the user: 10 minutes, as `MAX_TIMEOUT_MS` of the extension
+/// (`extension/src/passkeys.ts`; D127/851).
+pub(crate) const PASSKEY_TIMEOUT_MS: u64 = 600_000;
 
 /// The user is verified by the unlock of the database (D124).
 const APPROVAL: Approval = Approval {
@@ -134,6 +144,7 @@ impl App {
             user,
             candidates,
             selected: 0,
+            deadline_ms: self.services.clock.monotonic_ms() + PASSKEY_TIMEOUT_MS,
         });
         self.open_passkey_window();
         None
@@ -254,6 +265,18 @@ impl App {
         let now = self.services.clock.monotonic_ms();
         self.park_hold_until = Some(now + crate::park::BROWSER_HOLD_MS);
         self.release_gui_if_unneeded();
+    }
+
+    /// When the window gives up, if it is open.
+    pub(crate) fn passkey_deadline(&self) -> Option<u64> {
+        self.passkey.as_ref().map(|pending| pending.deadline_ms)
+    }
+
+    /// The window waited for too long: it closes and the request is refused with `not_allowed`.
+    pub(crate) fn expire_passkey(&mut self, now: u64) {
+        if self.passkey_deadline().is_some_and(|at| now >= at) {
+            self.passkey_finish(false);
+        }
     }
 
     /// The connection of the waiting request closed: nobody is waiting any more (the page timed

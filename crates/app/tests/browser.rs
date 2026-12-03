@@ -1363,6 +1363,74 @@ fn a_request_that_ends_closes_the_window_and_makes_nothing() {
 }
 
 #[test]
+fn the_window_gives_up_after_10_minutes_and_the_request_is_not_allowed() {
+    let (h, link, path, pid, key) = passkey_setup();
+    let mut peer = Peer::open(&h, &link, 2, &pid, &key);
+    let id = peer.send(&create_request(None));
+    // the deadline is a timer of the app (D127/851)
+    let wait = h
+        .app(|a| a.pending_timers())
+        .into_iter()
+        .find(|(t, _)| *t == aegis_app::Timer::PasskeyTimeout)
+        .map(|(_, w)| w);
+    assert_eq!(wait, Some(std::time::Duration::from_secs(600)));
+    assert!(
+        h.app(|a| a.next_wakeup())
+            .is_some_and(|w| w <= std::time::Duration::from_secs(600))
+    );
+    // 9:59: still open, and Confirm still works
+    h.advance(599);
+    assert!(h.ui.is_open(Surface::PasskeyPrompt));
+    assert!(peer.answer(id).is_none());
+    h.send(Action::Passkey(PasskeyAction::Confirm));
+    assert!(matches!(peer.answer(id), Some(Response::PasskeyCreated(_))));
+    assert_eq!(passkeys_on_disk(&path, "login.example.org"), 1);
+    // a later request is not touched by the old deadline
+    let mut again = Peer::open(&h, &link, 3, &pid, &key);
+    let id = again.send(&get_request());
+    h.advance(599);
+    assert!(h.ui.is_open(Surface::PasskeyPrompt));
+    h.advance(2);
+    assert_eq!(
+        again.answer(id),
+        Some(Response::Error(ErrorCode::NotAllowed))
+    );
+    assert!(!h.ui.is_open(Surface::PasskeyPrompt));
+    assert!(!h.app(|a| a.passkey_prompt_open()));
+    assert!(h.app(|a| a.snapshot()).passkey_prompt.is_none());
+    assert!(
+        !h.app(|a| a.pending_timers())
+            .iter()
+            .any(|(t, _)| *t == aegis_app::Timer::PasskeyTimeout)
+    );
+    // the 30 s of the tray start again
+    assert!(hold_pending(&h));
+}
+
+#[test]
+fn the_expiry_in_the_tray_releases_the_gui_and_parks_the_database_again() {
+    let (h, link, _, pid, key) = passkey_setup();
+    let mut peer = Peer::open(&h, &link, 2, &pid, &key);
+    h.event(Event::HideToTray);
+    assert!(parked(&h));
+    let id = peer.send(&get_request());
+    assert!(h.app(|a| a.gui_is_built()));
+    h.advance(599);
+    assert!(!parked(&h));
+    assert!(h.ui.is_open(Surface::PasskeyPrompt));
+    h.advance(2);
+    assert_eq!(
+        peer.answer(id),
+        Some(Response::Error(ErrorCode::NotAllowed))
+    );
+    assert!(!h.app(|a| a.gui_is_built()), "the GUI is released");
+    assert!(!parked(&h), "held for 30 s");
+    assert!(hold_pending(&h));
+    h.advance(31);
+    assert!(parked(&h), "parked again after 30 s");
+}
+
+#[test]
 fn a_request_that_would_fail_opens_no_window() {
     let (h, link, _, pid, key) = passkey_setup();
     let mut peer = Peer::open(&h, &link, 2, &pid, &key);
