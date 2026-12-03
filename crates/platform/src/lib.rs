@@ -679,7 +679,7 @@ pub use win::{
     WindowsClipboard, WindowsFilePicker, WindowsHotkey, WindowsKeyProtector, WindowsLocalTimeZone,
     WindowsMemoryProtector, WindowsNativeHostRegistry, WindowsSessionEvents,
     WindowsSettingsDirectory, WindowsSystemLocale, WindowsTray, WindowsUrlOpener,
-    WindowsUserVerifier, fluent_icons_installed, show_error_box,
+    WindowsUserVerifier, fluent_icons_installed, show_error_box, show_info_box,
 };
 
 #[cfg(test)]

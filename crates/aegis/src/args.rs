@@ -1,4 +1,5 @@
-//! The command line: `--data-dir <folder>` and nothing else.
+//! The command line: `--data-dir <folder>`, the one-shot tasks of the native host and of the
+//! removal (`--uninstall`), and the options for trial runs.
 
 use std::ffi::OsString;
 use std::fmt;
@@ -22,6 +23,13 @@ pub struct Options {
     /// key under `HKEY_CURRENT_USER` that stands in for `Software`, so that no real browser key is
     /// written.
     pub native_host_root: Option<String>,
+    /// `--uninstall`: take away what the program put in the system (the registrations with the
+    /// browsers, the entry that starts it with Windows, the manifests), tell the result, then
+    /// exit (step 8.1, D96/462). Databases and the data folder are never removed.
+    pub uninstall: bool,
+    /// `--quiet`: with `--uninstall`, no message box (for a script): the result goes to stderr
+    /// and the exit code only.
+    pub quiet: bool,
 }
 
 /// Why the command line was refused.
@@ -33,8 +41,10 @@ pub enum ArgsError {
     Repeated,
     /// An argument the program does not know.
     Unknown(OsString),
-    /// `--register-native-host` and `--unregister-native-host` were given together.
+    /// Two of `--register-native-host`, `--unregister-native-host` and `--uninstall` were given.
     ConflictingNativeHost,
+    /// `--quiet` was given without `--uninstall`.
+    QuietAlone,
     /// `--native-host-root` is only for a trial instance: it needs `--data-dir` and one of the two
     /// options, and with `--data-dir` those options need the root.
     NativeHostRoot,
@@ -46,11 +56,12 @@ impl fmt::Display for ArgsError {
             Self::MissingValue => f.write_str("--data-dir needs a folder"),
             Self::Repeated => f.write_str("--data-dir was given more than once"),
             Self::ConflictingNativeHost => f.write_str(
-                "--register-native-host and --unregister-native-host exclude each other",
+                "--register-native-host, --unregister-native-host and --uninstall exclude each other",
             ),
+            Self::QuietAlone => f.write_str("--quiet goes with --uninstall"),
             Self::NativeHostRoot => f.write_str(
-                "--native-host-root goes with --data-dir and --register-native-host or \
-                 --unregister-native-host, and those two with --data-dir need it",
+                "--native-host-root goes with --data-dir and --register-native-host, \
+                 --unregister-native-host or --uninstall, and those with --data-dir need it",
             ),
             Self::Unknown(argument) => write!(f, "unknown argument {argument:?}"),
         }
@@ -75,6 +86,14 @@ pub fn parse(arguments: impl IntoIterator<Item = OsString>) -> Result<Options, A
         }
         if argument == "--unregister-native-host" {
             options.unregister_native_host = true;
+            continue;
+        }
+        if argument == "--uninstall" {
+            options.uninstall = true;
+            continue;
+        }
+        if argument == "--quiet" {
+            options.quiet = true;
             continue;
         }
         if argument == "--native-host-root" {
@@ -118,9 +137,22 @@ pub fn parse(arguments: impl IntoIterator<Item = OsString>) -> Result<Options, A
             return Err(ArgsError::Repeated);
         }
     }
-    let one_shot = options.register_native_host || options.unregister_native_host;
-    if options.register_native_host && options.unregister_native_host {
+    let one_shot =
+        options.register_native_host || options.unregister_native_host || options.uninstall;
+    if [
+        options.register_native_host,
+        options.unregister_native_host,
+        options.uninstall,
+    ]
+    .into_iter()
+    .filter(|&asked| asked)
+    .count()
+        > 1
+    {
         return Err(ArgsError::ConflictingNativeHost);
+    }
+    if options.quiet && !options.uninstall {
+        return Err(ArgsError::QuietAlone);
     }
     // an explicit data folder is a trial instance (D82/278): it never writes the real browser
     // keys, so it needs a registry root of its own; and a root only makes sense with both
@@ -208,6 +240,34 @@ mod tests {
             Err(ArgsError::NativeHostRoot)
         );
         assert!(parse_strs(&["--unregister-native-host"]).is_ok());
+    }
+
+    #[test]
+    fn uninstall_is_a_task_of_its_own() {
+        let options = parse_strs(&["--uninstall", "--quiet"]).expect("parsed");
+        assert!(options.uninstall && options.quiet);
+        assert!(!parse_strs(&["--uninstall"]).expect("parsed").quiet);
+        assert_eq!(
+            parse_strs(&["--uninstall", "--register-native-host"]),
+            Err(ArgsError::ConflictingNativeHost)
+        );
+        assert_eq!(
+            parse_strs(&["--unregister-native-host", "--uninstall"]),
+            Err(ArgsError::ConflictingNativeHost)
+        );
+        assert_eq!(parse_strs(&["--quiet"]), Err(ArgsError::QuietAlone));
+        // like the other one-shot tasks: a trial folder needs a registry root of its own, and
+        // the root needs the trial folder
+        assert_eq!(
+            parse_strs(&["--uninstall", "--data-dir", "d"]),
+            Err(ArgsError::NativeHostRoot)
+        );
+        let trial = parse_strs(&["--uninstall", "--data-dir", "d", "--native-host-root", "k"]);
+        assert!(trial.is_ok());
+        assert_eq!(
+            parse_strs(&["--uninstall", "--native-host-root", "k"]),
+            Err(ArgsError::NativeHostRoot)
+        );
     }
 
     #[test]

@@ -31,7 +31,7 @@ pub use hotkey::{ForegroundMemory, WindowsHotkey};
 pub use instance::{InstanceClaim, SingleInstance};
 pub use keyprotect::{KEY_CUSTODY_ENTROPY, WindowsKeyProtector};
 pub use memprotect::WindowsMemoryProtector;
-pub use msgbox::show_error_box;
+pub use msgbox::{show_error_box, show_info_box};
 pub use nativehost::{REAL_REGISTRY_ROOT, WindowsNativeHostRegistry};
 pub use pipe::WindowsBrowserLink;
 pub use session::WindowsSessionEvents;
