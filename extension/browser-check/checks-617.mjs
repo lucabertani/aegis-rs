@@ -99,6 +99,23 @@ export async function checks617({ open, check, info, canned, calls = null, fillF
     check("701 leaving fullscreen: the 4 icons are back", await iconsAre(p, 4));
     await p.close();
   }
+  // (b2) Step 6.19 (D116/742): a shadow host in fullscreen is a non-container when its root is closed or has no default slot.
+  for (const [id, what] of [["closedhost", "a shadow host with a CLOSED root"], ["namedhost", "a shadow host with an open root and a named slot only"]]) {
+    const p = await open("/check/fullscreen.html");
+    await iconsAre(p, 4);
+    const fs = await fullscreen(p, `document.getElementById("${id}")`);
+    check(`742 fullscreen of ${what}: the page went fullscreen (trusted click)`, fs, await p.page("window.__fsErr"));
+    await sleep(400);
+    check(`742 fullscreen of ${what}: no icon is drawn`, await iconsAre(p, 0), String((await icons(p)).length));
+    check(`742 fullscreen of ${what}: our host is closed and not inside it`, !(await p.page(`${HOST}.matches(":popover-open")`)) && (await p.page(PARENT)) !== id, await p.page(PARENT));
+    await p.mouse(400, 300);
+    await sleep(300);
+    check(`742 fullscreen of ${what}: a click in the middle of the screen does nothing`, !(await p.overlay()).some(withMenu));
+    await leave(p);
+    check(`742 leaving fullscreen (${what}): the host is open again, under <html>`, await until(async () => (await p.page(`${HOST}.matches(":popover-open")`)) && (await p.page(PARENT)) === "html"));
+    check(`742 leaving fullscreen (${what}): the 4 icons are back`, await iconsAre(p, 4));
+    await p.close();
+  }
   // (c) Fullscreen and a modal dialog open together. The dialog wins unless the fullscreen element is inside it (question 740).
   {
     const p = await open("/check/fullscreen.html");
