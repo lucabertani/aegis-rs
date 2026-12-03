@@ -304,3 +304,44 @@ fn a_normal_start_is_not_a_bridge_and_registers_aegis_exe() {
     assert!(run("--unregister-native-host"));
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// The program is not fixed to the name `aegis.exe` (step 8.0a, D116): a copy renamed and moved
+/// into a folder with spaces and non-ASCII letters rewrites the manifests of the old place with
+/// its own real path.
+#[test]
+fn a_renamed_and_moved_copy_realigns_the_manifests_to_itself() {
+    let dir = scratch("renamed");
+    let root = format!(r"Software\AegisTest\renamed-{}", std::process::id());
+    let home = dir.join("Programmi di Prova è ü 日本");
+    std::fs::create_dir_all(&home).unwrap();
+    let copy = home.join("il mio aegis (copia).exe");
+    std::fs::copy(EXE, &copy).unwrap();
+    let data = dir.join("data");
+    let run = |exe: &Path, flag: &str| {
+        let mut child = Command::new(exe)
+            .args([flag, "--data-dir"])
+            .arg(&data)
+            .args(["--native-host-root", &root])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .creation_flags(CREATE_NO_WINDOW)
+            .spawn()
+            .unwrap();
+        wait_end(&mut child);
+        child.try_wait().unwrap().unwrap().success()
+    };
+    // registered by the original, then by the renamed copy
+    assert!(run(Path::new(EXE), "--register-native-host"));
+    let first = manifests(&data);
+    assert!(first.iter().all(|t| t.contains("aegis.exe")), "{first:?}");
+    assert!(run(&copy, "--register-native-host"));
+    let escaped = copy.to_str().unwrap().replace('\\', "\\\\");
+    let second = manifests(&data);
+    assert!(!second.is_empty());
+    for text in &second {
+        assert!(text.contains(&format!("\"path\": \"{escaped}\"")), "{text}");
+    }
+    assert!(run(&copy, "--unregister-native-host"));
+    let _ = std::fs::remove_dir_all(&dir);
+}

@@ -1,8 +1,11 @@
 //! Registration of the native messaging host with Firefox, Chrome and Edge (step 5.4).
 //!
 //! The work is in `aegis_platform::nativehost`; this file only holds the names of the project
-//! (host, extensions, program) and decides when to register. The program the manifests name is
-//! `aegis.exe` itself (step 8.0, D115): it runs the bridge when a browser starts it. When:
+//! (host, extensions) and decides when to register. The program the manifests name is the
+//! running executable itself (step 8.0, D115): it runs the bridge when a browser starts it. Its
+//! file name is not fixed (step 8.0a, D116): the manifests hold the real path of the executable
+//! that is running, as `std::env::current_exe` gives it, so renaming or moving the file is
+//! enough: the next start of the default instance rewrites them. When:
 //!
 //! - at every start of the default instance, silently, in the background: a manifest or an entry
 //!   that is missing or points elsewhere (the program moved) is corrected, like "start with
@@ -27,21 +30,16 @@ pub const FIREFOX_EXTENSION_ID: &str = "aegis@aegis.local";
 /// recomputes it from the manifests. The private key is kept outside the repository.
 pub const CHROME_EXTENSION_IDS: &[&str] = &["ljjmblabdfpibdlpgpkpekhpckaceede"];
 
-/// The program the browsers start: the executable itself, which runs the bridge when a browser
-/// starts it (step 8.0, D115; until step 7 it was a separate `aegis-nm-host.exe`, whose
-/// registrations the next start of the default instance replaces).
-pub const HOST_EXE_NAME: &str = "aegis.exe";
-
 /// The folder, inside the data folder, of the manifest files.
 pub const MANIFEST_FOLDER: &str = "native-messaging";
 
-/// What the registration is made of, for the program in `exe_dir` and manifests in
-/// `data_dir`.
-pub fn setup(exe_dir: &Path, data_dir: &Path) -> NativeHostSetup {
+/// What the registration is made of, for the program `exe` (the running executable, whatever its
+/// name) and manifests in `data_dir`. A verbatim prefix (`\\?\`) is dropped from `exe`.
+pub fn setup(exe: &Path, data_dir: &Path) -> NativeHostSetup {
     NativeHostSetup {
         host_name: HOST_NAME.to_owned(),
         description: "Aegis password manager: bridge between the browser and the app".to_owned(),
-        host_exe: exe_dir.join(HOST_EXE_NAME),
+        host_exe: aegis_platform::nativehost::plain_program_path(exe),
         manifest_dir: data_dir.join(MANIFEST_FOLDER),
         firefox_extension_ids: vec![FIREFOX_EXTENSION_ID.to_owned()],
         chrome_extension_ids: CHROME_EXTENSION_IDS
@@ -76,13 +74,10 @@ pub fn aligns_at_startup(options: &crate::args::Options) -> bool {
     options.data_dir.is_none()
 }
 
-/// The folder holding the running program.
+/// The running program, by the absolute path it was started from (links are not resolved).
 #[cfg(windows)]
-fn exe_dir() -> Result<PathBuf, String> {
-    let exe = std::env::current_exe().map_err(|e| format!("the path of the program: {e}"))?;
-    exe.parent()
-        .map(Path::to_path_buf)
-        .ok_or_else(|| "the program has no folder".to_owned())
+fn running_exe() -> Result<PathBuf, String> {
+    std::env::current_exe().map_err(|e| format!("the path of the program: {e}"))
 }
 
 /// The registry of the call: the browsers' own keys, or the root given with `--native-host-root`.
@@ -101,8 +96,8 @@ pub fn align_silently(data_dir: PathBuf) {
     let _ = std::thread::Builder::new()
         .name("native-host-registration".to_owned())
         .spawn(move || {
-            if let Ok(dir) = exe_dir() {
-                let _ = setup(&dir, &data_dir).register(&mut registry(None));
+            if let Ok(exe) = running_exe() {
+                let _ = setup(&exe, &data_dir).register(&mut registry(None));
             }
         });
 }
@@ -115,7 +110,7 @@ pub fn align_silently(data_dir: PathBuf) {
 /// registered.
 #[cfg(windows)]
 pub fn run_one_shot(task: &OneShot, data_dir: &Path, root: Option<&str>) -> Result<(), String> {
-    let setup = setup(&exe_dir()?, data_dir);
+    let setup = setup(&running_exe()?, data_dir);
     let mut registry = registry(root);
     let report = match task {
         OneShot::Register => setup.register(&mut registry).map_err(|e| e.to_string())?,
@@ -134,7 +129,7 @@ mod tests {
 
     #[test]
     fn the_names_are_the_ones_decided() {
-        let setup = setup(Path::new(r"C:\Aegis"), Path::new(r"C:\Data"));
+        let setup = setup(Path::new(r"C:\Aegis\aegis.exe"), Path::new(r"C:\Data"));
         assert_eq!(setup.host_name, "com.aegis.nm");
         assert_eq!(setup.firefox_extension_ids, ["aegis@aegis.local"]);
         assert_eq!(setup.host_exe, Path::new(r"C:\Aegis\aegis.exe"));
@@ -142,8 +137,29 @@ mod tests {
     }
 
     #[test]
+    fn the_program_is_the_one_given_whatever_its_name() {
+        let setup = setup(
+            Path::new(r"\\?\D:\Programmi è\Il mio Aegis 日本.exe"),
+            Path::new(r"C:\Data"),
+        );
+        assert_eq!(
+            setup.host_exe,
+            Path::new(r"D:\Programmi è\Il mio Aegis 日本.exe")
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn the_running_program_is_an_absolute_path_of_this_executable() {
+        let exe = running_exe().expect("path");
+        assert!(exe.is_absolute());
+        assert!(exe.is_file());
+        assert_eq!(exe, std::env::current_exe().unwrap());
+    }
+
+    #[test]
     fn chrome_and_edge_are_registered_with_the_fixed_id() {
-        let setup = setup(Path::new(r"C:\Aegis"), Path::new(r"C:\Data"));
+        let setup = setup(Path::new(r"C:\Aegis\aegis.exe"), Path::new(r"C:\Data"));
         let json = setup
             .manifest_json(aegis_platform::nativehost::NativeHostBrowser::Chrome)
             .expect("Chrome has an id");
