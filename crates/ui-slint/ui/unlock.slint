@@ -150,6 +150,9 @@ component Disclosure inherits Rectangle {
         }
     }
     fs := FocusScope {
+        // the touch area above takes the click and calls `fs.focus()`; a scope taking the press
+        // itself would swallow it (the first click only focused, the second acted)
+        focus-on-click: false;
         enabled: root.enabled;
         key-pressed(event) => {
             if event.text == " " || event.text == Key.Return {
