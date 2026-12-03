@@ -52,8 +52,9 @@
 //   inside that element are drawn (`scope`). An element that cannot hold the host (`<video>`, `<img>`, `<canvas>`,
 //   an `<iframe>`, an `<svg>`, a shadow host without a default slot: `canHold` in guard.ts) gets no overlay at all:
 //   the host is closed (`blocked`) and comes back when the page leaves fullscreen (question 741). The fullscreen
-//   element of a shadow root is found through the open ones; a closed one, or a slot that is not the default, is not
-//   seen (question 742). The guard accepts the fullscreen element as parent only while it is the page's one.
+//   element of a shadow root is found through the open ones; a closed root is read with the extension API
+//   (`shadowRootOf` in guard.ts) and, like an open one without a default slot, makes its host a non container: no
+//   overlay while it is in fullscreen (step 6.19, D116/742). The guard accepts the fullscreen element as parent only while it is the page's one.
 // - Fullscreen and an open modal dialog together: the dialog wins (it makes everything outside it inert, fullscreen
 //   element included) unless the fullscreen element is inside the dialog (a video player in a dialog): then it is
 //   the fullscreen element (question 740).

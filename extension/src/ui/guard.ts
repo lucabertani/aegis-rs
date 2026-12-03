@@ -138,12 +138,31 @@ const NO_CHILDREN = new Set([
 
 /**
  * Whether the host can go inside `el` and be drawn: an HTML element that takes children (not a `<video>`, say), and,
- * if it has an open shadow root, one with a default `<slot>` (a closed one cannot be seen: question 742).
+ * if it has an open shadow root, one with a default `<slot>` (a closed one never holds it: question 742, step 6.19).
  */
 export function canHold(el: Element): boolean {
   if (el.namespaceURI !== "http://www.w3.org/1999/xhtml" || NO_CHILDREN.has(el.localName)) return false;
-  const root = el.shadowRoot;
-  return !root || root.querySelector("slot:not([name])") !== null;
+  const root = shadowRootOf(el);
+  if (!root) return true;
+  if (root.mode === "closed") return false; // step 6.19, question 742: a closed root is never trusted to draw the host
+  return root.querySelector("slot:not([name])") !== null;
+}
+
+/**
+ * The shadow root of `el`, OPEN OR CLOSED: the content script sees a closed one as `null` through `el.shadowRoot`, but
+ * the extension APIs read it (Firefox: `el.openOrClosedShadowRoot`; Chrome and Edge: `chrome.dom.openOrClosedShadowRoot`).
+ * Without either (jsdom) it is the open one, if any (step 6.19, D116/742).
+ */
+export function shadowRootOf(el: Element): ShadowRoot | null {
+  try {
+    const fx = (el as Element & { openOrClosedShadowRoot?: ShadowRoot | null }).openOrClosedShadowRoot;
+    if (fx !== undefined) return fx;
+    const dom = (globalThis as unknown as { chrome?: { dom?: { openOrClosedShadowRoot?: (e: Element) => ShadowRoot | null } } }).chrome?.dom;
+    if (typeof dom?.openOrClosedShadowRoot === "function") return dom.openOrClosedShadowRoot(el);
+  } catch {
+    // fall through to the open one
+  }
+  return el.shadowRoot;
 }
 
 /**

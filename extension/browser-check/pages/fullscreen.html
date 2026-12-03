@@ -36,4 +36,11 @@
       </form>
     </div>
   </dialog>
+  <div id="closedhost"></div>
+  <div id="namedhost"><p>slotted</p></div>
+  <script>
+    // Step 6.19: shadow hosts that cannot hold the overlay host: a CLOSED root (even with a default slot) and an open one with only a named slot.
+    document.getElementById("closedhost").attachShadow({ mode: "closed" }).innerHTML = '<div style="background:#fff;padding:12px">closed root <slot></slot></div>';
+    document.getElementById("namedhost").attachShadow({ mode: "open" }).innerHTML = '<div style="background:#fff;padding:12px">named slot <slot name="x"></slot></div>';
+  </script>
 </body></html>

@@ -206,6 +206,36 @@ test("701: canHold: replaced and void elements, svg, and a shadow host without a
   assert.equal(canHold(slotted), true);
 });
 
+test("742: canHold: a closed shadow root never holds the host, even with a default slot (read through the extension API)", async () => {
+  const { p } = await open();
+  const d = p.doc;
+  const closed = d.createElement("div");
+  const root = closed.attachShadow({ mode: "closed" });
+  root.appendChild(d.createElement("slot"));
+  assert.equal(closed.shadowRoot, null, "the page-world way sees nothing");
+  assert.equal(canHold(closed), true, "without the extension API (jsdom) a closed root is not seen");
+  const win = d.defaultView as unknown as { chrome?: unknown };
+  win.chrome = { dom: { openOrClosedShadowRoot: (e: Element) => (e === closed ? root : null) } };
+  const g = globalThis as { chrome?: unknown };
+  const before = g.chrome;
+  g.chrome = win.chrome;
+  try {
+    assert.equal(canHold(closed), false, "Chrome and Edge: chrome.dom.openOrClosedShadowRoot");
+    assert.equal(canHold(d.createElement("div")), true, "no root: holds");
+  } finally {
+    g.chrome = before;
+  }
+  Object.defineProperty(closed, "openOrClosedShadowRoot", { configurable: true, get: () => root });
+  assert.equal(canHold(closed), false, "Firefox: element.openOrClosedShadowRoot");
+  const opened = d.createElement("div");
+  opened.attachShadow({ mode: "open" }).appendChild(d.createElement("slot"));
+  Object.defineProperty(opened, "openOrClosedShadowRoot", { configurable: true, get: () => opened.shadowRoot });
+  assert.equal(canHold(opened), true, "an open root with a default slot still holds");
+  const named = d.createElement("div");
+  named.attachShadow({ mode: "open" }).appendChild(Object.assign(d.createElement("slot"), { name: "x" }));
+  assert.equal(canHold(named), false, "an open root with a named slot only does not");
+});
+
 test("701: fullscreenTarget looks through open shadow roots to the real element", async () => {
   const { p } = await open();
   const d = p.doc;

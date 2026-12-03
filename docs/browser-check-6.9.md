@@ -314,7 +314,15 @@ Vedi PLAN.md (tabella "Domande aperte").
 
 ### 11.4 Non provato
 
-- Fullscreen di un elemento in una shadow root CHIUSA (non si vede dal documento: l'host finirebbe nell'host della shadow root, dove si disegna solo se c'è uno slot): domanda 742. Con una shadow root aperta c'è solo il test jsdom (`fullscreenTarget` con un finto `fullscreenElement`), non una misura nei browser.
+- (Chiuso nel 6.19, vedi sotto:) fullscreen di un elemento in una shadow root CHIUSA. Con una shadow root aperta c'è solo il test jsdom (`fullscreenTarget` con un finto `fullscreenElement`), non una misura nei browser.
 - Barra di salvataggio a schermo intero in un browser vero (usa lo stesso `HostLayer`; coperta solo dai test dell'host dell'overlay).
 - Riempimento dal popup in Firefox (nessun modo di inviare `aegis.fill` alla pagina dal runner BiDi); coperto dai test jsdom e dalle misure in Chrome ed Edge.
 - Frame (iframe) a schermo intero con campi nell'iframe.
+
+### 11.5 Step 6.19: shadow host a schermo intero (D116/742)
+
+Un elemento a schermo intero che è host di una shadow root CHIUSA, o aperta senza `<slot>` predefinito, è un non contenitore: host chiuso, né icone né barra finché dura (come `<video>`, 741). La shadow root chiusa si riconosce con le API dell'estensione (`element.openOrClosedShadowRoot` in Firefox, `chrome.dom.openOrClosedShadowRoot` in Chrome ed Edge: `shadowRootOf` in `guard.ts`), non con `el.shadowRoot` (null per la pagina e per il content script). Una root chiusa è non contenitore anche con uno slot predefinito (decisione 742). Dove nessuna delle due API esiste (jsdom) vale solo la root aperta. `fullscreenTarget` continua a guardare solo dentro le root aperte: con una root chiusa il bersaglio è l'host, che non contiene.
+
+Misure (`checks-617.mjs` (b2`, pagina `fullscreen.html` con `#closedhost` e `#namedhost`): Chrome, Edge e Firefox, per ciascuno dei due casi: a schermo intero nessuna icona, host non `:popover-open` e non dentro l'elemento, un clic al centro non apre nulla; all'uscita host aperto sotto `<html>` e 4 icone. Test jsdom: `742: canHold` (finte API Chrome e Firefox).
+
+Non provato: un browser senza nessuna delle due API (la root chiusa non sarebbe riconoscibile e l'host andrebbe dentro l'elemento, come prima del 6.19).
