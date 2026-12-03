@@ -2297,15 +2297,38 @@ fn set_native_icon(window: &slint::winit_030::winit::window::Window, icon: &Wind
     window.set_window_icon(Some(native));
 }
 
+/// Forces the whole window to be painted again (D128/860). After a minimise and a restore the
+/// software renderer can paint only the part that changed, because a render that happened while
+/// the window was minimised used up its full repaint. Changing `repaint-token` makes the full-size
+/// layer at the bottom of the window dirty. Done at once and again a moment later, so that one of
+/// the two comes after the window is on screen again.
+fn force_full_repaint(ui: &slint::Weak<WindowUi>) {
+    fn bump(ui: &slint::Weak<WindowUi>) {
+        if let Some(ui) = ui.upgrade() {
+            ui.set_repaint_token(ui.get_repaint_token().wrapping_add(1));
+        }
+    }
+    bump(ui);
+    let ui = ui.clone();
+    slint::Timer::single_shot(Duration::from_millis(100), move || bump(&ui));
+}
+
 /// Watches the native events the markup does not expose: the window being minimised, the user
 /// being active, and the window coming back to the front. What each means for the app is decided
 /// in `signals.rs`.
 pub(crate) fn watch_window_events(ui: &WindowUi, actions: &Arc<dyn ActionSink>) {
     let actions = Arc::clone(actions);
     let signals = RefCell::new(Signals::default());
+    let weak = ui.as_weak();
     ui.window().on_winit_window_event(move |_, event| {
         let action = match event {
-            WindowEvent::Resized(size) => signals.borrow_mut().resized(size.width, size.height),
+            WindowEvent::Resized(size) => {
+                let (action, restored) = signals.borrow_mut().resized_from(size.width, size.height);
+                if restored {
+                    force_full_repaint(&weak);
+                }
+                action
+            }
             WindowEvent::Focused(focused) => signals.borrow().focus_changed(*focused),
             // a key, a click, a scroll or a move of the mouse is activity and nothing else
             WindowEvent::KeyboardInput { .. }
