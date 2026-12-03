@@ -139,9 +139,9 @@ Le Fasi 0–3 sono complete: tabelle ed esito della Fase 0 in [`docs/plan/steps-
 | 4.12 | Adeguamento deciso con D94/330: campo `credentials_locked` in `DatabaseSettings` di `ui-api`; con un db aperto dalla sola custodia o da Hello la GUI disattiva in anticipo master password, file chiave e cifratura | sonnet | 4.10 | Test; memcheck V1 | ✅ (12,5 MB aperta senza db) |
 | 4.13 | V1 con 5.000 voci (23,7–27,7 MB aperta, D94/372): misura e riduzione partendo dal modello del core in `vendor/keepass` e dalla memoria lasciata dall'apertura | opus | 4.8 | memcheck V1 con 5.000 voci | ✅ (unito il 2026-11-29; 16,0 MB aperta con 5.000 voci, 0,8 MB in tray; 11,9 MB con 499 voci; nessuna domanda) |
 | 4.14 | Adeguamenti decisi con D96: con bozze aperte o modifiche non salvate, in tray si riduce comunque la memoria (opzione A di D94/370) senza parcheggiare (431); dopo una richiesta del browser col db parcheggiato il modello resta in memoria per 30 s prima di riparcheggiare (433) | sonnet | 4.13, 5.2 | Test per ogni punto; memcheck V2 | ✅ (unito il 2026-11-29; 1,7 MB in tray con 499 e con 5.000 voci; 431 e 433 coperti solo dai test con l'orologio simulato) |
-| 4.15 | Adeguamenti decisi con D119/800: nelle impostazioni nessuna tappa del Tab senza focus visibile tra "About" e "Close"; nell'editor, dopo "Rimuovi" e "Imposta" del TOTP il focus va su un controllo visibile della sezione (campo `otpauth://` dopo Rimuovi, "Mostra codice" dopo Imposta) | sonnet | 4.6, 4.5 | Test; prova con la tastiera dell'orchestratore; memcheck V1 | 🔄 |
+| 4.15 | Adeguamenti decisi con D119/800: nelle impostazioni nessuna tappa del Tab senza focus visibile tra "About" e "Close"; nell'editor, dopo "Rimuovi" e "Imposta" del TOTP il focus va su un controllo visibile della sezione (campo `otpauth://` dopo Rimuovi, "Mostra codice" dopo Imposta) | sonnet | 4.6, 4.5 | Test; prova con la tastiera dell'orchestratore; memcheck V1 | ✅ |
 | 4.16 | Adeguamenti decisi con D121: ogni controllo dell'interfaccia (pulsanti, pulsanti a icona, caselle, scelte, schede, campi) risponde al primo clic; oggi il `FocusScope` disegnato sopra il `TouchArea` si prende il primo clic. Il doppio clic sulla riga della tabella resta | sonnet | 4.1–4.14 | Test per tipo di controllo; prova col mouse dell'orchestratore su ogni schermata; memcheck V1 | ✅ |
-| 4.17 | Adeguamenti decisi con D123: ogni cancellazione o rimozione (voce, gruppo, cestino, campo, allegato, etichetta, TOTP, passkey, browser approvato, cronologia) chiede conferma con un dialogo; Invio e Esc valgono Annulla | sonnet | 4.1–4.16 | Test per ogni cancellazione; prova col mouse e con la tastiera dell'orchestratore; memcheck V1 | 🔄 |
+| 4.17 | Adeguamenti decisi con D123: ogni cancellazione o rimozione (voce, gruppo, cestino, campo, allegato, etichetta, TOTP, passkey, browser approvato, cronologia) chiede conferma con un dialogo; Invio e Esc valgono Annulla | sonnet | 4.1–4.16 | Test per ogni cancellazione; prova col mouse e con la tastiera dell'orchestratore; memcheck V1 | ✅ |
 
 ### Fase 5 — Ponte app ↔ browser
 
@@ -218,8 +218,10 @@ Le nuove domande vanno aggiunte qui, numerate da 720 in poi.
 | # | Domanda | Opzioni | Raccomandazione |
 |---|---------|---------|-----------------|
 | 698 | (7.3) Rifiuto in Windows Hello → autenticatore di sistema, come chiede lo step: Windows mostra subito un secondo dialogo | A) così (oggi); B) ripiego solo per `no_credentials`, app spenta e db bloccato; il rifiuto dà `NotAllowedError` | da decidere dopo la prova a mano |
+| 830 | (4.17) Rimuovere la password o il file chiave nelle impostazioni del database agisce su una bozza applicata solo con "Applica": ora chiede conferma subito al clic | A) tenere la conferma al clic; B) basta "Applica" | A |
+| 831 | (4.17) Dopo Annulla su una cancellazione da tastiera o da menu (voce o gruppo) il focus torna al riquadro che lo aveva, non a un pulsante | A) va bene così; B) tornare a un pulsante preciso | A |
 | 529 | (6.5) Se nei browser veri `activeTab` non basta per leggere l'URL della scheda | A) aggiungere il permesso `tabs` (avviso all'installazione); B) far leggere l'URL al content script (meno sicuro: l'URL non verrebbe più dal browser) | da decidere dopo la prova a mano; la revisione 6.8 consiglia di restare con `activeTab`: `tabs` darebbe l'URL di tutte le schede, B va contro il §1 del protocollo |
 
-In corso: 4.17 e 7.7 (subagent sonnet, worktree). Da provare con la tastiera: 4.15.
+In corso: 7.7 (subagent sonnet, worktree).
 
 ---
