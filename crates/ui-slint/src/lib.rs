@@ -353,4 +353,43 @@ mod tests {
         // the only timers of the screens are in the loader (the spinner has its own, in the button)
         assert_eq!(unlock.matches("Timer {").count(), 1);
     }
+    #[test]
+    fn a_control_acts_on_the_first_click_and_still_takes_the_focus() {
+        // A `FocusScope` that takes the focus on a press accepts the event, so the `TouchArea`
+        // below it never sees the click (Slint 1.18, `FocusScope::input_event`): the control
+        // needs two clicks. Every scope paired with a touch area that focuses it by hand
+        // (`fs.focus()` in `clicked`) therefore opts out of the press focus.
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("ui");
+        let mut pairs = 0;
+        for entry in std::fs::read_dir(dir).expect("ui dir") {
+            let path = entry.expect("entry").path();
+            if path.extension().is_none_or(|e| e != "slint") {
+                continue;
+            }
+            let text = std::fs::read_to_string(&path).expect("read");
+            let lines: Vec<&str> = text.lines().collect();
+            for (i, line) in lines.iter().enumerate() {
+                if line.trim() == "fs := FocusScope {" {
+                    pairs += 1;
+                    let skipped = lines[i + 1..].iter().find(|l| !l.trim().starts_with("//"));
+                    assert_eq!(
+                        skipped.map(|l| l.trim()),
+                        Some("focus-on-click: false;"),
+                        "{}:{}",
+                        path.display(),
+                        i + 1
+                    );
+                }
+            }
+            // every touch area that focuses a scope by hand has that scope to focus
+            assert_eq!(
+                text.matches("fs.focus();").count() > 0,
+                text.contains("fs := FocusScope {"),
+                "{}",
+                path.display()
+            );
+        }
+        // Button, IconButton, check box, radio, the choice box, the editor and unlock drop-downs
+        assert_eq!(pairs, 7);
+    }
 }
