@@ -731,24 +731,30 @@ impl App {
 
     // ---- requests --------------------------------------------------------------------------
 
+    /// A request of the browser needs the database: parked in the tray, it is opened again; the
+    /// model then stays for 30 s after the last request, before it is parked again (D96/433,
+    /// step 4.14; the passkeys too since step 7.6). True when the model is held now.
+    pub(crate) fn browser_wake(&mut self) -> bool {
+        if self.parked.is_some() {
+            self.unpark();
+            if self.db.is_none() {
+                return false;
+            }
+        } else if self.park_hold_until.is_none() {
+            return false;
+        }
+        let now = self.services.clock.monotonic_ms();
+        self.park_hold_until = Some(now + crate::park::BROWSER_HOLD_MS);
+        true
+    }
+
     fn browser_answer(&mut self, request: Request) -> Response {
         let needs_database = !matches!(
             request,
             Request::Status | Request::Unlock | Request::PasskeyCreate(_) | Request::PasskeyGet(_)
         );
         if needs_database {
-            // parked in the tray: opened again for the answer; the model then stays for 30 s
-            // after the last request, before it is parked again (D96/433, step 4.14)
-            if self.parked.is_some() {
-                self.unpark();
-                if self.db.is_some() {
-                    let now = self.services.clock.monotonic_ms();
-                    self.park_hold_until = Some(now + crate::park::BROWSER_HOLD_MS);
-                }
-            } else if self.park_hold_until.is_some() {
-                let now = self.services.clock.monotonic_ms();
-                self.park_hold_until = Some(now + crate::park::BROWSER_HOLD_MS);
-            }
+            self.browser_wake();
         }
         match request {
             Request::Status => Response::Status {

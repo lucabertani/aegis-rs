@@ -8,7 +8,9 @@
 //!
 //! # The way of a request
 //!
-//! 1. The request arrives while a database is open. Before anything is asked, what would fail
+//! 1. The request arrives while a database is unlocked. A database parked in the tray is opened
+//!    again first, from the parked state as for every other request of the browser (step 7.6,
+//!    D113/681), and then held in memory as by D96/433 (see below). Before anything is asked, what would fail
 //!    anyway fails (`aegis_ipc::authenticator::check_create` / `candidates`: origin, relying
 //!    party, algorithms, `exclude`, no passkey): nobody is asked about something that cannot
 //!    work.
@@ -22,10 +24,20 @@
 //!    have is the worst outcome): when the save does not happen the new entry is removed again
 //!    and the answer is `internal`.
 //!
+//! # In the tray (step 7.6, D113/681)
+//!
+//! A request that finds the database parked opens it again, as `get_logins` does (no key
+//! derivation, the same protected key and bytes), and the model is held for 30 s
+//! ([`BROWSER_HOLD_MS`](crate::park::BROWSER_HOLD_MS)); a request while the model is held
+//! restarts the 30 s, as every request that uses the database. While Windows Hello is being
+//! asked the database is never parked (the prompt may take minutes); when the answer arrives,
+//! whatever it is, the 30 s start again, and then the next tick parks again, wiping the model
+//! as every park does.
+//!
 //! # Refusals (all `not_allowed`: the page cannot tell them apart, WebAuthn's rule)
 //!
-//! Cancelled or failed prompt; Windows Hello not available or not set up (question 680); the
-//! database is parked in the tray (question 681). A locked database answers `locked` (the
+//! Cancelled or failed prompt; Windows Hello not available or not set up (question 680). A
+//! locked database answers `locked` (the
 //! extension may send `unlock`), another request while one waits answers `busy`, a read-only
 //! database cannot hold a new passkey (`internal`, as for `save_login`). When the connection
 //! of the request closed before the answer, nothing is made.
@@ -52,6 +64,8 @@ pub(crate) struct PendingPasskey {
     pub(crate) connection: ConnectionId,
     request_id: u64,
     request: Request,
+    /// The request found the model parked or held (D96/433): the 30 s start again at the answer.
+    held: bool,
 }
 
 /// Text of a site for the prompt: no control characters, at most [`SHOWN_MAX`] characters.
@@ -92,10 +106,8 @@ impl App {
         if bridge.passkey.is_some() {
             return Err(ErrorCode::Busy);
         }
-        if self.parked.is_some() {
-            // question 681: not asked while the database is parked in the tray
-            return Err(ErrorCode::NotAllowed);
-        }
+        // step 7.6 (D113/681): opened again from the tray and held, as for the other requests
+        let held = self.browser_wake();
         let Some(db) = self.db.as_ref() else {
             return Err(ErrorCode::Locked);
         };
@@ -144,6 +156,7 @@ impl App {
             connection: id,
             request_id,
             request,
+            held,
         });
         Ok(())
     }
@@ -171,6 +184,11 @@ impl App {
                     pending.request_id,
                     response,
                 );
+            }
+            if pending.held && self.db.is_some() {
+                // the 30 s of D96/433 count from the answer (step 7.6)
+                let now = self.services.clock.monotonic_ms();
+                self.park_hold_until = Some(now + crate::park::BROWSER_HOLD_MS);
             }
         }
         self.browser = Some(bridge);
