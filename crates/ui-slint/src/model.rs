@@ -230,6 +230,7 @@ impl Dirty {
             // the keyboard focus is the GUI's to move; the app only remembers it
             StateUpdate::Focus(_)
             | StateUpdate::QuickSearch(_)
+            | StateUpdate::PasskeyPrompt(_)
             | StateUpdate::QuickSearchResults { .. } => Self::default(),
             StateUpdate::Settings(_) | StateUpdate::About(_) => Self {
                 settings: true,

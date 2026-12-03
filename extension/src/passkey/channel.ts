@@ -66,6 +66,9 @@ export type PasskeyReply =
   | { state: "fallback" }
   | { state: "error"; name: ErrorName };
 
+/** Relay → background: the page gave up (its `AbortSignal` fired) on the request in flight (D126). */
+export type PasskeyCancel = { kind: "aegis.passkey.cancel" };
+
 /** Page → relay. `cancel`: the page's `AbortSignal` fired; the answer, if any, is dropped. */
 export type PageRequest = { id: number; op: "create"; options: CreateOptions } | { id: number; op: "get"; options: GetOptions } | { id: number; op: "cancel" };
 

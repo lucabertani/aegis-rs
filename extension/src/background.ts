@@ -104,6 +104,8 @@ chrome.tabs.onRemoved.addListener((tabId) => gateway.forgetTab(tabId));
 
 // Passkeys (step 7.3): `navigator.credentials.create/get` of the top frames, relayed by passkey-relay.js.
 const passkeys = new Passkeys({ connect: appLink, extensionId: chrome.runtime.id });
+// A tab closed while the app asks the user about its passkey request: the window there goes (D126).
+chrome.tabs.onRemoved.addListener((tabId) => passkeys.cancelTab(tabId));
 // A page finished loading: a proposal to save the credentials just submitted is drawn there (step 6.6).
 // `status` is delivered without the `tabs` permission (the URL is not, and is not used).
 chrome.tabs.onUpdated.addListener((tabId, changeInfo) => {
@@ -161,7 +163,7 @@ chrome.runtime.onMessage.addListener((message: unknown, sender, sendResponse) =>
     return true;
   }
   // Passkey requests of the relay (step 7.3); the URL is the sender's. Malformed or not served: the browser's authenticator.
-  if (typeof message === "object" && message !== null && (message as { kind?: unknown }).kind === "aegis.passkey") {
+  if (typeof message === "object" && message !== null && ["aegis.passkey", "aegis.passkey.cancel"].includes(String((message as { kind?: unknown }).kind))) {
     passkeys.handle(message, sender).then(
       (reply) => sendResponse(reply ?? { state: "fallback" }),
       () => sendResponse({ state: "fallback" }),

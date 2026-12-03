@@ -8,7 +8,7 @@ import { JSDOM } from "jsdom";
 
 import { fromBase64, toBase64, toBase64Url } from "../src/bytes.ts";
 import type { Request, Response } from "../src/message.ts";
-import { Connection } from "../src/native.ts";
+import { Connection, ConnectionLost } from "../src/native.ts";
 import { REPLY_EVENT, REQUEST_EVENT, parsePasskeyReply } from "../src/passkey/channel.ts";
 import { Relay } from "../src/passkey/relay.ts";
 import { installPasskeyShim, type ShimWindow } from "../src/passkey/shim.ts";
@@ -262,7 +262,7 @@ test("get without rpId and allowCredentials: the app picks among the site's pass
 // ---- what goes to the browser's own authenticator ---------------------------------------------------------------
 
 test("refused or impossible in Aegis: the browser's own function with the page's very arguments", async () => {
-  for (const code of ["not_allowed", "no_credentials", "locked", "url_mismatch", "not_supported", "internal", "unknown_type", "malformed"] as const) {
+  for (const code of ["no_credentials", "locked", "url_mismatch", "not_supported", "internal", "unknown_type", "malformed"] as const) {
     const w = await world();
     w.answer = () => ({ type: "error", code });
     const p = page(w);
@@ -284,6 +284,15 @@ test("the app is not running (app_unavailable): the browser's authenticator", as
   assert.equal(await creds(p).create(createOptions()), "system-create");
   assert.equal(await creds(p).get(getOptions()), "system-get");
   assert.equal(w.requests.length, 0);
+});
+
+test("the user cancelled in the app's window (not_allowed): NotAllowedError, the system authenticator is not asked (D126)", async () => {
+  const w = await world();
+  const p = page(w);
+  w.answer = () => ({ type: "error", code: "not_allowed" });
+  await assert.rejects(creds(p).create(createOptions()), (e: any) => e.name === "NotAllowedError");
+  await assert.rejects(creds(p).get(getOptions()), (e: any) => e.name === "NotAllowedError");
+  assert.equal(p.system.length, 0);
 });
 
 test("excluded: InvalidStateError; busy: NotAllowedError; neither asks the system authenticator", async () => {
@@ -410,7 +419,9 @@ test("the wait for the app follows the page's timeout, within bounds (Windows He
   assert.equal(requestTimeout(120_000), 120_000);
   assert.equal(requestTimeout(10 ** 12), MAX_TIMEOUT_MS);
   const seen: (number | undefined)[] = [];
+  let closes = 0;
   const link: Link = {
+    close: () => closes++,
     request: async (r, o) => {
       seen.push(o?.timeoutMs);
       if (r.type === "passkey_get") throw new Error("timed out waiting for the app");
@@ -421,9 +432,68 @@ test("the wait for the app follows the page's timeout, within bounds (Windows He
   const ask = { kind: "aegis.passkey", op: "get", options: { challenge: toBase64(CHALLENGE), allow: [], userVerification: "preferred", timeout: 90_000 } };
   assert.deepEqual(await passkeys.handle(ask, top()), { state: "error", name: "NotAllowedError" }, "timed out: the app may still be asking");
   assert.deepEqual(seen, [90_000]);
+  assert.equal(closes, 1, "timed out: the connection is closed so that the app closes its window (D126)");
   const closed: Link = { request: async () => Promise.reject(new Error("native host disconnected")) };
   const p2 = new Passkeys({ extensionId: EXT, connect: async () => closed });
   assert.deepEqual(await p2.handle(ask, top()), { state: "fallback" }, "the connection ended: the app did nothing");
+});
+
+test("the page gives up while the app asks the user: the connection is closed and the request is not made again (D126)", async () => {
+  let closes = 0;
+  const seen: AbortSignal[] = [];
+  const pending: { reject: (e: Error) => void }[] = [];
+  const link: Link = {
+    close: () => {
+      closes++;
+      pending.forEach((p) => p.reject(new ConnectionLost("closed by the extension")));
+    },
+    request: (_r, o) =>
+      new Promise((_resolve, reject) => {
+        seen.push(o!.signal!);
+        pending.push({ reject });
+      }),
+  };
+  const passkeys = new Passkeys({ extensionId: EXT, connect: async () => link });
+  const ask = { kind: "aegis.passkey", op: "get", options: { challenge: toBase64(CHALLENGE), allow: [], userVerification: "preferred" } };
+  const waiting = passkeys.handle(ask, top());
+  await new Promise((r) => setTimeout(r, 5));
+  assert.equal(seen.length, 1);
+  // a cancel from another tab, from a frame that is not the top one or from another extension does nothing
+  assert.equal(await passkeys.handle({ kind: "aegis.passkey.cancel" }, { id: EXT, url: PAGE, frameId: 0, tab: { id: 99 } }), null);
+  assert.equal(await passkeys.handle({ kind: "aegis.passkey.cancel" }, { id: EXT, url: PAGE, frameId: 3, tab: { id: 1 } }), null);
+  assert.equal(await passkeys.handle({ kind: "aegis.passkey.cancel" }, { id: "other", url: PAGE, frameId: 0, tab: { id: 1 } }), null);
+  assert.equal(closes, 0);
+  assert.equal(await passkeys.handle({ kind: "aegis.passkey.cancel" }, top()), null);
+  assert.equal(closes, 1);
+  assert.equal(seen[0]!.aborted, true);
+  assert.deepEqual(await waiting, { state: "error", name: "NotAllowedError" });
+  assert.equal(seen.length, 1, "no second request");
+  // nothing in flight: a late cancel and the closing of the tab do nothing
+  passkeys.cancelTab(1);
+  assert.equal(closes, 1);
+});
+
+test("the tab closes while the app asks the user: the same as the page giving up", async () => {
+  let closes = 0;
+  const link: Link = { close: () => closes++, request: () => new Promise(() => undefined) };
+  const passkeys = new Passkeys({ extensionId: EXT, connect: async () => link });
+  const ask = { kind: "aegis.passkey", op: "get", options: { challenge: toBase64(CHALLENGE), allow: [], userVerification: "preferred" } };
+  void passkeys.handle(ask, top());
+  await new Promise((r) => setTimeout(r, 5));
+  passkeys.cancelTab(1);
+  assert.equal(closes, 1);
+});
+
+test("the relay tells the background when the page's AbortSignal fires", async () => {
+  const w = await world();
+  const p = page(w);
+  w.answer = () => new Promise<never>(() => undefined) as never;
+  const controller = new AbortController();
+  const outcome = creds(p).get({ ...getOptions(), signal: controller.signal });
+  await new Promise((r) => setTimeout(r, 5));
+  controller.abort();
+  await assert.rejects(outcome, (e: any) => e.name === "AbortError");
+  assert.deepEqual(p.sent.at(-1), { kind: "aegis.passkey.cancel" });
 });
 
 // ---- hostile pages ------------------------------------------------------------------------------------------
@@ -547,7 +617,9 @@ test("hostile: the relay ignores what is not a well-formed request (no acknowled
 test("error codes map to the page's outcome", () => {
   assert.deepEqual(outcome("excluded"), { state: "error", name: "InvalidStateError" });
   assert.deepEqual(outcome("busy"), { state: "error", name: "NotAllowedError" });
-  for (const c of ["not_allowed", "no_credentials", "locked", "url_mismatch", "not_supported", "internal", "unknown_type", "app_unavailable"] as const) assert.deepEqual(outcome(c), { state: "fallback" }, c);
+  // the user cancelled in the app's window (D126): NotAllowedError, never the browser's authenticator
+  assert.deepEqual(outcome("not_allowed"), { state: "error", name: "NotAllowedError" });
+  for (const c of ["no_credentials", "locked", "url_mismatch", "not_supported", "internal", "unknown_type", "app_unavailable"] as const) assert.deepEqual(outcome(c), { state: "fallback" }, c);
 });
 
 test("clientDataJSON check", () => {

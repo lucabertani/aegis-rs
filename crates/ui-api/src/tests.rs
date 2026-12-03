@@ -244,3 +244,29 @@ fn quick_search_results_fold_into_the_popup() {
     assert_eq!(popup.rows.row(0).map(|r| r.id), Some(pick));
     assert_eq!(popup.selected, Some(pick));
 }
+
+#[test]
+fn the_passkey_prompt_opens_changes_and_closes_with_updates() {
+    let mut snapshot = unlocked();
+    assert!(!snapshot.is_open(Surface::PasskeyPrompt));
+    let prompt = |selected: usize| PasskeyPrompt {
+        operation: PasskeyOperation::Use,
+        message: "Choose".into(),
+        site: "example.org".into(),
+        accounts: vec!["casey".into(), "dana".into()],
+        selected,
+        confirm: "Use".into(),
+    };
+    assert!(snapshot.apply(StateUpdate::PasskeyPrompt(Some(Box::new(prompt(0))))));
+    assert!(snapshot.is_open(Surface::PasskeyPrompt));
+    // another account selected: the whole prompt is replaced
+    assert!(snapshot.apply(StateUpdate::PasskeyPrompt(Some(Box::new(prompt(1))))));
+    assert_eq!(
+        snapshot.passkey_prompt.as_ref().map(|p| p.selected),
+        Some(1)
+    );
+    // it is not part of the main window: both are open at once
+    assert!(snapshot.is_open(Surface::Main));
+    assert!(snapshot.apply(StateUpdate::PasskeyPrompt(None)));
+    assert!(!snapshot.is_open(Surface::PasskeyPrompt));
+}

@@ -220,10 +220,8 @@ impl App {
             return;
         }
         self.push_global(StateUpdate::QuickSearch(None));
-        if !self.shown {
-            // the popup was all that was on screen: release the GUI again (V2)
-            self.release_gui();
-        }
+        // the popup may have been all that was on screen: release the GUI again (V2)
+        self.release_gui_if_unneeded();
     }
 
     pub(crate) fn on_quick_action(&mut self, action: QuickSearchAction) {

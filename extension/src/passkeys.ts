@@ -7,8 +7,10 @@
 //   passkeys of another site.
 // - Only the top frame of a tab on http(s) is served; requests from other frames go to the browser's own
 //   authenticator (D94/403), and so do requests Aegis cannot or may not serve (see `outcome`).
-// - The app answers at once, with no Windows Hello and no dialog: the user verification is the unlock of the database
-//   (D122, D124; the answer still sets the "user verified" flag).
+// - The app asks the user in a small window of its own (D126, no Windows Hello): confirming or choosing the account
+//   there is the user verification (D124; the answer sets the "user verified" flag). The user cancelling is
+//   `not_allowed`: `NotAllowedError` for the page, never the browser's authenticator. When the page gives up (its
+//   timeout, an `AbortSignal`, the tab closed) the connection to the app is closed, which closes the window there.
 
 import { fromBase64, toBase64, toBase64Url } from "./bytes.ts";
 import { isServedUrl, type Link, type Sender } from "./gateway.ts";
@@ -23,7 +25,7 @@ export interface PasskeysOptions {
   extensionId: string;
 }
 
-/** How long the app may take to answer (it answers at once; this is only the patience): the page's `timeout`, within these bounds. */
+/** How long the app may take to answer (the user decides in its window): the page's `timeout`, within these bounds. */
 export const DEFAULT_TIMEOUT_MS = 5 * 60_000;
 export const MIN_TIMEOUT_MS = 30_000;
 export const MAX_TIMEOUT_MS = 10 * 60_000;
@@ -39,14 +41,16 @@ const NOT_ALLOWED: PasskeyReply = { state: "error", name: "NotAllowedError" };
 /**
  * What the page gets for an error of the app.
  * - `excluded`: the user already has one of `excludeCredentials` in Aegis: `InvalidStateError`, as WebAuthn says.
- * - `busy`: the app cannot take the request now (the protocol keeps the code; the app no longer sends it for passkeys since D122): `NotAllowedError`.
- * - everything else (refused or failed confirmation `not_allowed`, `no_credentials`, `locked`, `not_supported`,
- *   `url_mismatch`, an app that does not know passkeys, `internal`…): the browser's own authenticator.
+ * - `not_allowed`: the user cancelled in the app's window (D126): `NotAllowedError`, and the browser's authenticator is not asked.
+ * - `busy`: the app is already asking about another request: `NotAllowedError`.
+ * - everything else (`no_credentials`, `locked`, `not_supported`, `url_mismatch`, an app that does not know passkeys,
+ *   `internal`…): the browser's own authenticator.
  */
 export function outcome(code: ErrorCode): PasskeyReply {
   switch (code) {
     case "excluded":
       return { state: "error", name: "InvalidStateError" };
+    case "not_allowed":
     case "busy":
       return NOT_ALLOWED;
     default:
@@ -109,17 +113,42 @@ function getRequest(url: string, o: GetOptions): PasskeyGetRequest {
   };
 }
 
+/** What is in flight for a tab: the page can give up on it. */
+interface InFlight {
+  controller: AbortController;
+  link: Link;
+}
+
 export class Passkeys {
   readonly #options: PasskeysOptions;
+  /** The request each tab is waiting for (a document has one at a time). */
+  readonly #inflight = new Map<number, InFlight>();
 
   constructor(options: PasskeysOptions) {
     this.#options = options;
   }
 
+  /**
+   * The page gave up on its request (D126), or the tab went away: nobody waits for the answer. The connection to the app
+   * is closed, so that the app closes its window and makes nothing; the next request opens a new connection.
+   */
+  cancelTab(tabId: number): void {
+    const flight = this.#inflight.get(tabId);
+    if (!flight) return;
+    this.#inflight.delete(tabId);
+    flight.controller.abort();
+    flight.link.close?.();
+  }
+
   /** Answers `aegis.passkey` from a content script; null when the message is not ours. */
   async handle(message: unknown, sender: Sender): Promise<PasskeyReply | null> {
     if (sender.id !== this.#options.extensionId) return null;
-    if (typeof message !== "object" || message === null || (message as { kind?: unknown }).kind !== "aegis.passkey") return null;
+    const kind = typeof message === "object" && message !== null ? (message as { kind?: unknown }).kind : undefined;
+    if (kind === "aegis.passkey.cancel") {
+      if (typeof sender.tab?.id === "number" && sender.frameId === 0) this.cancelTab(sender.tab.id);
+      return null;
+    }
+    if (kind !== "aegis.passkey") return null;
     const ask = parsePasskeyAsk(message);
     // Options the app would refuse as malformed: the browser decides (and raises the right TypeError).
     if (!ask) return FALLBACK;
@@ -136,13 +165,26 @@ export class Passkeys {
     const challenge = fromBase64(ask.options.challenge);
     if (!challenge) return FALLBACK;
     const request = ask.op === "create" ? createRequest(url, ask.options) : getRequest(url, ask.options);
+    const controller = new AbortController();
+    const flight: InFlight = { controller, link };
+    this.#inflight.set(tab.id, flight);
     let response: Response;
     try {
-      response = await link.request(request, { timeoutMs: requestTimeout(ask.options.timeout) });
+      response = await link.request(request, { timeoutMs: requestTimeout(ask.options.timeout), signal: controller.signal });
     } catch (e) {
-      // Timed out: the app may still be asking the user, so no second dialog. A connection that closed before an
-      // answer did nothing (the app drops a request whose connection is gone): the browser's authenticator.
-      return /timed out/.test((e as Error).message) ? NOT_ALLOWED : FALLBACK;
+      if (controller.signal.aborted) return NOT_ALLOWED;
+      // Timed out: the page's patience is over while the app may still be asking the user. The connection is closed so
+      // that the app closes its window and makes nothing (D126); the page gets NotAllowedError, no second dialog.
+      // A connection that closed before an answer did nothing (the app drops a request whose connection is gone): the
+      // browser's authenticator.
+      if (/timed out/.test((e as Error).message)) {
+        if (this.#inflight.get(tab.id) === flight) this.#inflight.delete(tab.id);
+        link.close?.();
+        return NOT_ALLOWED;
+      }
+      return FALLBACK;
+    } finally {
+      if (this.#inflight.get(tab.id) === flight) this.#inflight.delete(tab.id);
     }
     if (response.type === "error") return outcome(response.code);
     if (ask.op === "create" && response.type === "passkey_created") {

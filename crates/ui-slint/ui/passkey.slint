@@ -1,0 +1,220 @@
+// The passkey confirmation window (D126, step 7.8): a small window of its own, without a frame,
+// above the browser. It names the site and the account; with several passkeys of the site it lists
+// the accounts. Enter confirms, Escape cancels, Up and Down change the account, Tab moves between
+// the list and the two buttons (the focus ring shows where Enter or Space act). Every visible
+// string arrives as a property.
+//
+// The whole window is one focus scope that takes every key (as the dialog of the main window
+// does); the buttons take no focus of their own, and a click gives the focus back to the scope.
+
+import { ThemedWindow } from "window.slint";
+import { Skin } from "skin.slint";
+import { IconName, Icon } from "icon.slint";
+import { Button, ButtonKind } from "button.slint";
+import { ListRow } from "lists.slint";
+import { Separator } from "text.slint";
+import { ListView } from "std-widgets.slint";
+
+export component PasskeyPromptWindow inherits ThemedWindow {
+    // the question, translated
+    in property <string> message;
+    // the site, under the question
+    in property <string> site;
+    // the caption of the confirm button
+    in property <string> confirm-text;
+    in property <string> cancel-text;
+    in property <string> hint;
+    // the accounts of a use with several passkeys; empty: no list
+    in property <[string]> accounts;
+    in property <int> selected: 0;
+    // changes when the window is asked to take the keyboard again
+    in property <int> focus-token: 0;
+    callback select(int);
+    callback confirm;
+    callback cancel;
+
+    // where the focus is: 0 the list, 1 the confirm button, 2 the cancel button
+    in-out property <int> focused: 1;
+    property <int> shown-rows: min(root.accounts.length, 6);
+
+    no-frame: true;
+    always-on-top: true;
+    title: "Aegis";
+    width: 460px;
+    height: 176px + (root.shown-rows > 0 ? root.shown-rows * Skin.row-height + Skin.space-m : 0px);
+    forward-focus: scope;
+
+    changed focus-token => {
+        root.focused = 1;
+        scope.focus();
+    }
+    changed selected => {
+        if root.selected >= 0 {
+            root.ensure-visible(root.selected);
+        }
+    }
+    public function ensure-visible(index: int) {
+        let top = index * Skin.row-height;
+        if top + list.content-y < 0px {
+            list.content-y = -top;
+        } else if top + Skin.row-height + list.content-y > list.visible-height {
+            list.content-y = list.visible-height - top - Skin.row-height;
+        }
+    }
+    function step(by: int) {
+        let first = root.accounts.length > 0 ? 0 : 1;
+        let moved = root.focused + by;
+        root.focused = moved > 2 ? first : moved < first ? 2 : moved;
+    }
+    function press() {
+        if root.focused == 2 {
+            root.cancel();
+        } else {
+            root.confirm();
+        }
+    }
+
+    init => {
+        scope.focus();
+    }
+
+    scope := FocusScope {
+        focus-on-click: false;
+        key-pressed(event) => {
+            if event.text == Key.Escape {
+                root.cancel();
+                return accept;
+            }
+            if event.text == Key.Return {
+                root.press();
+                return accept;
+            }
+            if event.text == Key.Backtab || (event.text == Key.Tab && event.modifiers.shift) {
+                root.step(-1);
+                return accept;
+            }
+            if event.text == Key.Tab {
+                root.step(1);
+                return accept;
+            }
+            if root.accounts.length > 0 && event.text == Key.UpArrow {
+                root.select(max(0, root.selected - 1));
+                return accept;
+            }
+            if root.accounts.length > 0 && event.text == Key.DownArrow {
+                root.select(min(root.accounts.length - 1, root.selected + 1));
+                return accept;
+            }
+            if root.focused == 2 && event.text == " " {
+                root.cancel();
+                return accept;
+            }
+            if root.focused == 1 && event.text == " " {
+                root.confirm();
+                return accept;
+            }
+            // nothing else reaches anything: the window has no text box
+            accept
+        }
+
+        Rectangle {
+            background: Skin.panel;
+            border-width: Skin.border-width;
+            border-color: Skin.border-strong;
+            VerticalLayout {
+                padding: Skin.space-xl;
+                spacing: Skin.space-m;
+                HorizontalLayout {
+                    spacing: Skin.space-m;
+                    height: 56px;
+                    VerticalLayout {
+                        alignment: start;
+                        Icon {
+                            name: IconName.passkey;
+                            size: 20px;
+                            icon-color: Skin.info;
+                        }
+                    }
+                    Text {
+                        horizontal-stretch: 1;
+                        text: root.message;
+                        color: Skin.text;
+                        font-size: Skin.font-size-large;
+                        font-weight: 600;
+                        wrap: word-wrap;
+                        overflow: elide;
+                        vertical-alignment: top;
+                    }
+                }
+                Text {
+                    text: root.site;
+                    color: Skin.text-secondary;
+                    font-size: Skin.font-size-small;
+                    overflow: elide;
+                }
+                // always there (an element inside `if` cannot be named from outside), empty and flat
+                // when there is no list
+                Rectangle {
+                    height: root.shown-rows * Skin.row-height;
+                    visible: root.shown-rows > 0;
+                    border-width: Skin.border-width;
+                    border-color: root.focused == 0 ? Skin.focus-ring : Skin.border;
+                    list := ListView {
+                        width: parent.width;
+                        height: parent.height;
+                        for account[index] in root.accounts: ListRow {
+                            selected: index == root.selected;
+                            list-focused: root.focused == 0;
+                            icon: IconName.passkey;
+                            clicked => {
+                                root.focused = 0;
+                                root.select(index);
+                                scope.focus();
+                            }
+                            Text {
+                                horizontal-stretch: 1;
+                                min-width: 0px;
+                                text: account;
+                                color: parent.text-color;
+                                vertical-alignment: center;
+                                overflow: elide;
+                            }
+                        }
+                    }
+                }
+                Rectangle {
+                    vertical-stretch: 1;
+                }
+                Separator { }
+                HorizontalLayout {
+                    spacing: Skin.space-m;
+                    Text {
+                        horizontal-stretch: 1;
+                        text: root.hint;
+                        color: Skin.text-secondary;
+                        font-size: Skin.font-size-small;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                    Button {
+                        text: root.cancel-text;
+                        focusable: false;
+                        ring: root.focused == 2;
+                        clicked => {
+                            root.cancel();
+                        }
+                    }
+                    Button {
+                        text: root.confirm-text;
+                        kind: ButtonKind.primary;
+                        focusable: false;
+                        ring: root.focused == 1;
+                        clicked => {
+                            root.confirm();
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

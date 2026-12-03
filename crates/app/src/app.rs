@@ -164,6 +164,8 @@ pub struct App {
     pub(crate) read_only: bool,
     pub(crate) draft: Option<Draft>,
     pub(crate) popup: Option<Popup>,
+    /// The passkey request waiting for the user in the confirmation window (D126).
+    pub(crate) passkey: Option<crate::passkey::PendingPasskey>,
     pub(crate) settings_ui: Option<crate::settings_ui::SettingsUi>,
     pub(crate) db_settings: Option<DbSettingsDraft>,
     pub(crate) about: bool,
@@ -272,6 +274,7 @@ impl App {
             read_only: false,
             draft: None,
             popup: None,
+            passkey: None,
             settings_ui: None,
             db_settings: None,
             about: false,
@@ -415,6 +418,10 @@ impl App {
             .popup
             .as_ref()
             .map(|popup| Box::new(self.popup_view(popup)));
+        snapshot.passkey_prompt = self
+            .passkey
+            .as_ref()
+            .map(|pending| Box::new(self.passkey_view(pending)));
         snapshot.notice = self.notice_view();
         snapshot
     }
@@ -451,6 +458,7 @@ impl App {
             Action::Main(action) => self.on_main_action(action),
             Action::Editor(action) => self.on_editor_action(action),
             Action::QuickSearch(action) => self.on_quick_action(action),
+            Action::Passkey(action) => self.on_passkey_action(action),
             Action::Settings(action) => self.on_settings_action(action),
             Action::DatabaseSettings(action) => self.on_db_settings_action(action),
             Action::Dialog { dialog, choice } => self.on_dialog_answer(dialog, choice),
@@ -603,7 +611,8 @@ impl App {
     fn on_app_action(&mut self, action: AppAction) {
         match action {
             AppAction::Ready => {
-                if !self.gui_built && (self.shown || self.popup.is_some()) {
+                if !self.gui_built && (self.shown || self.popup.is_some() || self.passkey.is_some())
+                {
                     self.present();
                 }
             }
@@ -648,6 +657,7 @@ impl App {
             }
             Surface::Editor => self.editor_cancel(),
             Surface::QuickSearch => self.close_popup(),
+            Surface::PasskeyPrompt => self.on_passkey_action(aegis_ui_api::PasskeyAction::Cancel),
             Surface::Settings => {
                 self.settings_ui = None;
                 self.push_global(StateUpdate::Settings(None));
@@ -720,6 +730,7 @@ impl App {
             Surface::Main => self.shown && self.db.is_some(),
             Surface::Editor => self.shown && self.db.is_some() && self.draft.is_some(),
             Surface::QuickSearch => self.popup.is_some(),
+            Surface::PasskeyPrompt => self.passkey.is_some(),
             Surface::Settings => self.shown && self.settings_ui.is_some(),
             Surface::DatabaseSettings => {
                 self.shown && self.db.is_some() && self.db_settings.is_some()
@@ -939,8 +950,16 @@ impl App {
         self.notice_seen = false;
         self.hide_secrets();
         self.release_gui();
-        if self.popup.is_some() {
+        if self.popup.is_some() || self.passkey.is_some() {
             self.present();
+        }
+    }
+
+    /// Releases the GUI when nothing is on screen any more: no main surface, no popup, no passkey
+    /// window (V2).
+    pub(crate) fn release_gui_if_unneeded(&mut self) {
+        if !self.shown && self.popup.is_none() && self.passkey.is_none() {
+            self.release_gui();
         }
     }
 
@@ -1092,6 +1111,7 @@ impl App {
             self.services.clipboard.clear();
         }
         self.park_hold_until = None;
+        self.passkey_refuse_on_lock();
         self.draft = None;
         self.db_settings = None;
         self.dialogs.clear();
@@ -1125,6 +1145,7 @@ impl App {
         self.db_settings = None;
         self.dialogs.clear();
         self.popup = None;
+        self.passkey = None;
         self.stop_watching();
         self.drop_parked(false);
         if let Some(db) = self.db.take() {
