@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
 import { toHex } from "../src/bytes.ts";
-import { Connection, appStateAfter, isAppUnavailable, type ConnectOptions, type NativePort } from "../src/native.ts";
+import { Connection, ConnectionLost, appStateAfter, isAppUnavailable, retryingConnect, type ConnectOptions, type NativePort } from "../src/native.ts";
 import { ProtocolError, RemoteError } from "../src/wire.ts";
 import { FakeApp, MemoryStorage } from "./fake-app.ts";
 
@@ -128,6 +128,38 @@ test("a request with no answer times out and the connection closes when the app 
   assert.ok(conn.closed);
   assert.equal(closed.length, 1);
   await assert.rejects(conn.ping(), /closed/);
+});
+
+test("a request that loses its connection (the app restarted) is made again on a new one, once (step 7.7)", async () => {
+  const pairings = new Map();
+  const storage = new MemoryStorage();
+  const apps = [new FakeApp({ pairings, respond: () => null }), new FakeApp({ pairings }), new FakeApp({ pairings })];
+  let opened = 0;
+  let current: Promise<Connection> | null = null;
+  // what background.ts does: one connection, forgotten when it closes
+  const connect = () => (current ??= Connection.open(options(apps[opened++] ?? assert.fail("a third connection"), storage, { onClose: () => (current = null) })));
+  const link = await retryingConnect(connect)();
+  const pending = link.request({ type: "status" });
+  setTimeout(() => apps[0]?.hangUp(), 5);
+  assert.deepEqual(await pending, { type: "status", locked: false });
+  assert.equal(opened, 2, "a second connection was opened, with the same pairing and no new approval");
+  assert.equal(apps[1]?.codeShown, null);
+  // a request on a connection that was closed before it was asked is made again too
+  const second = await connect();
+  second.close();
+  assert.deepEqual(await link.request({ type: "status" }), { type: "status", locked: false });
+  assert.equal(opened, 3);
+});
+
+test("a request that fails for another reason, or on the new connection too, is not made again", async () => {
+  let asked = 0;
+  const failing: { request: () => Promise<never> } = { request: () => (asked++, Promise.reject(new Error("timed out waiting for the app"))) };
+  await assert.rejects(retryingConnect(async () => failing)().then((l) => l.request({ type: "status" })), /timed out/);
+  assert.equal(asked, 1);
+  let tries = 0;
+  const lost = { request: () => (tries++, Promise.reject(new ConnectionLost("native host disconnected"))) };
+  await assert.rejects(retryingConnect(async () => lost)().then((l) => l.request({ type: "status" })), (e: unknown) => e instanceof ConnectionLost);
+  assert.equal(tries, 2, "one more try on a new connection, then the error");
 });
 
 test("a sealed message out of sequence closes the connection", async () => {

@@ -18,12 +18,6 @@ pub(super) fn en(msg: &BrowserMsg) -> String {
             "The browser is connected, but Aegis could not save the approval: it will ask again at the next start."
                 .into()
         }
-        BrowserMsg::PasskeyCreatePrompt { site, user } => {
-            format!("Create a passkey on {site} for {user}")
-        }
-        BrowserMsg::PasskeyUsePrompt { site, user } => {
-            format!("Sign in to {site} as {user} with a passkey")
-        }
     }
 }
 
@@ -42,12 +36,6 @@ pub(super) fn it(msg: &BrowserMsg) -> String {
         BrowserMsg::PairingNotSaved => {
             "Il browser è collegato, ma Aegis non ha potuto salvare l'approvazione: la chiederà di nuovo al prossimo avvio."
                 .into()
-        }
-        BrowserMsg::PasskeyCreatePrompt { site, user } => {
-            format!("Crea una passkey su {site} per {user}")
-        }
-        BrowserMsg::PasskeyUsePrompt { site, user } => {
-            format!("Accedi a {site} come {user} con una passkey")
         }
     }
 }
