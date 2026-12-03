@@ -256,6 +256,13 @@ impl NativeHostSetup {
         &self,
         registry: &mut dyn NativeHostRegistry,
     ) -> Result<NativeHostReport, PlatformError> {
+        // The manifest is UTF-8 JSON: a path that is not valid Unicode cannot be written in it.
+        if self.host_exe.to_str().is_none() {
+            return Err(PlatformError::unavailable(format!(
+                "the path of the native messaging host {} is not valid Unicode",
+                self.host_exe.display()
+            )));
+        }
         if !self.host_exe.is_absolute() || !self.host_exe.is_file() {
             return Err(PlatformError::unavailable(format!(
                 "the native messaging host {} is not there",
@@ -360,6 +367,31 @@ impl NativeHostSetup {
         }
         Ok(result)
     }
+}
+
+/// The path of a running program as the browsers should read it: the verbatim prefix some APIs
+/// add (`\\?\C:\dir\x.exe`, `\\?\UNC\server\share\x.exe`) is dropped, because a browser
+/// starts the program with a plain Win32 call and not every launcher copes with it. Links are
+/// not resolved: the path is the one the program was started from. Anything else is returned
+/// unchanged.
+pub fn plain_program_path(path: &Path) -> PathBuf {
+    let Some(text) = path.to_str() else {
+        return path.to_path_buf();
+    };
+    if let Some(rest) = text.strip_prefix(r"\\?\UNC\") {
+        return PathBuf::from(format!(r"\\{rest}"));
+    }
+    if let Some(rest) = text.strip_prefix(r"\\?\") {
+        let bytes = rest.as_bytes();
+        if bytes.len() >= 3
+            && bytes[0].is_ascii_alphabetic()
+            && bytes[1] == b':'
+            && bytes[2] == b'\\'
+        {
+            return PathBuf::from(rest);
+        }
+    }
+    path.to_path_buf()
 }
 
 /// Writes `text` to a temporary file next to `path` and renames it over `path`, creating the
@@ -557,6 +589,46 @@ mod tests {
             Some(&BrowserOutcome::Updated)
         );
         assert!(second.status(&registry).unwrap()[0].1);
+    }
+
+    #[test]
+    fn the_verbatim_prefix_is_dropped_from_the_program_path() {
+        let plain = |s: &str| plain_program_path(Path::new(s));
+        assert_eq!(
+            plain(r"\\?\C:\Apps\Aegis\aegis.exe"),
+            Path::new(r"C:\Apps\Aegis\aegis.exe")
+        );
+        assert_eq!(
+            plain(r"\\?\UNC\srv\share\aegis.exe"),
+            Path::new(r"\\srv\share\aegis.exe")
+        );
+        assert_eq!(plain(r"C:\Apps\aegis.exe"), Path::new(r"C:\Apps\aegis.exe"));
+        // a device path is not a program path: left as it is
+        assert_eq!(
+            plain(r"\\?\Volume{1}\aegis.exe"),
+            Path::new(r"\\?\Volume{1}\aegis.exe")
+        );
+    }
+
+    #[test]
+    fn a_path_with_spaces_and_non_ascii_letters_is_written_as_utf8() {
+        let folder = Folder::new("unicode");
+        let dir = folder.0.join("Programmi di Luca è ünï 日本");
+        fs::create_dir_all(&dir).unwrap();
+        let exe = dir.join("il mio aegis (copia) è.exe");
+        fs::write(&exe, b"x").unwrap();
+        let mut setup = setup(&folder, &[]);
+        setup.host_exe = exe.clone();
+        let mut registry = FakeNativeHostRegistry::new();
+        setup.register(&mut registry).unwrap();
+        let bytes = fs::read(setup.manifest_path(NativeHostBrowser::Firefox)).unwrap();
+        let json = String::from_utf8(bytes).expect("UTF-8");
+        let escaped = exe.to_str().unwrap().replace('\\', "\\\\");
+        assert!(json.contains(&format!("\"path\": \"{escaped}\"")), "{json}");
+        assert!(json.contains("è ünï 日本"));
+        // a second call changes nothing: the text read back is the text written
+        let again = setup.register(&mut registry).unwrap();
+        assert!(!again.changed());
     }
 
     #[test]
