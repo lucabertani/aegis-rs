@@ -12,6 +12,14 @@ import type { LoginGroup } from "../src/detect/classify.ts";
 
 const pages = join(dirname(fileURLToPath(import.meta.url)), "pages");
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+/** Waits for a change the detector reports after its debounce; a fixed sleep is too short when the machine is busy. */
+async function until(check: () => boolean, what: string, timeoutMs = 3000): Promise<void> {
+  const end = Date.now() + timeoutMs;
+  while (!check()) {
+    if (Date.now() > end) throw new Error(`timed out waiting for: ${what}`);
+    await sleep(5);
+  }
+}
 const FAST = { debounceMs: 15, maxWaitMs: 80 };
 
 async function open(name: string): Promise<{ dom: JSDOM; doc: Document; win: JSDOM["window"] }> {
@@ -74,11 +82,11 @@ test("two-step login in one page: the views change under the detector", async ()
   d.onChange((gs) => seen.push(gs.map((g) => g.step).join("+")));
   assert.deepEqual(d.groups().map((g) => g.step), ["first"]);
   (doc.getElementById("next") as HTMLElement).click();
-  await sleep(60);
+  await until(() => d.groups().map((g) => g.step).join() === "second", "the second step");
   assert.deepEqual(d.groups().map((g) => g.step), ["second"]);
   assert.deepEqual(seen, ["second"]);
   (win as unknown as { viewOne(): void }).viewOne();
-  await sleep(60);
+  await until(() => d.groups().map((g) => g.step).join() === "first", "the first step again");
   assert.deepEqual(d.groups().map((g) => g.step), ["first"]);
   d.stop();
 });
@@ -90,14 +98,14 @@ test("form inserted after load, and a modal revealed by a class", async () => {
   let calls = 0;
   d.onChange(() => calls++);
   (win as unknown as { showLogin(): void }).showLogin();
-  await sleep(60);
+  await until(() => d.groups().length === 1, "the form inserted");
   assert.deepEqual(d.groups().map(names), [{ step: "single", user: "email", pass: "password" }]);
   (win as unknown as { revealModal(): void }).revealModal();
-  await sleep(60);
+  await until(() => d.groups().length === 2, "the modal revealed");
   assert.equal(d.groups().length, 2);
   assert.equal(calls, 2);
   doc.getElementById("late")!.remove();
-  await sleep(60);
+  await until(() => d.groups().length === 1, "the late form removed");
   assert.deepEqual(d.groups().map(names), [{ step: "single", user: "username", pass: "password" }]);
   d.stop();
 });
@@ -111,7 +119,7 @@ test("continuous mutations are coalesced: few scans, and the last state is seen"
   const root = doc.getElementById("root")!;
   for (let i = 0; i < 200; i++) root.appendChild(doc.createElement("div"));
   root.innerHTML = '<input name="username"><input type="password" name="password">';
-  await sleep(80);
+  await until(() => d.groups().length === 1, "the last state");
   assert.ok(scans <= 2, `expected at most 2 scans, got ${scans}`);
   assert.equal(d.groups().length, 1);
   d.stop();
@@ -182,8 +190,7 @@ test("a shadow root attached later is picked up", async () => {
   const host = doc.createElement("div");
   doc.body.appendChild(host);
   host.attachShadow({ mode: "open" }).innerHTML = '<input name="username"><input type="password" name="password">';
-  await sleep(60);
-  assert.equal(d.groups().length, 1);
+  await until(() => d.groups().length === 1, "the shadow root's form");
   d.stop();
 });
 

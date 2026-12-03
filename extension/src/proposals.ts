@@ -168,8 +168,6 @@ export class Proposals {
     const now = this.#options.now();
     const tab = where.target.tabId;
     this.#drop(tab);
-    // "Never for this site" (step 8.2): nothing is held, the app is not asked, no bar is drawn.
-    if (await this.#isNever(where.url)) return { state: "ok", pending: false };
     while (this.#pending.size >= MAX_PENDING) {
       const oldest = this.#pending.keys().next().value;
       if (oldest === undefined) break;
@@ -196,10 +194,18 @@ export class Proposals {
     };
     p.timer = setTimeout(() => this.#expire(p), ms);
     (p.timer as { unref?: () => void }).unref?.();
+    // Registered BEFORE anything is awaited: on a fast page the browser reports "loaded" within milliseconds of the
+    // submission, and `tabLoaded` must find the proposal then (it waits for `ready`), or the bar is never drawn.
     this.#pending.set(tab, p);
-    p.ready = this.#analyse(p).catch(() => this.#fail(p, "error"));
+    p.ready = this.#prepare(p).catch(() => this.#fail(p, "error"));
     await p.ready;
     return { state: "ok", pending: this.#pending.get(tab) === p };
+  }
+
+  /** "Never for this site" (step 8.2): nothing is held, the app is not asked, no bar is drawn. Otherwise: analyse. */
+  async #prepare(p: Pending): Promise<void> {
+    if (await this.#isNever(p.url)) return this.#discard(p);
+    await this.#analyse(p);
   }
 
   async #isNever(url: string): Promise<boolean> {

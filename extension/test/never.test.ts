@@ -29,6 +29,24 @@ async function barAfterLogin(b: Browser, user = "carol@new.test", url?: string):
   return next;
 }
 
+test("a page that loads while the list of sites is still being read still gets the bar (the proposal is registered before anything is awaited)", async () => {
+  const b = new Browser({ paired: true });
+  const has = b.never.has.bind(b.never);
+  b.never.has = async (site: string) => {
+    await sleep(120);
+    return has(site);
+  };
+  const p = await b.open("classic-form.html");
+  p.type("#u", "erin@new.test");
+  p.type("#p", "pw-early-load");
+  p.submit("#login");
+  await until(() => captures(p).length >= 1, "capture sent");
+  await sleep(20);
+  const next = await b.open("welcome.html");
+  b.tabLoaded(); // reported by the browser within milliseconds of the submission, before the capture is answered
+  await until(() => next.bar !== null, "the bar", 3000);
+});
+
 test("the list: only valid hosts, sorted, no duplicates, a bounded size", async () => {
   const idb = new FakeIdb();
   const never = keyStoreNever(indexedDbStore(idb.asFactory(), NEVER_RECORD));

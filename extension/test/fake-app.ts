@@ -165,11 +165,20 @@ export class FakeApp implements NativePort {
     const state = this.state;
     if (state.kind !== "open") throw new Error("not open");
     const body = id === null ? message : { id, ...message };
+    // Take the sequence number now and send in call order: a test's event (`unlocked`) can be sealed while the
+    // response to the request it just saw is still being sealed; without this both got the same number, or the
+    // event went out first, and the extension closed the connection (bad sequence).
     const seq = this.options.badSeq ? state.send + 1 : state.send;
-    const data = await state.keys.seal("s2c", seq, new TextEncoder().encode(JSON.stringify(body)));
     state.send += 1;
-    this.send({ type: "sealed", seq, data });
+    const sealed = state.keys.seal("s2c", seq, new TextEncoder().encode(JSON.stringify(body)));
+    const turn = this.#outbox.then(async () => {
+      const data = await sealed;
+      this.send({ type: "sealed", seq, data });
+    });
+    this.#outbox = turn.catch(() => undefined);
+    await turn;
   }
+  #outbox: Promise<void> = Promise.resolve();
 }
 
 function defaultResponse(request: Request): Response {
