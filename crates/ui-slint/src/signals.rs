@@ -28,13 +28,23 @@ pub(crate) struct Signals {
 impl Signals {
     /// The window was resized. A minimised window is reported with an empty size: the first such
     /// report asks the app to go to the tray if it is set to (once, not for every report).
+    #[cfg(test)]
     pub(crate) fn resized(&mut self, width: u32, height: u32) -> Option<Action> {
+        self.resized_from(width, height).0
+    }
+
+    /// Like [`Signals::resized`], and also says whether the window has just come back from being
+    /// minimised (its first real size after an empty one): the shell then forces a full repaint
+    /// (D128/860), because the renderer may have spent its own on the empty size.
+    pub(crate) fn resized_from(&mut self, width: u32, height: u32) -> (Option<Action>, bool) {
         if width == 0 || height == 0 {
-            (!std::mem::replace(&mut self.minimized, true))
-                .then_some(Action::App(AppAction::MinimizeRequested))
+            let first = !std::mem::replace(&mut self.minimized, true);
+            (
+                first.then_some(Action::App(AppAction::MinimizeRequested)),
+                false,
+            )
         } else {
-            self.minimized = false;
-            None
+            (None, std::mem::replace(&mut self.minimized, false))
         }
     }
 
@@ -134,6 +144,17 @@ mod tests {
             app_action(signals.resized(0, 0)),
             Some(AppAction::MinimizeRequested)
         );
+    }
+
+    #[test]
+    fn coming_back_from_minimised_is_reported_once() {
+        let mut signals = Signals::default();
+        assert!(!signals.resized_from(900, 600).1);
+        assert!(!signals.resized_from(0, 0).1);
+        assert!(!signals.resized_from(0, 0).1);
+        assert!(signals.resized_from(900, 600).1);
+        // a later resize is not a restore
+        assert!(!signals.resized_from(800, 600).1);
     }
 
     #[test]

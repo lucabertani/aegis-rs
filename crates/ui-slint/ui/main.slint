@@ -40,6 +40,8 @@ export {
 
 export component MainWindow inherits ThemedWindow {
     in property <string> window-title;
+    // changed by the shell to make the whole window paint again (D128/860)
+    in property <int> repaint-token: 0;
     // true: the main window; false: the unlock screen (when `create-open` is false) or the
     // "new database" form
     in property <bool> main-face: false;
@@ -230,6 +232,17 @@ export component MainWindow inherits ThemedWindow {
         if !root.version-over-editor && EditorState.open {
             EditorState.refocus += 1;
         }
+    }
+
+    // The bottom layer: as big as the window, the colour of the background, takes no input. Its
+    // colour changes by one step of alpha with `repaint-token`, which makes the renderer paint
+    // the whole window again without the user seeing any difference (D128/860).
+    Rectangle {
+        x: 0px;
+        y: 0px;
+        width: root.width;
+        height: root.height;
+        background: Skin.bg.with-alpha(mod(root.repaint-token, 2) == 0 ? 1.0 : 0.99);
     }
 
     if !root.main-face && !root.create-open: UnlockScreen {
