@@ -258,7 +258,7 @@ fn open_standard(store: &FakeSettingsStore) -> Harness {
 }
 
 fn delete(h: &Harness, title: &str) {
-    h.send(Action::Main(MainAction::DeleteEntry(h.entry(title))));
+    h.send_confirmed(Action::Main(MainAction::DeleteEntry(h.entry(title))));
 }
 
 #[test]

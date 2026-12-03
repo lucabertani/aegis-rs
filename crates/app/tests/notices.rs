@@ -104,7 +104,7 @@ fn every_kind_of_notice_expires() {
     h.advance(6);
     assert!(h.ui.notice().is_none());
     // info
-    h.send(Action::Main(MainAction::DeleteEntry(h.entry("Bank"))));
+    h.send_confirmed(Action::Main(MainAction::DeleteEntry(h.entry("Bank"))));
     assert_eq!(h.ui.notice().unwrap().kind, NoticeKind::Info);
     h.advance(6);
     assert!(h.ui.notice().is_none());
@@ -113,7 +113,7 @@ fn every_kind_of_notice_expires() {
 #[test]
 fn the_wakeup_is_asked_for_the_expiry() {
     let h = open_standard();
-    h.send(Action::Main(MainAction::DeleteEntry(h.entry("Bank"))));
+    h.send_confirmed(Action::Main(MainAction::DeleteEntry(h.entry("Bank"))));
     let pending = h.app(|a| a.pending_timers());
     let expiry = pending
         .iter()
@@ -129,7 +129,7 @@ fn nothing_is_sent_to_a_released_gui_when_a_notice_expires_in_the_tray() {
     let h = Harness::with_settings(settings);
     let (path, _) = standard_db(&h.dir, "std.kdbx");
     h.open(&path);
-    h.send(Action::Main(MainAction::DeleteEntry(h.entry("Bank"))));
+    h.send_confirmed(Action::Main(MainAction::DeleteEntry(h.entry("Bank"))));
     assert!(h.ui.notice().is_some());
 
     h.send(Action::App(AppAction::MinimizeRequested));
@@ -173,7 +173,7 @@ fn with_unsavable_change() -> (Harness, std::path::PathBuf) {
     let h = Harness::new();
     let (path, _) = standard_db(&h.dir, "std.kdbx");
     h.open(&path);
-    h.send(Action::Main(MainAction::DeleteEntry(h.entry("Bank"))));
+    h.send_confirmed(Action::Main(MainAction::DeleteEntry(h.entry("Bank"))));
     readonly(&path, true);
     (h, path)
 }

@@ -14,6 +14,22 @@ use crate::text::{Leaving, Msg, Texts};
 pub(crate) enum Pending {
     /// Nothing: the dialog is only closed.
     Nothing,
+    /// Move an entry to the recycle bin (step 4.17: asked too).
+    DeleteEntryToBin(core::EntryId),
+    /// Move a group to the recycle bin (step 4.17: asked too).
+    DeleteGroupToBin(core::GroupId),
+    /// Remove a custom field from the editor's draft.
+    RemoveField(ui::FieldId),
+    /// Remove an attachment from the editor's draft.
+    RemoveAttachment(ui::AttachmentId),
+    /// Set the editor's tags to this list, which drops one (asked first).
+    ReplaceTags(Vec<String>),
+    /// Remove the one-time password from the editor's draft.
+    RemoveTotp,
+    /// Remove the password from the master key (database settings draft).
+    RemoveMasterPassword,
+    /// Remove the key file from the master key (database settings draft).
+    RemoveMasterKeyFile,
     /// Delete an entry for good.
     DeleteEntryForever(core::EntryId),
     /// Delete a group for good.

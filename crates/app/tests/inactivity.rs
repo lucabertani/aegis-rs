@@ -42,7 +42,7 @@ fn state(h: &Harness) -> State {
 }
 
 fn delete(h: &Harness, title: &str) {
-    h.send(Action::Main(MainAction::DeleteEntry(h.entry(title))));
+    h.send_confirmed(Action::Main(MainAction::DeleteEntry(h.entry(title))));
 }
 
 fn in_bin(path: &Path, title: &str) -> bool {
@@ -511,6 +511,9 @@ fn an_edited_draft_that_does_not_validate_is_discarded_with_a_warning_and_the_re
     h.send(Action::Editor(EditorAction::SetTags(vec![
         "bad,tag".into(),
     ])));
+    // replacing the tags drops the old ones: that asks first
+    let _ =
+        h.ui.answer_top_dialog_with_role(aegis_ui_api::ChoiceRole::Destructive);
     h.advance(15 * MINUTE);
     assert!(is_locked(&h));
     assert!(!h.is_open(Surface::Editor));
@@ -600,6 +603,9 @@ fn in_the_tray_a_draft_that_does_not_validate_is_lost_silently_until_the_window_
     h.send(Action::Editor(EditorAction::SetTags(vec![
         "bad,tag".into(),
     ])));
+    // replacing the tags drops the old ones: that asks first
+    let _ =
+        h.ui.answer_top_dialog_with_role(aegis_ui_api::ChoiceRole::Destructive);
     h.event(Event::HideToTray);
     let sent = h.sent_log().len();
     h.advance(15 * MINUTE);

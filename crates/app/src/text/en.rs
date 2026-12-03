@@ -537,6 +537,36 @@ pub(super) fn msg(msg: &Msg) -> String {
         }
         ButtonRemovePasskey => "Remove".into(),
         PasskeyRemoved => "Passkey removed.".into(),
+        DeleteToBinTitle => "Move to the recycle bin".into(),
+        DeleteEntryToBinText(title) => {
+            format!("“{title}” will be moved to the recycle bin. You can restore it from there.")
+        }
+        DeleteGroupToBinText(name, entries) => format!(
+            "The group “{name}” and everything in it ({}) will be moved to the recycle bin. You can restore it from there.",
+            plural(*entries, "entry", "entries")
+        ),
+        RemoveFieldTitle => "Remove the field".into(),
+        RemoveFieldText(name) => {
+            format!("The field “{name}” and its value will be removed from this entry.")
+        }
+        RemoveAttachmentTitle => "Remove the attachment".into(),
+        RemoveAttachmentText(name) => {
+            format!("The attachment “{name}” will be removed from this entry.")
+        }
+        RemoveTagTitle => "Remove the tag".into(),
+        RemoveTagText(tag) => format!("The tag “{tag}” will be removed from this entry."),
+        RemoveTotpTitle => "Remove the one-time password".into(),
+        RemoveTotpText => {
+            "The one-time password of this entry will be removed. Its codes will no longer be generated.".into()
+        }
+        RemoveMasterPasswordTitle => "Remove the password".into(),
+        RemoveMasterPasswordText => {
+            "The master password will be removed from the database, which will then open with the key file alone. The change applies when you press Apply.".into()
+        }
+        RemoveMasterKeyFileTitle => "Remove the key file".into(),
+        RemoveMasterKeyFileText => {
+            "The key file will be removed from the database, which will then open with the password alone. The change applies when you press Apply.".into()
+        }
         TrayReopenFailed => {
             "The database could not be opened again after the tray and was locked. Enter the master password.".into()
         }

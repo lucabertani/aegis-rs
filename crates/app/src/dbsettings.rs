@@ -23,11 +23,12 @@ use aegis_core::vault::{CryptoSettings, KeyFile};
 use aegis_platform::PickRequest;
 use aegis_ui_api::{
     CryptoForm, DatabaseSettings, DatabaseSettingsAction, KeyFileChoice, NoticeKind, SecretText,
-    StateUpdate, Surface,
+    StateUpdate, Surface, TextKey,
 };
 
 use crate::App;
 use crate::crypto;
+use crate::dialogs::Pending;
 use crate::errors::{edit_msg, error_msg};
 use crate::text::{Msg, Texts};
 use crate::unlock::PickPurpose;
@@ -270,8 +271,43 @@ impl App {
                 self.close_db_settings();
                 return;
             }
+            DatabaseSettingsAction::RemovePassword
+                if self.db_settings.as_ref().is_some_and(|d| {
+                    (d.has_password || d.new_password.is_some()) && d.key_file_after()
+                }) =>
+            {
+                // removals ask first (D123); the draft changes when the answer is yes
+                self.ask_removal(
+                    Msg::RemoveMasterPasswordTitle,
+                    Msg::RemoveMasterPasswordText,
+                    TextKey::Remove,
+                    Pending::RemoveMasterPassword,
+                );
+                return;
+            }
+            DatabaseSettingsAction::RemoveKeyFile
+                if self.db_settings.as_ref().is_some_and(|d| {
+                    (d.has_key_file || d.key_file != KeyFileDraft::Keep) && (d.password_after())
+                }) =>
+            {
+                self.ask_removal(
+                    Msg::RemoveMasterKeyFileTitle,
+                    Msg::RemoveMasterKeyFileText,
+                    TextKey::Remove,
+                    Pending::RemoveMasterKeyFile,
+                );
+                return;
+            }
             other => self.edit_db_settings(other),
         }
+        self.push_db_settings();
+    }
+
+    pub(crate) fn remove_master_credential_confirmed(&mut self, action: DatabaseSettingsAction) {
+        if self.db.is_none() || self.db_settings.is_none() {
+            return;
+        }
+        self.edit_db_settings(action);
         self.push_db_settings();
     }
 

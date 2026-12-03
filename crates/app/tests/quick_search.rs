@@ -313,6 +313,6 @@ fn the_popup_follows_changes_of_the_database_and_never_lists_the_bin() {
     shortcut(&h, None);
     assert_eq!(titles(&h).len(), 3);
     // the popup is a window of its own: the main list is changed through its actions
-    h.send(Action::Main(MainAction::DeleteEntry(h.entry("Shop"))));
+    h.send_confirmed(Action::Main(MainAction::DeleteEntry(h.entry("Shop"))));
     assert_eq!(titles(&h), ["Bank", "Mail account"]);
 }

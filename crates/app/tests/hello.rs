@@ -327,7 +327,7 @@ fn every_lock_path_keeps_the_key() {
         hello_unlock(&h);
     }
     // "save and lock" too
-    h.send(Action::Main(MainAction::DeleteEntry(h.entry("Shop"))));
+    h.send_confirmed(Action::Main(MainAction::DeleteEntry(h.entry("Shop"))));
     h.send(Action::App(AppAction::Lock));
     let dialog = h.ui.dialogs().last().cloned().expect("unsaved changes");
     let save_and_lock = dialog.choices[0].id;
@@ -600,7 +600,7 @@ fn opened_with_hello_edits_save_lock_again_and_refuse_master_key_changes() {
     h.send(Action::DatabaseSettings(DatabaseSettingsAction::Cancel));
 
     // edit and save
-    h.send(Action::Main(MainAction::DeleteEntry(h.entry("Shop"))));
+    h.send_confirmed(Action::Main(MainAction::DeleteEntry(h.entry("Shop"))));
     h.send(Action::App(AppAction::Save));
     assert_eq!(h.app(|a| a.save_counts()), (1, 1));
     let file = VaultFile::open(&path, Credentials::new().with_password(PASSWORD)).unwrap();

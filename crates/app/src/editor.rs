@@ -736,6 +736,25 @@ impl App {
                 return;
             }
             EditorAction::DeletePasskey(_) => return,
+            // removals ask first (D123); the draft changes when the answer is yes
+            EditorAction::RemoveField(field) => {
+                self.ask_remove_field(field);
+                return;
+            }
+            EditorAction::RemoveAttachment(attachment) => {
+                self.ask_remove_attachment(attachment);
+                return;
+            }
+            EditorAction::RemoveTotp => {
+                self.ask_removal(
+                    Msg::RemoveTotpTitle,
+                    Msg::RemoveTotpText,
+                    TextKey::Remove,
+                    Pending::RemoveTotp,
+                );
+                return;
+            }
+            EditorAction::SetTags(tags) if self.ask_remove_tag(&tags) => return,
             other => self.edit_draft(other),
         }
         self.push_editor();
@@ -894,6 +913,84 @@ impl App {
             | EditorAction::ClearHistory
             | EditorAction::DeletePasskey(_) => {}
         }
+    }
+
+    fn ask_remove_field(&mut self, field: FieldId) {
+        let Some(name) = self
+            .draft
+            .as_ref()
+            .and_then(|d| d.fields.iter().find(|f| f.id == field.get()))
+            .map(|f| f.name.clone())
+        else {
+            return;
+        };
+        self.ask_removal(
+            Msg::RemoveFieldTitle,
+            Msg::RemoveFieldText(name),
+            TextKey::Remove,
+            Pending::RemoveField(field),
+        );
+    }
+
+    fn ask_remove_attachment(&mut self, attachment: AttachmentId) {
+        let Some(name) = self
+            .draft
+            .as_ref()
+            .and_then(|d| d.attachments.iter().find(|a| a.id == attachment.get()))
+            .map(|a| a.name.clone())
+        else {
+            return;
+        };
+        self.ask_removal(
+            Msg::RemoveAttachmentTitle,
+            Msg::RemoveAttachmentText(name),
+            TextKey::Remove,
+            Pending::RemoveAttachment(attachment),
+        );
+    }
+
+    /// A new list of tags that drops a tag the draft has is a removal (the chip's "x"): it asks
+    /// first, and the draft keeps its tags. True when it asked.
+    fn ask_remove_tag(&mut self, tags: &[String]) -> bool {
+        let Some(gone) = self
+            .draft
+            .as_ref()
+            .and_then(|d| d.tags.iter().find(|tag| !tags.contains(tag)))
+            .cloned()
+        else {
+            return false;
+        };
+        self.ask_removal(
+            Msg::RemoveTagTitle,
+            Msg::RemoveTagText(gone.clone()),
+            TextKey::Remove,
+            Pending::ReplaceTags(tags.to_vec()),
+        );
+        true
+    }
+
+    pub(crate) fn remove_field_confirmed(&mut self, field: FieldId) {
+        self.remove_from_draft(EditorAction::RemoveField(field));
+    }
+
+    pub(crate) fn remove_attachment_confirmed(&mut self, attachment: AttachmentId) {
+        self.remove_from_draft(EditorAction::RemoveAttachment(attachment));
+    }
+
+    pub(crate) fn remove_totp_confirmed(&mut self) {
+        self.remove_from_draft(EditorAction::RemoveTotp);
+    }
+
+    pub(crate) fn replace_tags_confirmed(&mut self, tags: Vec<String>) {
+        self.remove_from_draft(EditorAction::SetTags(tags));
+    }
+
+    fn remove_from_draft(&mut self, action: EditorAction) {
+        if self.draft.is_none() {
+            return;
+        }
+        self.edit_draft(action);
+        self.push_editor();
     }
 
     fn set_field_protected(&mut self, field: FieldId, protected: bool) {

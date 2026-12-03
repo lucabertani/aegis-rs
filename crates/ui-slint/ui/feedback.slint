@@ -176,7 +176,10 @@ export component Badge inherits Rectangle {
 export component TagChip inherits Rectangle {
     in property <string> text;
     in property <string> remove-tooltip;
+    // true: the remove button takes the keyboard (a question about removing it was cancelled)
+    in property <bool> take-focus: false;
     callback removed;
+    callback focus-taken;
 
     height: 22px;
     preferred-width: row.preferred-width;
@@ -197,7 +200,15 @@ export component TagChip inherits Rectangle {
         }
         if root.remove-tooltip != "": VerticalLayout {
             alignment: center;
-            IconButton {
+            Timer {
+                interval: 50ms;
+                running: root.take-focus;
+                triggered => {
+                    root.focus-taken();
+                    chip-remove-button.focus();
+                }
+            }
+            chip-remove-button := IconButton {
                 size: 18px;
                 icon-size: 10px;
                 icon: IconName.close;

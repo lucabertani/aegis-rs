@@ -96,6 +96,9 @@ export global DbSettingsState {
 
     // changes when the keyboard must go back into the window (a dialog closed)
     in-out property <int> refocus: 0;
+    // the button that asked a question (removing asks first): 0 none, 1 remove the password,
+    // 2 remove the key file; the keyboard goes back to it when the question is cancelled
+    in-out property <int> opener: 0;
 
     // every key the boxes do not take: Rust says whether it took it
     callback key(string, bool, bool, bool) -> bool;
@@ -179,8 +182,24 @@ export component DbSettingsScreen inherits Rectangle {
     init => {
         name-box.focus();
     }
+    // the question was cancelled (or answered): the keyboard goes back to the button that asked
+    property <bool> opener-pending: false;
     changed refocus => {
-        name-box.focus();
+        if DbSettingsState.opener == 0 {
+            name-box.focus();
+        } else {
+            root.opener-pending = true;
+        }
+    }
+    Timer {
+        interval: 150ms;
+        running: root.opener-pending;
+        triggered => {
+            // the button that asked is disabled now (the removal went through): the first box
+            root.opener-pending = false;
+            DbSettingsState.opener = 0;
+            name-box.focus();
+        }
     }
 
     TouchArea { }
@@ -431,7 +450,17 @@ export component DbSettingsScreen inherits Rectangle {
                                     root.change-password();
                                 }
                             }
-                            FormButton {
+                            Timer {
+                                interval: 50ms;
+                                running: root.opener-pending && DbSettingsState.opener == 1
+                                    && remove-password-button.enabled;
+                                triggered => {
+                                    root.opener-pending = false;
+                                    DbSettingsState.opener = 0;
+                                    remove-password-button.focus();
+                                }
+                            }
+                            remove-password-button := FormButton {
                                 text: DbSettingsState.t.remove-password;
                                 enabled: !root.key-locked && DbSettingsState.has-password
                                     && DbSettingsState.has-key-file;
@@ -439,6 +468,7 @@ export component DbSettingsScreen inherits Rectangle {
                                     root.reveal(y, h);
                                 }
                                 clicked => {
+                                    DbSettingsState.opener = 1;
                                     DbSettingsState.remove-password();
                                 }
                             }
@@ -513,7 +543,17 @@ export component DbSettingsScreen inherits Rectangle {
                             }
                             HorizontalLayout {
                                 alignment: start;
-                                FormButton {
+                                Timer {
+                                    interval: 50ms;
+                                    running: root.opener-pending && DbSettingsState.opener == 2
+                                        && remove-key-file-button.enabled;
+                                    triggered => {
+                                        root.opener-pending = false;
+                                        DbSettingsState.opener = 0;
+                                        remove-key-file-button.focus();
+                                    }
+                                }
+                                remove-key-file-button := FormButton {
                                     text: DbSettingsState.t.remove-key-file;
                                     enabled: !root.key-locked && DbSettingsState.has-key-file
                                         && DbSettingsState.has-password;
@@ -521,6 +561,7 @@ export component DbSettingsScreen inherits Rectangle {
                                         root.reveal(y, h);
                                     }
                                     clicked => {
+                                        DbSettingsState.opener = 2;
                                         DbSettingsState.remove-key-file();
                                     }
                                 }

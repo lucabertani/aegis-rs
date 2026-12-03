@@ -159,7 +159,7 @@ fn off_by_default_nothing_is_written_and_the_start_asks_the_password() {
     let protector = FakeKeyProtector::default();
     let h = first_run(&store, &protector, &path);
     assert!(!h.app(|a| a.settings().values.key_custody), "D74/234");
-    h.send(Action::Main(MainAction::DeleteEntry(h.entry("Shop"))));
+    h.send_confirmed(Action::Main(MainAction::DeleteEntry(h.entry("Shop"))));
     save(&h);
     assert_eq!(store.custody(), None);
     assert_eq!(protector.protects(), 0);
@@ -227,7 +227,7 @@ fn turned_off_the_kept_key_is_deleted_and_the_start_asks_the_password() {
     set(&h, SettingChange::KeyCustody(false));
     assert_eq!(store.custody(), None);
     // with the setting off, saves write nothing
-    h.send(Action::Main(MainAction::DeleteEntry(h.entry("Shop"))));
+    h.send_confirmed(Action::Main(MainAction::DeleteEntry(h.entry("Shop"))));
     save(&h);
     assert_eq!(store.custody(), None);
     drop(h);
@@ -544,12 +544,12 @@ fn a_failing_protector_or_disk_on_write_is_silent_and_leaves_no_file() {
     );
     protector.set_failing_protect(false);
     // a later save writes it
-    h.send(Action::Main(MainAction::DeleteEntry(h.entry("Shop"))));
+    h.send_confirmed(Action::Main(MainAction::DeleteEntry(h.entry("Shop"))));
     save(&h);
     assert!(store.custody().is_some());
     // a failure after a save removes the key that has just gone stale
     store.set_failing_custody_save(true);
-    h.send(Action::Main(MainAction::DeleteEntry(h.entry("Bank"))));
+    h.send_confirmed(Action::Main(MainAction::DeleteEntry(h.entry("Bank"))));
     save(&h);
     assert_eq!(store.custody(), None);
     assert_eq!(notice_text(&h).as_deref(), Some("Database saved."));
@@ -568,7 +568,7 @@ fn after_a_save_with_the_password_the_kept_key_opens_the_new_file() {
     let h = first_run(&store, &protector, &path);
     set(&h, SettingChange::KeyCustody(true));
     let before = store.custody().unwrap();
-    h.send(Action::Main(MainAction::DeleteEntry(h.entry("Shop"))));
+    h.send_confirmed(Action::Main(MainAction::DeleteEntry(h.entry("Shop"))));
     save(&h);
     let after = store.custody().unwrap();
     assert_ne!(before, after, "a new key at every save");
@@ -662,7 +662,7 @@ fn a_new_master_password_deletes_the_kept_key_until_the_next_unlock_with_it() {
         "not written again by that save"
     );
     // nor by later saves in the same unlock
-    h.send(Action::Main(MainAction::DeleteEntry(h.entry("Shop"))));
+    h.send_confirmed(Action::Main(MainAction::DeleteEntry(h.entry("Shop"))));
     save(&h);
     assert_eq!(store.custody(), None);
     // nor by turning the setting off and on again
@@ -746,7 +746,7 @@ fn opened_from_the_key_the_database_can_be_edited_and_saved_and_still_opens_next
     let dir = TestDir::new();
     let (h, path, store, protector) = opened_from_custody(&dir);
     let kept = store.custody().unwrap();
-    h.send(Action::Main(MainAction::DeleteEntry(h.entry("Shop"))));
+    h.send_confirmed(Action::Main(MainAction::DeleteEntry(h.entry("Shop"))));
     save(&h);
     assert_eq!(h.app(|a| a.save_counts()), (1, 1));
     assert_eq!(notice_text(&h).as_deref(), Some("Database saved."));
@@ -1058,7 +1058,7 @@ fn opened_from_the_key_and_parked_in_the_tray_it_comes_back_with_the_same_rules(
         Surface::DatabaseSettings,
     )));
     // a save keeps the kept key good (the same key derivation salt)
-    h.send(Action::Main(MainAction::DeleteEntry(h.entry("Shop"))));
+    h.send_confirmed(Action::Main(MainAction::DeleteEntry(h.entry("Shop"))));
     save(&h);
     assert_eq!(h.app(|a| a.save_counts()), (1, 1));
     drop(h);
