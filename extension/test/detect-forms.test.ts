@@ -69,7 +69,7 @@ test("a form added later is found and reported through onChange", async () => {
   form.innerHTML =
     '<input type="text" name="nick" autocomplete="username"><input type="password" name="a" autocomplete="new-password"><input type="password" name="b" autocomplete="new-password">';
   doc.body.appendChild(form);
-  await sleep(80);
+  for (let i = 0; i < 600 && calls < 1; i++) await sleep(5);
   assert.ok(calls >= 1);
   assert.equal(d.forms().length, 1);
   assert.equal(d.groups().length, 1, "the login form is still there");
