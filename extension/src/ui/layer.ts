@@ -33,7 +33,17 @@
 // - Ping-pong: a page that shows its popover again at every `toggle` of ours (or asks fullscreen again) would
 //   alternate with us without end (measured before 6.15: tens of thousands of rounds a second). The raises are
 //   bounded like the re-shows of 666: at most RESHOW_MAX in RESHOW_WINDOW_MS, then none until the next action.
-//   The page then stays above the host: a residual for the user (question 700), not handled here.
+//   The page then stays above the host (question 700, closed by step 6.16 below).
+//
+// Step 6.16 (D113/700):
+// - A raise denied by the limit leaves the host open but below the page's element: the host is `covered`, until
+//   the next show that succeeds (a raise, a move, a show after the page closed it). `guard.ts` (`mayAct`) refuses
+//   clicks and keys while covered, and the refused event raises the host once (`raiseForUser`): outside the limit
+//   (the user's trusted events bound it), but recorded in it, so that the page's answer to that raise, within the
+//   same second, is denied and leaves the host covered again (no new round of ping-pong for each click). A page
+//   that keeps answering keeps the overlay refused on that page; one that stopped leaves the host on top, and the
+//   next click acts. The state is not cleared when the page closes its element by itself (not followed): the first
+//   click after that is refused too (question 720).
 //
 // None of this replaces `guard.ts`: the page can still move the host into an element of its own (which takes
 // it out of the top layer), hide the popover, or cancel its `beforetoggle`; then the host is drawn as before
@@ -243,6 +253,8 @@ export class HostLayer {
   #reshows: number[] = [];
   /** Raises above the page's top-layer elements (step 6.15): bounded like the re-shows, against a ping-pong. */
   #raises: number[] = [];
+  /** A raise was denied by the limit and no show succeeded since: the page is above the host (step 6.16). */
+  #covered = false;
 
   constructor(doc: Document, host: HTMLElement, onModal?: () => void) {
     this.#doc = doc;
@@ -276,6 +288,25 @@ export class HostLayer {
     }
   }
 
+  /**
+   * Whether the page is above the host in the top layer, as far as we know (step 6.16, D113/700): a raise was
+   * denied by the limit and no show succeeded since. The guard refuses clicks and keys then.
+   */
+  get covered(): boolean {
+    return this.#covered;
+  }
+
+  /**
+   * A click or key of the user refused because the host is covered (step 6.16): show it again on top, once. Not
+   * bounded by the limit (the user's trusted events are), but recorded in it: the page's answer within the same
+   * second is denied, and the host is covered again.
+   */
+  raiseForUser(): void {
+    if (!this.#attached || !this.#host.isConnected) return;
+    HostLayer.#record(this.#raises);
+    this.#show(true);
+  }
+
   /** The fields the host draws on (step 6.14, 663): a modal dialog among their ancestors takes the host. */
   anchor(fields: readonly Element[]): void {
     this.#modals.anchor(this, fields);
@@ -301,12 +332,15 @@ export class HostLayer {
     this.#modals.anchor(this, []);
     this.#hide();
     this.#host.remove();
+    this.#covered = false;
   }
 
   readonly #onPage = (what: What): void => {
     if (!this.#attached) return;
     if (what === "raise") {
-      if (this.#host.isConnected && HostLayer.#allow(this.#raises)) this.#show(true);
+      if (!this.#host.isConnected) return;
+      if (HostLayer.#allow(this.#raises)) this.#show(true);
+      else this.#covered = true; // the page's element stays above the host (step 6.16)
       return;
     }
     // A dialog opened or closed, or the host left the page (the open dialog it was in was removed). A host the
@@ -339,6 +373,9 @@ export class HostLayer {
         if (!raise) return;
         host.hidePopover();
       }
+      // Shown now, so on top of the top layer: not covered. Cleared before the call, so that a page answering our
+      // `toggle` at once (synchronously in the tests' stub) leaves it covered again.
+      this.#covered = false;
       host.showPopover();
     } catch {
       // The page cancelled `beforetoggle`: the host is drawn as before 6.13, and the guard refuses to act (666).
@@ -373,12 +410,23 @@ export class HostLayer {
 
   /** Records one more re-show in `times` unless RESHOW_MAX happened in the last RESHOW_WINDOW_MS (then false). */
   static #allow(times: number[]): boolean {
+    const now = HostLayer.#prune(times);
+    if (times.length >= RESHOW_MAX) return false;
+    times.push(now);
+    return true;
+  }
+
+  /** Records one more re-show in `times` whatever the limit (a raise asked by the user's event, step 6.16). */
+  static #record(times: number[]): void {
+    times.push(HostLayer.#prune(times));
+  }
+
+  /** Drops the times older than RESHOW_WINDOW_MS; returns now. */
+  static #prune(times: number[]): number {
     const now = Date.now();
     let i = 0;
     while (i < times.length && now - (times[i] ?? 0) >= RESHOW_WINDOW_MS) i++;
     times.splice(0, i);
-    if (times.length >= RESHOW_MAX) return false;
-    times.push(now);
-    return true;
+    return now;
   }
 }

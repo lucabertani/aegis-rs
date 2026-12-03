@@ -8,7 +8,7 @@
 // host, the username and the titles of entries it may update, all of which the background decided.
 
 import type { ProposalTarget } from "../bridge.ts";
-import { drawnForUser } from "./guard.ts";
+import { mayAct } from "./guard.ts";
 import { HostLayer } from "./layer.ts";
 import type { Strings } from "./strings.ts";
 
@@ -197,7 +197,8 @@ export class ProposalBar {
 
   /**
    * A button of the bar. Its action runs only for the user's click while the bar is really drawn
-   * (`guard.ts`, step 6.8): a page that makes the bar see-through cannot have "Save" clicked unseen.
+   * (`guard.ts`, step 6.8): a page that makes the bar see-through, or covers it in the top layer (step 6.16),
+   * cannot have "Save" clicked unseen.
    */
   #button(actions: HTMLElement, label: string, primary: boolean, act: () => void): void {
     const b = this.#doc.createElement("button");
@@ -207,11 +208,10 @@ export class ProposalBar {
     b.addEventListener("click", (e) => {
       if (!this.#trusted(e)) return;
       const host = this.#host;
-      if (!host || !drawnForUser(host, this.#layer?.modal ?? null)) {
-        // Moved by the page into an element of its own: back where it belongs; the click does nothing.
-        if (host) this.#layer?.attach();
-        return;
-      }
+      const layer = this.#layer;
+      // Moved by the page into an element of its own, closed by it, or the page above it in the top layer (step
+      // 6.16, D112/665: like the overlay): put back or raised, and the click does nothing.
+      if (!host || !layer || !mayAct(host, layer)) return;
       e.preventDefault();
       e.stopPropagation();
       act();

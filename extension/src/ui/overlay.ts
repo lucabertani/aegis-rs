@@ -7,7 +7,7 @@
 //   events the page dispatches (`dispatchEvent`, `click()`) are ignored;
 // - the page cannot have it clicked unseen: a click or a key acts only while the host is a child of
 //   `<html>` (or of the page's open modal dialog, step 6.13) and nothing makes it see-through (`guard.ts`,
-//   step 6.8);
+//   step 6.8), nor while the page is above it in the top layer after a ping-pong (step 6.16);
 // - the host is in the top layer (a `popover="manual"`, `layer.ts`, step 6.13): nothing of the page is drawn
 //   above it, and while the page has a modal `<dialog>` open the host is inside it, so it stays usable (also a
 //   dialog in one of the page's shadow roots, step 6.14); then only the icons of the fields inside that dialog are
@@ -17,7 +17,7 @@
 // hit-testing at the icon and the menu, the `toggle` events of the host, and the focus staying on its own field. Titles and usernames are rendered only
 // here, after the user chose to open the menu; passwords never get here.
 
-import { drawnForUser } from "./guard.ts";
+import { mayAct } from "./guard.ts";
 import { HostLayer, within } from "./layer.ts";
 import type { Strings } from "./strings.ts";
 
@@ -152,12 +152,13 @@ export class Overlay {
     this.#layer.attach();
   }
 
-  /** The event is the user's and the overlay is really drawn (not made see-through by the page). */
+  /**
+   * The event is the user's, the overlay is really drawn (not made see-through by the page) and nothing of the
+   * page is above it in the top layer (step 6.16); otherwise it is put back (or raised) and the event does nothing.
+   */
   #acts(e: Event): boolean {
     if (!this.#trusted(e)) return false;
-    if (drawnForUser(this.#host, this.#layer.modal)) return true;
-    this.#ensureAttached();
-    return false;
+    return mayAct(this.#host, this.#layer);
   }
 
   /** Where the host is and whether it is in the top layer (tests, checks). */

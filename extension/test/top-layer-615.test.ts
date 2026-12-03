@@ -102,7 +102,7 @@ test("662: popover ping-pong (the page shows its popover again at every toggle o
   pp.hidePopover();
   pp.showPopover(); // starts the loop (synchronous in the stub)
   assert.ok(rounds >= 1 && rounds <= 10, `rounds ${rounds}`);
-  assert.equal(top(tl), pp, "the page's popover stays above (residual, question 700)");
+  assert.equal(top(tl), pp, "the page's popover stays above (the host is covered: step 6.16)");
   // An action of the overlay (the next sync of the fields, a click) lets the host be raised again.
   rounds = 0;
   p.controller.overlay.setFields([p.field("#u"), p.field("#p")]);

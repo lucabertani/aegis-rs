@@ -62,7 +62,7 @@ Nessun problema trovato nelle regole di corrispondenza (D20/D50), nel trattament
 
 **Scenario.** Come S1, con l'esca opaca sopra al menu invece della pagina trasparente: l'utente crede di cliccare "Continua" e sceglie una voce.
 
-**Proposta.** Domanda 611. **Stato dopo il 6.13:** vedi §10 (poi §11 per il 6.14 e §12 per il 6.15).
+**Proposta.** Domanda 611. **Stato dopo il 6.13:** vedi §10 (poi §11 per il 6.14, §12 per il 6.15 e §13 per il 6.16: il ping-pong dei popover è chiuso).
 
 ### S3 — Compilazione immediata su un sottodominio o su `http` (Media; domanda 610)
 
@@ -253,3 +253,11 @@ Dettagli, misure ed esiti in `docs/browser-check-6.9.md` §9.
 **S2, ping-pong di popover (residuo, misurato).** Dopo 10 giri la pagina resta sopra; un suo popover-esca con `pointer-events: none` fa arrivare il clic all'icona (menu aperto, voci chieste al background) nei tre browser. Il guard non lo vede (l'host è `:popover-open`). Rifiutare i clic in quello stato non è stato implementato: domanda **700** (raccomandato: il guard rifiuta finché un raise è stato negato dal limite). Limite dei raise: domanda 702.
 
 **Test.** `extension/test/top-layer-615.test.ts` (8); `extension/browser-check/checks-615.mjs` (Chrome, Edge, Firefox).
+
+## 13. Step 6.16: clic rifiutati mentre la pagina è sopra l'host (D113/700)
+
+Dettagli, misure ed esiti in `docs/browser-check-6.9.md` §10.
+
+**S2, ping-pong di popover: chiuso.** Quando il limite dei raise (10 al secondo) ne nega uno, l'host è "coperto" (`layer.ts`, `covered`) finché uno show non riesce. `guard.ts` (`mayAct`) rifiuta allora clic e tasti che agiscono (icona, voci, Invio nel menu, pulsanti della barra di salvataggio, D112/665) e ri-mostra l'host una volta (`raiseForUser`), fuori dal limite ma contato in esso. Misurato in Chrome, Edge e Firefox: il clic attraverso il popover-esca non apre il menu né chiede nulla al background; se la pagina smette, il clic successivo funziona; se continua, ogni clic resta rifiutato e il ciclo si ferma dopo al più 10 giri per clic. Residui: il primo clic dopo che la pagina ha tolto l'esca da sé è rifiutato (domanda 720); su una pagina che continua il ping-pong l'overlay non si può usare (721, voluto); Esc e frecce non passano dal guard (722); la finestra tra l'apertura di un popover della pagina e il suo `toggle` (asincrono) resta come nell'opzione C della 700, non sfruttabile per un'esca che l'utente deve vedere prima del clic.
+
+**Test.** `extension/test/top-layer-616.test.ts` (8); `extension/browser-check/checks-615.mjs` scenario (b1)/(b2) (Chrome, Edge, Firefox).
