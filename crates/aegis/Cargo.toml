@@ -21,10 +21,19 @@ workspace = true
 [dependencies]
 aegis-app = { path = "../app" }
 aegis-ipc = { path = "../ipc" }
+aegis-nm-host = { path = "../nm-host" }
 aegis-platform = { path = "../platform" }
 aegis-ui-api = { path = "../ui-api" }
 aegis-ui-slint = { path = "../ui-slint", optional = true }
 
 [dev-dependencies]
+# a real named-pipe server for the tests of the bridge mode (tests/bridge.rs)
+windows = { version = "0.62", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_Storage_FileSystem",
+    "Win32_System_IO",
+    "Win32_System_Pipes",
+] }
 base64 = { version = "=0.23.1", default-features = false, features = ["alloc"] }
 sha2 = { version = "=0.11.1", default-features = false }

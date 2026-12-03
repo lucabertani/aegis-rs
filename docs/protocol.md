@@ -8,7 +8,7 @@ Stato: step 5.1, con i messaggi passkey dello step 7.2 (§5.2, conferma con Wind
 pagina ──(content script)──▶ background dell'estensione ──native messaging (stdio)──▶ nm-host ──named pipe──▶ app
 ```
 
-- Nessuna porta di rete (§2.2). Il browser avvia `nm-host`; `nm-host` apre la pipe dell'app e **inoltra i frame byte per byte, senza decifrarli né interpretarli**: non conosce chiavi. Se l'app non è in esecuzione risponde lui, vedi §5.3.
+- Nessuna porta di rete (§2.2). Il browser avvia `nm-host` (dallo step 8.0, D115, non è più un eseguibile a parte: è `aegis.exe` stesso, che riconosce l'avvio da parte di un browser dai suoi argomenti ed esegue il ponte della crate `nm-host` prima di ogni altra cosa, senza GUI, istanza unica né registro; vedi §5.3); `nm-host` apre la pipe dell'app e **inoltra i frame byte per byte, senza decifrarli né interpretarli**: non conosce chiavi. Se l'app non è in esecuzione risponde lui, vedi §5.3.
 - Il dialogo con l'app lo fa **solo il background script** dell'estensione. Le pagine e i content script non parlano mai col protocollo: chiedono al background, che decide.
 - L'URL della pagina inviato all'app è quello che il browser comunica al background (`tab.url` / `sender.url` del frame), mai un valore fornito dalla pagina.
 
@@ -232,6 +232,8 @@ Minacce:
 Esiti per la pagina: `excluded` → `InvalidStateError`; `busy`, tempo scaduto, risposta incoerente → `NotAllowedError` (l'app potrebbe stare ancora chiedendo: niente seconda finestra); tutti gli altri errori (`not_allowed`, `no_credentials`, `locked`, `url_mismatch`, `not_supported`, `internal`, `unknown_type`…), app spenta o irraggiungibile, frame non servito → la funzione originale del browser (autenticatore di sistema). Niente di ciò che passa per gli eventi è segreto per la pagina: sono le sue opzioni e la credenziale che ha chiesto per la propria origine; una pagina che falsifica i messaggi inganna solo sé stessa, e i frame di altre origini non possono generare eventi in questo documento.
 
 ### 5.3 `app_unavailable`: l'app è spenta (D94/390)
+
+**Chi è `nm-host` (step 8.0, D115).** Un solo eseguibile: `aegis.exe`. I manifest del native host puntano a `aegis.exe` (il riallineamento a ogni avvio dell'istanza di default sostituisce da solo le registrazioni che puntavano al vecchio `aegis-nm-host.exe`). All'inizio di `main`, prima di tutto il resto, il programma entra nel ponte solo se gli argomenti hanno esattamente una di queste forme: Chrome ed Edge, l'origine `chrome-extension://<id>/` e, su Windows, `--parent-window=<numero>`; Firefox, il percorso del manifest e l'id del componente (`aegis@aegis.local`). Qualunque altra riga di comando è un avvio normale. Il ponte usa stdin e stdout che il browser ha dato al processo (sottosistema Windows: nessuna console). La pipe è sempre quella dell'utente (`aegis_ipc::pipe::pipe_path()`), come prima: un browser non può passare opzioni, quindi un'istanza con `--data-dir` (D82/278) non è raggiunta da un browser e `--data-dir` non fa parte della riga del ponte; solo per i test, `--browser-pipe <percorso>` in coda a una riga del ponte indica un'altra pipe.
 
 Unico codice che **non** viene dall'app ma da `nm-host`: la pipe non esiste o non si apre (di solito perché Aegis non è avviato). `nm-host` non apre la pipe all'avvio ma al **primo frame ricevuto dal browser** (in pratica `hello`). Se l'apertura fallisce risponde con la busta `error` e resta vivo:
 

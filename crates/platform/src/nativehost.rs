@@ -1,6 +1,6 @@
 //! Registration of the native messaging host with the browsers (step 5.4).
 //!
-//! A browser starts `nm-host` only when it finds a JSON *manifest* that names the program and the
+//! A browser starts the native host (`aegis.exe`) only when it finds a JSON *manifest* that names the program and the
 //! extensions allowed to start it, and a registry entry that points to that manifest. This module
 //! writes the manifests and drives the registry through the [`NativeHostRegistry`] trait, so that
 //! everything here is tested without touching a real registry key: the tests use
@@ -426,7 +426,7 @@ mod tests {
     const CHROME_ID: &str = "abcdefghijklmnopabcdefghijklmnop";
 
     fn setup(folder: &Folder, chrome: &[&str]) -> NativeHostSetup {
-        let exe = folder.0.join("aegis-nm-host.exe");
+        let exe = folder.0.join("aegis.exe");
         fs::write(&exe, b"x").unwrap();
         NativeHostSetup {
             host_name: "com.aegis.nm".into(),
@@ -569,7 +569,7 @@ mod tests {
         assert!(registry.is_empty());
         assert!(!setup.manifest_dir.exists());
         // a relative path is refused too (the browsers need an absolute one)
-        setup.host_exe = PathBuf::from("aegis-nm-host.exe");
+        setup.host_exe = PathBuf::from("aegis.exe");
         assert!(setup.register(&mut registry).is_err());
     }
 

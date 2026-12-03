@@ -1,7 +1,8 @@
 //! Registration of the native messaging host with Firefox, Chrome and Edge (step 5.4).
 //!
 //! The work is in `aegis_platform::nativehost`; this file only holds the names of the project
-//! (host, extensions, program) and decides when to register:
+//! (host, extensions, program) and decides when to register. The program the manifests name is
+//! `aegis.exe` itself (step 8.0, D115): it runs the bridge when a browser starts it. When:
 //!
 //! - at every start of the default instance, silently, in the background: a manifest or an entry
 //!   that is missing or points elsewhere (the program moved) is corrected, like "start with
@@ -26,8 +27,10 @@ pub const FIREFOX_EXTENSION_ID: &str = "aegis@aegis.local";
 /// recomputes it from the manifests. The private key is kept outside the repository.
 pub const CHROME_EXTENSION_IDS: &[&str] = &["ljjmblabdfpibdlpgpkpekhpckaceede"];
 
-/// The program the browsers start, next to the executable.
-pub const HOST_EXE_NAME: &str = "aegis-nm-host.exe";
+/// The program the browsers start: the executable itself, which runs the bridge when a browser
+/// starts it (step 8.0, D115; until step 7 it was a separate `aegis-nm-host.exe`, whose
+/// registrations the next start of the default instance replaces).
+pub const HOST_EXE_NAME: &str = "aegis.exe";
 
 /// The folder, inside the data folder, of the manifest files.
 pub const MANIFEST_FOLDER: &str = "native-messaging";
@@ -134,7 +137,7 @@ mod tests {
         let setup = setup(Path::new(r"C:\Aegis"), Path::new(r"C:\Data"));
         assert_eq!(setup.host_name, "com.aegis.nm");
         assert_eq!(setup.firefox_extension_ids, ["aegis@aegis.local"]);
-        assert_eq!(setup.host_exe, Path::new(r"C:\Aegis\aegis-nm-host.exe"));
+        assert_eq!(setup.host_exe, Path::new(r"C:\Aegis\aegis.exe"));
         assert_eq!(setup.manifest_dir, Path::new(r"C:\Data\native-messaging"));
     }
 

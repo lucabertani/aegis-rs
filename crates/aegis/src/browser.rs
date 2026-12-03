@@ -4,7 +4,7 @@
 //! `--data-dir` is an instance of its own and does not create the pipe, so a test run never
 //! meets the pipe of the Aegis the user is running. The exception is `--browser-pipe <path>`,
 //! for tests and measurements: it serves that pipe instead. The pipe name is `aegis_ipc::pipe::pipe_path()`,
-//! the same `nm-host` looks for.
+//! the same the native-messaging bridge of `aegis.exe` looks for.
 
 use std::path::Path;
 

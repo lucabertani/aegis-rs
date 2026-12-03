@@ -3,7 +3,8 @@
 //! a Cargo feature). It holds no logic.
 //!
 //! Command line: `--data-dir <folder>` keeps the settings in that folder instead of
-//! `%APPDATA%\Aegis`.
+//! `%APPDATA%\Aegis`. The program is also the native-messaging host of the browsers: started by
+//! one with its arguments it only runs the bridge to the app and exits (`bridge.rs`).
 
 #![windows_subsystem = "windows"]
 
@@ -11,6 +12,7 @@
 compile_error!("enable one GUI feature: `ui-slint`");
 
 mod args;
+mod bridge;
 mod browser;
 #[cfg(windows)]
 mod clock;
@@ -31,6 +33,12 @@ mod services;
 
 #[cfg(windows)]
 fn main() -> std::process::ExitCode {
+    // A browser starting the native host (step 8.0, D115): bridge stdio to the app and exit,
+    // before anything else of the program (instance claim, registry, settings, GUI).
+    let arguments: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
+    if let Some(launch) = bridge::detect(&arguments) {
+        return bridge::run(&launch);
+    }
     match run() {
         Ok(()) => std::process::ExitCode::SUCCESS,
         Err(failure) => {

@@ -1,7 +1,7 @@
 # Loading the Aegis extension by hand (Chrome and Edge)
 
 Until the extension is in a store, Chrome and Edge load it from a folder ("unpacked"). The id is fixed by the public
-`key` in the manifest (step 5.6, D103): `ljjmblabdfpibdlpgpkpekhpckaceede`, the id the native host expects. The matching
+`key` in the manifest (step 5.6, D103): `ljjmblabdfpibdlpgpkpekhpckaceede`, the id the native host expects. The native host is `aegis.exe` itself (step 8.0): a browser that starts it for native messaging gets the bridge to the running app, with no window; the registration is written, and kept right, by every normal start of Aegis (or `aegis.exe --register-native-host`). The matching
 private key stays outside the repository (`D:\workspace\personal\rust\resources\aegis-data`) and is not needed here.
 
 ## Build the package

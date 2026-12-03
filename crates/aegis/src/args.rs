@@ -14,7 +14,7 @@ pub struct Options {
     /// folder. For tests and measurements only: the normal program serves the pipe of
     /// `aegis_ipc::pipe::pipe_path()` with the default folder and none otherwise (step 5.2).
     pub browser_pipe: Option<String>,
-    /// `--register-native-host`: register `nm-host` with the browsers, then exit (step 5.4).
+    /// `--register-native-host`: register the native host (`aegis.exe` itself) with the browsers, then exit (step 5.4).
     pub register_native_host: bool,
     /// `--unregister-native-host`: remove that registration, then exit (step 5.4).
     pub unregister_native_host: bool,
