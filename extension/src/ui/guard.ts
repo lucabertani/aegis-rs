@@ -19,6 +19,25 @@
 // away would otherwise get the host drawn as before 6.13, below a decoy with `pointer-events: none` (S2); the
 // overlay then shows it again and ignores that event. Since 6.14 the host can also sit in a modal `<dialog>` inside
 // one of the page's shadow roots (663): the ancestors are walked in the flat tree, across shadow roots.
+//
+// Step 6.16 (D113/700): the host can be open in the top layer and still be BELOW one of the page's own
+// elements there: a page that shows its popover again at every `toggle` of ours wins after the RESHOW_MAX raises
+// of `layer.ts`, and a decoy with `pointer-events: none` then sits above the icon while the click goes through to
+// it. `layer.ts` knows when that happened (a raise denied by the limit: `covered`); `mayAct()` refuses the click
+// or the key then, and puts the host back on top once (`raiseForUser()`): the next click acts if the page did not
+// cover it again.
+
+/** What `mayAct()` needs of the host's layer (`layer.ts`). */
+export interface GuardedLayer {
+  /** The page's open modal dialog the host belongs in, or null. */
+  readonly modal: Element | null;
+  /** A raise was denied by the limit and none succeeded since: the page is above the host (step 6.16). */
+  readonly covered: boolean;
+  /** Puts the host back where it belongs (the page moved it, or closed it). */
+  attach(): void;
+  /** Shows the host again on top for a refused event of the user (step 6.16). */
+  raiseForUser(): void;
+}
 
 /** Below this, an opacity counts as see-through. */
 const OPAQUE = 1;
@@ -109,6 +128,24 @@ export function drawnForUser(host: Element, modal: Element | null = null): boole
     if (opacityOf(style.opacity) < OPAQUE) return false;
     if (filterSeeThrough(style.filter ?? "")) return false;
     if (masked(style)) return false;
+  }
+  return true;
+}
+
+/**
+ * Whether a trusted click or key of the user on the host may act (the caller checked `isTrusted`). False when the
+ * host is not drawn as the user expects (`drawnForUser`: then it is put back where it belongs) or when the page is
+ * above it in the top layer (`covered`, step 6.16, D113/700: then it is raised once). Either way this event does
+ * nothing: the user saw something else where they clicked.
+ */
+export function mayAct(host: Element, layer: GuardedLayer): boolean {
+  if (!drawnForUser(host, layer.modal)) {
+    layer.attach();
+    return false;
+  }
+  if (layer.covered) {
+    layer.raiseForUser();
+    return false;
   }
   return true;
 }

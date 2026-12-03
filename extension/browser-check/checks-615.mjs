@@ -1,6 +1,6 @@
 // Step 6.15 (D112/662) in a real browser: the page puts an element of its own above our host in the top layer,
 // (a) with requestFullscreen() (no `toggle`) and (b) by showing its popover again at every `toggle` of ours
-// (ping-pong). Shared by check.mjs (Chrome, Edge: CDP) and firefox-check.mjs (Firefox: WebDriver BiDi), like
+// (ping-pong); step 6.16 (D113/700): the clicks refused while the page is above. Shared by check.mjs (Chrome, Edge: CDP) and firefox-check.mjs (Firefox: WebDriver BiDi), like
 // checks-613.mjs and checks-614.mjs. The fullscreen is asked from a trusted click on a button of the page (the
 // Fullscreen API needs a user gesture). `canned` says whether logins can be filled; `calls(p)` (Chrome and Edge)
 // lists what the content script asked of the (canned) background.
@@ -154,29 +154,56 @@ export async function checks615({ open, check, info, canned, calls = null }) {
     await p.close();
   }
   // (b) The page shows its popover (green, pointer-events:none, over the icon) again at every toggle of ours.
-  {
+  // Step 6.16 (D113/700): once the limit denied a raise the guard refuses clicks and keys, and the refused click
+  // raises the host once. (b1): the page keeps answering, every click is refused. (b2): the page stops after the
+  // loop, the refused click puts the host back on top and the next click works.
+  for (const stops of [false, true]) {
+    const tag = stops ? "700 popover ping-pong, then the page stops" : "700 popover ping-pong, the page keeps answering";
     const p = await open("/classic-form.html");
     const icon = (await hostWith(p, (h) => h.icons.length > 0)).icons[0];
     await p.page(`(() => {
       const d = document.createElement("div"); d.id = "pp"; d.setAttribute("popover", "manual");
       d.style.cssText = "margin:0;inset:auto;position:fixed;left:${icon.x - 40}px;top:${icon.y - 20}px;width:80px;height:40px;background:#0f0;border:0;pointer-events:none";
       document.body.appendChild(d);
-      window.__pp = 0;
-      ${HOST}.addEventListener("toggle", (e) => { if (e.newState === "open") { window.__pp++; d.hidePopover(); d.showPopover(); } });
+      window.__pp = 0; window.__ppOn = true;
+      ${HOST}.addEventListener("toggle", (e) => { if (window.__ppOn && e.newState === "open") { window.__pp++; d.hidePopover(); d.showPopover(); } });
       d.showPopover();
       return true;
     })()`);
     await sleep(1500);
     const n = await p.page("window.__pp");
     const later = await p.page("(async () => { const a = window.__pp; await new Promise((r) => setTimeout(r, 500)); return window.__pp - a; })()");
-    check("662 popover ping-pong: at most 10 raises of ours a second, then the loop stops", n >= 1 && n <= 11 && later === 0, JSON.stringify({ n, later }));
+    check(`${tag}: at most 10 raises of ours a second, then the loop stops`, n >= 1 && n <= 11 && later === 0, JSON.stringify({ n, later }));
     const px = await p.pixel(Math.round(icon.x), Math.round(icon.y));
-    info("662 popover ping-pong: what the user sees at the icon at the end (green = the page's popover)", JSON.stringify(px));
+    check(`${tag}: the page's popover is above the icon (green)`, isGreen(px), JSON.stringify(px));
+    if (stops) await p.page("(() => { window.__ppOn = false; return true; })()");
+    const before = await p.page("window.__pp");
+    // First click through the decoy: refused (no menu, nothing asked of the background), and the host raised once.
     const clicked = await within(5000, p.mouse(icon.x, icon.y).then(() => true), false);
     await sleep(500);
+    check(`${tag}: the click is delivered (no endless loop)`, clicked);
     const menu = clicked ? await within(5000, p.overlay().then((o) => o.some(withMenu)), "no answer") : "click not delivered in 5 s";
-    info("662 popover ping-pong: a click through the page's popover (pointer-events:none) opens our menu (residual: question 700)", String(menu));
-    if (calls && clicked) info("662 popover ping-pong: requests to the background after that click", JSON.stringify(LOGINS(await calls(p))));
+    check(`${tag}: the click through the page's popover (pointer-events:none) is refused: no menu (S2 closed)`, menu === false, String(menu));
+    if (calls) check(`${tag}: ... and nothing is asked of the background`, LOGINS(await calls(p)) === 0, JSON.stringify(LOGINS(await calls(p))));
+    const answered = (await p.page("window.__pp")) - before;
+    const px2 = await p.pixel(Math.round(icon.x), Math.round(icon.y));
+    if (stops) {
+      check(`${tag}: the refused click raised the host: the icon is drawn above the page's popover`, !isGreen(px2), JSON.stringify(px2));
+      await p.mouse(icon.x, icon.y);
+      check(`${tag}: the next click (host back on top) opens the menu`, await hostWith(p, withMenu), "no menu");
+      if (calls) check(`${tag}: ... and asks the background for the logins`, LOGINS(await calls(p)) >= 1, JSON.stringify(LOGINS(await calls(p))));
+    } else {
+      info(`${tag}: the page's answers to the raise of the refused click, and the colour at the icon after it`, JSON.stringify({ answered, px: px2 }));
+      check(`${tag}: the page answered the raise and is above again (green)`, answered >= 1 && answered <= 11 && isGreen(px2), JSON.stringify({ answered, px: px2 }));
+      await sleep(300);
+      const again = await within(5000, p.mouse(icon.x, icon.y).then(() => true), false);
+      await sleep(500);
+      const menu2 = again ? await within(5000, p.overlay().then((o) => o.some(withMenu)), "no answer") : "click not delivered in 5 s";
+      check(`${tag}: a second click is refused too (no menu)`, menu2 === false, String(menu2));
+      if (calls) check(`${tag}: ... and still nothing is asked of the background`, LOGINS(await calls(p)) === 0, JSON.stringify(LOGINS(await calls(p))));
+      const late = await p.page("(async () => { const a = window.__pp; await new Promise((r) => setTimeout(r, 500)); return window.__pp - a; })()");
+      check(`${tag}: after the clicks the loop stops again`, late === 0, JSON.stringify({ late }));
+    }
     await within(5000, p.close(), null);
   }
   void canned;

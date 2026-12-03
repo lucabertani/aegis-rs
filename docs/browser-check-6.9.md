@@ -245,3 +245,46 @@ Test jsdom: 262 prima, 270 dopo (8 nuovi in `test/top-layer-615.test.ts`: fullsc
 ### 9.4 Non provato
 
 Siti veri con video a schermo intero o app a schermo intero con login; finestra visibile (headful: in headless il fullscreen non cambia la dimensione della finestra); fullscreen dentro un iframe (l'iframe a schermo intero nel documento padre; il content script del frame ha il suo documento); `<dialog>` modale aperto insieme al fullscreen; Edge e Chrome con `webkitRequestFullscreen()` su `<html>`.
+
+## 10. Step 6.16: il guard rifiuta i clic mentre la pagina è sopra di noi (D113/700)
+
+Data: 2026-12-03. Codice: `extension/src/ui/layer.ts`, `guard.ts`, `overlay.ts`, `bar.ts`. Prove: `browser-check/checks-615.mjs` scenario (b), ora in due varianti (area "6.15" di `check.mjs` e `firefox-check.mjs`); jsdom: `test/top-layer-616.test.ts`.
+
+### 10.1 Cosa è cambiato
+
+- **Stato "coperto".** `HostLayer` accende `covered` quando il limite di 10 al secondo nega un raise (un popover della pagina aperto o un fullscreen sopra di noi) e lo spegne a ogni show riuscito (raise, spostamento, ri-mostrata dopo una chiusura della pagina) e allo stacco dell'host.
+- **Guard.** `guard.ts` ha `mayAct(host, layer)`, usato dall'overlay (clic sull'icona e sulle voci, Invio nel menu) e dalla barra di salvataggio (pulsanti, D112/665): se l'host non è disegnato come atteso lo rimette a posto (come prima); se è coperto **rifiuta** l'evento e chiama `raiseForUser()`, che ri-mostra l'host una volta.
+- **Limite.** Il raise del clic rifiutato non è sottoposto al limite (lo limitano i clic veri dell'utente: niente cicli infiniti) ma viene registrato nel limite: la risposta della pagina entro lo stesso secondo è negata e l'host torna coperto; dopo il secondo, la pagina ottiene al più altri 10 giri per clic.
+
+### 10.2 Misure (prima/dopo)
+
+La pagina ri-mostra il suo popover verde (`pointer-events: none`) sopra l'icona a ogni nostro `toggle`; dopo il ping-pong (al più 10 giri) il popover è sopra l'icona (verde misurato) nei tre browser.
+
+| Caso | Prima del 6.16 | Dopo |
+|---|---|---|
+| (b1) la pagina continua a rispondere: clic attraverso il popover sull'icona | menu aperto e voci chieste al background (residuo S2, domanda 700) | **rifiutato**: nessun menu, nessuna richiesta al background (Chrome, Edge, Firefox); il raise del clic dà alla pagina 10 risposte, poi la pagina è di nuovo sopra (verde) |
+| (b1) secondo clic 300 ms dopo | — | rifiutato anche lui; il ciclo si ferma di nuovo (0 giri nei 500 ms dopo) |
+| (b2) la pagina smette dopo il ping-pong: primo clic | menu aperto (residuo S2) | **rifiutato** (nessun menu, nessuna richiesta); l'host torna in cima: al punto dell'icona non c'è più il verde |
+| (b2) clic successivo | — | **apre il menu** e chiede le voci al background |
+
+Esiti complessivi dopo il 6.16:
+
+| Browser | Esito |
+|---|---|
+| Chrome 158.0.8127.108 + Edge 158.0.4370.45 (`npm run browser-check`) | **408 ok, 0 fallite** |
+| Firefox 161.0 (`npm run browser-check:firefox`) | **138 ok, 0 fallite** (un primo giro: 135 ok e 3 fallite, tutte "save bar through the real background", nessun legame con il 6.16; verde al giro successivo, come già nell'8.2) |
+
+Test jsdom: 312 → 320 (8 nuovi in `test/top-layer-616.test.ts`: clic rifiutato e raise poi clic che agisce; pagina che continua a rispondere, clic sempre rifiutati e giri limitati; Invio nel menu; clic non fidato che non alza l'host; stato spento da un raise permesso più tardi; host staccato; barra di salvataggio; `mayAct` da solo). Con il controllo di `covered` tolto da `mayAct` 5 degli 8 falliscono.
+
+### 10.3 Domande aperte (720-723)
+
+| # | Domanda | Opzioni | Raccomandazione |
+|---|---|---|---|
+| 720 | Lo stato "coperto" si spegne solo a uno show riuscito (raise, spostamento, clic rifiutato), non quando la pagina chiude da sé il popover (o esce dal fullscreen) che ci stava sopra: dopo un ping-pong finito con la pagina che toglie l'esca, il primo clic sull'icona è rifiutato anche se non c'è più nulla sopra (serve un secondo clic) | A) tenere così (prudente, solo sulle pagine che hanno fatto ping-pong); B) ricordare gli elementi della pagina entrati sopra di noi e spegnere lo stato quando nessuno è più aperto né a schermo intero | **A** (caso raro, un clic in più; B aggiunge stato da tenere in pari con la pagina) |
+| 721 | Il raise del clic rifiutato non è limitato (lo limitano i clic veri dell'utente) ma conta nel limite: se arriva più di un secondo dopo il ping-pong, la pagina che continua a rispondere ottiene fino a 10 nuovi giri per clic (misurato: 10 nei tre browser), poi resta sopra e il clic successivo è di nuovo rifiutato. Su una pagina così l'overlay non si può usare | A) tenere così; B) dopo N clic rifiutati di fila togliere l'overlay dalla pagina fino al ricaricamento (opzione D della 700); C) non registrare il raise dell'utente nel limite | **A** (stesso effetto per l'utente di B senza un'altra regola; C darebbe alla pagina un giro in più) |
+| 722 | Restano fuori dal rifiuto i tasti che non agiscono sui dati: Esc della barra (chiude la proposta, come prima del 6.16 non passava nemmeno dal guard), frecce/Home/End/Esc/Tab del menu (spostano l'evidenziazione o chiudono). Sono rifiutati Invio nel menu, il clic sull'icona, sulle voci e sui pulsanti della barra | A) tenere così (l'utente può sempre chiudere); B) far passare dal guard anche Esc/frecce | **A** |
+| 723 | Instabilità viste in questo step, non legate al codice toccato: `test/popup.test.ts` "locked database ... `unlocked` refreshes the popup" fallito 2 volte su 4 giri (timeout di `until`), e in `browser-check:firefox` le 3 verifiche "save bar through the real background" fallite al primo giro e verdi al secondo (già viste nel log dell'8.2) | A) lasciare; B) piccolo step per allungare/stabilizzare le attese di quei due test | **B** (un gate che fallisce a caso finisce per essere ignorato) |
+
+### 10.4 Non provato
+
+La barra di salvataggio coperta solo nei test jsdom (nei browser veri la prova è sull'icona e sul menu); siti veri; finestra visibile; ping-pong con il fullscreen insieme al clic (col fullscreen il clic non arriva comunque, §9); tastiera nei browser veri con l'host coperto (Invio coperto solo in jsdom).
