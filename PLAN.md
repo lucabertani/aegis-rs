@@ -219,8 +219,10 @@ Le nuove domande vanno aggiunte qui, numerate da 720 in poi.
 | # | Domanda | Opzioni | Raccomandazione |
 |---|---------|---------|-----------------|
 | 698 | (7.3) Rifiuto in Windows Hello → autenticatore di sistema, come chiede lo step: Windows mostra subito un secondo dialogo | A) così (oggi); B) ripiego solo per `no_credentials`, app spenta e db bloccato; il rifiuto dà `NotAllowedError` | da decidere dopo la prova a mano |
+| 850 | (7.8) La finestra di conferma della passkey non si annulla se perde il focus (una notifica che ruba il focus non deve annullare; Windows può rifiutare il focus) | A) non annullare (com'è); B) annullare dopo un po' senza focus | A |
+| 851 | (7.8) La finestra non ha un timeout proprio: si chiude con il timeout o l'abort della pagina | A) va bene così; B) anche una scadenza nell'app (10 min, il massimo dell'estensione) | B |
 | 529 | (6.5) Se nei browser veri `activeTab` non basta per leggere l'URL della scheda | A) aggiungere il permesso `tabs` (avviso all'installazione); B) far leggere l'URL al content script (meno sicuro: l'URL non verrebbe più dal browser) | da decidere dopo la prova a mano; la revisione 6.8 consiglia di restare con `activeTab`: `tabs` darebbe l'URL di tutte le schede, B va contro il §1 del protocollo |
 
-In corso: 7.8 (subagent sonnet, worktree).
+In corso: nessuno step. **Da riprendere**: step 7.8 finito sul branch `worktree-agent-ab8bab67ee4bad448` (commit 9a72871, worktree in `.claude/worktrees/agent-ab8bab67ee4bad448`), da rivedere, unire, provare (e2e su Chrome, tastiera della finestra dalla tray), poi giro a mano dell'utente; domande 850-851. Ambiente della prova nei browser: chiavi native messaging nel registro dell'utente che puntano a `scratchpad\br\bin\aegis.exe` (D120; si tolgono con `aegis.exe --uninstall`).
 
 ---
