@@ -218,8 +218,6 @@ Le nuove domande vanno aggiunte qui, numerate da 720 in poi.
 | # | Domanda | Opzioni | Raccomandazione |
 |---|---------|---------|-----------------|
 | 698 | (7.3) Rifiuto in Windows Hello → autenticatore di sistema, come chiede lo step: Windows mostra subito un secondo dialogo | A) così (oggi); B) ripiego solo per `no_credentials`, app spenta e db bloccato; il rifiuto dà `NotAllowedError` | da decidere dopo la prova a mano |
-| 830 | (4.17) Rimuovere la password o il file chiave nelle impostazioni del database agisce su una bozza applicata solo con "Applica": ora chiede conferma subito al clic | A) tenere la conferma al clic; B) basta "Applica" | A |
-| 831 | (4.17) Dopo Annulla su una cancellazione da tastiera o da menu (voce o gruppo) il focus torna al riquadro che lo aveva, non a un pulsante | A) va bene così; B) tornare a un pulsante preciso | A |
 | 529 | (6.5) Se nei browser veri `activeTab` non basta per leggere l'URL della scheda | A) aggiungere il permesso `tabs` (avviso all'installazione); B) far leggere l'URL al content script (meno sicuro: l'URL non verrebbe più dal browser) | da decidere dopo la prova a mano; la revisione 6.8 consiglia di restare con `activeTab`: `tabs` darebbe l'URL di tutte le schede, B va contro il §1 del protocollo |
 
 In corso: 7.7 (subagent sonnet, worktree).
