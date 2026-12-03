@@ -3,7 +3,7 @@
 //! a Cargo feature). It holds no logic.
 //!
 //! Command line: `--data-dir <folder>` keeps the settings in that folder instead of
-//! `%APPDATA%\Aegis`. The program is also the native-messaging host of the browsers: started by
+//! `%APPDATA%\Aegis`; `--uninstall` removes the registrations the program made (step 8.1). The program is also the native-messaging host of the browsers: started by
 //! one with its arguments it only runs the bridge to the app and exits (`bridge.rs`).
 
 #![windows_subsystem = "windows"]
@@ -22,6 +22,7 @@ mod owner;
 mod relay;
 mod startup;
 mod stubs;
+mod uninstall;
 
 #[cfg(feature = "ui-slint")]
 mod ui_slint;
@@ -40,7 +41,7 @@ fn main() -> std::process::ExitCode {
         return bridge::run(&launch);
     }
     match run() {
-        Ok(()) => std::process::ExitCode::SUCCESS,
+        Ok(code) => std::process::ExitCode::from(code),
         Err(failure) => {
             // there is no console (windows subsystem): the user is told with a message box
             startup::report(&failure);
@@ -57,7 +58,7 @@ fn main() {
 use startup::Failure;
 
 #[cfg(windows)]
-fn run() -> Result<(), Failure> {
+fn run() -> Result<u8, Failure> {
     use std::sync::mpsc;
     use std::time::Duration;
 
@@ -71,6 +72,16 @@ fn run() -> Result<(), Failure> {
     let options =
         args::parse(std::env::args_os().skip(1)).map_err(|e| Failure::bad_arguments(&e))?;
 
+    // `--uninstall` takes away what the program set up, tells the result and exits (step 8.1)
+    if options.uninstall {
+        let data_dir = options
+            .data_dir
+            .clone()
+            .or_else(|| WindowsSettingsDirectory.settings_dir())
+            .ok_or_else(Failure::no_settings_folder)?;
+        return Ok(uninstall::run(&options, &data_dir));
+    }
+
     // `--register-native-host` / `--unregister-native-host` do their one task and exit (step 5.4)
     if let Some(task) = nativehost::one_shot(&options) {
         let data_dir = options
@@ -79,6 +90,7 @@ fn run() -> Result<(), Failure> {
             .or_else(|| WindowsSettingsDirectory.settings_dir())
             .ok_or_else(Failure::no_settings_folder)?;
         return nativehost::run_one_shot(&task, &data_dir, options.native_host_root.as_deref())
+            .map(|()| 0)
             .map_err(Failure::service);
     }
 
@@ -98,7 +110,7 @@ fn run() -> Result<(), Failure> {
             .map_err(Failure::service)?;
             match claim {
                 InstanceClaim::First(instance) => Some(instance),
-                InstanceClaim::Second => return Ok(()),
+                InstanceClaim::Second => return Ok(0),
             }
         }
         None => None,
@@ -158,5 +170,5 @@ fn run() -> Result<(), Failure> {
     }
     let _ = waiter.join();
     drop(session);
-    Ok(())
+    Ok(0)
 }

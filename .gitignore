@@ -23,5 +23,8 @@ spikes/*/dist/*.log
 !testdata/**/*.key
 !testdata/**/*.keyx
 
+# Windows package (tools/package-windows.ps1)
+/dist/
+
 # Claude Code agent worktrees
 /.claude/worktrees/
