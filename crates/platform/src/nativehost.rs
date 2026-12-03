@@ -613,7 +613,7 @@ mod tests {
     #[test]
     fn a_path_with_spaces_and_non_ascii_letters_is_written_as_utf8() {
         let folder = Folder::new("unicode");
-        let dir = folder.0.join("Programmi di Luca è ünï 日本");
+        let dir = folder.0.join("Programmi di Prova è ünï 日本");
         fs::create_dir_all(&dir).unwrap();
         let exe = dir.join("il mio aegis (copia) è.exe");
         fs::write(&exe, b"x").unwrap();
