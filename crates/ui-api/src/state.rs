@@ -6,7 +6,8 @@ use std::sync::Arc;
 use crate::{
     AboutScreen, Appearance, Catalog, DatabaseHeader, DatabaseSettings, Dialog, EntryDetail,
     EntryEditor, EntryId, EntryList, FieldId, GroupId, GroupTree, IconTable, MainWindow, Notice,
-    Pane, QuickSearch, RowOrder, SecretText, SettingsWindow, UnlockScreen, VersionId,
+    Pane, PasskeyPrompt, QuickSearch, RowOrder, SecretText, SettingsWindow, UnlockScreen,
+    VersionId,
 };
 
 /// Whether a database is unlocked.
@@ -30,6 +31,8 @@ pub enum Surface {
     Editor,
     /// Quick-search popup.
     QuickSearch,
+    /// Passkey confirmation window (D126).
+    PasskeyPrompt,
     /// Application settings.
     Settings,
     /// Database settings.
@@ -65,6 +68,8 @@ pub struct Snapshot {
     pub editor: Option<Box<EntryEditor>>,
     /// Quick-search popup.
     pub quick_search: Option<Box<QuickSearch>>,
+    /// Passkey confirmation window (D126).
+    pub passkey_prompt: Option<Box<PasskeyPrompt>>,
     /// Application settings window.
     pub settings: Option<Box<SettingsWindow>>,
     /// Database settings window.
@@ -89,6 +94,7 @@ impl Snapshot {
             main: None,
             editor: None,
             quick_search: None,
+            passkey_prompt: None,
             settings: None,
             database_settings: None,
             about: None,
@@ -104,6 +110,7 @@ impl Snapshot {
             Surface::Main => self.main.is_some(),
             Surface::Editor => self.editor.is_some(),
             Surface::QuickSearch => self.quick_search.is_some(),
+            Surface::PasskeyPrompt => self.passkey_prompt.is_some(),
             Surface::Settings => self.settings.is_some(),
             Surface::DatabaseSettings => self.database_settings.is_some(),
             Surface::About => self.about.is_some(),
@@ -164,6 +171,7 @@ impl Snapshot {
             },
             StateUpdate::Editor(editor) => self.editor = editor,
             StateUpdate::QuickSearch(popup) => self.quick_search = popup,
+            StateUpdate::PasskeyPrompt(prompt) => self.passkey_prompt = prompt,
             StateUpdate::QuickSearchResults {
                 query,
                 order,
@@ -237,6 +245,8 @@ pub enum StateUpdate {
     Editor(Option<Box<EntryEditor>>),
     /// Quick-search popup opened, replaced or closed.
     QuickSearch(Option<Box<QuickSearch>>),
+    /// Passkey confirmation window opened, changed (another account selected) or closed.
+    PasskeyPrompt(Option<Box<PasskeyPrompt>>),
     /// New results of the popup over its current table.
     QuickSearchResults {
         /// The query the results answer.

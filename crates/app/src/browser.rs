@@ -33,7 +33,7 @@
 //! # Requests
 //!
 //! `status` and `unlock` answer whatever the state, the passkey requests have their own rules
-//! (the `passkey` module: answered at once, D122); every other
+//! (the `passkey` module: the user is asked in a window, D126); every other
 //! request gets `locked` while no database is unlocked. `get_credentials`, `get_totp`,
 //! `update_password` and `check_password` check again that the entry matches the page URL with
 //! the rules of D20 (`Vault::find_entries_for_url`) and answer `url_mismatch` otherwise: the extension is not
@@ -479,6 +479,7 @@ impl App {
             BrowserLinkEvent::Data(id, bytes) => self.browser_data(&mut bridge, id, &bytes),
             BrowserLinkEvent::Closed(id) => {
                 bridge.connections.remove(&id);
+                self.passkey_connection_closed(id);
                 if bridge.asking == Some(id) {
                     bridge.asking = None;
                     self.close_approval_dialog(id);
@@ -558,11 +559,29 @@ impl App {
                     id: request_id,
                     request,
                 } => {
-                    let response = self.browser_answer(request);
-                    self.browser_respond(bridge, id, request_id, response);
+                    let response = match request {
+                        // D126: the user is asked; the answer may come much later
+                        Request::PasskeyCreate(_) | Request::PasskeyGet(_) => {
+                            self.passkey_request(id, request_id, request)
+                        }
+                        request => Some(self.browser_answer(request)),
+                    };
+                    if let Some(response) = response {
+                        self.browser_respond(bridge, id, request_id, response);
+                    }
                 }
             }
         }
+    }
+
+    /// Sends `response` to a request that waited for the user (D126), if its connection is still
+    /// there.
+    pub(crate) fn browser_send(&mut self, id: ConnectionId, request_id: u64, response: Response) {
+        let Some(mut bridge) = self.browser.take() else {
+            return;
+        };
+        self.browser_respond(&mut bridge, id, request_id, response);
+        self.browser = Some(bridge);
     }
 
     /// Seals and sends `response`; a list too long for the protocol is cut until it fits.
@@ -748,8 +767,10 @@ impl App {
                 }
                 Response::UnlockShown
             }
-            // step 7.4, D122: no confirmation, the unlock of the database is the verification
-            Request::PasskeyCreate(_) | Request::PasskeyGet(_) => self.passkey_answer(&request),
+            // answered by `passkey_request` (D126); never reaches here
+            Request::PasskeyCreate(_) | Request::PasskeyGet(_) => {
+                Response::Error(ErrorCode::UnknownType)
+            }
             _ if self.db.is_none() => Response::Error(ErrorCode::Locked),
             Request::GetLogins { url } => self.browser_logins(&url),
             Request::GetCredentials { url, entry } => self.browser_credentials(&url, &entry),

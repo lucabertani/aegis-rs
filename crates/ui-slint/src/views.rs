@@ -441,9 +441,7 @@ pub(crate) fn notice_tone(kind: NoticeKind) -> Tone {
 /// compile until the GUI says what it looks like.
 pub(crate) fn dialog_tone(kind: &DialogKind) -> Tone {
     match kind {
-        DialogKind::Info
-        | DialogKind::BrowserAssociation { .. }
-        | DialogKind::PasskeyConfirm { .. } => Tone::Info,
+        DialogKind::Info | DialogKind::BrowserAssociation { .. } => Tone::Info,
         DialogKind::Confirm
         | DialogKind::FileChangedOnDisk
         | DialogKind::UnsavedChanges

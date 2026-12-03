@@ -24,6 +24,8 @@ pub enum Action {
     Editor(EditorAction),
     /// Quick-search popup.
     QuickSearch(QuickSearchAction),
+    /// The passkey confirmation window.
+    Passkey(PasskeyAction),
     /// Application settings.
     Settings(SettingsAction),
     /// Database settings.
@@ -332,6 +334,17 @@ pub enum GeneratorAction {
     Regenerate,
     /// Use the proposed password as the draft's password (it stays in the app).
     Use,
+}
+
+/// The passkey confirmation window (D126).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PasskeyAction {
+    /// Select the account at this position of the list.
+    Select(usize),
+    /// Confirm: create the passkey, or sign with the selected one.
+    Confirm,
+    /// Cancel (Escape, the close button, the cancel button).
+    Cancel,
 }
 
 /// Quick-search popup.

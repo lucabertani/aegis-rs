@@ -74,22 +74,4 @@ pub enum DialogKind {
         /// The browser's name as it introduces itself.
         browser: String,
     },
-    /// A site wants to create or use a passkey (D25, Phase 7).
-    PasskeyConfirm {
-        /// Create or use.
-        operation: PasskeyOperation,
-        /// The site (relying party identifier).
-        relying_party: String,
-        /// The user name at the site.
-        user_name: String,
-    },
-}
-
-/// What a site wants to do with a passkey.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum PasskeyOperation {
-    /// Create (register) a new passkey.
-    Create,
-    /// Sign in with an existing passkey.
-    Use,
 }

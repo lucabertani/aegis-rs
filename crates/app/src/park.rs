@@ -179,7 +179,12 @@ impl App {
     /// True while the app is in the tray with a database open in memory: no main surface, no
     /// window, no popup (the situation in which the model is parked or, failing that, trimmed).
     fn tray_with_db(&self) -> bool {
-        self.db.is_some() && !self.shown && !self.gui_built && !self.quit && self.popup.is_none()
+        self.db.is_some()
+            && !self.shown
+            && !self.gui_built
+            && !self.quit
+            && self.popup.is_none()
+            && self.passkey.is_none()
     }
 
     /// True while something the user is working on keeps the model: an editor or database

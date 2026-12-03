@@ -33,7 +33,9 @@ export interface Sender {
 
 /** The part of `Connection` used here. */
 export interface Link {
-  request(request: Request, options?: { timeoutMs?: number }): Promise<Response>;
+  request(request: Request, options?: { timeoutMs?: number; signal?: AbortSignal }): Promise<Response>;
+  /** Closes the connection (passkeys: nobody is waiting for the answer any more, D126). Optional. */
+  close?(): void;
 }
 
 export interface Target {

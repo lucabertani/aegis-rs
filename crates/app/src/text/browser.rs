@@ -18,6 +18,18 @@ pub(super) fn en(msg: &BrowserMsg) -> String {
             "The browser is connected, but Aegis could not save the approval: it will ask again at the next start."
                 .into()
         }
+        BrowserMsg::PasskeyCreateQuestion { site, user } => {
+            format!("Save a new passkey for {site} as {user}?")
+        }
+        BrowserMsg::PasskeyUseQuestion { site, user } => {
+            format!("Use the passkey {user} on {site}?")
+        }
+        BrowserMsg::PasskeyChooseQuestion { site } => {
+            format!("Choose the passkey to use on {site}")
+        }
+        BrowserMsg::PasskeySaveButton => "Save".into(),
+        BrowserMsg::PasskeyUseButton => "Use".into(),
+        BrowserMsg::PasskeyNoUser => "(no user name)".into(),
     }
 }
 
@@ -37,5 +49,17 @@ pub(super) fn it(msg: &BrowserMsg) -> String {
             "Il browser è collegato, ma Aegis non ha potuto salvare l'approvazione: la chiederà di nuovo al prossimo avvio."
                 .into()
         }
+        BrowserMsg::PasskeyCreateQuestion { site, user } => {
+            format!("Salvare una nuova passkey per {site} come {user}?")
+        }
+        BrowserMsg::PasskeyUseQuestion { site, user } => {
+            format!("Usare la passkey {user} su {site}?")
+        }
+        BrowserMsg::PasskeyChooseQuestion { site } => {
+            format!("Scegli la passkey da usare su {site}")
+        }
+        BrowserMsg::PasskeySaveButton => "Salva".into(),
+        BrowserMsg::PasskeyUseButton => "Usa".into(),
+        BrowserMsg::PasskeyNoUser => "(senza nome utente)".into(),
     }
 }

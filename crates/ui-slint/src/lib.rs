@@ -80,6 +80,7 @@ mod editor;
 pub mod icons;
 mod model;
 mod nav;
+mod passkey;
 mod quick;
 mod settings;
 mod shell;

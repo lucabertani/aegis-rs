@@ -239,6 +239,7 @@ pub(super) fn label(key: TextKey) -> &'static str {
         PasskeyDelete => "Remove passkey",
         PasskeyNone => "No passkeys",
         PasskeyUnreadable => "Incomplete passkey",
+        PasskeyPromptHint => "Enter confirms, Esc cancels",
     }
 }
 

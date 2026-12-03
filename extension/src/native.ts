@@ -68,7 +68,13 @@ export class ConnectionLost extends Error {
 
 /** The part of a connection that sends requests. */
 export interface Requester {
-  request(request: Request, options?: { timeoutMs?: number }): Promise<Response>;
+  /**
+   * `signal`: when it is aborted the request is not made again on a new connection (see `retryingConnect`). Passkeys
+   * use it when the page gave up while the app was asking the user (D126).
+   */
+  request(request: Request, options?: { timeoutMs?: number; signal?: AbortSignal }): Promise<Response>;
+  /** Closes the connection the last request used. The app learns that nobody is waiting (D126). */
+  close?(): void;
 }
 
 /**
@@ -80,14 +86,20 @@ export interface Requester {
 export function retryingConnect<L extends Requester>(connect: () => Promise<L>): () => Promise<Requester> {
   return async () => {
     const first = await connect();
+    let last: L = first;
     return {
       async request(request, options) {
         try {
           return await first.request(request, options);
         } catch (e) {
-          if (!(e instanceof ConnectionLost)) throw e;
-          return (await connect()).request(request, options);
+          // a request the caller gave up on (the page aborted while the app asked the user) is not made again
+          if (!(e instanceof ConnectionLost) || options?.signal?.aborted) throw e;
+          last = await connect();
+          return last.request(request, options);
         }
+      },
+      close() {
+        last.close?.();
       },
     };
   };

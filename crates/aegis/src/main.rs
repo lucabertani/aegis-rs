@@ -16,6 +16,8 @@ mod bridge;
 mod browser;
 #[cfg(windows)]
 mod clock;
+#[cfg(feature = "e2e-answer")]
+mod e2e_answer;
 mod instance;
 mod nativehost;
 mod owner;
@@ -147,6 +149,9 @@ fn run() -> Result<u8, Failure> {
     let events = runner.events();
     relay.connect(move |event| events.send(event));
     let actions = runner.actions();
+    // TEST ONLY (feature off by default): the end-to-end check answers the passkey window
+    #[cfg(feature = "e2e-answer")]
+    e2e_answer::start(actions.clone());
 
     // When the app quits its thread ends: it drops the services (the tray icon is removed, the
     // hotkey and session threads are joined) and only then does the GUI loop end.

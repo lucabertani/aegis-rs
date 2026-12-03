@@ -93,6 +93,7 @@ mod editor;
 mod ids;
 mod list;
 mod main_window;
+mod passkey_prompt;
 mod port;
 mod quick_search;
 mod secret;
@@ -103,13 +104,13 @@ mod unlock;
 
 pub use action::{
     Action, AppAction, DatabaseSettingsAction, EditorAction, GeneratorAction, MainAction,
-    QuickSearchAction, SettingChange, SettingsAction, UnlockAction,
+    PasskeyAction, QuickSearchAction, SettingChange, SettingsAction, UnlockAction,
 };
 pub use common::{
     Appearance, Bounds, CivilDateTime, Credential, CustomIcon, Delivery, IconRef, IconTable, Key,
     KeyChord, Modifiers, Notice, NoticeKind, Strength, StrengthLevel, Theme,
 };
-pub use dialog::{ChoiceRole, Dialog, DialogChoice, DialogKind, PasskeyOperation};
+pub use dialog::{ChoiceRole, Dialog, DialogChoice, DialogKind};
 pub use editor::{
     EditorField, EditorPart, EditorTarget, EntryEditor, FieldError, GeneratorOptions,
     GeneratorPanel, TotpAlgorithm, TotpEditor, TotpParams,
@@ -123,6 +124,7 @@ pub use main_window::{
     AttachmentRow, DatabaseHeader, EntryDetail, EntryList, FieldRow, GroupNode, GroupTree,
     HistoryRow, MainWindow, Pane, PasskeyRow, TotpStatus,
 };
+pub use passkey_prompt::{PasskeyOperation, PasskeyPrompt};
 pub use port::{ActionSink, Frontend, UpdateSink};
 pub use quick_search::{QuickBinding, QuickCommand, QuickSearch};
 pub use secret::{SecretState, SecretText};

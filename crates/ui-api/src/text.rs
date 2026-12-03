@@ -272,6 +272,7 @@ text_keys! {
     PasskeyDelete = "passkey.delete",
     PasskeyNone = "passkey.none",
     PasskeyUnreadable = "passkey.unreadable",
+    PasskeyPromptHint = "passkey.prompt_hint",
 }
 
 impl TextKey {

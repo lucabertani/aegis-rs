@@ -14,6 +14,10 @@ path = "src/main.rs"
 # `ui-*` crate and a feature for it here.
 default = ["ui-slint"]
 ui-slint = ["dep:aegis-ui-slint"]
+# TEST ONLY, never in `default`: lets the end-to-end check (extension/browser-check/e2e-app.mjs)
+# answer the passkey window from a file (D126). The check builds a separate binary with it, in a
+# separate target folder; tests/e2e_feature.rs checks that the normal build has none of it.
+e2e-answer = []
 
 [lints]
 workspace = true

@@ -40,6 +40,7 @@ use crate::views::{self, DetailView, EntryRowView, PasswordView, Revealed, Tone}
 
 mod dbwindow;
 
+mod passkey_window;
 mod popup;
 pub use popup::PopupStage;
 
@@ -296,6 +297,8 @@ pub(crate) struct SlintFrontend {
     window: Option<WindowState>,
     /// The quick-search popup, a window of its own (step 4.7).
     popup: Option<popup::PopupWindow>,
+    /// The passkey confirmation window (D126, step 7.8).
+    passkey: Option<passkey_window::PasskeyWindow>,
     shared: Arc<Shared>,
     /// The window icon (the shield); the image is made when a window is built.
     icon: Option<WindowIcon>,
@@ -320,6 +323,7 @@ impl SlintFrontend {
             }),
             window: None,
             popup: None,
+            passkey: None,
             shared,
             icon,
         }
@@ -477,9 +481,11 @@ impl Frontend for SlintFrontend {
         // the borrow ends before the window is touched: a callback that fires meanwhile reads the
         // state
         let popup_change = crate::quick::PopupChange::of(&update);
+        let passkey_change = crate::passkey::PromptChange::of(&update);
         let outcome = self.inner.core.borrow_mut().apply(update);
         self.sync(outcome);
         self.sync_popup(popup_change);
+        self.sync_passkey(passkey_change);
     }
 }
 

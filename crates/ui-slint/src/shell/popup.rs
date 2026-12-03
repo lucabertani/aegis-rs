@@ -215,7 +215,7 @@ fn fill_texts(ui: &QuickPopup, state: &Snapshot, quick: &QuickSearch) {
 
 /// Shows the window and gives it the keyboard. The popup is on top of everything and is a fresh
 /// window, so this is only needed when something else took the foreground.
-fn raise_popup(ui: &QuickPopup) {
+pub(super) fn raise_popup<C: ComponentHandle>(ui: &C) {
     let _ = ui.show();
     ui.window().with_winit_window(|window| {
         window.set_minimized(false);
@@ -225,7 +225,10 @@ fn raise_popup(ui: &QuickPopup) {
 
 /// What needs the native window, which winit creates a moment after `show()`: out of the
 /// taskbar, centred on its monitor in the upper part. Tries again every 10 ms for a second.
-fn finish_native_window(weak: slint::Weak<QuickPopup>, attempt: u32) {
+pub(super) fn finish_native_window<C: ComponentHandle + 'static>(
+    weak: slint::Weak<C>,
+    attempt: u32,
+) {
     let Some(ui) = weak.upgrade() else {
         return;
     };

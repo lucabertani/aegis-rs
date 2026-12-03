@@ -3,12 +3,12 @@
 // require for WebAuthn, so a tab in the background cannot open Windows Hello), forwards them to the background and
 // dispatches the answer back (`REPLY_EVENT`). It adds no URL: the background takes it from the sender.
 
-import { REPLY_EVENT, REQUEST_EVENT, parsePageRequest, parsePasskeyReply, type PageReply, type PasskeyAsk, type PasskeyReply } from "./channel.ts";
+import { REPLY_EVENT, REQUEST_EVENT, parsePageRequest, parsePasskeyReply, type PageReply, type PasskeyAsk, type PasskeyCancel, type PasskeyReply } from "./channel.ts";
 
 export interface RelayOptions {
   win: Window;
   /** `runtime.sendMessage`: resolves with the background's answer. May throw at once (extension reloaded). */
-  send: (message: PasskeyAsk) => Promise<unknown>;
+  send: (message: PasskeyAsk | PasskeyCancel) => Promise<unknown>;
 }
 
 export class Relay {
@@ -40,7 +40,15 @@ export class Relay {
     // Not ours or malformed: no acknowledgement, so the page script calls the browser's own function.
     if (!request) return;
     if (request.op === "cancel") {
-      if (this.#pending === request.id) this.#pending = null;
+      if (this.#pending === request.id) {
+        this.#pending = null;
+        // The app may be asking the user: it learns that nobody waits (D126). Best effort.
+        try {
+          this.#send({ kind: "aegis.passkey.cancel" }).catch(() => undefined);
+        } catch {
+          // the extension was reloaded: nobody to tell
+        }
+      }
       return;
     }
     this.#reply({ id: request.id, ack: true });

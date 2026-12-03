@@ -93,6 +93,32 @@ pub enum BrowserMsg {
     AssociateButton,
     /// The approval could not be written to disk: it holds for this run only.
     PairingNotSaved,
+    /// The passkey window asks to save a new passkey (site, user name; the user name may be
+    /// empty), D126.
+    PasskeyCreateQuestion {
+        /// The site (relying party identifier).
+        site: String,
+        /// The account's user name.
+        user: String,
+    },
+    /// The passkey window asks to use the only passkey of a site.
+    PasskeyUseQuestion {
+        /// The site (relying party identifier).
+        site: String,
+        /// The account's user name.
+        user: String,
+    },
+    /// The passkey window asks which of several passkeys of a site to use.
+    PasskeyChooseQuestion {
+        /// The site (relying party identifier).
+        site: String,
+    },
+    /// The button that saves the new passkey.
+    PasskeySaveButton,
+    /// The button that uses the passkey.
+    PasskeyUseButton,
+    /// An account with no user name, in the list of the passkey window.
+    PasskeyNoUser,
 }
 
 /// A dynamic, translatable message.
@@ -845,6 +871,36 @@ mod tests {
             (Msg::FilterPng, "PNG images (*.png)", "Immagini PNG (*.png)"),
             (Msg::FilterAllFiles, "All files (*.*)", "Tutti i file (*.*)"),
             (
+                Msg::Browser(BrowserMsg::PasskeyCreateQuestion {
+                    site: "example.org".to_owned(),
+                    user: "casey".to_owned(),
+                }),
+                "Save a new passkey for example.org as casey?",
+                "Salvare una nuova passkey per example.org come casey?",
+            ),
+            (
+                Msg::Browser(BrowserMsg::PasskeyUseQuestion {
+                    site: "example.org".to_owned(),
+                    user: "casey".to_owned(),
+                }),
+                "Use the passkey casey on example.org?",
+                "Usare la passkey casey su example.org?",
+            ),
+            (
+                Msg::Browser(BrowserMsg::PasskeyChooseQuestion {
+                    site: "example.org".to_owned(),
+                }),
+                "Choose the passkey to use on example.org",
+                "Scegli la passkey da usare su example.org",
+            ),
+            (Msg::Browser(BrowserMsg::PasskeySaveButton), "Save", "Salva"),
+            (Msg::Browser(BrowserMsg::PasskeyUseButton), "Use", "Usa"),
+            (
+                Msg::Browser(BrowserMsg::PasskeyNoUser),
+                "(no user name)",
+                "(senza nome utente)",
+            ),
+            (
                 Msg::SessionEventsUnavailable,
                 "Aegis does not receive screen-lock and sleep notices from Windows: it will not lock itself in those cases. Locking on inactivity still works.",
                 "Aegis non riceve da Windows gli avvisi di blocco schermo e sospensione: non si bloccherà da solo in quei casi. Il blocco per inattività funziona comunque.",
@@ -1396,6 +1452,18 @@ mod tests {
             },
             BrowserMsg::AssociateButton,
             BrowserMsg::PairingNotSaved,
+            BrowserMsg::PasskeyCreateQuestion {
+                site: text(),
+                user: text(),
+            },
+            BrowserMsg::PasskeyUseQuestion {
+                site: text(),
+                user: text(),
+            },
+            BrowserMsg::PasskeyChooseQuestion { site: text() },
+            BrowserMsg::PasskeySaveButton,
+            BrowserMsg::PasskeyUseButton,
+            BrowserMsg::PasskeyNoUser,
         ] {
             all.push(Msg::Browser(browser));
         }
