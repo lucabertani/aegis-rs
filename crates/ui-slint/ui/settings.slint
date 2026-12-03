@@ -161,6 +161,8 @@ export component SettingsScreen inherits Rectangle {
 
     TouchArea { }
     FocusScope {
+        // only a catcher of keys: not a stop of the Tab ring (it would show no focus)
+        focus-on-tab-navigation: false;
         // while a shortcut is being recorded every key belongs to the recording
         capture-key-pressed(event) => {
             if SettingsState.capturing {
@@ -488,6 +490,7 @@ export component AboutScreen inherits Rectangle {
     }
     TouchArea { }
     FocusScope {
+        focus-on-tab-navigation: false;
         key-pressed(event) => {
             if event.text == Key.Escape {
                 SettingsState.about-close();
