@@ -28,6 +28,7 @@ import {
 import type { OtpGroup } from "../detect/classify.ts";
 import type { FieldDetector, FieldInfo } from "../detect/detector.ts";
 import { fillGroup, fillOtp, type FilledRegistry, type OtpResult } from "./fill.ts";
+import { within } from "./layer.ts";
 import { Overlay, type MenuView } from "./overlay.ts";
 import { stringsFor } from "./strings.ts";
 
@@ -166,11 +167,17 @@ export class Controller {
   /** The popup chose `entry`: fill the group with the focus, or else the first group of the page (login fields first, then the code). */
   async #fillFor(entry: string): Promise<FillReply> {
     const { detector } = this.#options;
-    const groups = detector.groups();
+    // With a modal dialog open (or the page in fullscreen) only the fields inside it can be used: the others are inert
+    // (D113/671, same search as the icons, D112/663-664). None of them inside: nothing to fill, rather than an inert field.
+    const scope = this.#overlay.layer.scope;
+    const usable = (el: Element | null | undefined): boolean => !el || scope === null || within(el, scope);
+    const all = detector.groups();
+    const groups = scope === null ? all : all.filter((g) => [g.username, g.password].some((f) => f && usable(f)));
+    const otps = scope === null ? detector.otpGroups() : detector.otpGroups().filter((g) => g.fields[0] && usable(g.fields[0]));
     const active = this.#active();
     const focusedCode = active ? detector.otpFor(active) : null;
-    const focusedLogin = groups.find((g) => g.username === active || g.password === active);
-    const code = focusedCode ?? (focusedLogin || groups.length > 0 ? null : (detector.otpGroups()[0] ?? null));
+    const focusedLogin = all.find((g) => g.username === active || g.password === active);
+    const code = focusedCode ?? (focusedLogin || groups.length > 0 ? null : (otps[0] ?? null));
     if (code) return this.#fillCodeFor(code, entry);
     const group = focusedLogin ?? groups[0];
     const field = group?.username ?? group?.password;

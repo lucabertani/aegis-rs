@@ -39,8 +39,15 @@ test("662: the page's element going fullscreen: the host is shown again above it
   assert.equal(top(tl), p.host, "back on top of the fullscreen element");
   assert.equal(tl.shows(p.host), before + 1);
   assert.equal(p.host.matches(":popover-open"), true);
+  // Since 6.17 (question 701) the host is inside the element, and the page's fields outside it have no icon.
+  assert.equal(p.host.parentNode, fs);
+  assert.deepEqual(p.controller.overlay.iconStates.map((s) => s.shown), [false, false]);
   p.click(p.iconOf(p.field("#u")));
-  await until(() => p.items.length === 2, "menu open");
+  await sleep(30);
+  assert.equal(p.menu, null, "the hidden icon does nothing");
+  await exitFullscreen(p);
+  p.click(p.iconOf(p.field("#u")));
+  await until(() => p.items.length === 2, "menu open after leaving fullscreen");
 });
 
 test("662: <html> going fullscreen, and an element inside a shadow root: the host is shown again", async () => {
@@ -67,14 +74,14 @@ test("662: webkitRequestFullscreen() (only webkitfullscreenchange) raises the ho
   assert.equal(tl.shows(p.host), n, "the unprefixed event for the same element does not raise again");
 });
 
-test("662: leaving fullscreen does not show the host again (it is already above)", async () => {
+test("662, 701: leaving fullscreen: the host goes back under <html> and is on top", async () => {
   const { p, tl } = await open();
   const fs = p.doc.createElement("div");
   p.doc.body.appendChild(fs);
   await fullscreen(fs);
-  const n = tl.shows(p.host);
+  assert.equal(p.host.parentNode, fs, "inside the fullscreen element meanwhile (step 6.17)");
   await exitFullscreen(p);
-  assert.equal(tl.shows(p.host), n);
+  assert.equal(p.host.parentNode, p.doc.documentElement);
   assert.equal(top(tl), p.host);
 });
 

@@ -210,8 +210,8 @@ export class Overlay {
 
   /** Whether the icon of `field` is drawn: with a modal dialog open, only for the fields inside it (D112/664). */
   #shows(field: Element): boolean {
-    const modal = this.#layer.modal;
-    return modal === null || within(field, modal);
+    const scope = this.#layer.scope; // the open modal dialog, or the page's fullscreen element (step 6.17)
+    return scope === null || within(field, scope);
   }
 
   /** Hides the icons of the fields outside the open modal dialog (inert there); the menu of such a field closes. */

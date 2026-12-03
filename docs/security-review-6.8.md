@@ -261,3 +261,14 @@ Dettagli, misure ed esiti in `docs/browser-check-6.9.md` §10.
 **S2, ping-pong di popover: chiuso.** Quando il limite dei raise (10 al secondo) ne nega uno, l'host è "coperto" (`layer.ts`, `covered`) finché uno show non riesce. `guard.ts` (`mayAct`) rifiuta allora clic e tasti che agiscono (icona, voci, Invio nel menu, pulsanti della barra di salvataggio, D112/665) e ri-mostra l'host una volta (`raiseForUser`), fuori dal limite ma contato in esso. Misurato in Chrome, Edge e Firefox: il clic attraverso il popover-esca non apre il menu né chiede nulla al background; se la pagina smette, il clic successivo funziona; se continua, ogni clic resta rifiutato e il ciclo si ferma dopo al più 10 giri per clic. Residui: il primo clic dopo che la pagina ha tolto l'esca da sé è rifiutato (domanda 720); su una pagina che continua il ping-pong l'overlay non si può usare (721, voluto); Esc e frecce non passano dal guard (722); la finestra tra l'apertura di un popover della pagina e il suo `toggle` (asincrono) resta come nell'opzione C della 700, non sfruttabile per un'esca che l'utente deve vedere prima del clic.
 
 **Test.** `extension/test/top-layer-616.test.ts` (8); `extension/browser-check/checks-615.mjs` scenario (b1)/(b2) (Chrome, Edge, Firefox).
+
+
+## 14. Step 6.17: fullscreen, l'host dentro l'elemento (D113/701)
+
+Dettagli e misure in `docs/browser-check-6.9.md` §11.
+
+**S2, fullscreen.** Fuori dall'elemento a schermo intero tutto è inerte (misurato in 6.15); ora l'host va dentro l'elemento a schermo intero e disegna solo le icone dei suoi campi, quindi non ci sono più icone disegnate sopra un video o un'esca che non agiscono. Il guard (`drawnForUser`) accetta l'elemento a schermo intero come genitore solo se è quello restituito da `fullscreenTarget` (la pagina non può far accettare un elemento qualsiasi). Un elemento che non può contenere l'host (`<video>`): host chiuso, nessuna icona. Il ping-pong di fullscreen resta limitato (l'ingresso conta come un raise). Residuo: una shadow root chiusa non si vede (742).
+
+**Riempimento dal popup (671).** Con un dialog modale aperto o a schermo intero, senza campo a fuoco, il riempimento non prende più il primo gruppo della pagina (inerte, magari invisibile) ma quello dentro il dialog / l'elemento; se non c'è, non riempie.
+
+**Test.** `extension/test/top-layer-617.test.ts` (16) e `top-layer-615.test.ts`; `extension/browser-check/checks-617.mjs` (Chrome, Edge, Firefox).

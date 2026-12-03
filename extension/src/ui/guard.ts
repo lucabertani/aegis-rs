@@ -26,11 +26,17 @@
 // it. `layer.ts` knows when that happened (a raise denied by the limit: `covered`); `mayAct()` refuses the click
 // or the key then, and puts the host back on top once (`raiseForUser()`): the next click acts if the page did not
 // cover it again.
+//
+// Step 6.17 (D113/701): with the page's element in fullscreen the host goes inside it (`layer.ts`), like in a modal
+// dialog: `fullscreen` is the second parent the guard accepts, and only while it really is the page's fullscreen
+// element (`fullscreenTarget`), so the page cannot make the guard accept any element of its own.
 
 /** What `mayAct()` needs of the host's layer (`layer.ts`). */
 export interface GuardedLayer {
   /** The page's open modal dialog the host belongs in, or null. */
   readonly modal: Element | null;
+  /** The page's fullscreen element the host belongs in (step 6.17, D113/701), or null. */
+  readonly fullscreen?: Element | null;
   /** A raise was denied by the limit and none succeeded since: the page is above the host (step 6.16). */
   readonly covered: boolean;
   /** Puts the host back where it belongs (the page moved it, or closed it). */
@@ -106,17 +112,55 @@ export function isOpenModal(el: Element | null): el is HTMLDialogElement {
 }
 
 /**
+ * The element the page has in fullscreen (Fullscreen API, also the `webkit` one of Chrome and Edge), looking through
+ * open shadow roots to the real element (the document only gives the shadow host), or null (step 6.17, D113/701).
+ */
+export function fullscreenTarget(doc: Document): Element | null {
+  type Fs = { fullscreenElement?: Element | null; webkitFullscreenElement?: Element | null };
+  const of = (x: unknown): Element | null => {
+    const f = x as Fs;
+    return f.fullscreenElement ?? f.webkitFullscreenElement ?? null;
+  };
+  let el = of(doc);
+  for (let depth = 0; el && depth < 32; depth++) {
+    const inner = el.shadowRoot ? of(el.shadowRoot) : null;
+    if (!inner) break;
+    el = inner;
+  }
+  return el?.isConnected ? el : null;
+}
+
+/** Elements that cannot hold the host as a child that is drawn: replaced or void elements, and non-HTML ones (an `<svg>`). */
+const NO_CHILDREN = new Set([
+  "video", "audio", "img", "picture", "canvas", "iframe", "frame", "embed", "object", "input", "select", "textarea",
+  "br", "hr", "meter", "progress", "area", "base", "col", "link", "meta", "param", "source", "track", "wbr",
+]);
+
+/**
+ * Whether the host can go inside `el` and be drawn: an HTML element that takes children (not a `<video>`, say), and,
+ * if it has an open shadow root, one with a default `<slot>` (a closed one cannot be seen: question 742).
+ */
+export function canHold(el: Element): boolean {
+  if (el.namespaceURI !== "http://www.w3.org/1999/xhtml" || NO_CHILDREN.has(el.localName)) return false;
+  const root = el.shadowRoot;
+  return !root || root.querySelector("slot:not([name])") !== null;
+}
+
+/**
  * True when `host` is drawn as the user would expect: attached to `<html>` (or to `modal`, the page's open
- * modal dialog the overlay moved into, and only that one) and not made see-through by itself or an
+ * modal dialog the overlay moved into, or to `fullscreen`, the page's fullscreen element the overlay moved into
+ * (step 6.17), and only those) and not made see-through by itself or an
  * ancestor. Where the Popover API exists it must also be in the top layer (step 6.14, D112/666). Ancestors are
  * walked in the flat tree (through shadow roots). A false answer means "do not act on this event".
  */
-export function drawnForUser(host: Element, modal: Element | null = null): boolean {
+export function drawnForUser(host: Element, modal: Element | null = null, fullscreen: Element | null = null): boolean {
   const doc = host.ownerDocument;
   const win = doc.defaultView;
   if (!win) return false;
   const parent = host.parentNode;
-  if (parent !== doc.documentElement && !(modal !== null && parent === modal && isOpenModal(modal))) return false;
+  const inModal = modal !== null && parent === modal && isOpenModal(modal);
+  const inFullscreen = fullscreen !== null && parent === fullscreen && fullscreenTarget(doc) === fullscreen;
+  if (parent !== doc.documentElement && !inModal && !inFullscreen) return false;
   if (!inTopLayerIfAny(host)) return false;
   for (let el: Element | null = host; el; el = flatParent(el)) {
     let style: CSSStyleDeclaration;
@@ -139,7 +183,7 @@ export function drawnForUser(host: Element, modal: Element | null = null): boole
  * nothing: the user saw something else where they clicked.
  */
 export function mayAct(host: Element, layer: GuardedLayer): boolean {
-  if (!drawnForUser(host, layer.modal)) {
+  if (!drawnForUser(host, layer.modal, layer.fullscreen ?? null)) {
     layer.attach();
     return false;
   }

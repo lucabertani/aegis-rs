@@ -45,11 +45,25 @@
 //   next click acts. The state is not cleared when the page closes its element by itself (not followed): the first
 //   click after that is refused too (question 720).
 //
+// Step 6.17 (D113/701, D113/671):
+// - Fullscreen, like a modal dialog: the host goes INSIDE the page's fullscreen element (measured in 6.15: outside it
+//   the host is drawn but inert), `PageModals` listens to `fullscreenchange` and `webkitfullscreenchange` both ways
+//   (entering: moved in and on top; leaving: back under `<html>` or the open dialog), and only the icons of the fields
+//   inside that element are drawn (`scope`). An element that cannot hold the host (`<video>`, `<img>`, `<canvas>`,
+//   an `<iframe>`, an `<svg>`, a shadow host without a default slot: `canHold` in guard.ts) gets no overlay at all:
+//   the host is closed (`blocked`) and comes back when the page leaves fullscreen (question 741). The fullscreen
+//   element of a shadow root is found through the open ones; a closed one, or a slot that is not the default, is not
+//   seen (question 742). The guard accepts the fullscreen element as parent only while it is the page's one.
+// - Fullscreen and an open modal dialog together: the dialog wins (it makes everything outside it inert, fullscreen
+//   element included) unless the fullscreen element is inside the dialog (a video player in a dialog): then it is
+//   the fullscreen element (question 740).
+// - A fill asked by the popup without a field with the focus takes the group inside that scope (controller.ts).
+//
 // None of this replaces `guard.ts`: the page can still move the host into an element of its own (which takes
 // it out of the top layer), hide the popover, or cancel its `beforetoggle`; then the host is drawn as before
 // 6.13 and the guard decides, as before. Where the Popover API or `:modal` is missing, the same.
 
-import { flatParent, isOpenModal } from "./guard.ts";
+import { canHold, flatParent, fullscreenTarget, isOpenModal } from "./guard.ts";
 
 /** Every host this content script made: their own `toggle` events must not make the others jump (a loop). */
 const ours = new WeakSet<EventTarget>();
@@ -85,7 +99,7 @@ export function within(node: Node, ancestor: Element): boolean {
   return false;
 }
 
-type What = "modals" | "dom" | "raise";
+type What = "modals" | "dom" | "raise" | "fullscreen";
 
 /** `webkitfullscreenchange`: Chrome and Edge fire only this one for `webkitRequestFullscreen()` (step 6.15). */
 const FULLSCREEN_EVENTS = ["fullscreenchange", "webkitfullscreenchange"] as const;
@@ -117,7 +131,7 @@ class PageModals {
   #watched = new WeakSet<Node>();
   #roots: ShadowRoot[] = [];
   #running = false;
-  /** The page's fullscreen element last seen (step 6.15). */
+  /** The page's fullscreen element last seen (steps 6.15 and 6.17). */
   #fullscreen: Element | null = null;
 
   private constructor(doc: Document) {
@@ -131,6 +145,11 @@ class PageModals {
       if (d && isOpenModal(d)) return d;
     }
     return null;
+  }
+
+  /** The page's fullscreen element now (also through open shadow roots), or null (step 6.17). */
+  get fullscreen(): Element | null {
+    return fullscreenTarget(this.#doc);
   }
 
   subscribe(fn: Listener): void {
@@ -224,15 +243,14 @@ class PageModals {
   };
 
   /**
-   * Entering fullscreen (not leaving it: the element leaves the top layer then) puts the page above us. Once per
-   * element: Chrome and Edge may fire both events for the same change.
+   * Entering or leaving fullscreen (step 6.17): the hosts move into the element (or out of it), and on entering
+   * they are on top of it (step 6.15). Once per change: Chrome and Edge may fire both events for the same one.
    */
   readonly #onFullscreen = (): void => {
-    const doc = this.#doc as Document & { webkitFullscreenElement?: Element | null };
-    const el = doc.fullscreenElement ?? doc.webkitFullscreenElement ?? null;
+    const el = fullscreenTarget(this.#doc);
     if (el === this.#fullscreen) return;
     this.#fullscreen = el;
-    if (el) this.#notify("raise");
+    this.#notify("fullscreen");
   };
 
   #notify(what: What): void {
@@ -273,9 +291,38 @@ export class HostLayer {
     }
   }
 
+  /**
+   * The element outside which the page is inert now (step 6.17): the page's open modal dialog, or its fullscreen
+   * element, or null. With both open: the fullscreen element if it is inside the dialog, else the dialog (the
+   * stricter one, question 740). Only the fields inside it get an icon, and a fill without a field with the focus
+   * takes its fields first (D113/671).
+   */
+  get scope(): Element | null {
+    const m = this.#modals.top;
+    const f = this.#modals.fullscreen;
+    if (m && f) return within(f, m) ? f : m;
+    return m ?? f;
+  }
+
   /** The page's open modal dialog the host belongs in now (the most recent one), or null. */
   get modal(): HTMLDialogElement | null {
-    return this.#modals.top;
+    const m = this.#modals.top;
+    return m !== null && this.scope === m ? m : null;
+  }
+
+  /** The page's fullscreen element the host belongs in now, or null (no fullscreen, a dialog is the scope, or it cannot hold the host). */
+  get fullscreen(): Element | null {
+    const f = this.scope;
+    return f !== null && f === this.#modals.fullscreen && f !== this.#modals.top && canHold(f) ? f : null;
+  }
+
+  /**
+   * Fullscreen is the scope and its element cannot hold the host (a `<video>`): the host is closed (nothing of ours is
+   * drawn there, step 6.17, question 741) until the page leaves fullscreen.
+   */
+  get blocked(): boolean {
+    const f = this.scope;
+    return f !== null && f === this.#modals.fullscreen && f !== this.#modals.top && !canHold(f);
   }
 
   /** Whether the host is in the top layer now (tests, checks). */
@@ -337,6 +384,18 @@ export class HostLayer {
 
   readonly #onPage = (what: What): void => {
     if (!this.#attached) return;
+    if (what === "fullscreen") {
+      // Moved into (or out of) the fullscreen element; if it did not move it is shown again on top, like a raise.
+      // Entering is bounded like a raise (a page asking fullscreen again at every `toggle` of ours: a ping-pong).
+      if (this.#modals.fullscreen !== null && !HostLayer.#allow(this.#raises)) {
+        this.#covered = true;
+        return;
+      }
+      const moved = this.#settle();
+      if (!moved && this.#modals.fullscreen !== null) this.#show(true);
+      this.#onModal?.();
+      return;
+    }
     if (what === "raise") {
       if (!this.#host.isConnected) return;
       if (HostLayer.#allow(this.#raises)) this.#show(true);
@@ -352,18 +411,25 @@ export class HostLayer {
   };
 
   /** Moves the host under the parent it belongs to (which takes it out of the top layer) and shows it again. */
-  #settle(): void {
-    const parent = this.modal ?? this.#doc.documentElement;
-    if (this.#host.parentNode !== parent) {
+  #settle(): boolean {
+    const parent = this.modal ?? this.fullscreen ?? this.#doc.documentElement;
+    const moved = this.#host.parentNode !== parent;
+    if (moved) {
       this.#hide();
       parent.appendChild(this.#host);
     }
     this.#show(false);
+    return moved;
   }
 
   /** `raise`: hide and show again even if open, to put the host above what the page just opened. */
   #show(raise: boolean): void {
     if (!this.#popover || !this.#host.isConnected) return;
+    if (this.blocked) {
+      this.#hide();
+      this.#covered = false;
+      return;
+    }
     const host = this.#host as PopoverHost;
     this.#busy = true;
     try {

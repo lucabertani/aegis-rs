@@ -19,6 +19,7 @@ import { checks614 } from "./checks-614.mjs";
 import { iconAndNeverChecks } from "./checks-82.mjs";
 import { chromePasskeyChecks } from "./checks-passkey.mjs";
 import { checks615 } from "./checks-615.mjs";
+import { checks617 } from "./checks-617.mjs";
 import { ensureExtension, EXT_ID, Page } from "./page.mjs";
 import { jsdomCounts } from "./parity.mjs";
 
@@ -460,6 +461,34 @@ async function runBrowser(name, srv) {
         info,
         canned: true,
         calls,
+      });
+    });
+
+    await area("6.17: fullscreen takes the host inside, the popup's fill prefers the modal (D113/671, 701)", async () => {
+      // What the popup does: `aegis.fill` sent to the tab from the extension's background.
+      const fillFromPopup = async (p) => {
+        const sw = (await b.cdp.send("Target.getTargets")).targetInfos.find((t) => t.type === "service_worker" && t.url.includes(EXT_ID));
+        const { sessionId } = await b.cdp.send("Target.attachToTarget", { targetId: sw.targetId, flatten: true });
+        try {
+          // The tab's url is not readable without the "tabs" permission: ask every tab, the one with the page answers.
+          const expression = `chrome.tabs.query({}).then((tabs) => Promise.all(tabs.map((t) => chrome.tabs.sendMessage(t.id, { kind: "aegis.fill", entry: "${A}" }).catch(() => null)))).then((all) => JSON.stringify(all.find((r) => r) ?? { state: "no answer" }), (e) => JSON.stringify({ state: "error " + e.message }))`;
+          const v = (await b.cdp.send("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true }, sessionId)).result.value;
+          return JSON.parse(v);
+        } finally {
+          await b.cdp.send("Target.detachFromTarget", { sessionId }).catch(() => {});
+        }
+      };
+      await checks617({
+        open: async (path) => {
+          const p = await Page.open(b.cdp, `${origin}${path}`);
+          await can(p, { logins: TWO });
+          return p;
+        },
+        check,
+        info,
+        canned: true,
+        calls,
+        fillFromPopup,
       });
     });
   } finally {
