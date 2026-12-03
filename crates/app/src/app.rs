@@ -79,6 +79,8 @@ pub enum Timer {
     InactivityLock,
     /// The model kept in memory after a browser request is released again (D96/433, step 4.14).
     ParkHold,
+    /// The passkey window waited 10 minutes: it closes and the request is refused (D127/851).
+    PasskeyTimeout,
 }
 
 /// Whether `action` is something the user commanded (a click on a button, a search, a selection,
@@ -542,6 +544,7 @@ impl App {
         self.retry_save_if_due(now);
         self.poll_disk_if_due(now);
         self.expire_notice(now);
+        self.expire_passkey(now);
         self.park_if_idle();
         self.sync_tray();
         self.browser_sync_lock();
@@ -591,6 +594,9 @@ impl App {
         }
         if let Some(at) = self.park_hold_until {
             consider(Timer::ParkHold, at);
+        }
+        if let Some(at) = self.passkey_deadline() {
+            consider(Timer::PasskeyTimeout, at);
         }
         due.into_iter()
             .map(|(timer, at)| (timer, Duration::from_millis(at.saturating_sub(now))))
