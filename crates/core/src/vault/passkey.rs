@@ -370,8 +370,9 @@ impl Vault {
     }
 
     /// Removes the passkey of an entry: every `KPEX_PASSKEY*` field and `KPXC_PASSKEY_USERNAME`
-    /// (KeePassXC's "remove passkey" removes the `KPEX_PASSKEY*` ones). The tag stays, as in
-    /// KeePassXC. Returns whether the entry had any of them.
+    /// (KeePassXC's "remove passkey" removes the `KPEX_PASSKEY*` ones), and the
+    /// [`DEFAULT_PASSKEY_TAG`] tag Aegis adds on creation (the other tags and the title stay), all
+    /// in one change of the entry. Returns whether the entry had any passkey field.
     ///
     /// # Errors
     ///
@@ -380,7 +381,18 @@ impl Vault {
         if !self.entry_of(entry)?.fields.keys().any(is_passkey_field) {
             return Ok(false);
         }
-        self.change_entry(entry, |tracked| remove_fields(tracked))?;
+        self.change_entry(entry, |tracked| {
+            remove_fields(tracked);
+            if tracked.tags.iter().any(|tag| tag == DEFAULT_PASSKEY_TAG) {
+                let kept: Vec<String> = tracked
+                    .tags
+                    .iter()
+                    .filter(|tag| *tag != DEFAULT_PASSKEY_TAG)
+                    .map(str::to_owned)
+                    .collect();
+                tracked.tags = kept.into();
+            }
+        })?;
         Ok(true)
     }
 
