@@ -20,7 +20,10 @@
 //!    window is open answers `busy`.
 //! 3. Otherwise the window opens and the request waits (the connection stays open; nothing else
 //!    of the app waits). With several passkeys of the site the window lists the accounts and the
-//!    one selected signs (`Approval::entry`).
+//!    one selected signs (`Approval::entry`). For a creation the window offers the groups the new
+//!    entry can go to, with the database's default group for the browser selected (step 6.20,
+//!    D137, the `browser_group` module); at the confirmation the group is checked again and, when
+//!    it is gone or in the recycle bin, the default group takes the entry.
 //! 4. Confirm: the passkey is made or the assertion signed. For a creation the database is
 //!    **saved before the answer** (a passkey the site knows and the user does not have is the
 //!    worst outcome): when the save does not happen the new entry is removed again and the
@@ -39,6 +42,7 @@
 //! is looking at, and Windows may refuse to give the focus to a window the user did not open.
 //! While it is open the database stays in memory; when it closes the 30 s of D96/433 start again.
 
+use aegis_core::vault::GroupId;
 use aegis_ipc::ErrorCode;
 use aegis_ipc::authenticator::{self, Approval, Candidate};
 use aegis_ipc::message::{EntryId as WireEntryId, Request, Response};
@@ -48,6 +52,7 @@ use aegis_ui_api::{
 };
 
 use crate::App;
+use crate::browser_group::{self, GroupChoice};
 use crate::text::{BrowserMsg, Msg};
 
 /// A passkey request waiting for the user (D126).
@@ -64,6 +69,9 @@ pub(crate) struct PendingPasskey {
     /// The passkeys that can answer a use.
     candidates: Vec<Candidate>,
     selected: usize,
+    /// For a creation, the groups the new entry can go to, and the one selected.
+    groups: Vec<GroupChoice>,
+    group: usize,
     /// When the window gives up (monotonic ms of the app's clock).
     deadline_ms: u64,
 }
@@ -76,6 +84,7 @@ pub(crate) const PASSKEY_TIMEOUT_MS: u64 = 600_000;
 const APPROVAL: Approval = Approval {
     user_verified: true,
     entry: None,
+    group: None,
 };
 
 impl App {
@@ -102,6 +111,8 @@ impl App {
             return Some(Response::Error(ErrorCode::Locked));
         };
         let vault = db.vault();
+        let mut groups = Vec::new();
+        let mut group = 0;
         let (operation, site, user, candidates) = match &request {
             Request::PasskeyCreate(create) => {
                 if read_only {
@@ -115,6 +126,12 @@ impl App {
                     Ok(site) => site,
                     Err(code) => return Some(Response::Error(code)),
                 };
+                groups = browser_group::choices(vault, &db.root_label());
+                let default = browser_group::default_group(vault);
+                group = groups
+                    .iter()
+                    .position(|choice| choice.id == default)
+                    .unwrap_or(0);
                 (
                     PasskeyOperation::Create,
                     site,
@@ -144,6 +161,8 @@ impl App {
             user,
             candidates,
             selected: 0,
+            groups,
+            group,
             deadline_ms: self.services.clock.monotonic_ms() + PASSKEY_TIMEOUT_MS,
         });
         self.open_passkey_window();
@@ -199,6 +218,12 @@ impl App {
             site,
             accounts,
             selected: pending.selected,
+            groups: pending
+                .groups
+                .iter()
+                .map(|choice| choice.label.clone())
+                .collect(),
+            group: pending.group,
             confirm: texts.msg(&Msg::Browser(confirm)),
         }
     }
@@ -234,6 +259,15 @@ impl App {
                     self.push_passkey_view();
                 }
             }
+            PasskeyAction::SelectGroup(position) => {
+                let Some(pending) = self.passkey.as_mut() else {
+                    return;
+                };
+                if position < pending.groups.len() && position != pending.group {
+                    pending.group = position;
+                    self.push_passkey_view();
+                }
+            }
             PasskeyAction::Confirm => self.passkey_finish(true),
             PasskeyAction::Cancel => self.passkey_finish(false),
         }
@@ -250,7 +284,8 @@ impl App {
                 .candidates
                 .get(pending.selected)
                 .map(|candidate| candidate.entry);
-            self.passkey_answer(&pending.request, entry)
+            let group = pending.groups.get(pending.group).map(|choice| choice.id);
+            self.passkey_answer(&pending.request, entry, group)
         } else {
             Response::Error(ErrorCode::NotAllowed)
         };
@@ -306,13 +341,23 @@ impl App {
     }
 
     /// Makes the passkey or signs, with the database as it is now. `entry` is the passkey the
-    /// user picked for a use.
-    fn passkey_answer(&mut self, request: &Request, entry: Option<WireEntryId>) -> Response {
+    /// user picked for a use, `group` the group picked for a creation (checked again here: gone
+    /// or in the recycle bin, the default group of the database takes the entry).
+    fn passkey_answer(
+        &mut self,
+        request: &Request,
+        entry: Option<WireEntryId>,
+        group: Option<GroupId>,
+    ) -> Response {
         let read_only = self.read_only;
         let Some(db) = self.db.as_mut() else {
             return Response::Error(ErrorCode::Locked);
         };
-        let approval = Approval { entry, ..APPROVAL };
+        let approval = Approval {
+            entry,
+            group: Some(browser_group::target_group(db.vault(), group)),
+            ..APPROVAL
+        };
         if !matches!(request, Request::PasskeyCreate(_)) {
             return authenticator::respond(db.vault_mut(), request, &approval);
         }

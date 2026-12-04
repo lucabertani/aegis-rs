@@ -11,8 +11,9 @@
 //! How it works: when the variable `AEGIS_E2E_ANSWER_FILE` names a file, a thread looks at it
 //! every 150 ms. While the file exists, and 1.5 s after it was first seen (so that the real window
 //! is built and drawn on screen), the thread sends to the app, as the GUI would, the actions the
-//! file names, one per line: `confirm`, `cancel`, `select <position>`, over and over (an action with
-//! no window open does nothing). The check writes the file in one go (a temporary file renamed
+//! file names, one per line: `confirm`, `cancel`, `select <position>` (an account), `group
+//! <position>` (the group of a new passkey, step 6.20), over and over (an action with no window
+//! open does nothing). The check writes the file in one go (a temporary file renamed
 //! over the name) before it makes the browser ask, and deletes it when the page has its answer:
 //! so the answer does not depend on how long the request takes to arrive.
 
@@ -33,6 +34,7 @@ fn parse(line: &str) -> Option<PasskeyAction> {
         ("confirm", None) => Some(PasskeyAction::Confirm),
         ("cancel", None) => Some(PasskeyAction::Cancel),
         ("select", Some(position)) => position.parse().ok().map(PasskeyAction::Select),
+        ("group", Some(position)) => position.parse().ok().map(PasskeyAction::SelectGroup),
         _ => None,
     }
 }
@@ -78,6 +80,8 @@ mod tests {
         assert_eq!(parse("confirm"), Some(PasskeyAction::Confirm));
         assert_eq!(parse(" cancel "), Some(PasskeyAction::Cancel));
         assert_eq!(parse("select 2"), Some(PasskeyAction::Select(2)));
+        assert_eq!(parse("group 1"), Some(PasskeyAction::SelectGroup(1)));
+        assert_eq!(parse("group"), None);
         assert_eq!(parse("select"), None);
         assert_eq!(parse("select x"), None);
         assert_eq!(parse("confirm now"), None);

@@ -1,6 +1,6 @@
 # Protocollo app ↔ estensione (`aegis-ipc`, versione 1)
 
-Stato: step 5.1, con i messaggi passkey dello step 7.2 (§5.2, conferma nella finestra dell'app, senza Windows Hello, dello step 7.8 e di D122/D124/D126) e `check_password` dello step 5.7 (§5.4). Implementazione di riferimento: `crates/ipc` (Rust). Il server named pipe (step 5.2), `nm-host` (step 5.3) e l'estensione TypeScript (D32) seguono questo documento. I nomi dei campi e dei tipi qui sotto sono quelli sul filo; i test `envelope_wire_form_is_stable` e `*_round_trip` li fissano.
+Stato: step 5.1, con i messaggi passkey dello step 7.2 (§5.2, conferma nella finestra dell'app, senza Windows Hello, dello step 7.8 e di D122/D124/D126), `check_password` dello step 5.7 (§5.4) e `get_groups` / `save_login.group` dello step 6.20 (§5.5). Implementazione di riferimento: `crates/ipc` (Rust). Il server named pipe (step 5.2), `nm-host` (step 5.3) e l'estensione TypeScript (D32) seguono questo documento. I nomi dei campi e dei tipi qui sotto sono quelli sul filo; i test `envelope_wire_form_is_stable` e `*_round_trip` li fissano.
 
 ## 1. Percorso dei messaggi
 
@@ -129,7 +129,8 @@ Richiesta: `{"id": n, "type": "...", ...}`, `n` da 1 crescente. Risposta: stesso
 | `get_logins` | `url` | `logins {logins: [{entry, title, username, match, totp}]}` | D20, step 1.10 (`Vault::find_entries_for_url`): stesso dominio registrabile, migliori prima. `match` = `path` / `host` / `domain`. **Senza password** |
 | `get_credentials` | `url`, `entry` | `credentials {entry, username, password, totp?}` | Compilazione. L'app ricontrolla che la voce corrisponda all'`url`, altrimenti `url_mismatch` |
 | `get_totp` | `url`, `entry` | `totp {code, expires_in}` | D22, seconda pagina di accesso; `no_totp` se manca |
-| `save_login` | `url`, `title?`, `username`, `password` | `saved {entry}` | D22: solo dopo che l'utente ha scelto "salva" nell'estensione. D108/613: la voce nuova riceve solo `schema://host[:porta]/percorso` dell'`url` (niente credenziali prima di `@`, query, frammento; percorso vuoto = `/`), tagliato dall'**app** qualunque cosa mandi il client; l'estensione manda già l'URL tagliato. Titolo predefinito: l'host |
+| `save_login` | `url`, `title?`, `username`, `password`, `group?` | `saved {entry}` | D22: solo dopo che l'utente ha scelto "salva" nell'estensione. D108/613: la voce nuova riceve solo `schema://host[:porta]/percorso` dell'`url` (niente credenziali prima di `@`, query, frammento; percorso vuoto = `/`), tagliato dall'**app** qualunque cosa mandi il client; l'estensione manda già l'URL tagliato. Titolo predefinito: l'host. `group` (step 6.20): il gruppo scelto, vedi §5.5 |
+| `get_groups` | — | `groups {groups: [{group, path}], default}` | Step 6.20 (D137): i gruppi in cui salvare una voce nuova e il gruppo predefinito del db. Vedi §5.5 |
 | `update_password` | `url`, `entry`, `password` | `saved {entry}` | D22; la vecchia password va nella cronologia della voce |
 | `check_password` | `url`, `entry`, `password` | `password_checked {entry, same}` | Step 5.7 (D102/531): `same` vero se `password` è quella salvata nella voce. Vedi §5.4 |
 | `passkey_create` | vedi §5.2 | `passkey_created` | Step 7.2: registra una passkey nuova |
@@ -266,6 +267,25 @@ La proposta "aggiorna la password" dello step 6.6 deve sapere se la password app
 - Nuova richiesta nella versione 1 (§6): un'app vecchia risponde `unknown_type`; l'estensione lo legge come "diversa" (propone l'aggiornamento) e **non** ripiega su `get_credentials`.
 - Minaccia: chi ha la sessione può provare password una per una per una voce del sito (un oracolo). Non dà più di `get_credentials`, che la stessa sessione può già chiedere; il guadagno è che la password salvata non passa più per il background dell'estensione nel caso della proposta.
 
+
+### 5.5 Il gruppo delle voci salvate dal browser (step 6.20, D137)
+
+Il gruppo predefinito si sceglie nelle impostazioni del database ("Gruppo per le voci salvate dal browser"). Sta nel file, nei dati personalizzati del database (`Meta/CustomData` del KDBX), alla chiave `AEGIS_BROWSER_GROUP`, come UUID del gruppo (forma con trattini, minuscola; in lettura anche maiuscola o senza trattini). La radice è il predefinito e non scrive la chiave (sceglierla la toglie). Chiave assente, valore non valido, gruppo che non c'è più o nel cestino: si usa la radice, senza errore e senza riscrivere il valore. KeePassXC conserva la chiave quando salva il file.
+
+```json
+{"id":5,"type":"get_groups"}
+{"id":5,"type":"groups","groups":[{"group":"11111111-1111-1111-1111-111111111111","path":"Family"},{"group":"fedcba98-7654-3210-0f1e-2d3c4b5a6978","path":"Mail/Work"}],"default":"fedcba98-7654-3210-0f1e-2d3c4b5a6978"}
+{"id":6,"type":"save_login","url":"https://example.com/login","username":"alice","password":"hunter2","group":"fedcba98-7654-3210-0f1e-2d3c4b5a6978"}
+```
+
+- `groups`: tutti i gruppi tranne il cestino e ciò che contiene, in ordine d'albero, la radice per prima. `path`: i nomi dal primo livello separati da `/`; la radice ha il proprio nome (altrimenti il nome del db, altrimenti il nome del file). Solo UUID e percorso: nient'altro dei gruppi. Al più 1000 gruppi (il predefinito c'è sempre); una risposta oltre il limite di dimensione è dimezzata.
+- `default`: il gruppo predefinito già controllato (la radice se il valore salvato non vale).
+- Come le altre richieste: `locked` con db bloccato, solo per un browser associato.
+- `save_login.group` facoltativo, scritto per ultimo. Assente: il predefinito (un'estensione vecchia salva lì). Non un UUID (o `null`): `malformed`. Un UUID di un gruppo che non c'è o è nel cestino: il predefinito, senza errore.
+- `update_password` non sposta la voce: il gruppo resta quello che è.
+- Nuova richiesta e campo facoltativo nella versione 1 (§6): un'app vecchia risponde `unknown_type` a `get_groups` e l'estensione non offre la scelta (manda `save_login` senza `group`).
+- Estensione: chiede `get_groups` quando decide di proporre "salva", tiene i gruppi con la proposta e nella barra mostra un elenco con il predefinito selezionato (solo con almeno due gruppi, e non su una pagina di un altro host, D108/612). Manda `group` solo se è uno di quelli ricevuti e diverso dal predefinito.
+- Passkey (§5.2): la finestra di conferma di una **creazione** offre lo stesso elenco, con il predefinito selezionato; Invio conferma con il gruppo mostrato, Esc annulla. L'uso di una passkey non cambia. Il protocollo non cambia: la scelta è nella finestra dell'app.
 
 ## 6. Versioni
 

@@ -798,6 +798,16 @@ impl<'a> Metadata<'a> {
         history_limit(self.db.meta.history_max_size, 6 * 1024 * 1024)
     }
 
+    /// The text of the database's custom data item `key` (`Meta/CustomData` of the file), if
+    /// there is one and it holds text. KeePassXC and other programs keep their own items there;
+    /// they are read and written back untouched.
+    pub fn custom_data(&self, key: &str) -> Option<&'a str> {
+        match self.db.meta.custom_data.get(key)?.value.as_ref()? {
+            kp::CustomDataValue::String(text) => Some(text),
+            kp::CustomDataValue::Binary(_) => None,
+        }
+    }
+
     /// The recycle bin group, if the file names one and it exists.
     pub fn recycle_bin(&self) -> Option<GroupId> {
         self.db

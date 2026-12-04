@@ -251,6 +251,7 @@ text_keys! {
     DbName = "db.name",
     DbDescription = "db.description",
     DbDefaultUsername = "db.default_username",
+    DbBrowserGroup = "db.browser_group",
     DbRecycleBinEnabled = "db.recycle_bin_enabled",
     DbHistoryMaxItems = "db.history_max_items",
     DbHistoryMaxSizeMib = "db.history_max_size_mib",
@@ -276,6 +277,7 @@ text_keys! {
     PasskeyNone = "passkey.none",
     PasskeyUnreadable = "passkey.unreadable",
     PasskeyPromptHint = "passkey.prompt_hint",
+    PasskeyPromptGroup = "passkey.prompt_group",
 }
 
 impl TextKey {

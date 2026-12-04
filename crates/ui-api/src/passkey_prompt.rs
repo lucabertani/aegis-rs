@@ -29,6 +29,12 @@ pub struct PasskeyPrompt {
     pub accounts: Vec<String>,
     /// The account selected in [`accounts`](Self::accounts) (the first at the start).
     pub selected: usize,
+    /// For a creation: the groups the new entry can go to, by readable path, root first (step
+    /// 6.20, D137); empty for a use.
+    pub groups: Vec<String>,
+    /// The group selected in [`groups`](Self::groups): the database's default group for the
+    /// entries saved from the browser at the start.
+    pub group: usize,
     /// The caption of the button that confirms, translated ("Save", "Use").
     pub confirm: String,
 }

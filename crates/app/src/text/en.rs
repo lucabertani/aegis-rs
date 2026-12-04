@@ -216,6 +216,7 @@ pub(super) fn label(key: TextKey) -> &'static str {
         DbName => "Name",
         DbDescription => "Description",
         DbDefaultUsername => "Default user name",
+        DbBrowserGroup => "Group for entries saved from the browser",
         DbRecycleBinEnabled => "Use the recycle bin",
         DbHistoryMaxItems => "Versions kept per entry",
         DbHistoryMaxSizeMib => "History size per entry (MiB)",
@@ -243,6 +244,7 @@ pub(super) fn label(key: TextKey) -> &'static str {
         PasskeyNone => "No passkeys",
         PasskeyUnreadable => "Incomplete passkey",
         PasskeyPromptHint => "Enter confirms, Esc cancels",
+        PasskeyPromptGroup => "Group",
     }
 }
 

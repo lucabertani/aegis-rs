@@ -445,6 +445,7 @@ fn saving_and_updating_a_login_changes_the_database_and_the_history() {
         title: None,
         username: "dora".into(),
         password: Secret::new("n3w-pass".into()),
+        group: None,
     }) else {
         panic!("saved");
     };
@@ -491,6 +492,7 @@ fn saving_and_updating_a_login_changes_the_database_and_the_history() {
             title: None,
             username: "u".into(),
             password: Secret::new("p".into()),
+            group: None,
         }),
         Response::Error(ErrorCode::Malformed)
     );
@@ -509,6 +511,7 @@ fn a_saved_login_keeps_no_query_fragment_or_credentials_of_the_page_url() {
         title: None,
         username: "dora".into(),
         password: Secret::new("n3w-pass".into()),
+        group: None,
     }) else {
         panic!("saved");
     };
@@ -630,6 +633,7 @@ fn a_locked_database_answers_locked_and_the_events_follow_the_lock() {
             title: None,
             username: "u".into(),
             password: Secret::new("p".into()),
+            group: None,
         }),
         Response::Error(ErrorCode::Locked)
     );
@@ -1496,4 +1500,245 @@ fn the_window_in_the_tray_is_cancelled_with_the_tray_state_unchanged() {
     assert!(!parked(&h));
     h.advance(31);
     assert!(parked(&h));
+}
+
+// ---- the group of the entries saved from the browser (step 6.20, D137) -------------------------
+
+use aegis_ipc::message::GroupId as WireGroupId;
+
+/// The groups of a database for the browser tests: `Mail`, `Mail/Work`, and `Old` in the
+/// recycle bin; the default group named in the file's custom data is `default` (a text written
+/// as it is, so that a broken one can be tried too).
+struct Groups {
+    root: aegis_core::vault::GroupId,
+    mail: aegis_core::vault::GroupId,
+    work: aegis_core::vault::GroupId,
+    old: aegis_core::vault::GroupId,
+}
+
+fn wire(id: aegis_core::vault::GroupId) -> WireGroupId {
+    WireGroupId(*id.as_bytes())
+}
+
+fn groups_setup(
+    default: impl FnOnce(&Groups) -> Option<String>,
+) -> (
+    Harness,
+    FakeLink,
+    std::path::PathBuf,
+    Groups,
+    PairingId,
+    PairingKey,
+) {
+    let (h, link, _) = app_with_browser();
+    let mut made = None;
+    let path = common::make_db(&h.dir, "groups.kdbx", PASSWORD, |vault| {
+        let root = vault.root().id();
+        let mail = vault.create_group(root, "Mail").expect("group");
+        let work = vault.create_group(mail, "Work").expect("group");
+        let old = vault.create_group(root, "Old").expect("group");
+        vault.delete_group(old).expect("to the recycle bin");
+        let groups = Groups {
+            root,
+            mail,
+            work,
+            old,
+        };
+        if let Some(text) = default(&groups) {
+            vault
+                .set_custom_data(aegis_app::BROWSER_GROUP_KEY, Some(&text))
+                .expect("custom data");
+        }
+        made = Some(groups);
+    });
+    h.open(&path);
+    let (pid, key) = pair(&h, &link, 1);
+    (h, link, path, made.expect("built"), pid, key)
+}
+
+/// The group path of the entry `title`, found by a search (the list shows one group).
+fn group_of(h: &Harness, title: &str) -> String {
+    h.ui.search(title);
+    h.row(title).group_path.to_string()
+}
+
+fn save(peer: &mut Peer<'_>, title: &str, group: Option<WireGroupId>) -> WireId {
+    let Response::Saved { entry } = peer.ask(&Request::SaveLogin {
+        url: format!("https://{}.example.com/login", title.to_lowercase()),
+        title: Some(title.into()),
+        username: "u".into(),
+        password: Secret::new("p".into()),
+        group,
+    }) else {
+        panic!("saved");
+    };
+    entry
+}
+
+#[test]
+fn get_groups_lists_the_groups_without_the_recycle_bin_and_names_the_default() {
+    let (h, link, _, g, pid, key) = groups_setup(|g| Some(g.work.to_string()));
+    let mut peer = Peer::open(&h, &link, 2, &pid, &key);
+    let Response::Groups { groups, default } = peer.ask(&Request::GetGroups) else {
+        panic!("groups");
+    };
+    let paths: Vec<&str> = groups.iter().map(|g| g.path.as_str()).collect();
+    assert_eq!(
+        paths,
+        ["Root", "Mail", "Mail/Work"],
+        "root first, no recycle bin"
+    );
+    let ids: Vec<WireGroupId> = groups.iter().map(|g| g.group).collect();
+    assert_eq!(ids, [wire(g.root), wire(g.mail), wire(g.work)]);
+    assert_eq!(default, wire(g.work));
+    assert!(!ids.contains(&wire(g.old)));
+
+    // only with the database unlocked, like the other requests
+    h.send(Action::App(AppAction::Lock));
+    let told = peer.read().expect("the locked event");
+    assert_eq!(
+        peer.client.receive(&told).unwrap(),
+        Inbound::Event(WireEvent::Locked)
+    );
+    assert_eq!(
+        peer.ask(&Request::GetGroups),
+        Response::Error(ErrorCode::Locked)
+    );
+}
+
+#[test]
+fn save_login_uses_the_chosen_group_or_else_the_default_one() {
+    let (h, link, _, g, pid, key) = groups_setup(|g| Some(g.work.to_string()));
+    let mut peer = Peer::open(&h, &link, 2, &pid, &key);
+    // an older extension names no group: the default one
+    save(&mut peer, "Plain", None);
+    assert_eq!(group_of(&h, "Plain"), "Mail/Work");
+    // the group chosen in the bar
+    save(&mut peer, "Chosen", Some(wire(g.mail)));
+    assert_eq!(group_of(&h, "Chosen"), "Mail");
+    save(&mut peer, "Top", Some(wire(g.root)));
+    assert_eq!(group_of(&h, "Top"), "");
+    // a group in the recycle bin, or one that does not exist: the default one, no error
+    save(&mut peer, "Binned", Some(wire(g.old)));
+    assert_eq!(group_of(&h, "Binned"), "Mail/Work");
+    save(&mut peer, "Nowhere", Some(WireGroupId([0x5a; 16])));
+    assert_eq!(group_of(&h, "Nowhere"), "Mail/Work");
+
+    // updating a password does not move the entry
+    let entry = save(&mut peer, "Moved", Some(wire(g.mail)));
+    assert_eq!(
+        peer.ask(&Request::UpdatePassword {
+            url: "https://moved.example.com/login".into(),
+            entry,
+            password: Secret::new("second".into()),
+        }),
+        Response::Saved { entry }
+    );
+    assert_eq!(group_of(&h, "Moved"), "Mail");
+}
+
+#[test]
+fn a_default_that_is_missing_broken_gone_or_in_the_recycle_bin_is_the_root() {
+    type Stored = fn(&Groups) -> Option<String>;
+    let cases: [(&str, Stored); 4] = [
+        ("missing", |_| None),
+        ("broken", |_| Some("not a uuid".into())),
+        ("gone", |_| {
+            Some("5a5a5a5a-5a5a-5a5a-5a5a-5a5a5a5a5a5a".into())
+        }),
+        ("binned", |g| Some(g.old.to_string())),
+    ];
+    for (case, default) in cases {
+        let (h, link, _, g, pid, key) = groups_setup(default);
+        let mut peer = Peer::open(&h, &link, 2, &pid, &key);
+        let Response::Groups { default, .. } = peer.ask(&Request::GetGroups) else {
+            panic!("groups ({case})");
+        };
+        assert_eq!(default, wire(g.root), "{case}");
+        save(&mut peer, "Plain", None);
+        assert_eq!(group_of(&h, "Plain"), "", "{case}");
+    }
+}
+
+#[test]
+fn a_new_passkey_goes_to_the_group_chosen_in_the_window() {
+    let (h, link, path, g, pid, key) = groups_setup(|g| Some(g.mail.to_string()));
+    let mut peer = Peer::open(&h, &link, 2, &pid, &key);
+    let id = peer.send(&create_request(None));
+    assert!(peer.answer(id).is_none());
+    let shown = prompt(&h);
+    assert_eq!(shown.groups, ["Root", "Mail", "Mail/Work"]);
+    assert_eq!(shown.group, 1, "the default group is selected");
+    h.send(Action::Passkey(PasskeyAction::SelectGroup(2)));
+    assert_eq!(prompt(&h).group, 2);
+    // a position out of the list changes nothing
+    h.send(Action::Passkey(PasskeyAction::SelectGroup(9)));
+    assert_eq!(prompt(&h).group, 2);
+    h.send(Action::Passkey(PasskeyAction::Confirm));
+    let Some(Response::PasskeyCreated(_)) = peer.answer(id) else {
+        panic!("a created passkey");
+    };
+    let file = common::read_db(&path);
+    let vault = file.vault();
+    let made = vault.passkey_entries("login.example.org");
+    assert_eq!(made.len(), 1);
+    assert_eq!(vault.entry(made[0]).expect("entry").group(), g.work);
+
+    // without a choice the default group takes it
+    let mut create = create_request(None);
+    if let Request::PasskeyCreate(c) = &mut create {
+        c.user_name = "dana".into();
+        c.user_id = vec![8; 16];
+    }
+    let made = peer.ask_confirmed(&create);
+    assert!(matches!(made, Response::PasskeyCreated(_)), "{made:?}");
+    let file = common::read_db(&path);
+    let vault = file.vault();
+    let dana = vault
+        .passkey_entries("login.example.org")
+        .into_iter()
+        .filter_map(|id| vault.entry(id))
+        .find(|e| e.username() == "dana")
+        .expect("dana");
+    assert_eq!(dana.group(), g.mail);
+}
+
+#[test]
+fn the_window_offers_no_groups_for_the_use_of_a_passkey() {
+    let (h, link, _, pid, key) = passkey_setup();
+    let mut peer = Peer::open(&h, &link, 2, &pid, &key);
+    let id = peer.send(&get_request());
+    assert!(peer.answer(id).is_none());
+    let shown = prompt(&h);
+    assert_eq!(shown.operation, PasskeyOperation::Use);
+    assert!(shown.groups.is_empty());
+    h.send(Action::Passkey(PasskeyAction::SelectGroup(0)));
+    h.send(Action::Passkey(PasskeyAction::Cancel));
+    assert_eq!(
+        peer.answer(id),
+        Some(Response::Error(ErrorCode::NotAllowed))
+    );
+}
+
+#[test]
+fn a_group_chosen_in_the_window_and_then_deleted_gives_the_default_one() {
+    let (h, link, path, g, pid, key) = groups_setup(|g| Some(g.mail.to_string()));
+    let mut peer = Peer::open(&h, &link, 2, &pid, &key);
+    let id = peer.send(&create_request(None));
+    assert!(peer.answer(id).is_none());
+    h.send(Action::Passkey(PasskeyAction::SelectGroup(2)));
+    // the group goes to the recycle bin while the window is open
+    h.send(Action::Main(aegis_ui_api::MainAction::DeleteGroup(
+        aegis_ui_api::GroupId::from_bytes(*g.work.as_bytes()),
+    )));
+    assert!(h.ui.answer_top_dialog_with_role(aegis_ui_api::ChoiceRole::Destructive));
+    assert!(h.app(|a| a.has_unsaved_changes()) || h.app(|a| a.save_counts().1) > 0);
+    h.send(Action::Passkey(PasskeyAction::Confirm));
+    let Some(Response::PasskeyCreated(_)) = peer.answer(id) else {
+        panic!("a created passkey");
+    };
+    let file = common::read_db(&path);
+    let vault = file.vault();
+    let made = vault.passkey_entries("login.example.org");
+    assert_eq!(vault.entry(made[0]).expect("entry").group(), g.mail);
 }

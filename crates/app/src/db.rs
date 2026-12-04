@@ -263,6 +263,22 @@ impl Db {
         }
     }
 
+    /// How the root group is named where groups are listed by path: its own name, or else the
+    /// database's, or else the file's.
+    pub(crate) fn root_label(&self) -> String {
+        let vault = self.vault();
+        let own = vault.root().name();
+        if !own.trim().is_empty() {
+            return own.to_owned();
+        }
+        vault
+            .metadata()
+            .name()
+            .filter(|name| !name.trim().is_empty())
+            .map(str::to_owned)
+            .unwrap_or_else(|| file_stem(self.file.path()))
+    }
+
     pub(crate) fn header(&self, ctx: &Ctx, read_only: bool) -> ui::DatabaseHeader {
         let vault = self.vault();
         let name = vault

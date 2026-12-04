@@ -17,7 +17,8 @@
 //! custody: changes of the master key and of the encryption are refused with the app's message),
 //! `--locked` (the window gets `credentials_locked`: master password, key file and encryption are
 //! disabled in advance, D94/330), `--error` (the window starts with an error), `--dirty` (it starts with a change made),
-//! `--history-unlimited` (no history limit). The button with the key opens the window, as does
+//! `--history-unlimited` (no history limit), `--browser-group` (the entries saved from the browser go
+//! to `Email/Work`, step 6.20). The button with the key opens the window, as does
 //! `Ctrl+Shift+D`.
 //!
 //! The texts of this file are the app's own (copied for the keys the window draws), the rest of
@@ -70,6 +71,10 @@ fn text_of(key: TextKey, italian: bool) -> String {
         TextKey::DbName => ("Name", "Nome"),
         TextKey::DbDescription => ("Description", "Descrizione"),
         TextKey::DbDefaultUsername => ("Default user name", "Nome utente predefinito"),
+        TextKey::DbBrowserGroup => (
+            "Group for entries saved from the browser",
+            "Gruppo per le voci salvate dal browser",
+        ),
         TextKey::DbRecycleBinEnabled => ("Use the recycle bin", "Usa il cestino"),
         TextKey::DbHistoryMaxItems => ("Versions kept per entry", "Versioni conservate per voce"),
         TextKey::DbHistoryMaxSizeMib => (
@@ -141,6 +146,7 @@ struct Options {
     error: bool,
     dirty: bool,
     unlimited: bool,
+    browser_group: bool,
 }
 
 struct Demo {
@@ -160,6 +166,13 @@ impl Demo {
             name: "Family".to_owned(),
             description: "Shared passwords of the house".to_owned(),
             default_username: "luca".to_owned(),
+            browser_groups: vec![
+                "Family".to_owned(),
+                "Email".to_owned(),
+                "Email/Work".to_owned(),
+                "Shopping".to_owned(),
+            ],
+            browser_group: if options.browser_group { 2 } else { 0 },
             recycle_bin_enabled: true,
             history_max_items: (!options.unlimited).then_some(10),
             history_max_size_mib: (!options.unlimited).then_some(6),
@@ -409,6 +422,11 @@ impl FakeApp {
                     DatabaseSettingsAction::SetDefaultUsername(text) => {
                         draft.default_username = text;
                     }
+                    DatabaseSettingsAction::SetBrowserGroup(position) => {
+                        if position < draft.browser_groups.len() {
+                            draft.browser_group = position;
+                        }
+                    }
                     DatabaseSettingsAction::SetRecycleBinEnabled(on) => {
                         draft.recycle_bin_enabled = on;
                     }
@@ -512,6 +530,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         error: has("--error"),
         dirty: has("--dirty"),
         unlimited: has("--history-unlimited"),
+        browser_group: has("--browser-group"),
     });
     let gui = Gui::new()?;
     let app = Arc::new(FakeApp {

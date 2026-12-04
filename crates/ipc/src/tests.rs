@@ -11,8 +11,8 @@ use crate::encoding::{base64_decode, base64_encode, hex_decode_array, hex_encode
 use crate::frame::{FrameDecoder, FrameError, read_frame, write_frame};
 use crate::json::{MAX_DEPTH, ParseError, Value};
 use crate::message::{
-    EntryId, Event, Inbound, Login, MAX_FIELD_LEN, MAX_URL_LEN, MatchQuality, Request, Response,
-    Secret,
+    EntryId, Event, GroupId, GroupInfo, Inbound, Login, MAX_FIELD_LEN, MAX_URL_LEN, MatchQuality,
+    Request, Response, Secret,
 };
 use crate::session::{ClientSession, NewPairing, PairingStore, ServerAction, ServerSession};
 use crate::wire::Envelope;
@@ -356,6 +356,7 @@ fn secrets_are_not_printed() {
         title: None,
         username: "u".into(),
         password: s,
+        group: None,
     };
     assert!(!format!("{r:?}").contains("hunter2"));
 }
@@ -567,12 +568,22 @@ fn all_requests() -> Vec<Request> {
             title: Some("Example".into()),
             username: "mario@example.com".into(),
             password: Secret::from("p\"äss\\wörd\u{1}"),
+            group: None,
         },
+        Request::SaveLogin {
+            url: URL.into(),
+            title: None,
+            username: "mario".into(),
+            password: Secret::from("pw"),
+            group: Some(GROUP),
+        },
+        Request::GetGroups,
         Request::SaveLogin {
             url: URL.into(),
             title: None,
             username: String::new(),
             password: Secret::from(""),
+            group: None,
         },
         Request::UpdatePassword {
             url: URL.into(),
@@ -650,6 +661,19 @@ fn all_responses() -> Vec<Response> {
             expires_in: 17,
         },
         Response::Saved { entry: ENTRY },
+        Response::Groups {
+            groups: vec![
+                GroupInfo {
+                    group: GroupId([0; 16]),
+                    path: "Family".into(),
+                },
+                GroupInfo {
+                    group: GROUP,
+                    path: "Mail/W\u{f6}rk \"x\"".into(),
+                },
+            ],
+            default: GROUP,
+        },
         Response::PasswordChecked {
             entry: ENTRY,
             same: true,
@@ -734,6 +758,75 @@ fn request_decode_errors() {
     // Unknown fields are ignored.
     let (_, r) = Request::decode(br#"{"id":1,"type":"status","hint":{"a":[true]}}"#).unwrap();
     assert_eq!(r.unwrap(), Request::Status);
+}
+
+const GROUP: GroupId = GroupId([
+    0xfe, 0xdc, 0xba, 0x98, 0x76, 0x54, 0x32, 0x10, 0x0f, 0x1e, 0x2d, 0x3c, 0x4b, 0x5a, 0x69, 0x78,
+]);
+
+/// Step 6.20 (D137): `get_groups`, `groups` and the optional `group` of `save_login`.
+#[test]
+fn groups_wire_form() {
+    assert_eq!(
+        std::str::from_utf8(&Request::GetGroups.encode(3)).unwrap(),
+        r#"{"id":3,"type":"get_groups"}"#
+    );
+    let resp = Response::Groups {
+        groups: vec![
+            GroupInfo {
+                group: GroupId([0x11; 16]),
+                path: "Home".into(),
+            },
+            GroupInfo {
+                group: GROUP,
+                path: "Mail/Work".into(),
+            },
+        ],
+        default: GROUP,
+    };
+    assert_eq!(
+        std::str::from_utf8(&resp.encode(3)).unwrap(),
+        r#"{"id":3,"type":"groups","groups":[{"group":"11111111-1111-1111-1111-111111111111","path":"Home"},{"group":"fedcba98-7654-3210-0f1e-2d3c4b5a6978","path":"Mail/Work"}],"default":"fedcba98-7654-3210-0f1e-2d3c4b5a6978"}"#
+    );
+    let save = Request::SaveLogin {
+        url: "https://a.example/".into(),
+        title: None,
+        username: "u".into(),
+        password: Secret::from("pw"),
+        group: Some(GROUP),
+    };
+    assert_eq!(
+        std::str::from_utf8(&save.encode(4)).unwrap(),
+        r#"{"id":4,"type":"save_login","url":"https://a.example/","username":"u","password":"pw","group":"fedcba98-7654-3210-0f1e-2d3c4b5a6978"}"#
+    );
+    // an older extension sends no group: the app uses the default one
+    let (_, r) = Request::decode(
+        br#"{"id":1,"type":"save_login","url":"https://a/","username":"u","password":"p"}"#,
+    )
+    .unwrap();
+    assert!(matches!(r.unwrap(), Request::SaveLogin { group: None, .. }));
+    // a group that is not a UUID is `malformed`
+    for bad in [
+        r#""x""#,
+        "7",
+        r#""FEDCBA98-7654-3210-0F1E-2D3C4B5A6978""#,
+        "null",
+    ] {
+        let text = format!(
+            r#"{{"id":1,"type":"save_login","url":"https://a/","username":"u","password":"p","group":{bad}}}"#
+        );
+        let (_, r) = Request::decode(text.as_bytes()).unwrap();
+        assert_eq!(r.unwrap_err().code(), ErrorCode::Malformed, "{bad}");
+    }
+    // a `groups` answer without its default, or with a bad item, does not read
+    for bad in [
+        r#"{"id":1,"type":"groups","groups":[]}"#,
+        r#"{"id":1,"type":"groups","groups":[{"group":"x","path":"a"}],"default":"fedcba98-7654-3210-0f1e-2d3c4b5a6978"}"#,
+        r#"{"id":1,"type":"groups","groups":[{"group":"fedcba98-7654-3210-0f1e-2d3c4b5a6978"}],"default":"fedcba98-7654-3210-0f1e-2d3c4b5a6978"}"#,
+    ] {
+        assert!(Inbound::decode(bad.as_bytes()).is_err(), "{bad}");
+    }
+    assert_eq!(GroupId::from_text(&GROUP.to_text()), Some(GROUP));
 }
 
 #[test]
@@ -941,6 +1034,7 @@ fn ciphertext_hides_secrets() {
             title: None,
             username: "mario".into(),
             password: Secret::from("hunter2hunter2"),
+            group: None,
         })
         .unwrap();
     let text = String::from_utf8(frame.to_vec()).unwrap();
@@ -1370,6 +1464,7 @@ fn passkeys_over_an_encrypted_session() {
     let approval = Approval {
         user_verified: true,
         entry: None,
+        group: None,
     };
     let mut answer = |request: Request| {
         let (id, frame) = client.request(&request).unwrap();

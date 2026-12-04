@@ -28,8 +28,14 @@
 //
 // The app is not running: the bar says so once per browser session (D102/536, `unavailableOnce`); after
 // that such a proposal is dropped without a word.
+//
+// The group of a new login (step 6.20, D137): when the proposal becomes "save", the groups and the
+// database's default are asked of the app (`get_groups`) and kept with it. The bar offers them; the
+// answer names one by UUID, which must be one of those kept, else the save goes without a group (the
+// app's default). An older app answers `unknown_type`: no choice is offered, `save_login` carries no
+// group. On a page of another host the bar offers no groups either (as for the username, D108/612).
 
-import type { AnswerReply, CaptureForm, CaptureReply, ProposalReply, ProposalTarget, ProposalView, Push, ToBackground } from "./bridge.ts";
+import type { AnswerReply, CaptureForm, CaptureReply, ProposalGroup, ProposalReply, ProposalTarget, ProposalView, Push, ToBackground } from "./bridge.ts";
 import type { Link, Target, Where } from "./gateway.ts";
 import type { Event, Login, Request, Response } from "./message.ts";
 import { isAppUnavailable } from "./native.ts";
@@ -87,6 +93,9 @@ interface Pending {
   busy: boolean;
   stage: Stage;
   targets: ProposalTarget[];
+  /** "save": the groups the app offered, and its default (null: none offered). */
+  groups: ProposalGroup[];
+  defaultGroup: string | null;
   ready: Promise<void>;
   /** Whether this proposal may show "Aegis is not running" (asked once per proposal). */
   notice: Promise<boolean> | null;
@@ -132,7 +141,7 @@ export function savedUrl(url: string): string {
 function forAnotherSite(view: ProposalView): ProposalView | null {
   switch (view.kind) {
     case "save":
-      return { kind: "save", host: view.host, username: null };
+      return { kind: "save", host: view.host, username: null, groups: [], group: null };
     case "update": {
       const [only] = view.targets;
       if (view.targets.length !== 1 || !only) return null; // a choice without titles is no choice (question 620)
@@ -188,6 +197,8 @@ export class Proposals {
       busy: false,
       stage: "analysing",
       targets: [],
+      groups: [],
+      defaultGroup: null,
       ready: Promise.resolve(),
       notice: null,
       timer: null,
@@ -251,7 +262,7 @@ export class Proposals {
     let view: ProposalView;
     switch (p.stage) {
       case "save":
-        view = { kind: "save", host: p.host, username: p.username ?? "" };
+        view = { kind: "save", host: p.host, username: p.username ?? "", groups: p.groups, group: p.defaultGroup };
         break;
       case "update":
         view = { kind: "update", host: p.host, username: p.username, targets: p.targets };
@@ -292,7 +303,7 @@ export class Proposals {
     if (p.busy) return { state: "busy" };
     p.busy = true;
     try {
-      return message.answer === "unlock" ? await this.#unlock(p) : await this.#accept(p, message.entry);
+      return message.answer === "unlock" ? await this.#unlock(p) : await this.#accept(p, message.entry, message.group ?? null);
     } finally {
       p.busy = false;
     }
@@ -312,7 +323,7 @@ export class Proposals {
     return { state: "done" };
   }
 
-  async #accept(p: Pending, chosen: string | null): Promise<AnswerReply> {
+  async #accept(p: Pending, chosen: string | null, group: string | null): Promise<AnswerReply> {
     if (p.stage === "locked") return { state: "locked" };
     if (p.stage === "app_unavailable" || p.stage === "error") return { state: p.stage };
     const { password } = p;
@@ -322,6 +333,8 @@ export class Proposals {
       if (p.username === null) return { state: "gone" };
       // Only what the entry keeps (D108/613): the app trims the URL too, this keeps the rest off the pipe.
       request = { type: "save_login", url: savedUrl(p.url), username: p.username, password };
+      // only a group the app offered for this proposal; the default needs no field
+      if (group !== null && group !== p.defaultGroup && p.groups.some((g) => g.group === group)) request.group = group;
     } else {
       const entry = chosen ?? (p.targets.length === 1 ? (p.targets[0]?.entry ?? null) : null);
       if (entry === null || !p.targets.some((t) => t.entry === entry)) return { state: "error" };
@@ -469,6 +482,7 @@ export class Proposals {
       p.username = username;
       candidates = logins.filter((l) => sameUser(l.username, username));
       if (candidates.length === 0) {
+        await this.#loadGroups(link, p);
         p.stage = "save";
         return;
       }
@@ -492,6 +506,20 @@ export class Proposals {
     }
     p.targets = candidates.slice(0, MAX_TARGETS).map((l) => ({ entry: l.entry, title: l.title, username: l.username }));
     p.stage = "update";
+  }
+
+  /** The groups for a new login (step 6.20). Any failure (an older app: `unknown_type`) leaves no choice. */
+  async #loadGroups(link: Link, p: Pending): Promise<void> {
+    p.groups = [];
+    p.defaultGroup = null;
+    try {
+      const response = await link.request({ type: "get_groups" });
+      if (response.type !== "groups" || !response.groups.some((g) => g.group === response.default)) return;
+      p.groups = response.groups.map((g) => ({ group: g.group, path: g.path }));
+      p.defaultGroup = response.default;
+    } catch {
+      // no choice: the app's default
+    }
   }
 
   /** The username of the first step: the one submitted there, or else the one of the entry chosen with Aegis. */

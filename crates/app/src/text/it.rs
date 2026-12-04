@@ -216,6 +216,7 @@ pub(super) fn label(key: TextKey) -> &'static str {
         DbName => "Nome",
         DbDescription => "Descrizione",
         DbDefaultUsername => "Nome utente predefinito",
+        DbBrowserGroup => "Gruppo per le voci salvate dal browser",
         DbRecycleBinEnabled => "Usa il cestino",
         DbHistoryMaxItems => "Versioni conservate per voce",
         DbHistoryMaxSizeMib => "Dimensione della cronologia per voce (MiB)",
@@ -243,6 +244,7 @@ pub(super) fn label(key: TextKey) -> &'static str {
         PasskeyNone => "Nessuna passkey",
         PasskeyUnreadable => "Passkey incompleta",
         PasskeyPromptHint => "Invio conferma, Esc annulla",
+        PasskeyPromptGroup => "Gruppo",
     }
 }
 

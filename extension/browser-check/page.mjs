@@ -175,7 +175,7 @@ export class Page {
     };
     for (const [host, parent] of hosts) {
       const sr = host.shadowRoots[0];
-      const h = { tag: host.localName, parent: parent?.localName ?? null, popover: attr(host, "popover"), mode: sr.shadowRootType, icons: [], items: [], menu: null, site: null, bar: null, buttons: [] };
+      const h = { tag: host.localName, parent: parent?.localName ?? null, popover: attr(host, "popover"), mode: sr.shadowRootType, icons: [], items: [], menu: null, site: null, bar: null, buttons: [], select: null };
       const jobs = [];
       walk(sr, (n) => {
         if (n.nodeType !== 1) return;
@@ -186,6 +186,8 @@ export class Page {
         else if (cls.includes("menu")) jobs.push(box(n).then((b) => (h.menu = { ...b, text: text(n) })));
         else if (cls.includes("site")) h.site = text(n);
         else if (cls.includes("bar")) jobs.push(box(n).then((b) => (h.bar = { ...b, text: text(n) })));
+        // the list of groups of the save bar (step 6.20): its options' texts and its node, to focus it
+        else if (n.localName === "select") jobs.push(box(n).then((b) => (h.select = { ...b, backendNodeId: n.backendNodeId, options: (n.children ?? []).filter((c) => c.localName === "option").map(text) })));
         else if (n.localName === "button") jobs.push(box(n).then((b) => h.buttons.push({ ...b, text: text(n), primary: cls.includes("primary") })));
       });
       await Promise.all(jobs);

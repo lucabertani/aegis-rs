@@ -74,6 +74,12 @@ pub struct DatabaseSettings {
     pub description: String,
     /// User name proposed for new entries.
     pub default_username: String,
+    /// The groups an entry saved from the browser can go to, by readable path, root first (the
+    /// recycle bin is not offered; step 6.20, D137).
+    pub browser_groups: Vec<String>,
+    /// The position in [`browser_groups`](Self::browser_groups) of the default group for the
+    /// entries saved from the browser.
+    pub browser_group: usize,
     /// Deleted entries go to the recycle bin.
     pub recycle_bin_enabled: bool,
     /// Maximum history versions per entry; `None` for no limit.

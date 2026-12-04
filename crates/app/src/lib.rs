@@ -12,6 +12,7 @@
 
 mod app;
 mod browser;
+mod browser_group;
 mod columns;
 mod convert;
 mod crypto;
@@ -41,6 +42,7 @@ mod watch;
 
 pub use app::{App, AppConfig, State, Timer};
 pub use browser::{BROWSERS_FILE_NAME, PairingStorage, StdPairingStorage, write_pairings};
+pub use browser_group::BROWSER_GROUP_KEY;
 pub use event::{Event, JobDone};
 pub use services::{
     Clock, Files, Job, KEY_CUSTODY_FILE_NAME, MAX_KEY_CUSTODY_FILE_BYTES, MAX_SETTINGS_FILE_BYTES,

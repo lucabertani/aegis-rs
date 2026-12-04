@@ -24,6 +24,10 @@
 // window opens on the screen for about two seconds and is answered as the user would. The normal program, and the
 // bridge program the browser starts, are built without that feature (point B checks that the normal one has none of it).
 //
+// Step 6.20 (D137): the copy also gets the groups "E2E Default" (the group for the entries saved from the browser) and
+// "E2E Chosen"; point 13 saves a login and creates a passkey into a group chosen in the bar / in the window ("group N" in
+// the answer file) and checks in the FILE which group each entry went to.
+//
 // Nothing here touches %APPDATA%\Aegis, a real database, the registry or a real profile.
 
 import { spawn, spawnSync } from "node:child_process";
@@ -116,16 +120,24 @@ async function answering(prep, text, fn) {
   }
 }
 
-/** The passkeys the database FILE holds for localhost, as [{user, id}] in database order (what the app really wrote). */
+/** The passkeys the database FILE holds for localhost, as [{user, id, group}] in database order (what the app really wrote). */
 function dbPasskeys(prep) {
   const out = run(COUNT, [prep.db, DB_PASSWORD, "localhost"]);
   return out
     .split(/\r?\n/)
     .filter(Boolean)
     .map((l) => {
-      const [user, id] = l.split(" ");
-      return { user, id };
+      const [user, id, ...group] = l.split(" ");
+      return { user, id, group: group.join(" ") };
     });
+}
+
+/** The group (name) of the entry with user name `user` in the database FILE (step 6.20), or null. */
+function dbLoginGroup(prep, user) {
+  const line = run(COUNT, [prep.db, DB_PASSWORD, "--logins"])
+    .split(/\r?\n/)
+    .find((l) => l.startsWith(user + " "));
+  return line === undefined ? null : line.slice(user.length + 1);
 }
 
 /** A folder with a copy of the database, its key custody, an approved browser and a start in the tray. */
@@ -135,7 +147,7 @@ function prepare(port) {
   const data = join(root, "data");
   const pairingFile = join(root, "pairing.txt");
   copyFileSync(DB, db);
-  run(SEED, [data, db, DB_PASSWORD, "--add-login", "http://localhost:" + port + "/", LOGIN_USER, LOGIN_PASSWORD]);
+  run(SEED, [data, db, DB_PASSWORD, "--add-login", "http://localhost:" + port + "/", LOGIN_USER, LOGIN_PASSWORD, "--browser-groups"]);
   run(CLIENT, ["seed", data, pairingFile]);
   appendFileSync(join(data, "settings.conf"), "start_minimized = true\n");
   const [id, key] = readFileSync(pairingFile, "utf8").trim().split(" ");
@@ -424,6 +436,65 @@ async function scenario(name) {
       }
       const good = out.length === 2 && out.every((o) => o.got.ok && o.got.ours && o.got.id === o.want.id && o.got.userHandle === o.handle);
       point(12, "several passkeys of the same site: the account chosen in the window signs (credential id and user handle are its own)", list.length >= 3 && good, JSON.stringify({ list, out }));
+    });
+
+    // 13. Step 6.20: the group of a new login (bar) and of a new passkey (window).
+    await guarded(13, "groups", async () => {
+      const submit = async (newUser) => {
+        const p = await Page.open(b.cdp, origin + "/classic-form.html");
+        await typeInto(p, "#u", newUser);
+        await typeInto(p, "#p", "E2e-Group-Pass-1234");
+        const btn = await centre(p, "button[type=submit]");
+        await p.mouse(btn[0], btn[1]);
+        const bar = await overlayWhere(p, (h) => h.bar !== null && h.select !== null, 8000);
+        return { p, bar };
+      };
+      const saveWith = async (p, bar) => {
+        const save = bar.buttons.find((x) => x.primary);
+        await p.mouse(save.x, save.y);
+        await until(async () => !(await p.overlay()).some((h) => h.bar), 5000);
+        await p.close();
+      };
+      // a) the list in the bar: the default selected, the user moves to "E2E Chosen" with the keyboard
+      const chosenUser = "grouped-" + process.pid + "@e2e.test";
+      const a = await submit(chosenUser);
+      if (!a.bar) {
+        await a.p.close();
+        return point(13, "groups: the save bar has a list of groups", false, "no bar with a list");
+      }
+      const options = a.bar.select.options;
+      const from = options.indexOf("E2E Default");
+      const to = options.indexOf("E2E Chosen");
+      await a.p.send("DOM.focus", { backendNodeId: a.bar.select.backendNodeId });
+      for (let i = from; i < to; i++) await a.p.key("ArrowDown", { code: "ArrowDown", vk: 40 });
+      for (let i = from; i > to; i--) await a.p.key("ArrowUp", { code: "ArrowUp", vk: 38 });
+      await saveWith(a.p, a.bar);
+      // b) the list left as it is: the database's default
+      const defaultUser = "default-" + process.pid + "@e2e.test";
+      const d = await submit(defaultUser);
+      if (d.bar) await saveWith(d.p, d.bar);
+      else await d.p.close();
+      // c) a passkey into the group chosen in the window ("group N"), d) one with the default
+      const pc = await passkeyPage(b, origin);
+      const c = await answering(prep, "group " + to + "\nconfirm", () =>
+        createPasskey(pc, "createOptions({ user: { id: new Uint8Array([4, 4]), name: 'grouped@check.test', displayName: 'Grouped' } })"),
+      );
+      await pc.close();
+      const pd = await passkeyPage(b, origin);
+      const dd = await answering(prep, "confirm", () =>
+        createPasskey(pd, "createOptions({ user: { id: new Uint8Array([4, 5]), name: 'default@check.test', displayName: 'Default' } })"),
+      );
+      await pd.close();
+      // a login is written to the file with the next save: the creation of a passkey saves the database
+      const chosenGroup = dbLoginGroup(prep, chosenUser);
+      point("13a", "save a login into the group chosen in the bar's list (" + options.length + " groups, from " + from + " to " + to + ")", from >= 0 && to >= 0 && chosenGroup === "E2E Chosen", JSON.stringify({ options, from, to, chosenGroup }));
+      const defaultGroup = dbLoginGroup(prep, defaultUser);
+      point("13b", "save a login with the list left on the default: the group set in the database settings", defaultGroup === "E2E Default", JSON.stringify({ defaultGroup }));
+      const list = dbPasskeys(prep);
+      const groupOf = (user) => list.find((x) => x.user === user)?.group ?? null;
+      point("13c", "a passkey created into the group chosen in the window (answer: group " + to + ")", c.ok && c.ours && groupOf("grouped@check.test") === "E2E Chosen", JSON.stringify({ c: c.ok, list }));
+      point("13d", "a passkey created with the window's default: the database's default group", dd.ok && groupOf("default@check.test") === "E2E Default", JSON.stringify({ d: dd.ok, list }));
+      point(13, "groups: login and passkey saved into the chosen group, or else the default", chosenGroup === "E2E Chosen" && defaultGroup === "E2E Default" && groupOf("grouped@check.test") === "E2E Chosen" && groupOf("default@check.test") === "E2E Default");
     });
 
     // 7. The app is in the tray: the database is parked 30 s after the last request.
