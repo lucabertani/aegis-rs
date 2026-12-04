@@ -7,10 +7,12 @@ import { Skin } from "skin.slint";
 import { Tooltip, Tips } from "button.slint";
 
 export component TipLayer inherits Rectangle {
+    // true while a dialog is open over the window: no tooltip is drawn over it
+    in property <bool> blocked: false;
     init => {
         Tips.layer = true;
     }
-    if Tips.shown && Tips.text != "": Tooltip {
+    if Tips.shown && !root.blocked && Tips.text != "": Tooltip {
         text: Tips.text;
         property <length> margin: Skin.space-s;
         x: max(self.margin, min(Tips.x + (Tips.width - self.width) / 2,

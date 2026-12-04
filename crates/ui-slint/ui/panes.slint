@@ -575,21 +575,35 @@ export component DetailPane inherits Rectangle {
                                     }
                                 }
                             }
-                            for other[index] in root.detail.other-urls: DetailField {
-                                label: root.t.url;
-                                value: other;
-                                if !root.detail.viewing-version: SmallButton {
-                                    icon: IconName.external-link;
-                                    tooltip: root.t.open-url;
-                                    clicked => {
-                                        root.command(Cmd.open-other-url, index);
-                                    }
+                            // the other URLs: one label, then a row for each address
+                            if root.detail.other-urls.length > 0: VerticalLayout {
+                                spacing: Skin.space-xs;
+                                SectionHeader {
+                                    text: root.t.other-urls;
                                 }
-                                if !root.detail.viewing-version: SmallButton {
-                                    icon: IconName.copy;
-                                    tooltip: root.t.copy;
-                                    clicked => {
-                                        root.command(Cmd.copy-other-url, index);
+                                for other[index] in root.detail.other-urls: HorizontalLayout {
+                                    spacing: Skin.space-xs;
+                                    Text {
+                                        horizontal-stretch: 1;
+                                        text: other;
+                                        color: Skin.text;
+                                        font-size: Skin.font-size;
+                                        wrap: word-wrap;
+                                        vertical-alignment: center;
+                                    }
+                                    if !root.detail.viewing-version: SmallButton {
+                                        icon: IconName.external-link;
+                                        tooltip: root.t.open-url;
+                                        clicked => {
+                                            root.command(Cmd.open-other-url, index);
+                                        }
+                                    }
+                                    if !root.detail.viewing-version: SmallButton {
+                                        icon: IconName.copy;
+                                        tooltip: root.t.copy;
+                                        clicked => {
+                                            root.command(Cmd.copy-other-url, index);
+                                        }
                                     }
                                 }
                             }

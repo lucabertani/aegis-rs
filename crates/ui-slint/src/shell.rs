@@ -532,6 +532,7 @@ fn labels(catalog: &Catalog) -> Labels {
         username: label(catalog, TextKey::FieldUsername),
         password: label(catalog, TextKey::FieldPassword),
         url: label(catalog, TextKey::FieldUrl),
+        other_urls: label(catalog, TextKey::FieldOtherUrls),
         notes: label(catalog, TextKey::FieldNotes),
         tags: label(catalog, TextKey::FieldTags),
         expires: label(catalog, TextKey::FieldExpiry),

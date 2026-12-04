@@ -205,6 +205,7 @@ export component MainWindow inherits ThemedWindow {
         root.give-back-the-keyboard();
     }
     changed prompt-open => {
+        Tips.shown = false;
         root.give-back-the-keyboard();
     }
     // the settings window closed: the keyboard goes back to where it was
@@ -679,6 +680,7 @@ export component MainWindow inherits ThemedWindow {
 
     // the tooltips of the icon buttons, over everything
     TipLayer {
+        blocked: root.dialog-open || root.prompt-open;
         x: 0px;
         y: 0px;
         width: root.width;
