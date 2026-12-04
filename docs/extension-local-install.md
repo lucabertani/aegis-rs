@@ -36,3 +36,15 @@ After a rebuild, press the reload button of the extension in `chrome://extension
 The bar that offers to save or update a login has a **Never for this site** button. The sites chosen that way are listed
 in the toolbar popup, each with a **Remove** button. The list holds host names only (with the port when there is one) and
 lives in the extension's own IndexedDB, next to the pairing key.
+
+## Firefox (signed package)
+
+Firefox release accepts only signed extensions. The Firefox build is signed privately on addons.mozilla.org with the
+user's own developer account, on the `unlisted` channel: the add-on is not listed or searchable on AMO (step 8.2, D132).
+
+- Signed package: `extension/dist/signed/aegis-<version>-firefox-signed.xpi` (not in git).
+- Install: drag the `.xpi` onto a Firefox window, or `about:addons` → gear menu → **Install Add-on From File…**.
+- The id stays `aegis@aegis.local`, the one the native host registration expects.
+- To sign again: raise `version` in the manifest (AMO refuses a version it already has), `npm run build`, then
+  `web-ext sign --channel=unlisted --source-dir dist/firefox --artifacts-dir dist/signed` with the account's API key
+  and secret in `WEB_EXT_API_KEY` / `WEB_EXT_API_SECRET` (never in the repository).
