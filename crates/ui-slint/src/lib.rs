@@ -307,6 +307,52 @@ mod tests {
         &rest[..end]
     }
 
+    /// D136: the tooltip of an icon button is drawn by a layer that is the last thing of the main
+    /// window, so no pane drawn after the button can cover it; a window without the layer keeps
+    /// the tooltip below the button.
+    #[test]
+    fn the_tooltips_of_the_main_window_are_drawn_over_everything() {
+        let main = include_str!("../ui/main.slint");
+        let window = component(main, "MainWindow");
+        let layer = window.rfind("TipLayer {").expect("the tooltip layer");
+        let dialog = window
+            .rfind("if root.prompt-open: ChoiceDialog")
+            .expect("the last dialog");
+        assert!(
+            layer > dialog,
+            "the layer comes after every screen and dialog"
+        );
+        assert!(
+            !window[layer..].contains("ChoiceDialog") && !window[layer..].contains("Screen {"),
+            "nothing is drawn after the layer"
+        );
+        let tiplayer = include_str!("../ui/tiplayer.slint");
+        assert!(tiplayer.contains("Tips.layer = true;"));
+        // the bubble stays inside the window, and goes above the button when there is no room below
+        assert!(tiplayer.contains("root.width - self.width - self.margin"));
+        assert!(tiplayer.contains("Tips.y - Skin.space-s - self.height"));
+        let button = include_str!("../ui/button.slint");
+        let icon_button = component(button, "IconButton");
+        assert!(icon_button.contains("if root.tip-wanted && !Tips.layer: Tooltip {"));
+        assert!(icon_button.contains("Tips.shown = true;"));
+    }
+
+    /// D136: every row of the entry list takes the column widths of the header, so they cannot
+    /// differ from row to row.
+    #[test]
+    fn the_rows_and_the_header_of_the_entry_list_share_the_column_widths() {
+        let panes = include_str!("../ui/panes.slint");
+        let entries = component(panes, "EntriesPane");
+        assert!(entries.contains("width-title <=> root.col-title;"));
+        for property in ["root.col-title", "root.col-username", "root.col-third"] {
+            assert!(entries.matches(property).count() >= 2, "{property}");
+        }
+        assert!(
+            !entries.contains("horizontal-stretch: 38;"),
+            "no proportional columns"
+        );
+    }
+
     #[test]
     fn the_arrows_of_a_number_box_are_out_of_the_tab_order_and_the_keys_still_work() {
         let fields = include_str!("../ui/fields.slint");

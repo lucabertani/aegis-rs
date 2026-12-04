@@ -6,7 +6,7 @@ import { Skin } from "skin.slint";
 import { Icon, IconName } from "icon.slint";
 import { Button, ButtonKind, IconButton } from "button.slint";
 import { Label, SecondaryLabel, SectionHeader, Separator } from "text.slint";
-import { ListRow, TreeRow } from "lists.slint";
+import { ListRow, TreeRow, ColumnHeader } from "lists.slint";
 import { Badge, TagChip, EmptyState, Tone, CountdownBar } from "feedback.slint";
 import { ListView, ScrollView } from "std-widgets.slint";
 import {
@@ -193,6 +193,14 @@ export component EntriesPane inherits Rectangle {
     in property <bool> searching: false;
     in property <Labels> t;
     in property <CommandFlags> can;
+    // widths of the three text columns: the app's (D136); a drag of a grip changes them here at
+    // once and `columns-changed` tells the app
+    in-out property <length> col-title: 150px;
+    in-out property <length> col-username: 120px;
+    in-out property <length> col-third: 180px;
+    callback columns-changed(int, int, int);
+    // a double click on the grip after column 0, 1 or 2
+    callback column-fit(int);
     out property <bool> focused: scope.has-focus;
     // changes when the list shows another set of rows (another group, a search): it goes back
     // to the top, then to the selection
@@ -280,35 +288,20 @@ export component EntriesPane inherits Rectangle {
                     }
                 }
                 Separator { }
-                // the column titles, aligned with the cells of the rows below
-                HorizontalLayout {
-                    height: 24px;
-                    padding-left: Skin.space-m;
-                    padding-right: Skin.space-m;
-                    spacing: Skin.space-m;
-                    Rectangle {
-                        width: Skin.icon-size;
+                // the column titles and the grips that resize the columns
+                ColumnHeader {
+                    title-text: root.t.title;
+                    username-text: root.t.username;
+                    third-text: root.searching ? root.t.groups : root.t.url;
+                    width-title <=> root.col-title;
+                    width-username <=> root.col-username;
+                    width-third <=> root.col-third;
+                    released => {
+                        root.columns-changed(round(root.col-title / 1px), round(root.col-username / 1px),
+                            round(root.col-third / 1px));
                     }
-                    SectionHeader {
-                        preferred-width: 0px;
-                        min-width: 0px;
-                        horizontal-stretch: 38;
-                        vertical-alignment: center;
-                        text: root.t.title;
-                    }
-                    SectionHeader {
-                        preferred-width: 0px;
-                        min-width: 0px;
-                        horizontal-stretch: 30;
-                        vertical-alignment: center;
-                        text: root.t.username;
-                    }
-                    SectionHeader {
-                        preferred-width: 0px;
-                        min-width: 0px;
-                        horizontal-stretch: 32;
-                        vertical-alignment: center;
-                        text: root.searching ? root.t.groups : root.t.url;
+                    fit(column) => {
+                        root.column-fit(column);
                     }
                 }
                 Separator { }
@@ -317,7 +310,7 @@ export component EntriesPane inherits Rectangle {
                     list := ListView {
                         width: parent.width;
                         height: parent.height;
-                        for row[index] in root.rows: ListRow {
+                        for row[index] in root.rows: lr := ListRow {
                             selected: index == root.selected;
                             list-focused: scope.has-focus;
                             glyph: row.glyph;
@@ -330,28 +323,38 @@ export component EntriesPane inherits Rectangle {
                                 scope.focus();
                                 root.row-activated(index);
                             }
-                            Label {
-                                preferred-width: 0px;
-                        min-width: 0px;
-                        horizontal-stretch: 38;
-                                text: row.title;
-                                color: (row.expired && index != root.selected) ? Skin.danger
-                                    : (row.in-bin && index != root.selected) ? Skin.text-secondary
-                                    : parent.text-color;
-                            }
-                            Label {
-                                preferred-width: 0px;
-                        min-width: 0px;
-                        horizontal-stretch: 30;
-                                text: row.username;
-                                color: parent.secondary-color;
-                            }
-                            Label {
-                                preferred-width: 0px;
-                        min-width: 0px;
-                        horizontal-stretch: 32;
-                                text: row.third;
-                                color: parent.secondary-color;
+                            // the cells have the widths of the header, the same for every row; the
+                            // last one takes what is left
+                            Rectangle {
+                                horizontal-stretch: 1;
+                                min-width: 0px;
+                                clip: true;
+                                Label {
+                                    x: 0px;
+                                    width: root.col-title;
+                                    height: parent.height;
+                                    vertical-alignment: center;
+                                    text: row.title;
+                                    color: (row.expired && index != root.selected) ? Skin.danger
+                                        : (row.in-bin && index != root.selected) ? Skin.text-secondary
+                                        : lr.text-color;
+                                }
+                                Label {
+                                    x: root.col-title + Skin.space-m;
+                                    width: root.col-username;
+                                    height: parent.height;
+                                    vertical-alignment: center;
+                                    text: row.username;
+                                    color: lr.secondary-color;
+                                }
+                                Label {
+                                    x: root.col-title + root.col-username + 2 * Skin.space-m;
+                                    width: max(0px, min(root.col-third, parent.width - self.x));
+                                    height: parent.height;
+                                    vertical-alignment: center;
+                                    text: row.third;
+                                    color: lr.secondary-color;
+                                }
                             }
                         }
                     }

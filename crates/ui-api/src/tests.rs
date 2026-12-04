@@ -33,6 +33,7 @@ fn main_window(revision: u64) -> MainWindow {
         },
         detail: None,
         focus: Pane::Entries,
+        columns: Default::default(),
     }
 }
 

@@ -1,0 +1,22 @@
+// The layer that draws the tooltip of the icon buttons over everything else in a window (D136).
+// Put it as the last child of the window, covering it: it takes no input. An icon button writes
+// its tooltip and its place in `Tips` (button.slint) and this layer draws the bubble below it, or
+// above it when there is no room below, and always inside the window.
+
+import { Skin } from "skin.slint";
+import { Tooltip, Tips } from "button.slint";
+
+export component TipLayer inherits Rectangle {
+    init => {
+        Tips.layer = true;
+    }
+    if Tips.shown && Tips.text != "": Tooltip {
+        text: Tips.text;
+        property <length> margin: Skin.space-s;
+        x: max(self.margin, min(Tips.x + (Tips.width - self.width) / 2,
+            root.width - self.width - self.margin));
+        y: (Tips.y + Tips.height + Skin.space-s + self.height + self.margin <= root.height)
+            ? Tips.y + Tips.height + Skin.space-s
+            : max(self.margin, Tips.y - Skin.space-s - self.height);
+    }
+}

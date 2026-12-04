@@ -808,6 +808,7 @@ impl Demo {
             list: self.list(),
             detail: self.detail(),
             focus: Pane::Entries,
+            columns: Default::default(),
         }));
         if editor {
             snapshot.editor = self.editor();

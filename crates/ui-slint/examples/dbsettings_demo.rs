@@ -259,6 +259,7 @@ impl Demo {
             },
             detail: None,
             focus: Pane::Entries,
+            columns: Default::default(),
         }));
         snapshot.database_settings = self.draft.clone().map(Box::new);
         snapshot

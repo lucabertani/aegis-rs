@@ -4,10 +4,10 @@
 use std::sync::Arc;
 
 use crate::{
-    AboutScreen, Appearance, Catalog, DatabaseHeader, DatabaseSettings, Dialog, EntryDetail,
-    EntryEditor, EntryId, EntryList, FieldId, GroupId, GroupTree, IconTable, MainWindow, Notice,
-    Pane, PasskeyPrompt, QuickSearch, RowOrder, SecretText, SettingsWindow, UnlockScreen,
-    VersionId,
+    AboutScreen, Appearance, Catalog, ColumnWidths, DatabaseHeader, DatabaseSettings, Dialog,
+    EntryDetail, EntryEditor, EntryId, EntryList, FieldId, GroupId, GroupTree, IconTable,
+    MainWindow, Notice, Pane, PasskeyPrompt, QuickSearch, RowOrder, SecretText, SettingsWindow,
+    UnlockScreen, VersionId,
 };
 
 /// Whether a database is unlocked.
@@ -157,6 +157,10 @@ impl Snapshot {
                 main.search_query = query;
                 main.list.selected = selected;
             }
+            StateUpdate::Columns(columns) => match self.main.as_deref_mut() {
+                Some(main) => main.columns = columns,
+                None => return false,
+            },
             StateUpdate::SelectedEntry(selected) => match self.main.as_deref_mut() {
                 Some(main) => main.list.selected = selected,
                 None => return false,
@@ -235,6 +239,8 @@ pub enum StateUpdate {
         /// The selected entry.
         selected: Option<EntryId>,
     },
+    /// The column widths of the entry list changed.
+    Columns(ColumnWidths),
     /// Selection changed.
     SelectedEntry(Option<EntryId>),
     /// Detail pane changed.

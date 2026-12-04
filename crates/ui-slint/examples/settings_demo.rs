@@ -186,6 +186,7 @@ impl Demo {
             },
             detail: None,
             focus: Pane::Entries,
+            columns: Default::default(),
         }
     }
 
