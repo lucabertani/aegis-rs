@@ -125,6 +125,7 @@ fn removing_the_passkey_asks_first_and_keeps_the_rest_of_the_entry() {
     assert!(d.passkeys.is_empty());
     assert_eq!(d.title, "GitHub (Passkey)");
     assert_eq!(d.fields.len(), 1, "the ordinary field stays");
+    assert!(d.tags.is_empty(), "the Passkey tag goes with the passkey");
     assert!(h.snapshot().main.unwrap().header.unsaved || h.ui.notice().is_some());
 
     h.send(Action::App(AppAction::Save));
@@ -135,6 +136,51 @@ fn removing_the_passkey_asks_first_and_keeps_the_rest_of_the_entry() {
         .expect("entry");
     assert!(!entry.has_passkey());
     assert!(entry.custom_fields().all(|f| !f.is_passkey()));
+    assert!(entry.tags().is_empty());
+    assert_eq!(entry.title(), "GitHub (Passkey)");
+}
+
+#[test]
+fn removing_the_passkey_keeps_the_other_tags_and_is_one_undoable_change() {
+    let h = Harness::new();
+    let path = make_db(&h.dir, "tags.kdbx", common::PASSWORD, |vault| {
+        let root = vault.root().id();
+        let key = PasskeyKey::generate().expect("key");
+        let entry = vault
+            .create_passkey_entry(
+                root,
+                "webauthn.io (Passkey)",
+                "https://webauthn.io",
+                &NewPasskey {
+                    relying_party: "webauthn.io",
+                    username: "u",
+                    credential_id: CREDENTIAL_ID,
+                    user_handle: b"handle-0001",
+                    key: &key,
+                },
+                "Passkey",
+            )
+            .expect("passkey entry");
+        vault.add_tag(entry, "altra").expect("tag");
+    });
+    h.open(&path);
+    select(&h, "webauthn.io (Passkey)");
+    let id = detail(&h).passkeys[0].id;
+    h.send(Action::Main(MainAction::DeletePasskey(id)));
+    assert!(h.ui.answer_top_dialog_with_role(ChoiceRole::Destructive));
+    h.check_sync();
+    let d = detail(&h);
+    assert!(d.passkeys.is_empty());
+    assert_eq!(d.tags, ["altra"]);
+    assert_eq!(d.title, "webauthn.io (Passkey)");
+    h.send(Action::App(AppAction::Save));
+    let file = read_db(&path);
+    let vault = file.vault();
+    let entry = vault
+        .entry(vault_entry(vault, "webauthn.io (Passkey)"))
+        .expect("entry");
+    assert!(!entry.has_passkey());
+    assert_eq!(entry.tags(), ["altra"]);
 }
 
 fn vault_entry(vault: &aegis_core::vault::Vault, title: &str) -> aegis_core::vault::EntryId {

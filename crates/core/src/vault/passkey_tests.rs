@@ -395,7 +395,7 @@ fn refused_passkeys_change_nothing() {
 }
 
 #[test]
-fn remove_passkey_removes_every_passkey_field_and_keeps_the_tag() {
+fn remove_passkey_removes_every_passkey_field_and_the_default_tag() {
     let mut v = new_vault();
     let root = root(&v);
     let key = rfc6979_key();
@@ -417,8 +417,77 @@ fn remove_passkey_removes_every_passkey_field_and_keeps_the_tag() {
     assert!(!view.has_passkey());
     assert!(passkey_fields(&view).is_empty());
     assert_eq!(view.unprotected_field("Notes field"), Some("kept"));
-    assert_eq!(view.tags(), ["Passkey"]);
+    assert!(view.tags().is_empty());
     assert_eq!(v.remove_passkey(entry), Ok(false));
+}
+
+#[test]
+fn remove_passkey_keeps_other_tags_and_the_title_in_one_change() {
+    let mut v = new_vault();
+    let root = root(&v);
+    let key = rfc6979_key();
+    let entry = v
+        .create_passkey_entry(
+            root,
+            "webauthn.io (Passkey)",
+            "https://webauthn.io",
+            &new_passkey(&key, &[1]),
+            DEFAULT_PASSKEY_TAG,
+        )
+        .unwrap();
+    v.add_tag(entry, "altra").unwrap();
+    let history = v.entry(entry).unwrap().history_count();
+    assert_eq!(v.remove_passkey(entry), Ok(true));
+    let view = v.entry(entry).unwrap();
+    assert_eq!(view.tags(), ["altra"]);
+    assert_eq!(view.title(), "webauthn.io (Passkey)");
+    assert!(passkey_fields(&view).is_empty());
+    assert_eq!(view.history_count(), history + 1);
+    assert!(v.has_unsaved_changes());
+}
+
+#[test]
+fn remove_passkey_without_the_tag_works() {
+    let mut v = new_vault();
+    let root = root(&v);
+    let key = rfc6979_key();
+    let entry = v
+        .create_passkey_entry(
+            root,
+            "P",
+            "https://example.com",
+            &new_passkey(&key, &[1]),
+            "Altro",
+        )
+        .unwrap();
+    assert_eq!(v.remove_passkey(entry), Ok(true));
+    let view = v.entry(entry).unwrap();
+    assert_eq!(view.tags(), ["Altro"]);
+    assert!(!view.has_passkey());
+}
+
+#[test]
+fn removed_passkey_and_tag_stay_removed_after_a_save() {
+    let mut v = new_vault();
+    let root = root(&v);
+    let key = rfc6979_key();
+    let entry = v
+        .create_passkey_entry(
+            root,
+            "P (Passkey)",
+            "https://example.com",
+            &new_passkey(&key, &[1]),
+            DEFAULT_PASSKEY_TAG,
+        )
+        .unwrap();
+    v.add_tag(entry, "altra").unwrap();
+    assert_eq!(v.remove_passkey(entry), Ok(true));
+    let back = reopen(&mut v);
+    let view = back.entry(entry).unwrap();
+    assert!(!view.has_passkey());
+    assert!(passkey_fields(&view).is_empty());
+    assert_eq!(view.tags(), ["altra"]);
+    assert_eq!(view.title(), "P (Passkey)");
 }
 
 #[test]
