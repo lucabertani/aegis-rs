@@ -18,7 +18,7 @@ use std::time::{Duration, Instant};
 use aegis_ui_api::{
     Action, ActionSink, AppAction, AttachmentId, Catalog, CustomIconId, EditorTarget, EntryEditor,
     EntryId, FieldId, Frontend, IconTable, MainAction, RowView, Snapshot, Surface, TextKey,
-    TotpOwner, UiUpdate, UnlockScreen, UpdateSink, VersionId,
+    TotpOwner, UiUpdate, UnlockScreen, UpdateSink, UrlId, VersionId,
 };
 use slint::winit_030::winit::event::WindowEvent;
 use slint::winit_030::winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
@@ -52,9 +52,9 @@ mod settings_window;
 use generated::{
     AttachmentData, Cmd, CommandFlags, CryptoData, CryptoLabels, CryptoLimitsData, DbLabels,
     DbSettingsState, DetailData, DialogChoiceData, EditorAttachmentData, EditorFieldData,
-    EditorLabels, EditorState, EditorVersionData, EntryRowData, FieldData, GroupRowData,
-    HistoryData, IntRange, Labels, MainWindow as WindowUi, PasskeyData, Skin, TotpData,
-    UnlockLabels,
+    EditorLabels, EditorState, EditorUrlData, EditorVersionData, EntryRowData, FieldData,
+    GroupRowData, HistoryData, IntRange, Labels, MainWindow as WindowUi, PasskeyData, Skin,
+    TotpData, UnlockLabels,
 };
 // (the settings window has its own file; its types are used there)
 
@@ -217,6 +217,8 @@ struct Inner {
     field_ids: RefCell<Vec<FieldId>>,
     /// The attachments of the editor, in the order of its rows.
     attachment_ids: RefCell<Vec<AttachmentId>>,
+    /// The other URLs of the editor, in the order of its rows.
+    url_ids: RefCell<Vec<UrlId>>,
     /// The custom icons of the database, decoded when something draws them.
     images: Rc<RefCell<Images>>,
     /// The number box of the settings window that has the keyboard (same rule as `typing_in`).
@@ -284,6 +286,7 @@ struct WindowState {
     /// The rows of the editor's custom fields, the tags and the custom icon images.
     fields: Rc<VecModel<EditorFieldData>>,
     attachments: Rc<VecModel<EditorAttachmentData>>,
+    other_urls: Rc<VecModel<EditorUrlData>>,
     versions: Rc<VecModel<EditorVersionData>>,
     tags: Rc<VecModel<SharedString>>,
     custom_images: Rc<VecModel<slint::Image>>,
@@ -317,6 +320,7 @@ impl SlintFrontend {
                 db_staging: Cell::new(dbsettings::Staging::default()),
                 field_ids: RefCell::new(Vec::new()),
                 attachment_ids: RefCell::new(Vec::new()),
+                url_ids: RefCell::new(Vec::new()),
                 images: Rc::new(RefCell::new(Images::default())),
                 settings_typing: Cell::new(None),
                 key_rejected: Cell::new(false),
@@ -373,6 +377,7 @@ impl SlintFrontend {
         self.inner.editing.set(None);
         let fields = Rc::new(VecModel::<EditorFieldData>::default());
         let attachments = Rc::new(VecModel::<EditorAttachmentData>::default());
+        let other_urls = Rc::new(VecModel::<EditorUrlData>::default());
         let versions = Rc::new(VecModel::<EditorVersionData>::default());
         let tags = Rc::new(VecModel::<SharedString>::default());
         let custom_images = Rc::new(VecModel::<slint::Image>::default());
@@ -381,6 +386,9 @@ impl SlintFrontend {
             es.set_fields(ModelRc::from(Rc::clone(&fields) as Rc<dyn Model<Data = _>>));
             es.set_attachments(ModelRc::from(
                 Rc::clone(&attachments) as Rc<dyn Model<Data = _>>
+            ));
+            es.set_other_urls(ModelRc::from(
+                Rc::clone(&other_urls) as Rc<dyn Model<Data = _>>
             ));
             es.set_versions(ModelRc::from(
                 Rc::clone(&versions) as Rc<dyn Model<Data = _>>
@@ -412,6 +420,7 @@ impl SlintFrontend {
             editor_of: Cell::new(None),
             fields,
             attachments,
+            other_urls,
             versions,
             tags,
             custom_images,
@@ -563,6 +572,8 @@ fn editor_labels(catalog: &Catalog) -> EditorLabels {
         expires: label(catalog, TextKey::FieldExpiry),
         icon: label(catalog, TextKey::FieldIcon),
         custom_fields: label(catalog, TextKey::FieldCustomFields),
+        other_urls: label(catalog, TextKey::FieldOtherUrls),
+        add_url: label(catalog, TextKey::EditorAddUrl),
         protected: label(catalog, TextKey::FieldProtected),
         add_field: label(catalog, TextKey::EditorAddField),
         field_name: label(catalog, TextKey::EditorFieldName),
@@ -756,6 +767,7 @@ fn detail_data(view: &DetailView, images: &mut Images) -> DetailData {
         image: images.of(view.custom),
         username: view.username.as_str().into(),
         url: view.url.as_str().into(),
+        other_urls: strings(&view.other_urls),
         notes: view.notes.as_str().into(),
         has_password,
         password_text: password_text.into(),
@@ -1072,6 +1084,20 @@ fn attachment_rows(window: &WindowState, inner: &Inner) -> Vec<editor::Attachmen
         .collect()
 }
 
+/// What the rows of the other URLs hold now, with the URLs they stand for.
+fn url_rows(window: &WindowState, inner: &Inner) -> Vec<editor::UrlView> {
+    let ids = inner.url_ids.borrow();
+    (0..window.other_urls.row_count())
+        .filter_map(|position| {
+            let data = window.other_urls.row_data(position)?;
+            Some(editor::UrlView {
+                id: *ids.get(position)?,
+                url: data.value.to_string(),
+            })
+        })
+        .collect()
+}
+
 /// What the rows of the custom fields hold now, with the fields they stand for.
 fn field_rows(window: &WindowState, inner: &Inner) -> Vec<RowState> {
     let ids = inner.field_ids.borrow();
@@ -1210,6 +1236,25 @@ fn sync_editor(window: &WindowState, inner: &Inner, core: &Core, state: &Snapsho
     if fresh {
         es.set_new_field_name(SharedString::new());
         es.set_new_field_protected(false);
+    }
+    // other URLs
+    {
+        if fresh {
+            window.other_urls.set_vec(Vec::new());
+            inner.url_ids.borrow_mut().clear();
+        }
+        let old = url_rows(window, inner);
+        let ids = view.other_urls.iter().map(|row| row.id).collect::<Vec<_>>();
+        let rows = editor::merge_urls(&old, view.other_urls, typing);
+        sync_model(
+            &window.other_urls,
+            rows.iter()
+                .map(|row| EditorUrlData {
+                    value: row.url.as_str().into(),
+                })
+                .collect(),
+        );
+        *inner.url_ids.borrow_mut() = ids;
     }
     // attachments and history
     {
@@ -1358,11 +1403,14 @@ fn close_editor(window: &WindowState, inner: &Inner) {
     es.set_new_field_name(SharedString::new());
     window.fields.set_vec(Vec::new());
     window.attachments.set_vec(Vec::new());
+    window.other_urls.set_vec(Vec::new());
     window.versions.set_vec(Vec::new());
     window.tags.set_vec(Vec::new());
     window.custom_images.set_vec(Vec::new());
     inner.field_ids.borrow_mut().clear();
     inner.attachment_ids.borrow_mut().clear();
+    inner.url_ids.borrow_mut().clear();
+    es.set_url_focus(-1);
     es.set_gen_open(false);
     es.set_version_open(false);
     clear_editor_secrets(window);
@@ -1555,6 +1603,8 @@ fn command_of(cmd: Cmd, index: i32) -> Option<Command> {
         Cmd::CopyTotp => Command::CopyTotp,
         Cmd::ToggleTotp => Command::ToggleTotp,
         Cmd::OpenUrl => Command::OpenUrl,
+        Cmd::OpenOtherUrl => Command::OpenOtherUrl(at?),
+        Cmd::CopyOtherUrl => Command::CopyOtherUrl(at?),
         Cmd::TogglePassword => Command::TogglePassword,
         Cmd::ToggleField => Command::ToggleField(at?),
         Cmd::CopyField => Command::CopyField(at?),
@@ -1802,6 +1852,7 @@ fn connect_editor(ui: &WindowUi, inner: &Rc<Inner>) {
                 index,
                 &inner.field_ids.borrow(),
                 &inner.attachment_ids.borrow(),
+                &inner.url_ids.borrow(),
             );
             let Some(edit_box) = edit_box else {
                 return;
@@ -2028,6 +2079,26 @@ fn connect_editor(ui: &WindowUi, inner: &Rc<Inner>) {
         es.on_field_toggle(move |at| {
             if let Ok(at) = usize::try_from(at) {
                 editor_event(&inner, EditorEvent::ToggleField(at));
+            }
+        });
+    }
+    {
+        let inner = Rc::clone(inner);
+        es.on_url_add(move || editor_event(&inner, EditorEvent::AddOtherUrl));
+    }
+    {
+        let inner = Rc::clone(inner);
+        es.on_url_value(move |at, text| {
+            if let Ok(at) = usize::try_from(at) {
+                editor_event(&inner, EditorEvent::OtherUrl(at, &text));
+            }
+        });
+    }
+    {
+        let inner = Rc::clone(inner);
+        es.on_url_remove(move |at| {
+            if let Ok(at) = usize::try_from(at) {
+                editor_event(&inner, EditorEvent::RemoveOtherUrl(at));
             }
         });
     }

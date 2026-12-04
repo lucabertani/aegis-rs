@@ -88,6 +88,8 @@ export enum Cmd {
     copy-totp,
     toggle-totp,
     open-url,
+    open-other-url,
+    copy-other-url,
     toggle-password,
     toggle-field,
     copy-field,
@@ -148,6 +150,7 @@ export struct DetailData {
     image: image,
     username: string,
     url: string,
+    other-urls: [string],
     notes: string,
     has-password: bool,
     // the mask, or the secret the app sent
@@ -201,6 +204,8 @@ export struct EditorLabels {
     expires: string,
     icon: string,
     custom-fields: string,
+    other-urls: string,
+    add-url: string,
     protected: string,
     add-field: string,
     field-name: string,
@@ -261,6 +266,11 @@ export struct EditorFieldData {
     has-value: bool,
     revealed: bool,
     error: string,
+}
+
+// One of the other URLs of the entry in the editor: the text is the box's.
+export struct EditorUrlData {
+    value: string,
 }
 
 // An attachment of the entry in the editor: the name is the box's (it can be renamed).

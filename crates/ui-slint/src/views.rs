@@ -267,6 +267,8 @@ pub(crate) struct DetailView {
     pub custom: Option<CustomIconId>,
     pub username: String,
     pub url: String,
+    /// The other URLs of the entry (not empty), shown under the URL.
+    pub other_urls: Vec<String>,
     pub notes: String,
     pub password: PasswordView,
     pub tags: Vec<String>,
@@ -377,6 +379,7 @@ pub(crate) fn detail_view(
         custom: custom_of(detail.icon),
         username: detail.username.clone(),
         url: detail.url.clone(),
+        other_urls: detail.other_urls.iter().map(|u| u.url.clone()).collect(),
         notes: detail.notes.clone(),
         password,
         tags: detail.tags.clone(),
@@ -619,6 +622,10 @@ mod tests {
             title: "Bank".to_owned(),
             username: "me".to_owned(),
             url: "https://bank.example".to_owned(),
+            other_urls: vec![aegis_ui_api::UrlRow {
+                id: aegis_ui_api::UrlId::new(0),
+                url: "https://bank.example/pro".to_owned(),
+            }],
             notes: String::new(),
             has_password: true,
             tags: vec!["money".to_owned()],
@@ -762,6 +769,7 @@ mod tests {
         assert_eq!(view.history[0].title, "Old bank");
         assert_eq!(view.glyph, icons::standard_glyph(37));
         assert!(!view.viewing_version);
+        assert_eq!(view.other_urls, ["https://bank.example/pro"]);
 
         let d = detail();
         let shown = Reveals(vec![

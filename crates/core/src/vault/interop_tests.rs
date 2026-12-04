@@ -713,3 +713,81 @@ fn totp_codes_match_keepassxc_cli() {
     }
     println!("{} URIs agree with keepassxc-cli", uris.len());
 }
+
+/// The additional URLs (step 4.19, D135): the fields Aegis writes for an entry with several
+/// sites are read by KeePassXC under the names it uses (`KP2A_URL`, `KP2A_URL_1`, ...), and
+/// are still there, with their values, after KeePassXC saved the database again.
+#[test]
+fn keepassxc_cli_reads_the_additional_urls_aegis_writes_and_keeps_them() {
+    let Some(cli) = keepassxc_cli() else {
+        println!("keepassxc-cli not found: skipped");
+        return;
+    };
+    let dir = TestDir::new("xc-urls");
+    let path = dir.0.join("urls.kdbx");
+    let urls = ["https://second.example/login", "third.example"];
+    {
+        let mut file = VaultFile::create(
+            &path,
+            "Several sites",
+            password(PW),
+            &fast_settings(),
+            &CreateOptions::default(),
+        )
+        .unwrap();
+        let v = file.vault_mut();
+        let root = root(v);
+        let entry = v
+            .create_entry(
+                root,
+                &EntryFields::new()
+                    .title("Multi")
+                    .username("ann")
+                    .password("multi-pw")
+                    .url("https://first.example"),
+            )
+            .unwrap();
+        // the names an interface takes one after the other (what the editor of the app does)
+        let mut names = Vec::new();
+        for url in urls {
+            let name = crate::urlmatch::free_additional_url_name(
+                v.entry(entry).unwrap().custom_fields().map(|f| f.name),
+            );
+            v.add_custom_field(entry, &name, url, false).unwrap();
+            names.push(name);
+        }
+        assert_eq!(names, ["KP2A_URL", "KP2A_URL_1"]);
+        file.save(SaveOptions::default()).unwrap();
+    }
+
+    // KeePassXC shows the attributes under those names
+    for (name, url) in [("KP2A_URL", urls[0]), ("KP2A_URL_1", urls[1])] {
+        let shown = run(&cli, "show", &path, "", &["-a", name, "Multi"]);
+        assert_eq!(shown.trim(), url, "{name}");
+    }
+    assert_eq!(
+        run(&cli, "show", &path, "", &["-a", "URL", "Multi"]).trim(),
+        "https://first.example"
+    );
+
+    // KeePassXC saves the database again (it renames the entry): the additional URLs survive,
+    // and Aegis still finds the entry for each of the sites
+    run(&cli, "edit", &path, "", &["-t", "Multi renamed", "Multi"]);
+    let file = VaultFile::open(&path, password(PW)).unwrap();
+    let v = file.vault();
+    let entry = v
+        .entries()
+        .find(|e| e.title() == "Multi renamed")
+        .expect("the entry");
+    assert_eq!(entry.unprotected_field("KP2A_URL"), Some(urls[0]));
+    assert_eq!(entry.unprotected_field("KP2A_URL_1"), Some(urls[1]));
+    for page in [
+        "https://first.example/",
+        "https://second.example/login",
+        "https://third.example/",
+    ] {
+        let found = v.find_entries_for_url(page);
+        assert_eq!(found.len(), 1, "{page}");
+        assert_eq!(found[0].entry, entry.id(), "{page}");
+    }
+}

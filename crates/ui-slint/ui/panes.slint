@@ -572,6 +572,24 @@ export component DetailPane inherits Rectangle {
                                     }
                                 }
                             }
+                            for other[index] in root.detail.other-urls: DetailField {
+                                label: root.t.url;
+                                value: other;
+                                if !root.detail.viewing-version: SmallButton {
+                                    icon: IconName.external-link;
+                                    tooltip: root.t.open-url;
+                                    clicked => {
+                                        root.command(Cmd.open-other-url, index);
+                                    }
+                                }
+                                if !root.detail.viewing-version: SmallButton {
+                                    icon: IconName.copy;
+                                    tooltip: root.t.copy;
+                                    clicked => {
+                                        root.command(Cmd.copy-other-url, index);
+                                    }
+                                }
+                            }
                             if root.detail.totp != 0: VerticalLayout {
                                 spacing: Skin.space-s;
                                 DetailField {

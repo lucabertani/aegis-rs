@@ -8,7 +8,7 @@ use crate::{
     AttachmentId, ChoiceId, CivilDateTime, Credential, CryptoForm, CustomIconId, Delivery,
     DialogId, EntryId, FieldId, GeneratorOptions, GroupId, IconRef, KeyChord, KeyFileChoice,
     Language, Pane, PasskeyId, QuickCommand, RevealTarget, SecretText, Surface, Theme, TotpOwner,
-    TotpParams, VersionId,
+    TotpParams, UrlId, VersionId,
 };
 
 /// Everything a GUI can ask of the app.
@@ -206,6 +206,9 @@ pub enum MainAction {
     EmptyRecycleBin,
     /// Open the entry's URL in the default browser.
     OpenUrl(EntryId),
+    /// Open one of the entry's other URLs in the default browser (the identifier is the one of
+    /// the [`UrlRow`](crate::UrlRow) of the detail pane).
+    OpenOtherUrl(EntryId, UrlId),
     /// Save an attachment of the entry in the detail pane to a file (the app opens a save
     /// picker and writes it; the content never crosses to the GUI).
     SaveAttachment(AttachmentId),
@@ -223,6 +226,17 @@ pub enum EditorAction {
     SetUsername(String),
     /// URL edited.
     SetUrl(String),
+    /// Add an empty other URL at the end of the list.
+    AddOtherUrl,
+    /// The text of an other URL edited.
+    SetOtherUrl {
+        /// The URL.
+        url: UrlId,
+        /// The text.
+        value: String,
+    },
+    /// Remove an other URL (the app asks first, D123).
+    RemoveOtherUrl(UrlId),
     /// Notes edited.
     SetNotes(String),
     /// Password typed (the whole new value).

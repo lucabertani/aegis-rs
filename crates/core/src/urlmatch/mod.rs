@@ -51,6 +51,20 @@ use crate::vault::{EntryId, Vault};
 /// entry's additional URLs.
 pub const ADDITIONAL_URL_FIELD_PREFIX: &str = "KP2A_URL";
 
+/// The name for a new additional URL field of an entry that already has fields named `taken`
+/// (any names, not only the additional URLs): the first free one in KeePassXC's sequence
+/// `KP2A_URL`, `KP2A_URL_1`, `KP2A_URL_2`, ...
+pub fn free_additional_url_name<'a>(taken: impl IntoIterator<Item = &'a str>) -> String {
+    let taken: Vec<&str> = taken.into_iter().collect();
+    let mut name = ADDITIONAL_URL_FIELD_PREFIX.to_owned();
+    let mut number = 0usize;
+    while taken.contains(&name.as_str()) {
+        number += 1;
+        name = format!("{ADDITIONAL_URL_FIELD_PREFIX}_{number}");
+    }
+    name
+}
+
 /// How well an entry URL matches a page, worst first (so `Ord` ranks the better match higher).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Quality {
@@ -221,9 +235,7 @@ impl Vault {
             .filter_map(|entry| {
                 let additional = entry
                     .custom_fields()
-                    .filter(|field| {
-                        field.name.starts_with(ADDITIONAL_URL_FIELD_PREFIX) && !field.protected
-                    })
+                    .filter(|field| field.is_additional_url())
                     .filter_map(|field| entry.unprotected_field(field.name))
                     .filter(|value| !value.is_empty());
                 let quality = site.best_match(std::iter::once(entry.url()).chain(additional))?;

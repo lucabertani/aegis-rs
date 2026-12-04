@@ -83,6 +83,7 @@ impl App {
             }
             MainAction::EmptyRecycleBin => self.empty_bin(),
             MainAction::OpenUrl(entry) => self.open_url(core_entry_id(entry)),
+            MainAction::OpenOtherUrl(entry, url) => self.open_other_url(core_entry_id(entry), url),
             MainAction::SaveAttachment(attachment) => self.save_detail_attachment(attachment.get()),
             MainAction::DeletePasskey(passkey) => self.delete_passkey(core_passkey_entry(passkey)),
         }
@@ -612,6 +613,24 @@ impl App {
         else {
             return;
         };
+        self.open_in_browser(url);
+    }
+
+    fn open_other_url(&mut self, id: core::EntryId, url: aegis_ui_api::UrlId) {
+        let Some(url) = self
+            .db
+            .as_ref()
+            .and_then(|db| db.vault().entry(id))
+            .and_then(|entry| crate::db::other_url(&entry, url))
+        else {
+            return;
+        };
+        self.open_in_browser(url.trim().to_owned());
+    }
+
+    /// Opens a URL of an entry with the system, with the rules of D50: http and https only, and
+    /// no scheme means https.
+    fn open_in_browser(&mut self, url: String) {
         if url.is_empty() {
             return;
         }

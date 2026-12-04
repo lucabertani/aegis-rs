@@ -427,6 +427,10 @@ pub(crate) enum Command {
     /// Show the one-time code of the selected entry, or stop showing it (D58/141).
     ToggleTotp,
     OpenUrl,
+    /// Open the other URL at this position.
+    OpenOtherUrl(usize),
+    /// Copy the other URL at this position.
+    CopyOtherUrl(usize),
     /// Show or mask the password.
     TogglePassword,
     /// Show or mask the protected custom field at this position.
@@ -584,6 +588,14 @@ fn command_in(main: &MainWindow, command: Command) -> Vec<Effect> {
         },
         Command::OpenUrl => match detail {
             Some(detail) => main_action(MainAction::OpenUrl(detail.id)),
+            None => return Vec::new(),
+        },
+        Command::OpenOtherUrl(at) => match detail.and_then(|d| Some((d, d.other_urls.get(at)?))) {
+            Some((detail, url)) => main_action(MainAction::OpenOtherUrl(detail.id, url.id)),
+            None => return Vec::new(),
+        },
+        Command::CopyOtherUrl(at) => match detail.and_then(|d| Some((d, d.other_urls.get(at)?))) {
+            Some((detail, url)) => deliver(detail.id, Credential::OtherUrl(url.id)),
             None => return Vec::new(),
         },
         Command::CopyField(at) => match detail.and_then(|d| Some((d, d.fields.get(at)?))) {

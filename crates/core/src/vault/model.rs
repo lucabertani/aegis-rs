@@ -308,6 +308,16 @@ impl FieldInfo<'_> {
     pub fn is_passkey(&self) -> bool {
         passkey::is_passkey_field(self.name)
     }
+
+    /// True when the field is one of the entry's additional URLs, as KeePassXC 2.8 keeps them
+    /// (see `urlmatch`): not protected, with a name starting with `KP2A_URL`. An interface
+    /// edits them next to the URL and hides these from the list of custom fields.
+    pub fn is_additional_url(&self) -> bool {
+        !self.protected
+            && self
+                .name
+                .starts_with(crate::urlmatch::ADDITIONAL_URL_FIELD_PREFIX)
+    }
 }
 
 /// Fields that hold TOTP settings or seeds: `otp` (KeePassXC; the match ignores case, to be

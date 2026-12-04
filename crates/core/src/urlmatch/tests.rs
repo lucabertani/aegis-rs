@@ -704,3 +704,20 @@ fn rp_id_must_be_the_host_or_a_registrable_suffix_of_it() {
     assert!(!site("https://192.168.1.1/").allows_rp_id("192.168.1.1"));
     assert_eq!(site("https://192.168.1.1/").default_rp_id(), None);
 }
+
+#[test]
+fn the_name_of_a_new_additional_url_is_the_first_free_one() {
+    assert_eq!(free_additional_url_name([]), "KP2A_URL");
+    assert_eq!(free_additional_url_name(["Notes", "pin"]), "KP2A_URL");
+    assert_eq!(free_additional_url_name(["KP2A_URL"]), "KP2A_URL_1");
+    assert_eq!(
+        free_additional_url_name(["KP2A_URL_1", "KP2A_URL"]),
+        "KP2A_URL_2"
+    );
+    // a gap is filled
+    assert_eq!(
+        free_additional_url_name(["KP2A_URL", "KP2A_URL_2"]),
+        "KP2A_URL_1"
+    );
+    assert_eq!(free_additional_url_name(["KP2A_URL_1"]), "KP2A_URL");
+}

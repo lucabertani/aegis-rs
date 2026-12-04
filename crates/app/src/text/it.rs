@@ -103,6 +103,7 @@ pub(super) fn label(key: TextKey) -> &'static str {
         FieldNeverExpires => "Non scade",
         FieldIcon => "Icona",
         FieldCustomFields => "Campi personalizzati",
+        FieldOtherUrls => "Altri indirizzi",
         FieldAttachments => "Allegati",
         FieldHistory => "Cronologia",
         FieldTotp => "Password monouso",
@@ -114,6 +115,7 @@ pub(super) fn label(key: TextKey) -> &'static str {
         EditorTitleNew => "Nuova voce",
         EditorTitleEdit => "Modifica la voce",
         EditorAddField => "Aggiungi un campo",
+        EditorAddUrl => "Aggiungi un indirizzo",
         EditorFieldName => "Nome",
         EditorFieldValue => "Valore",
         EditorAddAttachment => "Aggiungi un allegato",
@@ -615,6 +617,10 @@ pub(super) fn msg(msg: &Msg) -> String {
         RemoveFieldTitle => "Rimuovi il campo".into(),
         RemoveFieldText(name) => {
             format!("Il campo «{name}» e il suo valore verranno rimossi da questa voce.")
+        }
+        RemoveOtherUrlTitle => "Rimuovi l'indirizzo".into(),
+        RemoveOtherUrlText(url) => {
+            format!("L'indirizzo «{url}» verrà rimosso da questa voce.")
         }
         RemoveAttachmentTitle => "Rimuovi l'allegato".into(),
         RemoveAttachmentText(name) => {

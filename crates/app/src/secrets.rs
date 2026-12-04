@@ -113,7 +113,7 @@ impl App {
         let field_name = |entry: &core::EntryView<'_>, position: u64| -> Option<String> {
             entry
                 .custom_fields()
-                .filter(|f| !f.is_totp() && !f.is_passkey())
+                .filter(crate::db::is_listed)
                 .nth(usize::try_from(position).ok()?)
                 .map(|f| f.name.to_owned())
         };
@@ -139,7 +139,7 @@ impl App {
                 let version = entry.history_version(usize::try_from(version.get()).ok()?)?;
                 let name = version
                     .custom_fields()
-                    .filter(|f| !f.is_totp() && !f.is_passkey())
+                    .filter(crate::db::is_listed)
                     .nth(usize::try_from(field.get()).ok()?)?
                     .name
                     .to_owned();
@@ -326,6 +326,10 @@ impl App {
         let (what, value, sensitive) = match credential {
             Credential::Username => (What::Username, SecretText::copy_of(found.username()), false),
             Credential::Url => (What::Url, SecretText::copy_of(found.url()), false),
+            Credential::OtherUrl(url) => {
+                let url = crate::db::other_url(&found, url).ok_or(None)?;
+                (What::Url, SecretText::copy_of(&url), false)
+            }
             Credential::Password => {
                 let secret = found.password().ok_or(Some(Msg::NothingToDeliver))?;
                 (What::Password, SecretText::copy_of(secret.as_str()), true)
@@ -339,7 +343,7 @@ impl App {
             Credential::Field(field) => {
                 let (name, protected) = found
                     .custom_fields()
-                    .filter(|f| !f.is_totp() && !f.is_passkey())
+                    .filter(crate::db::is_listed)
                     .nth(usize::try_from(field.get()).unwrap_or(usize::MAX))
                     .map(|f| (f.name.to_owned(), f.protected))
                     .ok_or(None)?;

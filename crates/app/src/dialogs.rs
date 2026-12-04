@@ -20,6 +20,8 @@ pub(crate) enum Pending {
     DeleteGroupToBin(core::GroupId),
     /// Remove a custom field from the editor's draft.
     RemoveField(ui::FieldId),
+    /// Remove one of the other URLs from the editor's draft.
+    RemoveOtherUrl(ui::UrlId),
     /// Remove an attachment from the editor's draft.
     RemoveAttachment(ui::AttachmentId),
     /// Set the editor's tags to this list, which drops one (asked first).

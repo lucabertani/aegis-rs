@@ -29,7 +29,7 @@ use aegis_ui_api::{
     HistoryRow, IconRef, Language, Lifecycle, MainAction, MainWindow, Notice, NoticeKind, Pane,
     PasskeyId, PasskeyRow, RevealTarget, Revision, RowOrder, RowTable, RowText, RowView,
     SecretText, Snapshot, StateUpdate, TextKey, Theme, TotpStatus, Transient, UiUpdate, UpdateSink,
-    VersionId,
+    UrlId, UrlRow, VersionId,
 };
 use aegis_ui_slint::Gui;
 
@@ -414,6 +414,20 @@ impl Demo {
             title: e.title.clone(),
             username: e.username.clone(),
             url: e.url.clone(),
+            other_urls: if i % 3 == 0 {
+                vec![
+                    UrlRow {
+                        id: UrlId::new(0),
+                        url: format!("https://accounts.{}.example.org", e.title.to_lowercase()),
+                    },
+                    UrlRow {
+                        id: UrlId::new(1),
+                        url: format!("{}.example.net/app", e.title.to_lowercase()),
+                    },
+                ]
+            } else {
+                Vec::new()
+            },
             notes: if i % 3 == 0 {
                 "Recovery codes are in the safe.\nAsk before changing the phone number.".to_owned()
             } else {
@@ -892,7 +906,7 @@ impl ActionSink for FakeApp {
                     Credential::Username => "User name",
                     Credential::Password => "Password",
                     Credential::Totp => "One-time code",
-                    Credential::Url => "URL",
+                    Credential::Url | Credential::OtherUrl(_) => "URL",
                     Credential::Field(_) => "Field",
                 };
                 self.say(

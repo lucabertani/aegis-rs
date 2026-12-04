@@ -419,14 +419,49 @@ pub(crate) fn history_rows(entry: &EntryView<'_>, ctx: &Ctx) -> Vec<ui::HistoryR
         .collect()
 }
 
-/// The custom fields shown in the detail pane or the editor: TOTP fields left out (D37). The
+/// True for the custom fields the detail pane and the editor list: not the TOTP fields (D37), the
+/// passkey fields (they have their own section) nor the other URLs (shown under the URL). The
+/// identifier of a field, and the position the reveal and copy actions use, count only these.
+pub(crate) fn is_listed(field: &core::FieldInfo<'_>) -> bool {
+    !field.is_totp() && !field.is_passkey() && !field.is_additional_url()
+}
+
+/// The other URL of an entry that a detail pane identifier stands for.
+pub(crate) fn other_url(entry: &EntryView<'_>, id: ui::UrlId) -> Option<String> {
+    other_url_rows(entry.custom_fields(), |name| {
+        entry.unprotected_field(name).map(str::to_owned)
+    })
+    .into_iter()
+    .find(|row| row.id == id)
+    .map(|row| row.url)
+}
+
+/// The other URLs of an entry or version, for the detail pane: the additional URL fields with a
+/// text, in the order of the file. The identifier of a URL is its position in this list.
+pub(crate) fn other_url_rows<'a>(
+    fields: impl Iterator<Item = core::FieldInfo<'a>>,
+    unprotected: impl Fn(&str) -> Option<String>,
+) -> Vec<ui::UrlRow> {
+    fields
+        .filter(core::FieldInfo::is_additional_url)
+        .filter_map(|field| unprotected(field.name))
+        .filter(|url| !url.trim().is_empty())
+        .enumerate()
+        .map(|(position, url)| ui::UrlRow {
+            id: ui::UrlId::new(position as u64),
+            url,
+        })
+        .collect()
+}
+
+/// The custom fields shown in the detail pane or the editor (see [`is_listed`]). The
 /// identifier of a field is its position in this list.
 pub(crate) fn field_rows<'a>(
     fields: impl Iterator<Item = core::FieldInfo<'a>>,
     unprotected: impl Fn(&str) -> Option<String>,
 ) -> Vec<ui::FieldRow> {
     fields
-        .filter(|field| !field.is_totp() && !field.is_passkey())
+        .filter(is_listed)
         .enumerate()
         .map(|(position, field)| ui::FieldRow {
             id: ui::FieldId::new(position as u64),
@@ -464,6 +499,9 @@ fn entry_detail(entry: &EntryView<'_>, history: Vec<ui::HistoryRow>, ctx: &Ctx) 
         title: entry.title().to_owned(),
         username: entry.username().to_owned(),
         url: entry.url().to_owned(),
+        other_urls: other_url_rows(entry.custom_fields(), |name| {
+            entry.unprotected_field(name).map(str::to_owned)
+        }),
         notes: entry.notes().to_owned(),
         has_password: entry.password().is_some_and(|p| !p.is_empty()),
         tags: entry.tags().into_iter().map(str::to_owned).collect(),
@@ -518,6 +556,9 @@ fn version_detail(
         title: version.title().to_owned(),
         username: version.username().to_owned(),
         url: version.url().to_owned(),
+        other_urls: other_url_rows(version.custom_fields(), |name| {
+            version.unprotected_field(name).map(str::to_owned)
+        }),
         notes: version.notes().to_owned(),
         has_password: version.password().is_some_and(|p| !p.is_empty()),
         tags: version.tags().into_iter().map(str::to_owned).collect(),
