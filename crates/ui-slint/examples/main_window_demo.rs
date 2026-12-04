@@ -84,6 +84,7 @@ fn text_of(key: TextKey, italian: bool) -> String {
         TextKey::FieldUsername => ("User name", "Nome utente"),
         TextKey::FieldPassword => ("Password", "Password"),
         TextKey::FieldUrl => ("URL", "URL"),
+        TextKey::FieldOtherUrls => ("Other URLs", "Altri indirizzi"),
         TextKey::FieldNotes => ("Notes", "Note"),
         TextKey::FieldTags => ("Tags", "Etichette"),
         TextKey::FieldExpiry => ("Expires", "Scade"),

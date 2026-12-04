@@ -337,6 +337,33 @@ mod tests {
         assert!(icon_button.contains("Tips.shown = true;"));
     }
 
+    /// D138: the other URLs of the detail pane sit under one label, with a row (and its open and
+    /// copy buttons) for each address, and a dialog hides the tooltip layer.
+    #[test]
+    fn the_other_urls_of_the_detail_share_one_label_and_a_dialog_hides_the_tooltips() {
+        let panes = include_str!("../ui/panes.slint");
+        let detail = component(panes, "DetailPane");
+        let block = detail
+            .find("for other[index] in root.detail.other-urls")
+            .expect("the rows of the other URLs");
+        let header = detail[..block]
+            .rfind("text: root.t.other-urls;")
+            .expect("the label of the other URLs");
+        assert!(block - header < 400, "the label sits above the rows, once");
+        assert!(
+            !detail[block..block + 700].contains("root.t.url"),
+            "no row repeats the URL label"
+        );
+        assert!(detail.contains("Cmd.open-other-url, index"));
+        assert!(detail.contains("Cmd.copy-other-url, index"));
+        let main = include_str!("../ui/main.slint");
+        assert!(
+            component(main, "MainWindow")
+                .contains("blocked: root.dialog-open || root.prompt-open;")
+        );
+        assert!(include_str!("../ui/tiplayer.slint").contains("!root.blocked"));
+    }
+
     /// D136: every row of the entry list takes the column widths of the header, so they cannot
     /// differ from row to row.
     #[test]
