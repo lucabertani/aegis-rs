@@ -214,11 +214,14 @@ export component MainWindow inherits ThemedWindow {
     // the settings window closed: the keyboard goes back to where it was
     property <bool> settings-open: SettingsState.open;
     changed settings-open => {
+        // the button under the pointer is covered or gone: its tooltip goes too
+        Tips.shown = false;
         root.give-back-the-keyboard();
     }
     // the editor closed: the keyboard goes back to the pane that had it
     property <bool> editor-open: EditorState.open;
     changed editor-open => {
+        Tips.shown = false;
         if !root.editor-open {
             EditorState.version-open = false;
             root.give-back-the-keyboard();
@@ -227,6 +230,7 @@ export component MainWindow inherits ThemedWindow {
     // the database settings window closed: the keyboard goes back to the pane that had it
     property <bool> db-settings-open: DbSettingsState.open;
     changed db-settings-open => {
+        Tips.shown = false;
         if !root.db-settings-open {
             root.give-back-the-keyboard();
         }

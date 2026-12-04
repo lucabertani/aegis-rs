@@ -178,6 +178,9 @@ export component IconButton inherits Rectangle {
 
     property <bool> hovering: ta.has-hover;
     property <bool> tip-ready: false;
+    // set by a click: no tooltip until the pointer leaves the button and comes back, so a button
+    // that opens a view over the window leaves no tooltip on it
+    property <bool> tip-spent: false;
 
     forward-focus: fs;
     width: root.size;
@@ -210,6 +213,7 @@ export component IconButton inherits Rectangle {
     changed hovering => {
         if !root.hovering {
             root.tip-ready = false;
+            root.tip-spent = false;
         }
     }
 
@@ -227,12 +231,13 @@ export component IconButton inherits Rectangle {
         clicked => {
             fs.focus();
             root.tip-ready = false;
+            root.tip-spent = true;
             root.clicked();
         }
     }
     Timer {
         interval: Skin.tooltip-delay;
-        running: root.hovering && !root.tip-ready && root.tooltip != "";
+        running: root.hovering && !root.tip-ready && !root.tip-spent && root.tooltip != "";
         triggered => {
             root.tip-ready = true;
         }
