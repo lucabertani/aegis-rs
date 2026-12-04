@@ -127,6 +127,9 @@ export component MainWindow inherits ThemedWindow {
     // the user changed the widths of the columns (in pixels), or asked to fit column 0, 1 or 2
     callback columns-changed(int, int, int);
     callback column-fit(int);
+    // the room of the three columns in pixels, and the menu choice "Automatic widths" (D139)
+    callback column-space(int);
+    callback automatic-widths();
     callback group-clicked(int);
     callback group-toggled(int);
     callback command(Cmd, int);
@@ -513,6 +516,12 @@ export component MainWindow inherits ThemedWindow {
                     }
                     column-fit(column) => {
                         root.column-fit(column);
+                    }
+                    space-changed(space) => {
+                        root.column-space(space);
+                    }
+                    automatic-widths => {
+                        root.automatic-widths();
                     }
                     key(text, ctrl, shift, alt, page) => {
                         return root.key(2, text, ctrl, shift, alt, page);

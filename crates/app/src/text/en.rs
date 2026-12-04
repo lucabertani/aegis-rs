@@ -74,6 +74,7 @@ pub(super) fn label(key: TextKey) -> &'static str {
         CryptoAdvanced => "Advanced settings",
         // Main window
         MainGroups => "Groups",
+        MainAutomaticWidths => "Automatic widths",
         MainEntries => "Entries",
         MainDetails => "Details",
         MainSearchPlaceholder => "Search",

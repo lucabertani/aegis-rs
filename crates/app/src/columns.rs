@@ -1,12 +1,20 @@
-//! Widths of the entry list columns (step 4.20, D136).
+//! Widths of the entry list columns (step 4.20, D136; space and group width, step 4.22, D139).
 //!
 //! The app decides the widths; the GUI draws them. Until the user drags a border of the list
 //! header the widths are **fitted to the content**: every time the list shows another set of
 //! rows (a group, a search, a change of entries) they are computed again from *all* the rows
 //! shown, not only the ones in view. Once the user has dragged a border (or double-clicked one
 //! to fit that column) the three widths are the user's: they stay as they are, are written to
-//! `settings.conf` (`column_title`, `column_username`, `column_third`) and are read at the
-//! next start.
+//! `settings.conf` (`column_title`, `column_username`, `column_third` for the URL and
+//! `column_group` for the group shown by a search) and are read at the next start. The third
+//! column has two widths of the user, one for the URL and one for the group (D139/915); a width
+//! the user has not set is fitted. "Automatic widths" in the header menu forgets them all.
+//!
+//! # The room of the list
+//!
+//! The GUI tells the app how many pixels the three columns have together. The fitted columns
+//! never take more than what the user's columns leave: when they would, they get narrower in
+//! proportion, down to 40 px each (D139/913). The user's columns stay as they are.
 //!
 //! # How the text is measured
 //!
@@ -20,6 +28,48 @@
 //! lookup (about a millisecond for 5,000 rows, see the test `fitting_five_thousand_rows_is_fast`).
 
 use aegis_ui_api::{Column, ColumnWidths, EntryRow, RowView};
+
+/// The widths the user chose (D136, D139/915). A width that is `None` is fitted to the content.
+/// The third column has one width for the URL and one for the group of a search.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) struct UserColumns {
+    pub title: Option<u16>,
+    pub username: Option<u16>,
+    pub url: Option<u16>,
+    pub group: Option<u16>,
+}
+
+impl UserColumns {
+    /// The width the user chose for `column` (`searching`: the third is the group).
+    pub(crate) fn get(&self, column: Column, searching: bool) -> Option<u16> {
+        match column {
+            Column::Title => self.title,
+            Column::Username => self.username,
+            Column::Third if searching => self.group,
+            Column::Third => self.url,
+        }
+    }
+
+    /// The user chose these three widths for the list as it is now (the third is the group
+    /// while `searching`). The other width of the third column is left as it was.
+    pub(crate) fn set_all(&mut self, widths: ColumnWidths, searching: bool) {
+        self.title = Some(widths.title);
+        self.username = Some(widths.username);
+        if searching {
+            self.group = Some(widths.third);
+        } else {
+            self.url = Some(widths.third);
+        }
+    }
+
+    fn locked(&self, searching: bool) -> [bool; 3] {
+        [
+            self.title.is_some(),
+            self.username.is_some(),
+            self.get(Column::Third, searching).is_some(),
+        ]
+    }
+}
 
 /// Font size of the list, in logical pixels (`Skin.font-size`).
 const FONT_PX: u32 = 13;
@@ -109,14 +159,60 @@ pub(crate) fn fit(rows: &RowView, searching: bool) -> ColumnWidths {
     }
 }
 
-/// The width that fits `column` alone.
-pub(crate) fn fit_column(rows: &RowView, searching: bool, column: Column) -> u16 {
-    to_width(widest(rows, &[column], searching)[index(column)])
+/// The width that fits `column` alone, and not more than the room the other two columns leave
+/// when the room `space` is known.
+pub(crate) fn fit_column(
+    rows: &RowView,
+    searching: bool,
+    column: Column,
+    current: ColumnWidths,
+    space: Option<u16>,
+) -> u16 {
+    let fitted = to_width(widest(rows, &[column], searching)[index(column)]);
+    let Some(space) = space else {
+        return fitted;
+    };
+    let others = [Column::Title, Column::Username, Column::Third]
+        .into_iter()
+        .filter(|c| *c != column)
+        .map(|c| u32::from(current.get(c)))
+        .sum::<u32>();
+    let room = u32::from(space).saturating_sub(others);
+    let room = u16::try_from(room).unwrap_or(u16::MAX);
+    fitted.min(room.max(ColumnWidths::MIN))
 }
 
-/// What the list shows: the user's widths when there are any, else the fitted ones.
-pub(crate) fn widths(user: Option<ColumnWidths>, rows: &RowView, searching: bool) -> ColumnWidths {
-    user.unwrap_or_else(|| fit(rows, searching))
+/// What the list shows: the user's widths where there are any, the fitted ones elsewhere, the
+/// fitted ones narrowed to the room `space` when it is known (D139/913).
+pub(crate) fn widths(
+    user: UserColumns,
+    rows: &RowView,
+    searching: bool,
+    space: Option<u16>,
+) -> ColumnWidths {
+    let locked = user.locked(searching);
+    let own = |column| user.get(column, searching);
+    if let (Some(title), Some(username), Some(third)) = (
+        own(Column::Title),
+        own(Column::Username),
+        own(Column::Third),
+    ) {
+        return ColumnWidths {
+            title,
+            username,
+            third,
+        };
+    }
+    let fitted = fit(rows, searching);
+    let mixed = ColumnWidths {
+        title: own(Column::Title).unwrap_or(fitted.title),
+        username: own(Column::Username).unwrap_or(fitted.username),
+        third: own(Column::Third).unwrap_or(fitted.third),
+    };
+    match space {
+        Some(space) => mixed.fitted_into(space, locked),
+        None => mixed,
+    }
 }
 
 #[cfg(test)]
@@ -216,19 +312,106 @@ mod tests {
         let url = fit(&rows, false).third;
         let group = fit(&rows, true).third;
         assert!(group > url);
-        assert_eq!(fit_column(&rows, true, Column::Third), group);
+        assert_eq!(
+            fit_column(&rows, true, Column::Third, ColumnWidths::default(), None),
+            group
+        );
     }
 
     #[test]
     fn user_widths_win_over_the_fitted_ones() {
-        let rows = view(vec![row(1, "t", "u", "x.io", "")]);
-        let own = ColumnWidths {
-            title: 200,
-            username: 90,
-            third: 70,
+        let rows = view(vec![row(1, "t", "u", "x.io", "Group")]);
+        let mut own = UserColumns::default();
+        own.set_all(
+            ColumnWidths {
+                title: 200,
+                username: 90,
+                third: 70,
+            },
+            false,
+        );
+        let shown = widths(own, &rows, false, None);
+        assert_eq!((shown.title, shown.username, shown.third), (200, 90, 70));
+        // the group has no width of the user's: it is fitted
+        let group = widths(own, &rows, true, None);
+        assert_eq!((group.title, group.username), (200, 90));
+        assert_eq!(group.third, fit(&rows, true).third);
+        assert_eq!(
+            widths(UserColumns::default(), &rows, false, None),
+            fit(&rows, false)
+        );
+    }
+
+    fn long_rows() -> RowView {
+        view(vec![row(
+            1,
+            &"t".repeat(80),
+            &"u".repeat(80),
+            &"w".repeat(80),
+            &"g".repeat(80),
+        )])
+    }
+
+    #[test]
+    fn fitted_columns_shrink_in_proportion_to_the_room() {
+        let rows = long_rows();
+        let natural = widths(UserColumns::default(), &rows, false, None);
+        assert_eq!(
+            natural.title + natural.username + natural.third,
+            3 * MAX_AUTO
+        );
+        let small = widths(UserColumns::default(), &rows, false, Some(300));
+        assert!(small.title + small.username + small.third <= 300);
+        assert!(small.title >= ColumnWidths::MIN);
+        // enough room: no change
+        assert_eq!(
+            widths(UserColumns::default(), &rows, false, Some(2000)),
+            natural
+        );
+        // no room: the minimum
+        let none = widths(UserColumns::default(), &rows, false, Some(20));
+        assert_eq!((none.title, none.username, none.third), (40, 40, 40));
+    }
+
+    #[test]
+    fn user_columns_stay_and_the_fitted_ones_take_what_is_left() {
+        let rows = long_rows();
+        let mut own = UserColumns {
+            title: Some(250),
+            ..UserColumns::default()
         };
-        assert_eq!(widths(Some(own), &rows, false), own);
-        assert_eq!(widths(None, &rows, false), fit(&rows, false));
+        let shown = widths(own, &rows, false, Some(400));
+        assert_eq!(shown.title, 250, "the user's width is not touched");
+        assert!(shown.title + shown.username + shown.third <= 400);
+        // all of them the user's: the room does not matter
+        own.username = Some(300);
+        own.url = Some(300);
+        let all = widths(own, &rows, false, Some(100));
+        assert_eq!((all.title, all.username, all.third), (250, 300, 300));
+    }
+
+    #[test]
+    fn fitting_one_column_is_limited_by_the_room_the_others_leave() {
+        let rows = long_rows();
+        let current = ColumnWidths {
+            title: 100,
+            username: 100,
+            third: 100,
+        };
+        let alone = fit_column(&rows, false, Column::Third, current, None);
+        assert_eq!(alone, MAX_AUTO);
+        assert_eq!(
+            fit_column(&rows, false, Column::Third, current, Some(1000)),
+            alone
+        );
+        assert_eq!(
+            fit_column(&rows, false, Column::Third, current, Some(350)),
+            150
+        );
+        assert_eq!(
+            fit_column(&rows, false, Column::Third, current, Some(100)),
+            ColumnWidths::MIN
+        );
     }
 
     #[test]

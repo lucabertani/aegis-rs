@@ -117,6 +117,7 @@ text_keys! {
     CryptoAdvanced = "crypto.advanced",
     // Main window
     MainGroups = "main.groups",
+    MainAutomaticWidths = "main.automatic_widths",
     MainEntries = "main.entries",
     MainDetails = "main.details",
     MainSearchPlaceholder = "main.search_placeholder",

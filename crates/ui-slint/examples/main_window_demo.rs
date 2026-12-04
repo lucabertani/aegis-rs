@@ -65,6 +65,7 @@ fn text_of(key: TextKey, italian: bool) -> String {
         TextKey::AppLock => ("Lock the database", "Blocca il database"),
         TextKey::AppSaveDatabase => ("Save the database", "Salva il database"),
         TextKey::MainGroups => ("Groups", "Gruppi"),
+        TextKey::MainAutomaticWidths => ("Automatic widths", "Larghezze automatiche"),
         TextKey::MainEntries => ("Entries", "Voci"),
         TextKey::MainDetails => ("Details", "Dettagli"),
         TextKey::MainSearchPlaceholder => ("Search", "Cerca"),
@@ -158,6 +159,8 @@ struct Demo {
     unsaved: bool,
     /// The widths the user chose for the list columns; `None`: fitted to the rows shown.
     columns: Option<ColumnWidths>,
+    /// The room the GUI said the three columns have together.
+    space: Option<u16>,
 }
 
 impl Demo {
@@ -182,10 +185,15 @@ impl Demo {
             }
         }
         let width = |n: usize| u16::try_from(n * 7 + 10).unwrap_or(u16::MAX).clamp(60, 420);
-        ColumnWidths {
+        let fitted = ColumnWidths {
             title: width(longest[0]),
             username: width(longest[1]),
             third: width(longest[2]),
+        };
+        // the fitted columns stay inside the room of the list (D139/913)
+        match self.space {
+            Some(space) => fitted.fitted_into(space, [false; 3]),
+            None => fitted,
         }
     }
 
@@ -235,6 +243,7 @@ impl Demo {
             dark,
             unsaved: false,
             columns: None,
+            space: None,
         }
     }
 
@@ -719,6 +728,14 @@ impl FakeApp {
                 let widths = widths.clamped();
                 demo.columns = Some(widths);
                 self.state(StateUpdate::Columns(widths));
+            }
+            MainAction::SetColumnSpace(space) => {
+                demo.space = Some(space);
+                self.state(StateUpdate::Columns(demo.widths()));
+            }
+            MainAction::AutomaticColumns => {
+                demo.columns = None;
+                self.state(StateUpdate::Columns(demo.widths()));
             }
             MainAction::FitColumn(column) => {
                 let mut widths = demo.widths();

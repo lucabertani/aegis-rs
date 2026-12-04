@@ -9,11 +9,11 @@ use aegis_ui_api::{
 };
 
 use crate::App;
-use crate::columns;
+use crate::columns::{self, UserColumns};
 use crate::convert::{
     core_entry_id, core_group_id, core_icon_ref, core_passkey_entry, entry_id, group_id,
 };
-use crate::db::Ctx;
+use crate::db::{Ctx, Db};
 use crate::dialogs::{Label, Pending};
 use crate::errors::edit_msg;
 use crate::text::Msg;
@@ -21,6 +21,11 @@ use crate::unlock::PickPurpose;
 
 impl App {
     pub(crate) fn on_main_action(&mut self, action: MainAction) {
+        if let MainAction::SetColumnSpace(space) = action {
+            // known before a database is open: the first list is fitted to it
+            self.set_column_space(space);
+            return;
+        }
         if self.db.is_none() {
             return;
         }
@@ -89,6 +94,8 @@ impl App {
             MainAction::DeletePasskey(passkey) => self.delete_passkey(core_passkey_entry(passkey)),
             MainAction::SetColumnWidths(widths) => self.set_column_widths(widths),
             MainAction::FitColumn(column) => self.fit_column(column),
+            MainAction::SetColumnSpace(_) => {}
+            MainAction::AutomaticColumns => self.automatic_columns(),
         }
     }
 
@@ -187,11 +194,12 @@ impl App {
         let ctx = Ctx::new(self.texts, &*self.services.clock);
         let read_only = self.read_only;
         let user_columns = self.persist.columns;
+        let space = self.column_space;
         let Some(db) = self.db.as_ref() else {
             return;
         };
         let list = db.entry_list();
-        let columns = columns::widths(user_columns, &list.rows, db.searching());
+        let columns = columns::widths(user_columns, &list.rows, db.searching(), space);
         let updates = vec![
             StateUpdate::Header(db.header(&ctx, read_only)),
             StateUpdate::Groups {
@@ -217,29 +225,65 @@ impl App {
     }
 
     /// The user dragged a border of the list header (D136): these widths are theirs from now
-    /// on; they are kept, written to the settings file and no longer fitted to the content.
+    /// on, for the third column the one of the URL or of the group, whichever the list shows
+    /// (D139/915); they are kept, written to the settings file and no longer fitted.
     fn set_column_widths(&mut self, widths: ColumnWidths) {
         let widths = widths.clamped();
-        if self.set_user_columns(widths) {
-            self.push(Surface::Main, StateUpdate::Columns(widths));
-        }
+        let Some(searching) = self.db.as_ref().map(Db::searching) else {
+            return;
+        };
+        let mut user = self.persist.columns;
+        user.set_all(widths, searching);
+        self.set_user_columns(user);
+        // the widths are pushed even when the settings did not change: the GUI may have moved
+        // a border to a width the app wants back
+        self.push(Surface::Main, StateUpdate::Columns(widths));
     }
 
     /// The user double-clicked a border of the list header: that column is fitted to all the
-    /// rows shown. Like a drag, it makes the widths the user's.
+    /// rows shown, within the room the others leave. Like a drag, it makes the widths the user's.
     fn fit_column(&mut self, column: Column) {
         let Some(db) = self.db.as_ref() else {
             return;
         };
         let rows = db.entry_list().rows;
         let searching = db.searching();
-        let mut widths = columns::widths(self.persist.columns, &rows, searching);
-        widths.set(column, columns::fit_column(&rows, searching, column));
+        let space = self.column_space;
+        let mut widths = columns::widths(self.persist.columns, &rows, searching, space);
+        let fitted = columns::fit_column(&rows, searching, column, widths, space);
+        widths.set(column, fitted);
         self.set_column_widths(widths);
+    }
+
+    /// The menu of the list header: back to automatic widths (D139/916).
+    fn automatic_columns(&mut self) {
+        self.set_user_columns(UserColumns::default());
+        self.push_columns();
+    }
+
+    /// The GUI says how much room the list has for its columns (D139/913): the fitted columns
+    /// are narrowed to it; the user's are left as they are.
+    fn set_column_space(&mut self, space: u16) {
+        if self.column_space == Some(space) {
+            return;
+        }
+        self.column_space = Some(space);
+        self.push_columns();
+    }
+
+    /// Sends the widths the list shows now.
+    fn push_columns(&mut self) {
+        let (user, space) = (self.persist.columns, self.column_space);
+        let Some(db) = self.db.as_ref() else {
+            return;
+        };
+        let widths = db.column_widths(&db.order(), user, space);
+        self.push(Surface::Main, StateUpdate::Columns(widths));
     }
 
     fn search(&mut self, query: String) {
         let user_columns = self.persist.columns;
+        let space = self.column_space;
         let Some(db) = self.db.as_mut() else {
             return;
         };
@@ -247,7 +291,7 @@ impl App {
         db.query = query;
         let order = db.order();
         let selected = db.selected.map(entry_id);
-        let columns = (user_columns.is_none()).then(|| db.fitted_columns(&order));
+        let columns = db.column_widths(&order, user_columns, space);
         let mut updates = Vec::new();
         if was_searching != db.searching() {
             // the list changes between "a group" and "the whole database"
@@ -261,13 +305,14 @@ impl App {
             order,
             selected,
         });
-        updates.extend(columns.map(StateUpdate::Columns));
+        updates.push(StateUpdate::Columns(columns));
         self.push_all(Surface::Main, updates);
     }
 
     fn select_group(&mut self, group: GroupId) {
         let group = core_group_id(group);
         let user_columns = self.persist.columns;
+        let space = self.column_space;
         let Some(db) = self.db.as_mut() else {
             return;
         };
@@ -283,9 +328,11 @@ impl App {
             tree: db.group_tree(),
             selected: Some(group_id(group)),
         }];
-        if user_columns.is_none() {
-            updates.push(StateUpdate::Columns(db.fitted_columns(&order)));
-        }
+        updates.push(StateUpdate::Columns(db.column_widths(
+            &order,
+            user_columns,
+            space,
+        )));
         updates.push(StateUpdate::EntryOrder {
             query: String::new(),
             order,

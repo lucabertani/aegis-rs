@@ -201,7 +201,37 @@ export component EntriesPane inherits Rectangle {
     callback columns-changed(int, int, int);
     // a double click on the grip after column 0, 1 or 2
     callback column-fit(int);
+    // how many pixels the three columns have together; said at start and when it changes (the
+    // window was resized), so the app can fit the columns to it (D139/913)
+    callback space-changed(int);
+    // the user chose "Automatic widths" in the menu of the header (D139/916)
+    callback automatic-widths();
     out property <bool> focused: scope.has-focus;
+    // the menu of the header: where it opens (in this pane) and whether the keyboard opened it
+    property <length> menu-width: 210px;
+    property <length> menu-x: 0px;
+    property <length> menu-y: 0px;
+    property <bool> menu-by-key: false;
+    property <length> room: header.room;
+    changed room => {
+        root.report-space();
+    }
+    init => {
+        root.report-space();
+    }
+    function report-space() {
+        if root.room > 0px {
+            root.space-changed(round(root.room / 1px));
+        }
+    }
+    // opens the menu of the header at `x`, `y` in the header
+    function open-menu(x: length, y: length, by-key: bool) {
+        root.menu-by-key = by-key;
+        root.menu-x = max(0px, min(header.absolute-position.x - root.absolute-position.x + x,
+            root.width - root.menu-width));
+        root.menu-y = header.absolute-position.y - root.absolute-position.y + y;
+        menu.show();
+    }
     // changes when the list shows another set of rows (another group, a search): it goes back
     // to the top, then to the selection
     in property <int> scroll-token: 0;
@@ -238,6 +268,11 @@ export component EntriesPane inherits Rectangle {
 
     scope := FocusScope {
         key-pressed(event) => {
+            // the menu of the header, from the keyboard: the Menu key or Shift+F10
+            if event.text == Key.Menu || (event.text == Key.F10 && event.modifiers.shift) {
+                root.open-menu(Skin.space-m, header.height, true);
+                return accept;
+            }
             if root.key(event.text, event.modifiers.control, event.modifiers.shift,
                     event.modifiers.alt, root.page-rows) {
                 return accept;
@@ -289,7 +324,7 @@ export component EntriesPane inherits Rectangle {
                 }
                 Separator { }
                 // the column titles and the grips that resize the columns
-                ColumnHeader {
+                header := ColumnHeader {
                     title-text: root.t.title;
                     username-text: root.t.username;
                     third-text: root.searching ? root.t.groups : root.t.url;
@@ -302,6 +337,9 @@ export component EntriesPane inherits Rectangle {
                     }
                     fit(column) => {
                         root.column-fit(column);
+                    }
+                    context-menu(x, y) => {
+                        root.open-menu(x, y, false);
                     }
                 }
                 Separator { }
@@ -363,6 +401,68 @@ export component EntriesPane inherits Rectangle {
                         height: parent.height;
                         icon: IconName.search;
                         text: root.t.no-entries;
+                    }
+                }
+            }
+        }
+    }
+
+    // the menu of the column header (D139/916): drawn inside the window like the list of a
+    // ComboBox; Enter or Space chooses its only item, Escape closes it
+    menu := PopupWindow {
+        x: root.menu-x;
+        y: root.menu-y;
+        width: root.menu-width;
+        height: Skin.row-height + 2 * Skin.space-xs + 2 * Skin.border-width;
+        close-policy: close-on-click-outside;
+        forward-focus: menu-keys;
+        menu-keys := FocusScope {
+            key-pressed(event) => {
+                if event.text == Key.Return || event.text == " " {
+                    menu.close();
+                    scope.focus();
+                    root.automatic-widths();
+                    return accept;
+                }
+                if event.text == Key.Escape || event.text == Key.Menu {
+                    menu.close();
+                    scope.focus();
+                    return accept;
+                }
+                if event.text == Key.Tab || event.text == Key.Backtab {
+                    menu.close();
+                    scope.focus();
+                    return reject;
+                }
+                accept
+            }
+
+            Rectangle {
+                background: Skin.panel;
+                border-width: Skin.border-width;
+                border-color: Skin.border-strong;
+                border-radius: Skin.radius;
+                VerticalLayout {
+                    padding: Skin.space-xs;
+                    Rectangle {
+                        border-radius: Skin.radius;
+                        background: (root.menu-by-key || item-area.has-hover) ? Skin.selection-bg : transparent;
+                        Text {
+                            x: Skin.space-m;
+                            width: parent.width - 2 * Skin.space-m;
+                            text: root.t.automatic-widths;
+                            color: (root.menu-by-key || item-area.has-hover) ? Skin.selection-text : Skin.text;
+                            font-size: Skin.font-size;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+                        item-area := TouchArea {
+                            clicked => {
+                                menu.close();
+                                scope.focus();
+                                root.automatic-widths();
+                            }
+                        }
                     }
                 }
             }

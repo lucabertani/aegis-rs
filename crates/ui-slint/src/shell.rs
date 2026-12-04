@@ -510,6 +510,7 @@ fn labels(catalog: &Catalog) -> Labels {
         search_placeholder: label(catalog, TextKey::MainSearchPlaceholder),
         clear_search: label(catalog, TextKey::MainClearSearch),
         groups: label(catalog, TextKey::MainGroups),
+        automatic_widths: label(catalog, TextKey::MainAutomaticWidths),
         entries: label(catalog, TextKey::MainEntries),
         details: label(catalog, TextKey::MainDetails),
         no_selection: label(catalog, TextKey::MainNoSelection),
@@ -1713,6 +1714,25 @@ fn connect(ui: &WindowUi, inner: &Rc<Inner>) {
                 let effects = nav_state(&inner, |state| {
                     nav::set_columns(state, [title, username, third])
                 });
+                run_effects(&inner, &ui, effects);
+            }
+        });
+    }
+    {
+        let inner = Rc::clone(inner);
+        let weak = ui.as_weak();
+        ui.on_column_space(move |space| {
+            if let Some(ui) = weak.upgrade() {
+                run_effects(&inner, &ui, nav::set_column_space(space));
+            }
+        });
+    }
+    {
+        let inner = Rc::clone(inner);
+        let weak = ui.as_weak();
+        ui.on_automatic_widths(move || {
+            if let Some(ui) = weak.upgrade() {
+                let effects = nav_state(&inner, nav::automatic_columns);
                 run_effects(&inner, &ui, effects);
             }
         });

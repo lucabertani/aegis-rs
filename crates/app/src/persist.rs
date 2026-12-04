@@ -17,7 +17,7 @@
 //! | `theme` | `dark` or `light` |
 //! | `language` | `it` or `en`; written only once the user has chosen a language |
 //! | `last_database`, `last_key_file` | a path in double quotes, see [`quote`] |
-//! | `column_title`, `column_username`, `column_third` | width in pixels of a column of the entry list, from 40 to 1200; written only once the user has dragged a column border (D136), absent: the app fits the columns to the content |
+//! | `column_title`, `column_username`, `column_third`, `column_group` | width in pixels of a column of the entry list, from 40 to 1200 (`column_third` is the URL column, `column_group` the third column while a search shows the group, D139/915); written only once the user has dragged a column border (D136), absent: the app fits the column to the content; "Automatic widths" removes them |
 //!
 //! A path is written between double quotes with `\\`, `\"`, `\n`, `\r`, `\t` and `\u{hex}` as the
 //! only escapes, so spaces, `=`, `#`, non-ASCII characters and the backslashes of a Windows
@@ -52,6 +52,7 @@ use aegis_ui_api::{
 };
 
 use crate::App;
+use crate::columns::UserColumns;
 use crate::settings::Settings;
 use crate::text::Msg;
 
@@ -81,7 +82,7 @@ pub(crate) struct Loaded {
     /// The key-custody warning about a key file is still due (D76/243).
     pub custody_warning_due: bool,
     /// The widths of the entry list columns the user chose (D136), when there are any.
-    pub columns: Option<ColumnWidths>,
+    pub columns: UserColumns,
     /// Lines with keys this version does not know, as found.
     pub extra: Vec<(String, String)>,
     /// The format version found (at least 1).
@@ -103,7 +104,7 @@ impl Loaded {
             last_database: None,
             last_key_file: None,
             custody_warning_due: false,
-            columns: None,
+            columns: UserColumns::default(),
             extra: Vec::new(),
             version: FORMAT_VERSION,
             damaged: false,
@@ -132,8 +133,9 @@ pub(crate) struct Persist {
     /// a key file is due with the first one (D74/236). Kept in the file so that a restart does
     /// not lose it (D76/243).
     pub custody_warning_due: bool,
-    /// The column widths the user chose (D136); `None`: fitted to the content, not written.
-    pub columns: Option<ColumnWidths>,
+    /// The column widths the user chose (D136); one not set is fitted to the content and not
+    /// written.
+    pub columns: UserColumns,
     extra: Vec<(String, String)>,
     version: u32,
     /// The file must be written at the next pump.
@@ -257,20 +259,20 @@ fn read_entry(loaded: &mut Loaded, key: &str, value: &str) -> bool {
                 false
             }
         }
-        "column_title" | "column_username" | "column_third" => {
+        "column_title" | "column_username" | "column_third" | "column_group" => {
             let Some(width) = number(value)
                 .and_then(|n| u16::try_from(n).ok())
                 .filter(|w| (ColumnWidths::MIN..=ColumnWidths::MAX).contains(w))
             else {
                 return false;
             };
-            let mut columns = loaded.columns.unwrap_or_default();
+            let columns = &mut loaded.columns;
             match key.to_ascii_lowercase().as_str() {
-                "column_title" => columns.title = width,
-                "column_username" => columns.username = width,
-                _ => columns.third = width,
+                "column_title" => columns.title = Some(width),
+                "column_username" => columns.username = Some(width),
+                "column_group" => columns.group = Some(width),
+                _ => columns.url = Some(width),
             }
-            loaded.columns = Some(columns);
             true
         }
         "last_database" => {
@@ -373,10 +375,16 @@ pub(crate) fn render(settings: &Settings, state: &Persist) -> String {
             },
         );
     }
-    if let Some(columns) = state.columns {
-        line("column_title", &columns.title.to_string());
-        line("column_username", &columns.username.to_string());
-        line("column_third", &columns.third.to_string());
+    let columns = state.columns;
+    for (key, width) in [
+        ("column_title", columns.title),
+        ("column_username", columns.username),
+        ("column_third", columns.url),
+        ("column_group", columns.group),
+    ] {
+        if let Some(width) = width {
+            line(key, &width.to_string());
+        }
     }
     if let Some(path) = &state.last_database {
         line("last_database", &quote(path));
@@ -577,13 +585,13 @@ impl App {
         self.persist.dirty = true;
     }
 
-    /// The user chose these column widths for the entry list: they are kept and written (D136).
-    /// Returns whether they changed.
-    pub(crate) fn set_user_columns(&mut self, columns: ColumnWidths) -> bool {
-        if self.persist.columns == Some(columns) {
+    /// Replaces the column widths the user chose for the entry list: they are kept and written
+    /// (D136). Returns whether they changed.
+    pub(crate) fn set_user_columns(&mut self, columns: UserColumns) -> bool {
+        if self.persist.columns == columns {
             return false;
         }
-        self.persist.columns = Some(columns);
+        self.persist.columns = columns;
         self.persist.dirty = true;
         true
     }

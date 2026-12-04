@@ -220,6 +220,13 @@ pub enum MainAction {
     SetColumnWidths(ColumnWidths),
     /// The user double-clicked a border of the list header: fit this column to its content.
     FitColumn(Column),
+    /// The width in pixels the list has for its three text columns together. Sent at start and
+    /// whenever the window changes size. Columns that are fitted to the content (not the user's)
+    /// never get wider than this together (D139/913).
+    SetColumnSpace(u16),
+    /// Go back to automatic widths: the widths the user chose are forgotten, also in the
+    /// settings file (D139/916).
+    AutomaticColumns,
 }
 
 /// Entry editor. Every change goes to the app's draft.
