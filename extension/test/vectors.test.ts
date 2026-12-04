@@ -38,6 +38,7 @@ const nonceS = hex(v.server_nonce);
 const json = (s: string): unknown => JSON.parse(s);
 
 const ENTRY = "12345678-9abc-def0-0123-456789abcdef";
+const GROUP = "fedcba98-7654-3210-0f1e-2d3c4b5a6978";
 const range = (from: number, to: number) => Uint8Array.from({ length: to - from }, (_, i) => from + i);
 const URL_ = "https://example.com/login";
 
@@ -101,6 +102,9 @@ test("open, requests and responses match Rust", async () => {
       cross_origin: false,
     },
     { type: "passkey_get", url: URL_, challenge: toBase64(range(16, 32)), allow: [], user_verification: "preferred", cross_origin: false },
+    // Step 6.20 (D137): the groups, and a save into one of them.
+    { type: "get_groups" },
+    { type: "save_login", url: URL_, username: "alice", password: "hunter2", group: GROUP },
   ];
   assert.equal(requests.length, v.client_requests.length);
   for (const [i, request] of requests.entries()) {
@@ -132,6 +136,15 @@ test("open, requests and responses match Rust", async () => {
       signature: new Uint8Array(70).fill(0x55),
       user_handle: new Uint8Array([1, 2, 3, 4]),
     },
+    {
+      type: "groups",
+      groups: [
+        { group: "11111111-1111-1111-1111-111111111111", path: "Family" },
+        { group: GROUP, path: "Mail/Work" },
+      ],
+      default: GROUP,
+    },
+    { type: "saved", entry: ENTRY },
   ];
   assert.equal(expected.length, v.server_responses.length);
   for (const [i, response] of expected.entries()) {

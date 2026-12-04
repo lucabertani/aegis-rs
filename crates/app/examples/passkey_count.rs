@@ -2,9 +2,12 @@
 //! (`extension/browser-check/e2e-app.mjs`, step 7.8) uses it to see what the app really wrote.
 //!
 //! `cargo run --release -p aegis-app --example passkey_count -- <database> <password> <rp-id>`
+//! `cargo run --release -p aegis-app --example passkey_count -- <database> <password> --logins`
 //!
-//! Prints one line per passkey, `<user name> <credential id, base64url>`, in database order. Reads
-//! a COPY of the file (the app may have it open): never a real database.
+//! Prints one line per passkey, `<user name> <credential id, base64url> <group name>`, in database
+//! order; with `--logins`, one line per entry, `<user name> <group name>` (step 6.20: the group an
+//! entry saved from the browser went to). Reads a COPY of the file (the app may have it open):
+//! never a real database.
 
 #[cfg(windows)]
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -23,14 +26,29 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let _ = std::fs::remove_file(&copy);
     let file = opened?;
     let vault = file.vault();
+    let group_name = |id| vault.group(id).map_or("", |group| group.name());
+    if site == "--logins" {
+        for entry in vault.entries() {
+            println!("{} {}", entry.username(), group_name(entry.group()));
+        }
+        return Ok(());
+    }
     for id in vault.passkey_entries(&site) {
-        let Some(info) = vault.entry(id).and_then(|entry| entry.passkey().ok()) else {
+        let Some(entry) = vault.entry(id) else {
+            continue;
+        };
+        let Ok(info) = entry.passkey() else {
             continue;
         };
         let credential = info
             .credential_id_bytes()
             .map(|bytes| base64url_encode(&bytes));
-        println!("{} {}", info.username, credential.unwrap_or_default());
+        println!(
+            "{} {} {}",
+            info.username,
+            credential.unwrap_or_default(),
+            group_name(entry.group())
+        );
     }
     Ok(())
 }

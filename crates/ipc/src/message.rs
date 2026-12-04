@@ -82,6 +82,32 @@ impl EntryId {
     }
 }
 
+/// A group's UUID, written on the wire like an entry's (step 6.20, D137).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct GroupId(pub [u8; 16]);
+
+impl GroupId {
+    /// `xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx`.
+    pub fn to_text(&self) -> String {
+        EntryId(self.0).to_text()
+    }
+
+    /// Reads the hyphenated lowercase form.
+    pub fn from_text(text: &str) -> Option<Self> {
+        EntryId::from_text(text).map(|id| Self(id.0))
+    }
+}
+
+/// One group in a `groups` response: what the extension needs to offer a choice of the group a
+/// new entry goes to (step 6.20, D137). The recycle bin and what is inside it are never listed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GroupInfo {
+    /// The group.
+    pub group: GroupId,
+    /// Its readable path ("Mail/Work"), or for the root group its name (the database's).
+    pub path: String,
+}
+
 /// How well an entry matches the page (D20, `aegis_core::urlmatch::Quality`), best first.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MatchQuality {
@@ -155,6 +181,8 @@ pub enum Request {
         /// The entry.
         entry: EntryId,
     },
+    /// `get_groups`: the groups a new entry can go to, and the default one (step 6.20, D137).
+    GetGroups,
     /// `save_login`: create an entry for new credentials the user chose to save (D22).
     SaveLogin {
         /// Page URL, stored as the entry URL.
@@ -165,6 +193,9 @@ pub enum Request {
         username: String,
         /// Password.
         password: Secret,
+        /// The group the entry goes to (step 6.20, D137); absent, unknown or in the recycle bin:
+        /// the default group of the database.
+        group: Option<GroupId>,
     },
     /// `update_password`: replace the password of an existing entry (D22); the old one goes to
     /// the entry history.
@@ -228,6 +259,13 @@ pub enum Response {
     Saved {
         /// The entry.
         entry: EntryId,
+    },
+    /// `groups`: the answer to `get_groups`.
+    Groups {
+        /// The groups, root first, in tree order, without the recycle bin.
+        groups: Vec<GroupInfo>,
+        /// The group `save_login` uses when it names none: one of `groups`.
+        default: GroupId,
     },
     /// `password_checked`: the answer to `check_password`.
     PasswordChecked {
@@ -308,6 +346,13 @@ pub(crate) fn url(root: &mut Value) -> Result<String> {
     Ok(s)
 }
 
+fn group(root: &Value, key: &'static str) -> Result<GroupId> {
+    root.get(key)
+        .and_then(Value::as_str)
+        .and_then(GroupId::from_text)
+        .ok_or(Error::malformed(key))
+}
+
 fn entry(root: &Value, key: &'static str) -> Result<EntryId> {
     root.get(key)
         .and_then(Value::as_str)
@@ -335,6 +380,7 @@ impl Request {
             Self::GetLogins { .. } => "get_logins",
             Self::GetCredentials { .. } => "get_credentials",
             Self::GetTotp { .. } => "get_totp",
+            Self::GetGroups => "get_groups",
             Self::SaveLogin { .. } => "save_login",
             Self::UpdatePassword { .. } => "update_password",
             Self::CheckPassword { .. } => "check_password",
@@ -351,7 +397,7 @@ impl Request {
         ];
         let mut add = |k: &str, v: Value| fields.push((k.to_owned(), v));
         match self {
-            Self::Status | Self::Unlock => {}
+            Self::Status | Self::Unlock | Self::GetGroups => {}
             Self::PasskeyCreate(req) => req.encode_into(&mut fields),
             Self::PasskeyGet(req) => req.encode_into(&mut fields),
             Self::GetLogins { url } => add("url", Value::str(url)),
@@ -364,6 +410,7 @@ impl Request {
                 title,
                 username,
                 password,
+                group,
             } => {
                 add("url", Value::str(url));
                 if let Some(title) = title {
@@ -371,6 +418,9 @@ impl Request {
                 }
                 add("username", Value::str(username));
                 add("password", secret_value(password));
+                if let Some(group) = group {
+                    add("group", Value::Str(group.to_text()));
+                }
             }
             Self::UpdatePassword {
                 url,
@@ -417,10 +467,16 @@ impl Request {
                 entry: entry(root, "entry")?,
                 url: url(root)?,
             },
+            "get_groups" => Self::GetGroups,
             "save_login" => {
                 let password = secret(root, "password")?;
                 let title = if root.get("title").is_some() {
                     Some(text(root, "title", MAX_FIELD_LEN)?)
+                } else {
+                    None
+                };
+                let group = if root.get("group").is_some() {
+                    Some(group(root, "group")?)
                 } else {
                     None
                 };
@@ -429,6 +485,7 @@ impl Request {
                     title,
                     username: text(root, "username", MAX_FIELD_LEN)?,
                     password,
+                    group,
                 }
             }
             "update_password" => {
@@ -469,6 +526,7 @@ impl Response {
             Self::Credentials { .. } => "credentials",
             Self::Totp { .. } => "totp",
             Self::Saved { .. } => "saved",
+            Self::Groups { .. } => "groups",
             Self::PasswordChecked { .. } => "password_checked",
             Self::PasskeyCreated(_) => "passkey_created",
             Self::PasskeyAsserted(_) => "passkey_asserted",
@@ -521,6 +579,23 @@ impl Response {
                 add("expires_in", Value::Int(u64::from(*expires_in)));
             }
             Self::Saved { entry } => add("entry", Value::Str(entry.to_text())),
+            Self::Groups { groups, default } => {
+                add(
+                    "groups",
+                    Value::Array(
+                        groups
+                            .iter()
+                            .map(|g| {
+                                Value::object([
+                                    ("group", Value::Str(g.group.to_text())),
+                                    ("path", Value::str(&g.path)),
+                                ])
+                            })
+                            .collect(),
+                    ),
+                );
+                add("default", Value::Str(default.to_text()));
+            }
             Self::PasswordChecked { entry, same } => {
                 add("entry", Value::Str(entry.to_text()));
                 add("same", Value::Bool(*same));
@@ -617,6 +692,23 @@ impl Inbound {
             "saved" => Response::Saved {
                 entry: entry(&root, "entry")?,
             },
+            "groups" => {
+                let items = root
+                    .get_mut("groups")
+                    .and_then(Value::as_array_mut)
+                    .ok_or(Error::malformed("groups"))?;
+                let mut groups = Vec::with_capacity(items.len());
+                for item in items.iter_mut() {
+                    groups.push(GroupInfo {
+                        group: group(item, "group")?,
+                        path: text(item, "path", MAX_FIELD_LEN)?,
+                    });
+                }
+                Response::Groups {
+                    groups,
+                    default: group(&root, "default")?,
+                }
+            }
             "password_checked" => Response::PasswordChecked {
                 entry: entry(&root, "entry")?,
                 same: root

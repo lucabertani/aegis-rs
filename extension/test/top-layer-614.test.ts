@@ -238,7 +238,7 @@ test("663/665: the save bar goes into the shadow dialog the overlay found", asyn
     isTrusted: () => true,
     handlers: { onAccept: () => void accepted++, onUnlock: () => {}, onDismiss: () => {}, onNever: () => {}, onClosed: () => {} },
   });
-  bar.show({ kind: "save", host: "example.test", username: "carol" });
+  bar.show({ kind: "save", host: "example.test", username: "carol", groups: [], group: null });
   assert.equal(bar.host!.parentNode, shadowDialog(p));
   assert.equal(top(tl), bar.host);
   const save = [...p.roots[p.roots.length - 1]!.querySelectorAll("button")].find((x) => x.textContent === "Save")!;

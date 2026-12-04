@@ -255,6 +255,8 @@ fn the_passkey_prompt_opens_changes_and_closes_with_updates() {
         site: "example.org".into(),
         accounts: vec!["casey".into(), "dana".into()],
         selected,
+        groups: Vec::new(),
+        group: 0,
         confirm: "Use".into(),
     };
     assert!(snapshot.apply(StateUpdate::PasskeyPrompt(Some(Box::new(prompt(0))))));

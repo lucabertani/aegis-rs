@@ -1586,3 +1586,48 @@ fn round_trip_of_step_15_changes_on_the_testdata_databases() {
         assert_eq!(back.metadata().history_max_items(), Some(5));
     }
 }
+
+/// Step 6.20 (D137): the database's custom data items, by key. Aegis keeps the group for entries
+/// saved from the browser there; the items of other programs stay as they are.
+#[test]
+fn database_custom_data_is_set_read_removed_and_kept_by_a_round_trip() {
+    let mut vault = new_vault();
+    vault.db.meta.custom_data.insert(
+        "KPXC_OTHER".to_owned(),
+        CustomDataItem {
+            value: Some(CustomDataValue::String("x".to_owned())),
+            last_modification_time: None,
+        },
+    );
+    assert_eq!(vault.metadata().custom_data("AEGIS_X"), None);
+    assert!(vault.set_custom_data("AEGIS_X", Some("v1")).unwrap());
+    assert!(!vault.set_custom_data("AEGIS_X", Some("v1")).unwrap());
+    assert_eq!(vault.metadata().custom_data("AEGIS_X"), Some("v1"));
+    assert!(
+        vault.db.meta.custom_data["AEGIS_X"]
+            .last_modification_time
+            .is_some()
+    );
+    let back = assert_round_trip(&mut vault);
+    assert_eq!(back.metadata().custom_data("AEGIS_X"), Some("v1"));
+    assert_eq!(back.metadata().custom_data("KPXC_OTHER"), Some("x"));
+
+    assert!(vault.set_custom_data("AEGIS_X", Some("v2")).unwrap());
+    assert_eq!(vault.metadata().custom_data("AEGIS_X"), Some("v2"));
+    assert!(vault.set_custom_data("AEGIS_X", None).unwrap());
+    assert!(!vault.set_custom_data("AEGIS_X", None).unwrap());
+    assert_eq!(vault.metadata().custom_data("AEGIS_X"), None);
+    assert_eq!(vault.metadata().custom_data("KPXC_OTHER"), Some("x"));
+
+    // a binary item is not text
+    vault.db.meta.custom_data.insert(
+        "BIN".to_owned(),
+        CustomDataItem {
+            value: Some(CustomDataValue::Binary(vec![1, 2])),
+            last_modification_time: None,
+        },
+    );
+    assert_eq!(vault.metadata().custom_data("BIN"), None);
+    assert!(vault.set_custom_data("", Some("v")).is_err());
+    assert!(vault.set_custom_data("K", Some("\u{1}")).is_err());
+}

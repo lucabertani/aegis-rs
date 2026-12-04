@@ -12,7 +12,10 @@ export type Request =
   | { type: "get_logins"; url: string }
   | { type: "get_credentials"; url: string; entry: string }
   | { type: "get_totp"; url: string; entry: string }
-  | { type: "save_login"; url: string; title?: string; username: string; password: string }
+  /** `group` (step 6.20, D137): the group the entry goes to, one of `get_groups`; absent: the database's default. */
+  | { type: "save_login"; url: string; title?: string; username: string; password: string; group?: string }
+  /** Step 6.20 (D137): the groups a saved login can go to, and the database's default one. */
+  | { type: "get_groups" }
   | { type: "update_password"; url: string; entry: string; password: string }
   /** Step 5.7 (D102/531): the app says whether `password` is the one saved in `entry`; the saved one never comes back. */
   | { type: "check_password"; url: string; entry: string; password: string }
@@ -85,8 +88,15 @@ export interface Login {
   totp: boolean;
 }
 
+/** A group of `groups`: its UUID and its path from the root ("Mail/Work"; the root is shown by its name). */
+export interface GroupInfo {
+  group: string;
+  path: string;
+}
+
 export type Response =
   | { type: "status"; locked: boolean }
+  | { type: "groups"; groups: GroupInfo[]; default: string }
   | { type: "unlock_shown" }
   | { type: "logins"; logins: Login[] }
   | { type: "credentials"; entry: string; username: string; password: string; totp?: string }
@@ -196,6 +206,16 @@ export function decodeInbound(plaintext: Uint8Array): Inbound {
     case "saved":
       response = { type, entry: entry(root, "entry") };
       break;
+    case "groups": {
+      const items = root.groups;
+      if (!Array.isArray(items)) throw new ProtocolError("malformed", "groups");
+      const groups = items.map((item: unknown): GroupInfo => {
+        if (!isRecord(item)) throw new ProtocolError("malformed", "groups");
+        return { group: entry(item, "group"), path: str(item, "path") };
+      });
+      response = { type, groups, default: entry(root, "default") };
+      break;
+    }
     case "password_checked":
       response = { type, entry: entry(root, "entry"), same: bool(root, "same") };
       break;

@@ -307,6 +307,7 @@ fn approved() -> Approval {
     Approval {
         user_verified: true,
         entry: None,
+        group: None,
     }
 }
 
@@ -540,6 +541,46 @@ fn registration_then_assertion_through_the_messages() {
     )
     .unwrap();
     assert_eq!(reply.user_handle, Some(register.user_id.clone()));
+}
+
+/// Step 6.20 (D137): the new entry goes to the group the user chose; a group that is gone or in
+/// the recycle bin gives the root group.
+#[test]
+fn a_new_passkey_goes_to_the_chosen_group_or_else_the_root() {
+    let mut vault = vault();
+    let root = vault.root().id();
+    let web = vault.create_group(root, "Web").unwrap();
+    let old = vault.create_group(root, "Old").unwrap();
+    vault.delete_group(old).unwrap();
+    assert!(vault.group(old).unwrap().in_recycle_bin());
+    let gone = aegis_core::vault::GroupId::from_bytes([0x77; 16]);
+    let cases = [
+        (Some(web), web, "a@x"),
+        (Some(old), root, "b@x"),
+        (Some(gone), root, "c@x"),
+        (None, root, "d@x"),
+    ];
+    for (wanted, expected, user) in cases {
+        let mut request = create_request();
+        request.user_name = user.to_owned();
+        request.user_id = user.as_bytes().to_vec();
+        let approval = Approval {
+            group: wanted,
+            ..approved()
+        };
+        created(through_the_wire(
+            &mut vault,
+            request_create(request),
+            &approval,
+        ));
+        let entry = vault
+            .passkey_entries("login.example.com")
+            .into_iter()
+            .filter_map(|id| vault.entry(id))
+            .find(|entry| entry.username() == user)
+            .unwrap();
+        assert_eq!(entry.group(), expected, "{user}");
+    }
 }
 
 #[test]
@@ -885,6 +926,7 @@ fn assertion_candidates_allow_list_and_choice() {
     let pick = Approval {
         user_verified: true,
         entry: Some(found[1].entry),
+        group: None,
     };
     let reply = asserted(through_the_wire(
         &mut vault,
@@ -900,6 +942,7 @@ fn assertion_candidates_allow_list_and_choice() {
     let pick = Approval {
         user_verified: true,
         entry: Some(other_rp),
+        group: None,
     };
     assert_eq!(
         error(through_the_wire(&mut vault, request_get(ask), &pick)),

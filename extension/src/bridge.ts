@@ -52,7 +52,8 @@ export type ToBackground =
   /** The page asks what the background proposes for this tab, to draw it. */
   | { kind: "aegis.pending" }
   /** The user answered the proposal in the bar. */
-  | { kind: "aegis.answer"; answer: Answer; entry: string | null };
+  /** `group` (step 6.20): the group chosen in the bar for a new login, one the background offered; absent or null: the default. */
+  | { kind: "aegis.answer"; answer: Answer; entry: string | null; group?: string | null };
 
 export type CaptureForm = "login" | "register" | "change";
 /** `never`: do not propose again for this site (D102/533, step 8.2). */
@@ -111,10 +112,11 @@ export function parseToBackground(message: unknown): ToBackground | null {
     case "aegis.pending":
       return { kind: "aegis.pending" };
     case "aegis.answer": {
-      const { answer, entry } = message;
+      const { answer, entry, group } = message;
       if (answer !== "accept" && answer !== "dismiss" && answer !== "unlock" && answer !== "never") return null;
       if (entry !== null && (typeof entry !== "string" || !UUID.test(entry))) return null;
-      return { kind: "aegis.answer", answer, entry: entry ?? null };
+      if (group !== undefined && group !== null && (typeof group !== "string" || !UUID.test(group))) return null;
+      return { kind: "aegis.answer", answer, entry: entry ?? null, group: group ?? null };
     }
     default:
       return null;
@@ -172,9 +174,19 @@ export interface ProposalTarget {
   username: string;
 }
 
+/** A group a new login can be saved to (step 6.20): its UUID and its path, as the app sent them. */
+export interface ProposalGroup {
+  group: string;
+  path: string;
+}
+
 export type ProposalView =
-  /** Save a new login. `username` null: the bar is on a page of another host and does not show it (D108/612). */
-  | { kind: "save"; host: string; username: string | null }
+  /**
+   * Save a new login. `username` null: the bar is on a page of another host and does not show it (D108/612).
+   * `groups` (step 6.20): the groups to choose from, with `group` the database's default; empty (an older app, an
+   * error, another site): no choice, the app uses its default.
+   */
+  | { kind: "save"; host: string; username: string | null; groups: ProposalGroup[]; group: string | null }
   /** Replace the password of one of `targets` (one, or several to choose from). */
   | { kind: "update"; host: string; username: string | null; targets: ProposalTarget[] }
   /** The database is locked: the credentials wait for the user to unlock it. */
@@ -205,6 +217,20 @@ export function parseCaptureReply(reply: unknown): CaptureReply {
   return { state: reply.state === "blocked" ? "blocked" : "error" };
 }
 
+/** At most this many groups are offered (the app sends at most 1000). */
+export const MAX_GROUPS = 1000;
+
+function parseGroups(raw: unknown): ProposalGroup[] | null {
+  if (raw === undefined) return [];
+  if (!Array.isArray(raw) || raw.length > MAX_GROUPS) return null;
+  const out: ProposalGroup[] = [];
+  for (const g of raw) {
+    if (!isRecord(g) || typeof g.group !== "string" || !UUID.test(g.group) || typeof g.path !== "string") return null;
+    out.push({ group: g.group, path: g.path });
+  }
+  return out;
+}
+
 function parseTargets(raw: unknown): ProposalTarget[] | null {
   if (!Array.isArray(raw)) return null;
   const out: ProposalTarget[] = [];
@@ -221,8 +247,15 @@ export function parseProposalReply(reply: unknown): ProposalReply {
   if (reply.state !== "ok" || !isRecord(reply.view) || typeof reply.view.host !== "string") return { state: "error" };
   const { kind, host, username } = reply.view;
   switch (kind) {
-    case "save":
-      return typeof username === "string" || username === null ? { state: "ok", view: { kind, host, username } } : { state: "error" };
+    case "save": {
+      if (typeof username !== "string" && username !== null) return { state: "error" };
+      const groups = parseGroups(reply.view.groups);
+      const group = reply.view.group;
+      if (groups === null || (group !== undefined && group !== null && typeof group !== "string")) return { state: "error" };
+      // a default that is not in the list selects nothing in particular: the first one is shown
+      const chosen = typeof group === "string" && groups.some((g) => g.group === group) ? group : (groups[0]?.group ?? null);
+      return { state: "ok", view: { kind, host, username, groups, group: chosen } };
+    }
     case "update": {
       const targets = parseTargets(reply.view.targets);
       if (!targets || targets.length === 0 || (username !== null && typeof username !== "string")) return { state: "error" };

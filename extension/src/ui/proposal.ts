@@ -47,6 +47,8 @@ export class ProposalController {
   #watchEnd: number | null = null;
   #host = "";
   #lastEntry: string | null = null;
+  /** The group chosen for a new login (step 6.20), kept for "Try again". */
+  #lastGroup: string | null = null;
   /** Bumped by every `show`: an answer for an older one is dropped. */
   #token = 0;
 
@@ -56,7 +58,7 @@ export class ProposalController {
       strings: stringsFor(options.language),
       isTrusted: options.isTrusted,
       handlers: {
-        onAccept: (entry) => void this.#accept(entry),
+        onAccept: (entry, group) => void this.#accept(entry, group),
         onUnlock: () => void this.#unlock(),
         onDismiss: () => void this.#send({ kind: "aegis.answer", answer: "dismiss", entry: null }),
         onNever: () => void this.#send({ kind: "aegis.answer", answer: "never", entry: null }),
@@ -124,14 +126,17 @@ export class ProposalController {
       return;
     }
     this.#host = reply.view.host;
+    if (reply.view.kind === "save") this.#lastGroup = null;
     this.#bar.show(toBarView(reply.view));
   }
 
-  async #accept(chosen: string | null): Promise<void> {
+  async #accept(chosen: string | null, group: string | null | undefined): Promise<void> {
     const entry = chosen ?? this.#lastEntry;
     this.#lastEntry = entry;
+    // "Try again" has no list: the group chosen the first time
+    if (group !== undefined) this.#lastGroup = group;
     const token = ++this.#token;
-    const reply = parseAnswerReply(await this.#send({ kind: "aegis.answer", answer: "accept", entry }));
+    const reply = parseAnswerReply(await this.#send({ kind: "aegis.answer", answer: "accept", entry, group: this.#lastGroup }));
     if (token !== this.#token) return;
     this.#afterAnswer(reply, "accept");
   }

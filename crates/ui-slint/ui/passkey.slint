@@ -4,6 +4,11 @@
 // the list and the two buttons (the focus ring shows where Enter or Space act). Every visible
 // string arrives as a property.
 //
+// A creation offers the groups the new entry can go to (step 6.20, D137) in a drop-down list, with
+// the database's default selected: Up and Down change the group, Space or Alt+Down open the list
+// when it has the keyboard (Tab reaches it), Enter still confirms with the group shown. While the
+// list is open the window grows to make room for it.
+//
 // The whole window is one focus scope that takes every key (as the dialog of the main window
 // does); the buttons take no focus of their own, and a click gives the focus back to the scope.
 
@@ -13,6 +18,7 @@ import { IconName, Icon } from "icon.slint";
 import { Button, ButtonKind } from "button.slint";
 import { ListRow } from "lists.slint";
 import { Separator } from "text.slint";
+import { ComboBox } from "choices.slint";
 import { ListView } from "std-widgets.slint";
 
 export component PasskeyPromptWindow inherits ThemedWindow {
@@ -27,21 +33,30 @@ export component PasskeyPromptWindow inherits ThemedWindow {
     // the accounts of a use with several passkeys; empty: no list
     in property <[string]> accounts;
     in property <int> selected: 0;
+    // a creation: the groups the new entry can go to, and the one chosen; empty: no list
+    in property <[string]> groups;
+    in-out property <int> group: 0;
+    in property <string> group-label;
     // changes when the window is asked to take the keyboard again
     in property <int> focus-token: 0;
     callback select(int);
+    callback select-group(int);
     callback confirm;
     callback cancel;
 
-    // where the focus is: 0 the list, 1 the confirm button, 2 the cancel button
+    // where the focus is: 0 the list (of accounts, or of groups), 1 the confirm button, 2 the cancel
+    // button
     in-out property <int> focused: 1;
     property <int> shown-rows: min(root.accounts.length, 6);
+    property <bool> has-groups: root.groups.length > 0;
 
     no-frame: true;
     always-on-top: true;
     title: "Aegis";
     width: 460px;
-    height: 176px + (root.shown-rows > 0 ? root.shown-rows * Skin.row-height + Skin.space-m : 0px);
+    height: 176px + (root.shown-rows > 0 ? root.shown-rows * Skin.row-height + Skin.space-m : 0px)
+        + (root.has-groups ? Skin.control-height + Skin.space-m : 0px)
+        + (group-box.list-open || group-box.list-wanted ? group-box.list-height + Skin.space-m : 0px);
     forward-focus: scope;
 
     changed focus-token => {
@@ -62,9 +77,14 @@ export component PasskeyPromptWindow inherits ThemedWindow {
         }
     }
     function step(by: int) {
-        let first = root.accounts.length > 0 ? 0 : 1;
+        let first = root.accounts.length > 0 || root.has-groups ? 0 : 1;
         let moved = root.focused + by;
         root.focused = moved > 2 ? first : moved < first ? 2 : moved;
+        if root.focused == 0 && root.has-groups {
+            group-box.focus();
+        } else {
+            scope.focus();
+        }
     }
     function press() {
         if root.focused == 2 {
@@ -103,6 +123,14 @@ export component PasskeyPromptWindow inherits ThemedWindow {
             }
             if root.accounts.length > 0 && event.text == Key.DownArrow {
                 root.select(min(root.accounts.length - 1, root.selected + 1));
+                return accept;
+            }
+            if root.has-groups && event.text == Key.UpArrow {
+                root.select-group(max(0, root.group - 1));
+                return accept;
+            }
+            if root.has-groups && event.text == Key.DownArrow {
+                root.select-group(min(root.groups.length - 1, root.group + 1));
                 return accept;
             }
             if root.focused == 2 && event.text == " " {
@@ -151,6 +179,35 @@ export component PasskeyPromptWindow inherits ThemedWindow {
                     color: Skin.text-secondary;
                     font-size: Skin.font-size-small;
                     overflow: elide;
+                }
+                // always there (see the list below), flat when there are no groups
+                HorizontalLayout {
+                    height: root.has-groups ? Skin.control-height : 0px;
+                    visible: root.has-groups;
+                    spacing: Skin.space-m;
+                    Text {
+                        text: root.group-label;
+                        color: Skin.text-secondary;
+                        font-size: Skin.font-size;
+                        vertical-alignment: center;
+                    }
+                    group-box := ComboBox {
+                        horizontal-stretch: 1;
+                        model: root.groups;
+                        current-index <=> root.group;
+                        max-rows: 6;
+                        // Enter confirms the window, it does not open the list
+                        enter-opens: false;
+                        grow-first: true;
+                        changed has-focus => {
+                            if self.has-focus {
+                                root.focused = 0;
+                            }
+                        }
+                        selected(index) => {
+                            root.select-group(index);
+                        }
+                    }
                 }
                 // always there (an element inside `if` cannot be named from outside), empty and flat
                 // when there is no list

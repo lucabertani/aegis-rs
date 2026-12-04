@@ -10,7 +10,7 @@ use std::fmt::Write as _;
 use crate::crypto::{Direction, PairingId, PairingKey, SessionKeys};
 use crate::encoding::{base64_encode, hex_encode};
 use crate::error::ErrorCode;
-use crate::message::{EntryId, Login, MatchQuality, Request, Response, Secret};
+use crate::message::{EntryId, GroupId, GroupInfo, Login, MatchQuality, Request, Response, Secret};
 use crate::passkey::{
     PasskeyAsserted, PasskeyCreate, PasskeyCreated, PasskeyGet, UserVerification,
 };
@@ -81,6 +81,10 @@ fn generate() -> String {
         0x12, 0x34, 0x56, 0x78, 0x9a, 0xbc, 0xde, 0xf0, 0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd,
         0xef,
     ]);
+    let group = GroupId([
+        0xfe, 0xdc, 0xba, 0x98, 0x76, 0x54, 0x32, 0x10, 0x0f, 0x1e, 0x2d, 0x3c, 0x4b, 0x5a, 0x69,
+        0x78,
+    ]);
     let url = "https://example.com/login";
     let requests = [
         Request::Status,
@@ -116,6 +120,15 @@ fn generate() -> String {
             user_verification: UserVerification::Preferred,
             cross_origin: false,
         })),
+        // Step 6.20 (D137): the groups, and a save into one of them.
+        Request::GetGroups,
+        Request::SaveLogin {
+            url: url.into(),
+            title: None,
+            username: "alice".into(),
+            password: Secret::from("hunter2"),
+            group: Some(group),
+        },
     ];
     let mut client_frames = Vec::new();
     for request in &requests {
@@ -161,6 +174,20 @@ fn generate() -> String {
             signature: vec![0x55; 70],
             user_handle: Some(vec![1, 2, 3, 4]),
         })),
+        Response::Groups {
+            groups: vec![
+                GroupInfo {
+                    group: GroupId([0x11; 16]),
+                    path: "Family".into(),
+                },
+                GroupInfo {
+                    group,
+                    path: "Mail/Work".into(),
+                },
+            ],
+            default: group,
+        },
+        Response::Saved { entry },
     ];
     let mut server_frames = Vec::new();
     for (i, response) in responses.iter().enumerate() {

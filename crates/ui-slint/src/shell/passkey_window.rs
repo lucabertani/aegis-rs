@@ -18,10 +18,11 @@ use super::{SlintFrontend, label};
 use crate::icons;
 use crate::passkey::PromptChange;
 
-/// The window and its list of accounts.
+/// The window, its list of accounts and, for a creation, its list of groups.
 pub(crate) struct PasskeyWindow {
     ui: PasskeyPromptWindow,
     accounts: Rc<VecModel<SharedString>>,
+    groups: Rc<VecModel<SharedString>>,
 }
 
 impl Drop for PasskeyWindow {
@@ -79,12 +80,22 @@ impl SlintFrontend {
         ui.global::<Skin>().set_icon_font(icons::icon_font().into());
         let accounts = Rc::new(VecModel::<SharedString>::default());
         ui.set_accounts(ModelRc::from(Rc::clone(&accounts)));
+        let groups = Rc::new(VecModel::<SharedString>::default());
+        ui.set_groups(ModelRc::from(Rc::clone(&groups)));
         let actions = Arc::clone(&self.inner.actions);
         ui.on_select({
             let actions = Arc::clone(&actions);
             move |position| {
                 if let Ok(position) = usize::try_from(position) {
                     actions.send(Action::Passkey(PasskeyAction::Select(position)));
+                }
+            }
+        });
+        ui.on_select_group({
+            let actions = Arc::clone(&actions);
+            move |position| {
+                if let Ok(position) = usize::try_from(position) {
+                    actions.send(Action::Passkey(PasskeyAction::SelectGroup(position)));
                 }
             }
         });
@@ -103,7 +114,11 @@ impl SlintFrontend {
                 CloseRequestResponse::KeepWindowShown
             }
         });
-        self.passkey = Some(PasskeyWindow { ui, accounts });
+        self.passkey = Some(PasskeyWindow {
+            ui,
+            accounts,
+            groups,
+        });
         true
     }
 
@@ -129,23 +144,28 @@ impl SlintFrontend {
         ui.set_confirm_text(prompt.confirm.as_str().into());
         ui.set_cancel_text(label(catalog, TextKey::Cancel));
         ui.set_hint(label(catalog, TextKey::PasskeyPromptHint));
-        // a refresh with the same accounts keeps the list as it is
-        let same = window.accounts.row_count() == prompt.accounts.len()
-            && prompt.accounts.iter().enumerate().all(|(at, name)| {
-                window
-                    .accounts
-                    .row_data(at)
-                    .is_some_and(|row| row == name.as_str())
-            });
-        if !same {
-            window.accounts.set_vec(
-                prompt
-                    .accounts
-                    .iter()
-                    .map(|name| SharedString::from(name.as_str()))
-                    .collect::<Vec<_>>(),
-            );
-        }
+        ui.set_group_label(label(catalog, TextKey::PasskeyPromptGroup));
+        // a refresh with the same names keeps the lists as they are
+        refill(&window.accounts, &prompt.accounts);
+        refill(&window.groups, &prompt.groups);
         ui.set_selected(i32::try_from(prompt.selected).unwrap_or(0));
+        ui.set_group(i32::try_from(prompt.group).unwrap_or(0));
+    }
+}
+
+/// Puts `names` in `model`, unless it already holds them.
+fn refill(model: &VecModel<SharedString>, names: &[String]) {
+    let same = model.row_count() == names.len()
+        && names
+            .iter()
+            .enumerate()
+            .all(|(at, name)| model.row_data(at).is_some_and(|row| row == name.as_str()));
+    if !same {
+        model.set_vec(
+            names
+                .iter()
+                .map(|name| SharedString::from(name.as_str()))
+                .collect::<Vec<_>>(),
+        );
     }
 }

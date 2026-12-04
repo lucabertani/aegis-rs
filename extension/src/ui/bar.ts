@@ -6,14 +6,18 @@
 // inside the page's open modal dialog if any (also one the overlay found in a shadow root of the page). The
 // page cannot find the bar, read its texts, or press its buttons. It holds no password: it shows the
 // host, the username and the titles of entries it may update, all of which the background decided.
+//
+// A new login may offer the groups it can be saved to (step 6.20): a native `<select>` (keyboard and
+// screen readers as usual) filled through `textContent`, with the database's default selected; "Save"
+// reads the choice when it is clicked.
 
-import type { ProposalTarget } from "../bridge.ts";
+import type { ProposalGroup, ProposalTarget } from "../bridge.ts";
 import { mayAct } from "./guard.ts";
 import { HostLayer } from "./layer.ts";
 import type { Strings } from "./strings.ts";
 
 export type BarView =
-  | { kind: "save"; host: string; username: string | null }
+  | { kind: "save"; host: string; username: string | null; groups: readonly ProposalGroup[]; group: string | null }
   | { kind: "update"; host: string; username: string | null; targets: readonly ProposalTarget[] }
   | { kind: "locked"; host: string }
   | { kind: "waiting"; host: string }
@@ -24,8 +28,8 @@ export type BarView =
   | { kind: "saved"; host: string; updated: boolean };
 
 export interface BarHandlers {
-  /** A trusted click on "Save" / "Update" (with the entry chosen, when there were several). */
-  onAccept(entry: string | null): void;
+  /** A trusted click on "Save" / "Update" (with the entry chosen, when there were several; the group chosen for a new login). */
+  onAccept(entry: string | null, group?: string | null): void;
   onUnlock(): void;
   /** "Not now" or Esc: the proposal is dropped. */
   onDismiss(): void;
@@ -49,13 +53,19 @@ const CSS = `
 .body { display: block; color: #52606d; overflow-wrap: anywhere; }
 .actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
 .actions.column { flex-direction: column; }
+.group { display: flex; align-items: center; gap: 8px; margin-top: 8px; }
+.group span { flex: none; color: #52606d; }
+select { font: inherit; flex: 1 1 auto; min-width: 0; padding: 4px 6px; border-radius: 6px; border: 1px solid #c3ccd6; background: #ffffff; color: inherit; }
+select:focus-visible { outline: 2px solid #1d4ed8; outline-offset: 2px; }
 button { font: inherit; cursor: pointer; padding: 6px 12px; border-radius: 6px; border: 1px solid #c3ccd6; background: #f3f5f8; color: inherit; text-align: start; overflow-wrap: anywhere; }
 button.primary { background: #1d4ed8; border-color: #1d4ed8; color: #ffffff; }
 button:hover { filter: brightness(.96); }
 button:focus-visible { outline: 2px solid #1d4ed8; outline-offset: 2px; }
 @media (prefers-color-scheme: dark) {
   .bar { background: #1e252d; color: #e4e9ee; border-color: #3b4652; box-shadow: 0 8px 28px rgba(0, 0, 0, .6); }
-  .body { color: #aab4be; }
+  .body, .group span { color: #aab4be; }
+  select { background: #2a333d; border-color: #3b4652; }
+  select:focus-visible { outline-color: #93b4ff; }
   button { background: #2a333d; border-color: #3b4652; }
   button.primary { background: #3b6df0; border-color: #3b6df0; }
   button:focus-visible { outline-color: #93b4ff; }
@@ -219,6 +229,26 @@ export class ProposalBar {
     actions.appendChild(b);
   }
 
+  /** The list of groups of a new login, with `chosen` selected (step 6.20). Texts only through `textContent`. */
+  #groups(bar: HTMLElement, groups: readonly ProposalGroup[], chosen: string | null): HTMLSelectElement {
+    const row = this.#doc.createElement("label");
+    row.className = "group";
+    const caption = this.#doc.createElement("span");
+    caption.textContent = this.#strings.group;
+    row.appendChild(caption);
+    const select = this.#doc.createElement("select");
+    groups.forEach((g, at) => {
+      const option = this.#doc.createElement("option");
+      option.value = String(at);
+      option.textContent = g.path;
+      if (g.group === chosen) option.selected = true;
+      select.appendChild(option);
+    });
+    row.appendChild(select);
+    bar.appendChild(row);
+    return select;
+  }
+
   #draw(bar: HTMLElement, view: BarView): void {
     const s = this.#strings;
     const actions = this.#doc.createElement("div");
@@ -230,7 +260,10 @@ export class ProposalBar {
       case "save":
         this.#text(bar, "title", s.saveTitle);
         this.#text(bar, "body", s.saveBody(view.username, view.host));
-        this.#button(actions, s.save, true, () => this.#handlers.onAccept(null));
+        {
+          const select = view.groups.length > 1 ? this.#groups(bar, view.groups, view.group) : null;
+          this.#button(actions, s.save, true, () => this.#handlers.onAccept(null, select ? (view.groups[select.selectedIndex]?.group ?? null) : null));
+        }
         notNow();
         never();
         break;

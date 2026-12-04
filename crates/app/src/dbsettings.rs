@@ -1,4 +1,5 @@
-//! The database settings window: name, description, default user name, recycle bin, history
+//! The database settings window: name, description, default user name, the default group for the
+//! entries saved from the browser (step 6.20, D137, see `browser_group`), recycle bin, history
 //! limits, encryption settings and the master key (D13, D45, D46, D55).
 //!
 //! The window edits a **draft** kept by the app, like the entry editor: nothing reaches the vault
@@ -19,7 +20,7 @@
 
 use std::path::PathBuf;
 
-use aegis_core::vault::{CryptoSettings, KeyFile};
+use aegis_core::vault::{CryptoSettings, GroupId, KeyFile};
 use aegis_platform::PickRequest;
 use aegis_ui_api::{
     CryptoForm, DatabaseSettings, DatabaseSettingsAction, KeyFileChoice, NoticeKind, SecretText,
@@ -27,6 +28,7 @@ use aegis_ui_api::{
 };
 
 use crate::App;
+use crate::browser_group::{self, GroupChoice};
 use crate::crypto;
 use crate::dialogs::Pending;
 use crate::errors::{edit_msg, error_msg};
@@ -54,6 +56,8 @@ struct Plain {
     name: String,
     description: String,
     default_username: String,
+    /// The default group for the entries saved from the browser.
+    browser_group: GroupId,
     recycle_bin: bool,
     history_items: Option<u32>,
     history_size_mib: Option<u64>,
@@ -64,6 +68,8 @@ struct Plain {
 pub(crate) struct DbSettingsDraft {
     current: Plain,
     original: Plain,
+    /// The groups the default group for the browser can be (see `browser_group::choices`).
+    browser_groups: Vec<GroupChoice>,
     /// The exact Argon2 memory of the file when it is not a whole number of MiB.
     exact_memory: Option<u64>,
     has_password: bool,
@@ -80,10 +86,12 @@ pub(crate) struct DbSettingsDraft {
 
 impl DbSettingsDraft {
     /// A draft holding what the open database has now. `custody_flags`: what the master key is
-    /// made of, for a vault opened from key custody (which cannot tell).
+    /// made of, for a vault opened from key custody (which cannot tell). `root_label`: how the
+    /// root group is named in the list of groups.
     pub(crate) fn load(
         vault: &aegis_core::vault::Vault,
         custody_flags: Option<crate::custody::KeyFlags>,
+        root_label: &str,
     ) -> Self {
         let meta = vault.metadata();
         let (crypto, exact_memory) = crypto::form_of(vault.crypto_settings());
@@ -92,6 +100,7 @@ impl DbSettingsDraft {
             name: meta.name().unwrap_or_default().to_owned(),
             description: meta.description().unwrap_or_default().to_owned(),
             default_username: meta.default_username().unwrap_or_default().to_owned(),
+            browser_group: browser_group::default_group(vault),
             recycle_bin: meta.recycle_bin_enabled(),
             history_items: meta
                 .history_max_items()
@@ -107,6 +116,7 @@ impl DbSettingsDraft {
         Self {
             current: plain.clone(),
             original: plain,
+            browser_groups: browser_group::choices(vault, root_label),
             exact_memory,
             has_password,
             has_key_file,
@@ -179,6 +189,16 @@ impl DbSettingsDraft {
             name: self.current.name.clone(),
             description: self.current.description.clone(),
             default_username: self.current.default_username.clone(),
+            browser_groups: self
+                .browser_groups
+                .iter()
+                .map(|choice| choice.label.clone())
+                .collect(),
+            browser_group: self
+                .browser_groups
+                .iter()
+                .position(|choice| choice.id == self.current.browser_group)
+                .unwrap_or(0),
             recycle_bin_enabled: self.current.recycle_bin,
             history_max_items: self.current.history_items,
             history_max_size_mib: self.current.history_size_mib,
@@ -203,7 +223,11 @@ impl App {
         let Some(db) = self.db.as_ref() else {
             return;
         };
-        self.db_settings = Some(DbSettingsDraft::load(db.vault(), db.custody_flags));
+        self.db_settings = Some(DbSettingsDraft::load(
+            db.vault(),
+            db.custody_flags,
+            &db.root_label(),
+        ));
         self.push_db_settings();
     }
 
@@ -321,6 +345,11 @@ impl App {
             DatabaseSettingsAction::SetDescription(text) => draft.current.description = text,
             DatabaseSettingsAction::SetDefaultUsername(text) => {
                 draft.current.default_username = text;
+            }
+            DatabaseSettingsAction::SetBrowserGroup(position) => {
+                if let Some(choice) = draft.browser_groups.get(position) {
+                    draft.current.browser_group = choice.id;
+                }
             }
             DatabaseSettingsAction::SetRecycleBinEnabled(on) => draft.current.recycle_bin = on,
             DatabaseSettingsAction::SetHistoryMaxItems(items) => {
@@ -471,6 +500,10 @@ impl App {
         if plain.default_username != original.default_username {
             vault
                 .set_default_username(&plain.default_username)
+                .map_err(|e| edit_msg(&e))?;
+        }
+        if plain.browser_group != original.browser_group {
+            browser_group::set_default_group(vault, plain.browser_group)
                 .map_err(|e| edit_msg(&e))?;
         }
         if plain.recycle_bin != original.recycle_bin {

@@ -38,6 +38,11 @@
 //! `update_password` and `check_password` check again that the entry matches the page URL with
 //! the rules of D20 (`Vault::find_entries_for_url`) and answer `url_mismatch` otherwise: the extension is not
 //! trusted to have chosen well. Entries in the recycle bin are `not_found`.
+//!
+//! `get_groups` lists the groups a new entry can go to and the default one; `save_login` puts the
+//! entry in the group it names when that group exists and is not in the recycle bin, otherwise in
+//! the default group (step 6.20, D137, the `browser_group` module). `update_password` never moves
+//! an entry.
 
 use std::collections::HashMap;
 use std::io;
@@ -48,7 +53,10 @@ use aegis_core::vault::{self as core, EntryFields, Timestamp, TotpError};
 use aegis_ipc::ErrorCode;
 use aegis_ipc::crypto::{PAIRING_ID_LEN, PairingId, PairingKey, secrets_equal};
 use aegis_ipc::frame::{self, FrameDecoder};
-use aegis_ipc::message::{EntryId as WireEntryId, Event as WireEvent, Login, MatchQuality};
+use aegis_ipc::message::{
+    EntryId as WireEntryId, Event as WireEvent, GroupId as WireGroupId, GroupInfo, Login,
+    MatchQuality,
+};
 use aegis_ipc::message::{Request, Response, Secret};
 use aegis_ipc::session::{AssociationRequest, PairingStore, ServerAction, ServerSession};
 use aegis_platform::browser::{BrowserLink, BrowserLinkEvent, ConnectionId};
@@ -56,6 +64,7 @@ use aegis_ui_api::{ChoiceRole, DialogKind, NoticeKind, TextKey};
 use zeroize::Zeroizing;
 
 use crate::App;
+use crate::browser_group;
 use crate::dialogs::{Label, Pending};
 use crate::services::write_atomic;
 use crate::text::{BrowserMsg, Msg};
@@ -75,6 +84,8 @@ pub(crate) const MAX_PAIRINGS: usize = 64;
 const MAX_CONNECTIONS: usize = 16;
 /// Most logins in one answer (the answer is also cut to fit the size limit of the protocol).
 const MAX_LOGINS: usize = 100;
+/// Most groups in a `groups` answer (also cut to fit the size limit; the default stays).
+const MAX_GROUPS: usize = 1000;
 
 /// Where the approved browsers are kept: the bytes of `browsers.bin`.
 pub trait PairingStorage: Send {
@@ -388,6 +399,18 @@ fn stored_url(url: &str) -> String {
     format!("{scheme}://{host_port}{path}")
 }
 
+/// Cuts a `groups` answer to `len` groups, keeping the default group in it.
+fn cut_groups(groups: &mut Vec<GroupInfo>, default: WireGroupId, len: usize) {
+    let item = groups.iter().find(|g| g.group == default).cloned();
+    groups.truncate(len);
+    if let Some(item) = item
+        && !groups.iter().any(|g| g.group == default)
+        && let Some(last) = groups.last_mut()
+    {
+        *last = item;
+    }
+}
+
 impl App {
     /// Connects the browser link (step 5.2): from now on the events of `link` (sent to the app
     /// as [`Event::Browser`](crate::Event::Browser)) are served, and the browsers approved
@@ -605,6 +628,10 @@ impl App {
                     Response::Logins(logins) if logins.len() > 1 => {
                         logins.truncate(logins.len() / 2);
                     }
+                    Response::Groups { groups, default } if groups.len() > 1 => {
+                        let half = groups.len() / 2;
+                        cut_groups(groups, *default, half);
+                    }
                     _ => response = Response::Error(ErrorCode::TooLarge),
                 },
                 Err(_) => {
@@ -775,12 +802,14 @@ impl App {
             Request::GetLogins { url } => self.browser_logins(&url),
             Request::GetCredentials { url, entry } => self.browser_credentials(&url, &entry),
             Request::GetTotp { url, entry } => self.browser_totp(&url, &entry),
+            Request::GetGroups => self.browser_groups(),
             Request::SaveLogin {
                 url,
                 title,
                 username,
                 password,
-            } => self.browser_save_login(&url, title.as_deref(), &username, &password),
+                group,
+            } => self.browser_save_login(&url, title.as_deref(), &username, &password, group),
             Request::UpdatePassword {
                 url,
                 entry,
@@ -903,12 +932,35 @@ impl App {
         }
     }
 
+    /// `get_groups` (step 6.20, D137): the groups a new entry can go to, root first, without the
+    /// recycle bin, and the default one.
+    fn browser_groups(&self) -> Response {
+        let Some(db) = self.db.as_ref() else {
+            return Response::Error(ErrorCode::Locked);
+        };
+        let vault = db.vault();
+        let default = browser_group::default_group(vault);
+        let mut groups: Vec<GroupInfo> = browser_group::choices(vault, &db.root_label())
+            .into_iter()
+            .map(|choice| GroupInfo {
+                group: WireGroupId(*choice.id.as_bytes()),
+                path: choice.label,
+            })
+            .collect();
+        let default = WireGroupId(*default.as_bytes());
+        if groups.len() > MAX_GROUPS {
+            cut_groups(&mut groups, default, MAX_GROUPS);
+        }
+        Response::Groups { groups, default }
+    }
+
     fn browser_save_login(
         &mut self,
         url: &str,
         title: Option<&str>,
         username: &str,
         password: &Secret,
+        group: Option<WireGroupId>,
     ) -> Response {
         if self.read_only {
             return Response::Error(ErrorCode::Internal);
@@ -923,13 +975,17 @@ impl App {
             return Response::Error(ErrorCode::Locked);
         };
         let vault = db.vault_mut();
-        let root = vault.root().id();
+        // the group the extension names, when it can take the entry; otherwise the default one
+        let target = browser_group::target_group(
+            vault,
+            group.map(|group| core::GroupId::from_bytes(group.0)),
+        );
         let fields = EntryFields::new()
             .title(title)
             .username(username)
             .password(password.expose())
             .url(&url);
-        match vault.create_entry(root, &fields) {
+        match vault.create_entry(target, &fields) {
             Ok(id) => {
                 self.after_mutation();
                 Response::Saved {

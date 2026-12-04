@@ -5,7 +5,7 @@
 use std::rc::Rc;
 
 use aegis_ui_api::{Catalog, DatabaseSettings, Snapshot, TextKey};
-use slint::{ComponentHandle, SharedString};
+use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 
 use super::{
     DbLabels, DbSettingsState, Inner, WindowState, WindowUi, crypto_data, crypto_labels,
@@ -23,6 +23,7 @@ fn labels(catalog: &Catalog) -> DbLabels {
         name: label(catalog, TextKey::DbName),
         description: label(catalog, TextKey::DbDescription),
         default_username: label(catalog, TextKey::DbDefaultUsername),
+        browser_group: label(catalog, TextKey::DbBrowserGroup),
         recycle_bin: label(catalog, TextKey::DbRecycleBinEnabled),
         history_items: label(catalog, TextKey::DbHistoryMaxItems),
         history_size: label(catalog, TextKey::DbHistoryMaxSizeMib),
@@ -109,6 +110,7 @@ pub(super) fn sync(window: &WindowState, inner: &Inner, state: &Snapshot, dirty:
         |text| ds.set_username(text),
     );
     sync_numbers(&ds, &view);
+    sync_groups(&ds, &view);
     if ds.get_recycle_bin() != view.recycle_bin {
         ds.set_recycle_bin(view.recycle_bin);
     }
@@ -130,6 +132,28 @@ pub(super) fn sync(window: &WindowState, inner: &Inner, state: &Snapshot, dirty:
     ds.set_busy(view.busy);
     ds.set_error(view.error.as_str().into());
     ds.set_open(true);
+}
+
+/// The list of groups for the browser (built again only when it changed) and the chosen one.
+fn sync_groups(ds: &DbSettingsState<'_>, view: &DbView) {
+    let shown = ds.get_browser_groups();
+    let same = shown.row_count() == view.browser_groups.len()
+        && view
+            .browser_groups
+            .iter()
+            .enumerate()
+            .all(|(at, path)| shown.row_data(at).is_some_and(|row| row == path.as_str()));
+    if !same {
+        let rows: Vec<SharedString> = view
+            .browser_groups
+            .iter()
+            .map(|path| SharedString::from(path.as_str()))
+            .collect();
+        ds.set_browser_groups(ModelRc::new(VecModel::from(rows)));
+    }
+    if ds.get_browser_group() != view.browser_group {
+        ds.set_browser_group(view.browser_group);
+    }
 }
 
 /// The history limits: the number keeps the user's last value while the limit is off.
@@ -264,6 +288,7 @@ pub(super) fn connect(ui: &WindowUi, inner: &Rc<Inner>) {
             }
         });
     }
+    forward!(on_browser_group_chosen, (position) => Event::BrowserGroup(position));
     forward!(on_recycle_toggled, (on) => Event::RecycleBin(on));
     forward!(on_history_items, (unlimited, value) => Event::HistoryItems { unlimited, value });
     forward!(on_history_size, (unlimited, value) => Event::HistorySize { unlimited, value });

@@ -22,7 +22,10 @@
 use aegis_core::{
     passkey::{self, AuthenticatorOptions},
     urlmatch::SiteUrl,
-    vault::{DEFAULT_PASSKEY_TAG, EntryId as VaultEntryId, NewPasskey, PasskeyError, Vault},
+    vault::{
+        DEFAULT_PASSKEY_TAG, EntryId as VaultEntryId, GroupId as VaultGroupId, NewPasskey,
+        PasskeyError, Vault,
+    },
 };
 
 use crate::ErrorCode;
@@ -40,6 +43,10 @@ pub struct Approval {
     /// For `passkey_get`: the entry the user picked among [`candidates`]. When `None` the first
     /// candidate in database order is used.
     pub entry: Option<EntryId>,
+    /// For `passkey_create`: the group the new entry goes to (step 6.20, D137, chosen by the
+    /// user in the caller's window). `None`, a group that does not exist or one in the recycle
+    /// bin: the root group.
+    pub group: Option<VaultGroupId>,
 }
 
 /// A passkey that can answer a `passkey_get`, for the caller's confirmation or choice dialog.
@@ -184,7 +191,7 @@ fn authenticator_options(approval: &Approval, base: AuthenticatorOptions) -> Aut
     }
 }
 
-/// Registers a new passkey: a key pair, a new entry in the root group (title
+/// Registers a new passkey: a key pair, a new entry in [`Approval::group`] or else the root group (title
 /// "`<rp name> (Passkey)`", the page's origin as URL, as KeePassXC does), and the response for
 /// the page. The vault changes: the caller saves it.
 ///
@@ -211,10 +218,17 @@ pub fn create(
     } else {
         &request.rp_name
     };
-    let root = vault.root().id();
+    let group = approval
+        .group
+        .filter(|id| {
+            vault
+                .group(*id)
+                .is_some_and(|group| !group.in_recycle_bin())
+        })
+        .unwrap_or_else(|| vault.root().id());
     vault
         .create_passkey_entry(
-            root,
+            group,
             &format!("{name} (Passkey)"),
             &site.origin,
             &NewPasskey {

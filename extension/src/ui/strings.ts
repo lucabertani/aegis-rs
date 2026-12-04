@@ -41,6 +41,8 @@ export interface BarStrings {
   updateBody: (username: string | null, host: string) => string;
   chooseTitle: (host: string) => string;
   save: string;
+  /** The caption of the list of groups of a new login (step 6.20). */
+  group: string;
   update: string;
   /** One button per login when several could be updated. */
   updateEntry: (title: string, username: string) => string;
@@ -151,6 +153,7 @@ const EN: Strings = {
     updateBody: (username, host) => (username === null ? `The password for ${host} changed.` : `${username} on ${host}`),
     chooseTitle: (host) => `Which login on ${host} did you change?`,
     save: "Save",
+    group: "Group",
     update: "Update password",
     updateEntry: (title, username) => (username === "" ? title : `${title} (${username})`),
     notNow: "Not now",
@@ -225,6 +228,7 @@ const IT: Strings = {
     updateBody: (username, host) => (username === null ? `La password di ${host} è cambiata.` : `${username} su ${host}`),
     chooseTitle: (host) => `Quale accesso di ${host} hai cambiato?`,
     save: "Salva",
+    group: "Gruppo",
     update: "Aggiorna la password",
     updateEntry: (title, username) => (username === "" ? title : `${title} (${username})`),
     notNow: "Non ora",

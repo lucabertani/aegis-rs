@@ -38,7 +38,7 @@ async function submitLogin(b: Browser, user: string, password: string): Promise<
 test("a new username on a login form: the bar proposes to save, after the navigation", async () => {
   const b = new Browser();
   const a = await submitLogin(b, "carol@new.test", "pw-carol");
-  assert.deepEqual(b.app.requests.map((r) => r.type), ["get_logins"], "only the site's logins, no password asked for a new username");
+  assert.deepEqual(b.app.requests.map((r) => r.type), ["get_logins", "get_groups"], "the site's logins and the groups (step 6.20), no password asked for a new username");
   assert.equal(b.gateway.proposals.held, 1);
   assert.equal(a.bar, null, "the login page still has its password field: nothing is drawn there");
 

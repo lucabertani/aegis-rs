@@ -15,7 +15,7 @@
 //!
 //! Setting something to the value it has changes nothing and returns `false`.
 
-use keepass::db::Times;
+use keepass::db::{CustomDataValue, Times};
 
 use super::{
     Vault,
@@ -100,6 +100,44 @@ impl Vault {
         let now = Times::now();
         meta.default_username_changed = Some(now);
         meta.settings_changed = Some(now);
+        self.mark_modified();
+        Ok(true)
+    }
+
+    /// Sets the database's custom data item `key` to `value` (`Meta/CustomData` of the file,
+    /// where KeePassXC keeps its own settings), or removes it with `None`. The other items stay
+    /// as they are, in their order. A new or changed item records its `LastModificationTime`.
+    /// Returns whether anything changed.
+    ///
+    /// # Errors
+    ///
+    /// [`EditError::InvalidText`] for an empty key, or a key or value with a character a KeePass
+    /// file cannot hold.
+    pub fn set_custom_data(&mut self, key: &str, value: Option<&str>) -> Result<bool, EditError> {
+        check_text("custom data key", key)?;
+        if key.is_empty() {
+            return Err(EditError::InvalidText {
+                field: "custom data key",
+            });
+        }
+        let items = &mut self.db.meta.custom_data;
+        match value {
+            None => {
+                if items.shift_remove(key).is_none() {
+                    return Ok(false);
+                }
+            }
+            Some(value) => {
+                check_text("custom data value", value)?;
+                let wanted = Some(CustomDataValue::String(value.to_owned()));
+                if items.get(key).is_some_and(|item| item.value == wanted) {
+                    return Ok(false);
+                }
+                let item = items.entry(key.to_owned()).or_default();
+                item.value = wanted;
+                item.last_modification_time = Some(Times::now());
+            }
+        }
         self.mark_modified();
         Ok(true)
     }

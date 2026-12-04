@@ -5,7 +5,8 @@
 // and listens to. No visible string is written here: every label comes from
 // `DbSettingsState.t` (the app's catalogue).
 //
-// What it shows: the name, the description and the default user name; whether the recycle bin is
+// What it shows: the name, the description and the default user name; the default group for the
+// entries saved from the browser (step 6.20, D137: a list of the groups' paths); whether the recycle bin is
 // used and how much history an entry keeps; the master key (the password and the key file: what
 // it is made of now, and the boxes to change it); the encryption settings, with the component of
 // the "new database" form (`crypto.slint`, D85); the file format.
@@ -16,7 +17,7 @@
 import { Skin } from "skin.slint";
 import { Button, ButtonKind } from "button.slint";
 import { TextField, PasswordField, MultilineField, NumberField } from "fields.slint";
-import { CheckBox } from "choices.slint";
+import { CheckBox, ComboBox } from "choices.slint";
 import { Label, SecondaryLabel, SectionHeader, Separator } from "text.slint";
 import { ScrollView } from "std-widgets.slint";
 import { CryptoForm } from "crypto.slint";
@@ -28,6 +29,7 @@ export struct DbLabels {
     name: string,
     description: string,
     default-username: string,
+    browser-group: string,
     recycle-bin: string,
     history-items: string,
     history-size: string,
@@ -72,6 +74,9 @@ export global DbSettingsState {
     in-out property <string> name;
     in-out property <string> description;
     in-out property <string> username;
+    // the groups an entry saved from the browser can go to, and the position of the default one
+    in property <[string]> browser-groups;
+    in-out property <int> browser-group: 0;
     in-out property <bool> recycle-bin: true;
     in-out property <bool> items-unlimited: false;
     in-out property <int> items-value: 10;
@@ -106,6 +111,7 @@ export global DbSettingsState {
     callback edited(int, string);
     // a plain box took or lost the keyboard (numbers as above)
     callback box-focus(int, bool);
+    callback browser-group-chosen(int);
     callback recycle-toggled(bool);
     // (unlimited, the number)
     callback history-items(bool, int);
@@ -134,6 +140,15 @@ component FormRow inherits VerticalLayout {
 }
 
 component FormButton inherits Button {
+    callback focus-gained(length, length);
+    changed has-focus => {
+        if self.has-focus {
+            root.focus-gained(self.absolute-position.y, self.height);
+        }
+    }
+}
+
+component FormComboBox inherits ComboBox {
     callback focus-gained(length, length);
     changed has-focus => {
         if self.has-focus {
@@ -306,6 +321,21 @@ export component DbSettingsScreen inherits Rectangle {
                             }
                             changed focused => {
                                 DbSettingsState.box-focus(2, self.focused);
+                            }
+                        }
+                    }
+                    FormRow {
+                        label: DbSettingsState.t.browser-group;
+                        FormComboBox {
+                            model: DbSettingsState.browser-groups;
+                            current-index <=> DbSettingsState.browser-group;
+                            max-rows: 10;
+                            enabled: !root.locked;
+                            focus-gained(y, h) => {
+                                root.reveal(y, h);
+                            }
+                            selected(index) => {
+                                DbSettingsState.browser-group-chosen(index);
                             }
                         }
                     }

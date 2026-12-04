@@ -355,7 +355,10 @@ pub enum GeneratorAction {
 pub enum PasskeyAction {
     /// Select the account at this position of the list.
     Select(usize),
-    /// Confirm: create the passkey, or sign with the selected one.
+    /// For a creation: select the group at this position of
+    /// [`PasskeyPrompt::groups`](crate::PasskeyPrompt::groups) (step 6.20, D137).
+    SelectGroup(usize),
+    /// Confirm: create the passkey (in the selected group), or sign with the selected one.
     Confirm,
     /// Cancel (Escape, the close button, the cancel button).
     Cancel,
@@ -425,6 +428,9 @@ pub enum DatabaseSettingsAction {
     SetDescription(String),
     /// Default user name edited.
     SetDefaultUsername(String),
+    /// The default group for the entries saved from the browser: its position in
+    /// [`DatabaseSettings::browser_groups`](crate::DatabaseSettings::browser_groups).
+    SetBrowserGroup(usize),
     /// Recycle bin on or off.
     SetRecycleBinEnabled(bool),
     /// History item limit (`None`: unlimited).

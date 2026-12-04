@@ -68,6 +68,9 @@ pub(crate) struct DbView {
     pub name: String,
     pub description: String,
     pub default_username: String,
+    /// The groups for the entries saved from the browser, and the position of the default one.
+    pub browser_groups: Vec<String>,
+    pub browser_group: i32,
     pub recycle_bin: bool,
     /// `None`: unlimited.
     pub history_items: Option<i32>,
@@ -92,6 +95,8 @@ pub(crate) fn view(settings: &DatabaseSettings) -> DbView {
         name: settings.name.clone(),
         description: settings.description.clone(),
         default_username: settings.default_username.clone(),
+        browser_groups: settings.browser_groups.clone(),
+        browser_group: i32::try_from(settings.browser_group).unwrap_or(0),
         recycle_bin: settings.recycle_bin_enabled,
         history_items: settings
             .history_max_items
@@ -115,6 +120,8 @@ pub(crate) fn view(settings: &DatabaseSettings) -> DbView {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Event<'a> {
     Edited(TextBox, &'a str),
+    /// A position in the list of groups for the browser.
+    BrowserGroup(i32),
     RecycleBin(bool),
     HistoryItems {
         unlimited: bool,
@@ -163,6 +170,10 @@ pub(crate) fn actions(limits: &CryptoLimits, event: Event<'_>) -> Vec<Action> {
         Event::Edited(TextBox::DefaultUsername, text) => {
             one(DatabaseSettingsAction::SetDefaultUsername(text.to_owned()))
         }
+        Event::BrowserGroup(position) => match usize::try_from(position) {
+            Ok(position) => one(DatabaseSettingsAction::SetBrowserGroup(position)),
+            Err(_) => Vec::new(),
+        },
         Event::RecycleBin(on) => one(DatabaseSettingsAction::SetRecycleBinEnabled(on)),
         Event::HistoryItems { unlimited, value } => {
             one(DatabaseSettingsAction::SetHistoryMaxItems(
@@ -325,6 +336,8 @@ mod tests {
             name: "Family".to_owned(),
             description: "Shared passwords".to_owned(),
             default_username: "luca".to_owned(),
+            browser_groups: vec!["Family".to_owned(), "Mail/Work".to_owned()],
+            browser_group: 1,
             recycle_bin_enabled: true,
             history_max_items: Some(10),
             history_max_size_mib: Some(6),
@@ -365,6 +378,8 @@ mod tests {
         assert_eq!(view.name, "Family");
         assert_eq!(view.description, "Shared passwords");
         assert_eq!(view.default_username, "luca");
+        assert_eq!(view.browser_groups, ["Family", "Mail/Work"]);
+        assert_eq!(view.browser_group, 1);
         assert!(view.recycle_bin);
         assert_eq!(view.history_items, Some(10));
         assert_eq!(view.history_size_mib, Some(6));
@@ -413,6 +428,16 @@ mod tests {
             one(actions(&limits, Event::RecycleBin(false))),
             DatabaseSettingsAction::SetRecycleBinEnabled(false)
         ));
+    }
+
+    #[test]
+    fn the_group_for_the_browser_is_sent_by_position() {
+        let limits = limits();
+        assert!(matches!(
+            one(actions(&limits, Event::BrowserGroup(1))),
+            DatabaseSettingsAction::SetBrowserGroup(1)
+        ));
+        assert!(actions(&limits, Event::BrowserGroup(-1)).is_empty());
     }
 
     #[test]
