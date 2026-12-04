@@ -15,7 +15,7 @@ Password manager personale su archivio `.kdbx`: app desktop nativa in Rust + est
 ## Stato attuale
 
 - **Fase corrente:** Fasi 4–8 in parallelo. Fasi 0–3 complete (tabelle in [`docs/plan/steps-closed.md`](docs/plan/steps-closed.md)). La storia delle riprese e delle unioni è nel Log.
-- **Ripreso il 2026-12-03:** domande 670–673, 680–684, 690–697, 699, 700–702, 710–716 chiuse con le raccomandazioni (D113): nuovi step 6.16 (700), 6.17 (671, 701) e 7.6 (681). Restano aperte 698 e 529, da decidere dopo le prove a mano.
+- **Ripreso il 2026-12-03:** domande 670–673, 680–684, 690–697, 699, 700–702, 710–716 chiuse con le raccomandazioni (D113): nuovi step 6.16 (700), 6.17 (671, 701) e 7.6 (681). 698 e 529 chiuse il 2026-12-04 (D131).
 - **2026-12-03:** uniti 6.16 (chiuso) e 7.6 (da chiudere: memcheck V2 e Hello vero); domande 720–723, 730–731. 6.17 unito e chiuso (domande 740–744). Domande 720–723 e 730–731 chiuse (D114): nuovo step 6.18, dopo il 6.17 (stessi browser: le prove in parallelo sono la causa probabile di una delle instabilità).
 - **8.0 unito** (da chiudere: prova a mano dell'utente del ponte con l'app vera nei tre browser, D111/633). **6.18, 8.0a e 6.19 uniti e chiusi**; domande 740–744, 760–763 (D116) e 770–771 (D117) chiuse. **8.1 unito** (D29 confermata da D115: un solo `.exe` portabile; da chiudere: prova su macchina pulita; domande 790–792). **Prossimi:** domanda 800; prove a mano con l'utente; prova dell'8.1 su macchina pulita; firma Firefox dell'8.2 insieme all'utente; poi 8.3.
 - **2026-12-03, sera:** 7.8 unito (gate verdi, e2e Chrome 23/23); da chiudere con il giro a mano dell'utente; domande 850–851. memcheck con 499 voci: 15,9 MB aperta, identico su `main` prima dell'unione: i +4 MB rispetto ai 12,0 del mattino vengono da uno step tra il 4.5 e il 7.7 (dentro V1, causa non indagata).
@@ -221,8 +221,6 @@ Le nuove domande vanno aggiunte qui, numerate da 720 in poi.
 
 | # | Domanda | Opzioni | Raccomandazione |
 |---|---------|---------|-----------------|
-| 698 | (7.3) Rifiuto in Windows Hello → autenticatore di sistema, come chiede lo step: Windows mostra subito un secondo dialogo | A) così (oggi); B) ripiego solo per `no_credentials`, app spenta e db bloccato; il rifiuto dà `NotAllowedError` | da decidere dopo la prova a mano |
-| 529 | (6.5) Se nei browser veri `activeTab` non basta per leggere l'URL della scheda | A) aggiungere il permesso `tabs` (avviso all'installazione); B) far leggere l'URL al content script (meno sicuro: l'URL non verrebbe più dal browser) | da decidere dopo la prova a mano; la revisione 6.8 consiglia di restare con `activeTab`: `tabs` darebbe l'URL di tutte le schede, B va contro il §1 del protocollo |
 
 In corso: nessuno step. **Da riprendere**: la prova dell'8.1 su macchina pulita, la firma Firefox dell'8.2 e l'8.3. Ambiente della prova nei browser: chiavi native messaging nel registro dell'utente che puntano a `scratchpad\br\bin\aegis.exe` (D120; si tolgono con `aegis.exe --uninstall`).
 
