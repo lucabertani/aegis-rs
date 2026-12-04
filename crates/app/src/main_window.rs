@@ -4,11 +4,12 @@
 use aegis_core::vault::{self as core, Deletion, Vault};
 use aegis_platform::PickRequest;
 use aegis_ui_api::{
-    ChoiceRole, DialogKind, EntryId, GroupId, MainAction, NoticeKind, Pane, StateUpdate, Surface,
-    TextKey, VersionId,
+    ChoiceRole, Column, ColumnWidths, DialogKind, EntryId, GroupId, MainAction, NoticeKind, Pane,
+    StateUpdate, Surface, TextKey, VersionId,
 };
 
 use crate::App;
+use crate::columns;
 use crate::convert::{
     core_entry_id, core_group_id, core_icon_ref, core_passkey_entry, entry_id, group_id,
 };
@@ -85,6 +86,8 @@ impl App {
             MainAction::OpenUrl(entry) => self.open_url(core_entry_id(entry)),
             MainAction::SaveAttachment(attachment) => self.save_detail_attachment(attachment.get()),
             MainAction::DeletePasskey(passkey) => self.delete_passkey(core_passkey_entry(passkey)),
+            MainAction::SetColumnWidths(widths) => self.set_column_widths(widths),
+            MainAction::FitColumn(column) => self.fit_column(column),
         }
     }
 
@@ -182,16 +185,20 @@ impl App {
     pub(crate) fn push_main_refresh(&mut self) {
         let ctx = Ctx::new(self.texts, &*self.services.clock);
         let read_only = self.read_only;
+        let user_columns = self.persist.columns;
         let Some(db) = self.db.as_ref() else {
             return;
         };
+        let list = db.entry_list();
+        let columns = columns::widths(user_columns, &list.rows, db.searching());
         let updates = vec![
             StateUpdate::Header(db.header(&ctx, read_only)),
             StateUpdate::Groups {
                 tree: db.group_tree(),
                 selected: db.listed_group().map(group_id),
             },
-            StateUpdate::EntryList(db.entry_list()),
+            StateUpdate::EntryList(list),
+            StateUpdate::Columns(columns),
             StateUpdate::Detail(db.detail(&ctx).map(Box::new)),
         ];
         self.push_all(Surface::Main, updates);
@@ -208,7 +215,30 @@ impl App {
         self.push(Surface::Main, StateUpdate::Header(header));
     }
 
+    /// The user dragged a border of the list header (D136): these widths are theirs from now
+    /// on; they are kept, written to the settings file and no longer fitted to the content.
+    fn set_column_widths(&mut self, widths: ColumnWidths) {
+        let widths = widths.clamped();
+        if self.set_user_columns(widths) {
+            self.push(Surface::Main, StateUpdate::Columns(widths));
+        }
+    }
+
+    /// The user double-clicked a border of the list header: that column is fitted to all the
+    /// rows shown. Like a drag, it makes the widths the user's.
+    fn fit_column(&mut self, column: Column) {
+        let Some(db) = self.db.as_ref() else {
+            return;
+        };
+        let rows = db.entry_list().rows;
+        let searching = db.searching();
+        let mut widths = columns::widths(self.persist.columns, &rows, searching);
+        widths.set(column, columns::fit_column(&rows, searching, column));
+        self.set_column_widths(widths);
+    }
+
     fn search(&mut self, query: String) {
+        let user_columns = self.persist.columns;
         let Some(db) = self.db.as_mut() else {
             return;
         };
@@ -216,6 +246,7 @@ impl App {
         db.query = query;
         let order = db.order();
         let selected = db.selected.map(entry_id);
+        let columns = (user_columns.is_none()).then(|| db.fitted_columns(&order));
         let mut updates = Vec::new();
         if was_searching != db.searching() {
             // the list changes between "a group" and "the whole database"
@@ -229,11 +260,13 @@ impl App {
             order,
             selected,
         });
+        updates.extend(columns.map(StateUpdate::Columns));
         self.push_all(Surface::Main, updates);
     }
 
     fn select_group(&mut self, group: GroupId) {
         let group = core_group_id(group);
+        let user_columns = self.persist.columns;
         let Some(db) = self.db.as_mut() else {
             return;
         };
@@ -244,18 +277,20 @@ impl App {
         db.query.clear();
         db.selected = None;
         db.viewing = None;
-        let updates = vec![
-            StateUpdate::Groups {
-                tree: db.group_tree(),
-                selected: Some(group_id(group)),
-            },
-            StateUpdate::EntryOrder {
-                query: String::new(),
-                order: db.order(),
-                selected: None,
-            },
-            StateUpdate::Detail(None),
-        ];
+        let order = db.order();
+        let mut updates = vec![StateUpdate::Groups {
+            tree: db.group_tree(),
+            selected: Some(group_id(group)),
+        }];
+        if user_columns.is_none() {
+            updates.push(StateUpdate::Columns(db.fitted_columns(&order)));
+        }
+        updates.push(StateUpdate::EntryOrder {
+            query: String::new(),
+            order,
+            selected: None,
+        });
+        updates.push(StateUpdate::Detail(None));
         self.conceal_detail_reveals();
         self.stop_entry_totp();
         self.push_all(Surface::Main, updates);

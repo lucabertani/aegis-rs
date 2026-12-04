@@ -17,6 +17,7 @@
 //! | `theme` | `dark` or `light` |
 //! | `language` | `it` or `en`; written only once the user has chosen a language |
 //! | `last_database`, `last_key_file` | a path in double quotes, see [`quote`] |
+//! | `column_title`, `column_username`, `column_third` | width in pixels of a column of the entry list, from 40 to 1200; written only once the user has dragged a column border (D136), absent: the app fits the columns to the content |
 //!
 //! A path is written between double quotes with `\\`, `\"`, `\n`, `\r`, `\t` and `\u{hex}` as the
 //! only escapes, so spaces, `=`, `#`, non-ASCII characters and the backslashes of a Windows
@@ -46,7 +47,9 @@
 //! in a file of its own (see the `custody` module). `hello_unlock` only says whether the unlock
 //! with Windows Hello is wanted: the key it uses is never on disk (see the `hello` module).
 
-use aegis_ui_api::{Key, KeyChord, Language, Modifiers, NoticeKind, SettingChange, Theme};
+use aegis_ui_api::{
+    ColumnWidths, Key, KeyChord, Language, Modifiers, NoticeKind, SettingChange, Theme,
+};
 
 use crate::App;
 use crate::settings::Settings;
@@ -77,6 +80,8 @@ pub(crate) struct Loaded {
     pub last_key_file: Option<String>,
     /// The key-custody warning about a key file is still due (D76/243).
     pub custody_warning_due: bool,
+    /// The widths of the entry list columns the user chose (D136), when there are any.
+    pub columns: Option<ColumnWidths>,
     /// Lines with keys this version does not know, as found.
     pub extra: Vec<(String, String)>,
     /// The format version found (at least 1).
@@ -98,6 +103,7 @@ impl Loaded {
             last_database: None,
             last_key_file: None,
             custody_warning_due: false,
+            columns: None,
             extra: Vec::new(),
             version: FORMAT_VERSION,
             damaged: false,
@@ -126,6 +132,8 @@ pub(crate) struct Persist {
     /// a key file is due with the first one (D74/236). Kept in the file so that a restart does
     /// not lose it (D76/243).
     pub custody_warning_due: bool,
+    /// The column widths the user chose (D136); `None`: fitted to the content, not written.
+    pub columns: Option<ColumnWidths>,
     extra: Vec<(String, String)>,
     version: u32,
     /// The file must be written at the next pump.
@@ -142,6 +150,7 @@ impl Persist {
             last_database: loaded.last_database.clone(),
             last_key_file: loaded.last_key_file.clone(),
             custody_warning_due: loaded.custody_warning_due,
+            columns: loaded.columns,
             extra: loaded.extra.clone(),
             version: loaded.version,
             dirty: false,
@@ -248,6 +257,22 @@ fn read_entry(loaded: &mut Loaded, key: &str, value: &str) -> bool {
                 false
             }
         }
+        "column_title" | "column_username" | "column_third" => {
+            let Some(width) = number(value)
+                .and_then(|n| u16::try_from(n).ok())
+                .filter(|w| (ColumnWidths::MIN..=ColumnWidths::MAX).contains(w))
+            else {
+                return false;
+            };
+            let mut columns = loaded.columns.unwrap_or_default();
+            match key.to_ascii_lowercase().as_str() {
+                "column_title" => columns.title = width,
+                "column_username" => columns.username = width,
+                _ => columns.third = width,
+            }
+            loaded.columns = Some(columns);
+            true
+        }
         "last_database" => {
             loaded.last_database = unquote(value);
             loaded.last_database.is_some()
@@ -347,6 +372,11 @@ pub(crate) fn render(settings: &Settings, state: &Persist) -> String {
                 Language::English => "en",
             },
         );
+    }
+    if let Some(columns) = state.columns {
+        line("column_title", &columns.title.to_string());
+        line("column_username", &columns.username.to_string());
+        line("column_third", &columns.third.to_string());
     }
     if let Some(path) = &state.last_database {
         line("last_database", &quote(path));
@@ -545,6 +575,17 @@ impl App {
             self.persist.language_chosen = Some(language);
         }
         self.persist.dirty = true;
+    }
+
+    /// The user chose these column widths for the entry list: they are kept and written (D136).
+    /// Returns whether they changed.
+    pub(crate) fn set_user_columns(&mut self, columns: ColumnWidths) -> bool {
+        if self.persist.columns == Some(columns) {
+            return false;
+        }
+        self.persist.columns = Some(columns);
+        self.persist.dirty = true;
+        true
     }
 
     /// Sets the "key-custody warning due" state; the file is written again when it changes.

@@ -3,10 +3,10 @@
 use std::sync::Arc;
 
 use aegis_ui_api::{
-    Appearance, AttachmentId, AttachmentRow, Catalog, ChoiceRole, DatabaseHeader, Dialog,
-    DialogChoice, DialogKind, EntryDetail, EntryList, EntryRow, FieldId, FieldRow, GroupNode,
-    GroupTree, HistoryRow, Language, Lifecycle, PasskeyId, PasskeyRow, Revision, RowOrder,
-    RowTable, RowText, RowView, Theme, TotpStatus, VersionId,
+    Appearance, AttachmentId, AttachmentRow, Catalog, ChoiceRole, Column, ColumnWidths,
+    DatabaseHeader, Dialog, DialogChoice, DialogKind, EntryDetail, EntryList, EntryRow, FieldId,
+    FieldRow, GroupNode, GroupTree, HistoryRow, Language, Lifecycle, PasskeyId, PasskeyRow,
+    Revision, RowOrder, RowTable, RowText, RowView, Theme, TotpStatus, VersionId,
 };
 
 use super::*;
@@ -158,6 +158,7 @@ fn state_with(entries: u8, selected_entry: Option<u8>, selected_group: Option<u8
         },
         detail: selected_entry.map(detail),
         focus: Pane::Entries,
+        columns: Default::default(),
     }));
     snapshot
 }
@@ -375,6 +376,48 @@ fn a_double_click_edits_the_entry_under_the_mouse() {
     let effects = open_entry(&state, 2);
     assert_eq!(only_main(&effects), MainAction::EditEntry(eid(3)));
     assert!(open_entry(&state, 3).is_empty(), "no row there");
+}
+
+#[test]
+fn dragging_a_header_border_sends_the_widths_and_a_double_click_a_fit() {
+    let mut state = state_with(3, Some(1), Some(1));
+    assert_eq!(
+        only_main(&set_columns(&state, [210, 95, 333])),
+        MainAction::SetColumnWidths(ColumnWidths {
+            title: 210,
+            username: 95,
+            third: 333
+        })
+    );
+    // a width that cannot be one is brought to zero, and the app brings it inside its limits
+    assert_eq!(
+        only_main(&set_columns(&state, [-5, 95, 70_000])),
+        MainAction::SetColumnWidths(ColumnWidths {
+            title: 0,
+            username: 95,
+            third: u16::MAX
+        })
+    );
+    assert_eq!(
+        only_main(&fit_column(&state, 0)),
+        MainAction::FitColumn(Column::Title)
+    );
+    assert_eq!(
+        only_main(&fit_column(&state, 1)),
+        MainAction::FitColumn(Column::Username)
+    );
+    assert_eq!(
+        only_main(&fit_column(&state, 2)),
+        MainAction::FitColumn(Column::Third)
+    );
+    assert!(
+        fit_column(&state, 3).is_empty(),
+        "there is no fourth column"
+    );
+    // not under the editor or a dialog
+    state.editor = Some(Box::new(crate::editor::tests::editor()));
+    assert!(set_columns(&state, [100, 100, 100]).is_empty());
+    assert!(fit_column(&state, 0).is_empty());
 }
 
 #[test]

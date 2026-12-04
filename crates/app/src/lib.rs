@@ -12,6 +12,7 @@
 
 mod app;
 mod browser;
+mod columns;
 mod convert;
 mod crypto;
 mod custody;

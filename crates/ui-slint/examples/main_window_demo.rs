@@ -24,12 +24,12 @@ use std::time::Duration;
 
 use aegis_ui_api::{
     Action, ActionSink, AppAction, Appearance, AttachmentId, AttachmentRow, Catalog, ChoiceId,
-    ChoiceRole, Credential, DatabaseHeader, Dialog, DialogChoice, DialogId, DialogKind,
-    EntryDetail, EntryId, EntryList, EntryRow, FieldId, FieldRow, GroupId, GroupNode, GroupTree,
-    HistoryRow, IconRef, Language, Lifecycle, MainAction, MainWindow, Notice, NoticeKind, Pane,
-    PasskeyId, PasskeyRow, RevealTarget, Revision, RowOrder, RowTable, RowText, RowView,
-    SecretText, Snapshot, StateUpdate, TextKey, Theme, TotpStatus, Transient, UiUpdate, UpdateSink,
-    VersionId,
+    ChoiceRole, ColumnWidths, Credential, DatabaseHeader, Dialog, DialogChoice, DialogId,
+    DialogKind, EntryDetail, EntryId, EntryList, EntryRow, FieldId, FieldRow, GroupId, GroupNode,
+    GroupTree, HistoryRow, IconRef, Language, Lifecycle, MainAction, MainWindow, Notice,
+    NoticeKind, Pane, PasskeyId, PasskeyRow, RevealTarget, Revision, RowOrder, RowTable, RowText,
+    RowView, SecretText, Snapshot, StateUpdate, TextKey, Theme, TotpStatus, Transient, UiUpdate,
+    UpdateSink, VersionId,
 };
 use aegis_ui_slint::Gui;
 
@@ -155,9 +155,39 @@ struct Demo {
     italian: bool,
     dark: bool,
     unsaved: bool,
+    /// The widths the user chose for the list columns; `None`: fitted to the rows shown.
+    columns: Option<ColumnWidths>,
 }
 
 impl Demo {
+    /// The column widths: the user's, or a rough fit to the rows shown (7 px a character).
+    fn widths(&self) -> ColumnWidths {
+        if let Some(own) = self.columns {
+            return own;
+        }
+        let list = self.list();
+        let searching = !self.query.is_empty();
+        let mut longest = [0usize; 3];
+        for position in 0..list.rows.len() {
+            if let Some(row) = list.rows.row(position) {
+                longest[0] = longest[0].max(row.title().chars().count());
+                longest[1] = longest[1].max(row.username().chars().count());
+                let third = if searching {
+                    row.group_path.chars().count()
+                } else {
+                    row.url().chars().count()
+                };
+                longest[2] = longest[2].max(third);
+            }
+        }
+        let width = |n: usize| u16::try_from(n * 7 + 10).unwrap_or(u16::MAX).clamp(60, 420);
+        ColumnWidths {
+            title: width(longest[0]),
+            username: width(longest[1]),
+            third: width(longest[2]),
+        }
+    }
+
     fn new(count: usize, italian: bool, dark: bool) -> Self {
         let entries = (0..count)
             .map(|i| {
@@ -203,6 +233,7 @@ impl Demo {
             italian,
             dark,
             unsaved: false,
+            columns: None,
         }
     }
 
@@ -512,6 +543,7 @@ impl Demo {
             list: self.list(),
             detail: self.detail(),
             focus: Pane::Entries,
+            columns: self.widths(),
         }));
         snapshot.dialogs = self.dialogs.clone();
         snapshot.notice = notice;
@@ -665,7 +697,25 @@ impl FakeApp {
                     order: demo.order(),
                     selected: None,
                 });
+                self.state(StateUpdate::Columns(demo.widths()));
                 self.state(StateUpdate::Detail(None));
+            }
+            MainAction::SetColumnWidths(widths) => {
+                let widths = widths.clamped();
+                demo.columns = Some(widths);
+                self.state(StateUpdate::Columns(widths));
+            }
+            MainAction::FitColumn(column) => {
+                let mut widths = demo.widths();
+                let fitted = {
+                    let saved = demo.columns.take();
+                    let fitted = demo.widths();
+                    demo.columns = saved;
+                    fitted
+                };
+                widths.set(column, fitted.get(column));
+                demo.columns = Some(widths);
+                self.state(StateUpdate::Columns(widths));
             }
             MainAction::ClearSearch => {
                 drop(demo);
@@ -686,6 +736,7 @@ impl FakeApp {
                         order: demo.order(),
                         selected: None,
                     });
+                    self.state(StateUpdate::Columns(demo.widths()));
                     self.state(StateUpdate::Detail(None));
                 }
             }

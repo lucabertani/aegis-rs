@@ -155,3 +155,138 @@ export component TreeRow inherits Rectangle {
         }
     }
 }
+
+// The line between two column titles: the pointer becomes the resize arrow over it; dragging
+// changes `column-width` at once (the list follows), `released` says the drag is over and the
+// width changed (the app keeps it, D136), a double click asks to fit the column to its content.
+// `column-width` is the width of the column on the left of the line.
+export component ColumnGrip inherits Rectangle {
+    in-out property <length> column-width;
+    in property <length> min-column-width: 40px;
+    in property <length> max-column-width: 1200px;
+    callback released();
+    callback fit();
+
+    property <length> width-at-press;
+
+    width: 9px;
+    Rectangle {
+        x: (root.width - self.width) / 2;
+        width: ta.has-hover || ta.pressed ? 2px : Skin.border-width;
+        background: ta.has-hover || ta.pressed ? Skin.accent : Skin.border;
+    }
+    ta := TouchArea {
+        mouse-cursor: MouseCursor.col-resize;
+        pointer-event(event) => {
+            if event.button == PointerEventButton.left {
+                if event.kind == PointerEventKind.down {
+                    root.width-at-press = root.column-width;
+                } else if event.kind == PointerEventKind.up && root.column-width != root.width-at-press {
+                    root.released();
+                }
+            }
+        }
+        moved => {
+            if self.pressed {
+                // the line moves with the width, so the pointer stays at the same place in it:
+                // each step adds what the pointer moved from where it was pressed
+                root.column-width = max(root.min-column-width,
+                    min(root.max-column-width, root.column-width + (self.mouse-x - self.pressed-x)));
+            }
+        }
+        double-clicked => {
+            root.fit();
+        }
+    }
+}
+
+// The titles of the three text columns of the entry list, with a grip after each of the first two
+// and one after the last (it changes the last column's width too). The cells start where the
+// text of a row starts (after the row's padding, the icon and the spacing); a row uses
+// `EntryCells` with the same widths, so the columns line up and do not move while scrolling.
+export component ColumnHeader inherits Rectangle {
+    in property <string> title-text;
+    in property <string> username-text;
+    in property <string> third-text;
+    in-out property <length> width-title;
+    in-out property <length> width-username;
+    in-out property <length> width-third;
+    // the user let go of a grip after changing a width
+    callback released();
+    // the user double-clicked the grip after column 0, 1 or 2
+    callback fit(int);
+
+    property <length> x0: Skin.space-m + Skin.icon-size + Skin.space-m;
+    property <length> x1: root.x0 + root.width-title + Skin.space-m;
+    property <length> x2: root.x1 + root.width-username + Skin.space-m;
+
+    height: 24px;
+    clip: true;
+    Text {
+        x: root.x0;
+        width: root.width-title;
+        height: parent.height;
+        text: root.title-text;
+        color: Skin.text-secondary;
+        font-size: Skin.font-size-small;
+        font-weight: 700;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    Text {
+        x: root.x1;
+        width: root.width-username;
+        height: parent.height;
+        text: root.username-text;
+        color: Skin.text-secondary;
+        font-size: Skin.font-size-small;
+        font-weight: 700;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    Text {
+        x: root.x2;
+        width: max(0px, min(root.width-third, root.width - root.x2 - Skin.space-m));
+        height: parent.height;
+        text: root.third-text;
+        color: Skin.text-secondary;
+        font-size: Skin.font-size-small;
+        font-weight: 700;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    // each grip sits in the gap after its column
+    ColumnGrip {
+        x: root.x1 - Skin.space-m / 2 - self.width / 2;
+        height: parent.height;
+        column-width <=> root.width-title;
+        released => {
+            root.released();
+        }
+        fit => {
+            root.fit(0);
+        }
+    }
+    ColumnGrip {
+        x: root.x2 - Skin.space-m / 2 - self.width / 2;
+        height: parent.height;
+        column-width <=> root.width-username;
+        released => {
+            root.released();
+        }
+        fit => {
+            root.fit(1);
+        }
+    }
+    ColumnGrip {
+        x: root.x2 + root.width-third + Skin.space-m / 2 - self.width / 2;
+        height: parent.height;
+        column-width <=> root.width-third;
+        released => {
+            root.released();
+        }
+        fit => {
+            root.fit(2);
+        }
+    }
+}

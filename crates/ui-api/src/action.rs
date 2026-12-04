@@ -5,10 +5,10 @@
 //! anticipation (except for the text being typed into a box, which it already shows).
 
 use crate::{
-    AttachmentId, ChoiceId, CivilDateTime, Credential, CryptoForm, CustomIconId, Delivery,
-    DialogId, EntryId, FieldId, GeneratorOptions, GroupId, IconRef, KeyChord, KeyFileChoice,
-    Language, Pane, PasskeyId, QuickCommand, RevealTarget, SecretText, Surface, Theme, TotpOwner,
-    TotpParams, VersionId,
+    AttachmentId, ChoiceId, CivilDateTime, Column, ColumnWidths, Credential, CryptoForm,
+    CustomIconId, Delivery, DialogId, EntryId, FieldId, GeneratorOptions, GroupId, IconRef,
+    KeyChord, KeyFileChoice, Language, Pane, PasskeyId, QuickCommand, RevealTarget, SecretText,
+    Surface, Theme, TotpOwner, TotpParams, VersionId,
 };
 
 /// Everything a GUI can ask of the app.
@@ -212,6 +212,11 @@ pub enum MainAction {
     /// Remove the passkey shown in the detail pane (the app asks first). The identifier is the
     /// one of the [`PasskeyRow`](crate::PasskeyRow) of the entry shown.
     DeletePasskey(PasskeyId),
+    /// The user dragged a border of the list header: these are the widths now. The app keeps
+    /// them (and saves them) from then on instead of fitting the columns to the content.
+    SetColumnWidths(ColumnWidths),
+    /// The user double-clicked a border of the list header: fit this column to its content.
+    FitColumn(Column),
 }
 
 /// Entry editor. Every change goes to the app's draft.

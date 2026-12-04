@@ -121,8 +121,8 @@ pub use ids::{
 };
 pub use list::{EntryRow, RowOrder, RowTable, RowText, RowView};
 pub use main_window::{
-    AttachmentRow, DatabaseHeader, EntryDetail, EntryList, FieldRow, GroupNode, GroupTree,
-    HistoryRow, MainWindow, Pane, PasskeyRow, TotpStatus,
+    AttachmentRow, Column, ColumnWidths, DatabaseHeader, EntryDetail, EntryList, FieldRow,
+    GroupNode, GroupTree, HistoryRow, MainWindow, Pane, PasskeyRow, TotpStatus,
 };
 pub use passkey_prompt::{PasskeyOperation, PasskeyPrompt};
 pub use port::{ActionSink, Frontend, UpdateSink};

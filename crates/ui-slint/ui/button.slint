@@ -34,6 +34,21 @@ export component Spinner inherits Rectangle {
     }
 }
 
+// The tooltip of an icon button, when the window has a layer drawn over everything (`TipLayer`):
+// a button that shows its tooltip there instead of inside itself is not hidden by the panes that
+// come after it in the markup (D136). A window without the layer (the pop-up, the gallery) keeps
+// the tooltip below the button. `x`, `y`, `width` and `height` are the button's, in window
+// coordinates.
+export global Tips {
+    in-out property <bool> layer: false;
+    in-out property <bool> shown: false;
+    in-out property <string> text;
+    in-out property <length> x;
+    in-out property <length> y;
+    in-out property <length> width;
+    in-out property <length> height;
+}
+
 // A small text bubble. The parent places it (usually just below itself).
 export component Tooltip inherits Rectangle {
     in property <string> text;
@@ -172,6 +187,26 @@ export component IconButton inherits Rectangle {
         : ta.pressed ? Skin.pressed
         : (ta.has-hover || root.active) ? Skin.hover : transparent;
 
+    // Whether the tooltip is wanted now: the pointer rested on the button, which can be used.
+    property <bool> tip-wanted: root.tip-ready && root.tooltip != "" && root.enabled;
+    changed tip-wanted => {
+        if root.tip-wanted && Tips.layer {
+            Tips.text = root.tooltip;
+            Tips.x = root.absolute-position.x;
+            Tips.y = root.absolute-position.y;
+            Tips.width = root.width;
+            Tips.height = root.height;
+            Tips.shown = true;
+        } else {
+            root.hide-tip();
+        }
+    }
+    // Takes the tooltip off the layer, when it is this button's.
+    function hide-tip() {
+        if Tips.shown && Tips.x == root.absolute-position.x && Tips.y == root.absolute-position.y {
+            Tips.shown = false;
+        }
+    }
     changed hovering => {
         if !root.hovering {
             root.tip-ready = false;
@@ -225,7 +260,7 @@ export component IconButton inherits Rectangle {
         border-color: Skin.focus-ring;
         border-radius: Skin.radius + Skin.focus-width;
     }
-    if root.tip-ready && root.tooltip != "" && root.enabled: Tooltip {
+    if root.tip-wanted && !Tips.layer: Tooltip {
         text: root.tooltip;
         x: (root.width - self.width) / 2;
         y: root.height + Skin.space-s;

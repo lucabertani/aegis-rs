@@ -38,8 +38,8 @@
 //! |                 | `Esc`                       | the dialog's cancel button                    |
 
 use aegis_ui_api::{
-    Action, AppAction, ChoiceId, Credential, Delivery, DialogId, EntryId, GroupId, MainAction,
-    MainWindow, Pane, RevealTarget, Snapshot, TotpOwner, TotpStatus,
+    Action, AppAction, ChoiceId, Column, ColumnWidths, Credential, Delivery, DialogId, EntryId,
+    GroupId, MainAction, MainWindow, Pane, RevealTarget, Snapshot, TotpOwner, TotpStatus,
 };
 use slint::platform::Key as SlintKey;
 
@@ -627,6 +627,34 @@ pub(crate) fn open_entry(state: &Snapshot, position: usize) -> Vec<Effect> {
         Some(row) => vec![main_action(MainAction::EditEntry(row.id))],
         None => Vec::new(),
     }
+}
+
+/// The user changed the widths of the entry list columns by dragging a border of the header
+/// (pixels; the app keeps them from then on, D136).
+pub(crate) fn set_columns(state: &Snapshot, widths: [i32; 3]) -> Vec<Effect> {
+    if state.main.is_none() || !state.dialogs.is_empty() || covered(state) {
+        return Vec::new();
+    }
+    let width = |w: i32| u16::try_from(w.max(0)).unwrap_or(u16::MAX);
+    vec![main_action(MainAction::SetColumnWidths(ColumnWidths {
+        title: width(widths[0]),
+        username: width(widths[1]),
+        third: width(widths[2]),
+    }))]
+}
+
+/// A double click on the border after column 0, 1 or 2: fit that column to its content.
+pub(crate) fn fit_column(state: &Snapshot, column: i32) -> Vec<Effect> {
+    if state.main.is_none() || !state.dialogs.is_empty() || covered(state) {
+        return Vec::new();
+    }
+    let column = match column {
+        0 => Column::Title,
+        1 => Column::Username,
+        2 => Column::Third,
+        _ => return Vec::new(),
+    };
+    vec![main_action(MainAction::FitColumn(column))]
 }
 
 /// A click on the entry list row at `position`.

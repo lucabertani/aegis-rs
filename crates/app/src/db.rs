@@ -14,6 +14,7 @@ use aegis_core::vault::{
 };
 use aegis_ui_api as ui;
 
+use crate::columns;
 use crate::convert;
 use crate::event::CredentialMemo;
 use crate::services::Clock;
@@ -237,6 +238,15 @@ impl Db {
             .collect()
     }
 
+    /// The column widths that fit the rows of `order`, for the list as it is now.
+    pub(crate) fn fitted_columns(&self, order: &ui::RowOrder) -> ui::ColumnWidths {
+        let rows = ui::RowView {
+            table: self.table.clone(),
+            order: order.clone(),
+        };
+        columns::fit(&rows, self.searching())
+    }
+
     pub(crate) fn entry_list(&self) -> ui::EntryList {
         ui::EntryList {
             rows: ui::RowView {
@@ -321,15 +331,23 @@ impl Db {
         }
     }
 
-    pub(crate) fn main_window(&self, ctx: &Ctx, read_only: bool) -> ui::MainWindow {
+    pub(crate) fn main_window(
+        &self,
+        ctx: &Ctx,
+        read_only: bool,
+        user_columns: Option<ui::ColumnWidths>,
+    ) -> ui::MainWindow {
+        let list = self.entry_list();
+        let columns = columns::widths(user_columns, &list.rows, self.searching());
         ui::MainWindow {
             header: self.header(ctx, read_only),
             groups: self.group_tree(),
             selected_group: self.listed_group().map(convert::group_id),
             search_query: self.query.clone(),
-            list: self.entry_list(),
+            list,
             detail: self.detail(ctx).map(Box::new),
             focus: self.focus,
+            columns,
         }
     }
 

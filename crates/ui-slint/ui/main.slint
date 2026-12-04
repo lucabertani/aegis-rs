@@ -9,7 +9,8 @@
 import { ThemedWindow } from "window.slint";
 import { Skin } from "skin.slint";
 import { IconName } from "icon.slint";
-import { IconButton } from "button.slint";
+import { IconButton, Tips } from "button.slint";
+import { TipLayer } from "tiplayer.slint";
 import { TextField } from "fields.slint";
 import { NoticeBar, Badge, Tone } from "feedback.slint";
 import { ChoiceDialog } from "dialogs.slint";
@@ -84,6 +85,10 @@ export component MainWindow inherits ThemedWindow {
     in property <int> selected-entry: -1;
     in property <bool> searching: false;
     in property <int> entries-token: 0;
+    // widths of the columns of the entry list (the app decides, D136)
+    in-out property <length> col-title: 150px;
+    in-out property <length> col-username: 120px;
+    in-out property <length> col-third: 180px;
     in property <bool> has-detail: false;
     in property <DetailData> detail;
     // the one-time code of the selected entry, while the app sends it (step 4.5)
@@ -119,6 +124,9 @@ export component MainWindow inherits ThemedWindow {
     callback open-settings;
     callback entry-clicked(int);
     callback entry-activated(int);
+    // the user changed the widths of the columns (in pixels), or asked to fit column 0, 1 or 2
+    callback columns-changed(int, int, int);
+    callback column-fit(int);
     callback group-clicked(int);
     callback group-toggled(int);
     callback command(Cmd, int);
@@ -193,6 +201,7 @@ export component MainWindow inherits ThemedWindow {
         }
     }
     changed dialog-open => {
+        Tips.shown = false;
         root.give-back-the-keyboard();
     }
     changed prompt-open => {
@@ -495,6 +504,15 @@ export component MainWindow inherits ThemedWindow {
                     selected: root.selected-entry;
                     searching: root.searching;
                     scroll-token: root.entries-token;
+                    col-title <=> root.col-title;
+                    col-username <=> root.col-username;
+                    col-third <=> root.col-third;
+                    columns-changed(title, username, third) => {
+                        root.columns-changed(title, username, third);
+                    }
+                    column-fit(column) => {
+                        root.column-fit(column);
+                    }
                     key(text, ctrl, shift, alt, page) => {
                         return root.key(2, text, ctrl, shift, alt, page);
                     }
@@ -646,5 +664,24 @@ export component MainWindow inherits ThemedWindow {
                 root.prompt-answered(root.prompt-text);
             }
         }
+    }
+
+    // a button that goes away or changes under the pointer leaves no tooltip behind
+    changed entries-token => {
+        Tips.shown = false;
+    }
+    changed detail-token => {
+        Tips.shown = false;
+    }
+    changed can => {
+        Tips.shown = false;
+    }
+
+    // the tooltips of the icon buttons, over everything
+    TipLayer {
+        x: 0px;
+        y: 0px;
+        width: root.width;
+        height: root.height;
     }
 }

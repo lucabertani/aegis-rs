@@ -940,6 +940,11 @@ fn sync_parts(window: &WindowState, inner: &Inner, core: &Core, dirty: Dirty, fr
             ui.set_entries_token(window.entries_token.get());
         }
     }
+    if dirty.columns {
+        ui.set_col_title(f32::from(main.columns.title));
+        ui.set_col_username(f32::from(main.columns.username));
+        ui.set_col_third(f32::from(main.columns.third));
+    }
     if dirty.selection || dirty.list {
         let selected = main
             .list
@@ -1645,6 +1650,28 @@ fn connect(ui: &WindowUi, inner: &Rc<Inner>) {
         ui.on_entry_clicked(move |position| {
             if let (Some(ui), Ok(position)) = (weak.upgrade(), usize::try_from(position)) {
                 let effects = nav_state(&inner, |state| nav::click_entry(state, position));
+                run_effects(&inner, &ui, effects);
+            }
+        });
+    }
+    {
+        let inner = Rc::clone(inner);
+        let weak = ui.as_weak();
+        ui.on_columns_changed(move |title, username, third| {
+            if let Some(ui) = weak.upgrade() {
+                let effects = nav_state(&inner, |state| {
+                    nav::set_columns(state, [title, username, third])
+                });
+                run_effects(&inner, &ui, effects);
+            }
+        });
+    }
+    {
+        let inner = Rc::clone(inner);
+        let weak = ui.as_weak();
+        ui.on_column_fit(move |column| {
+            if let Some(ui) = weak.upgrade() {
+                let effects = nav_state(&inner, |state| nav::fit_column(state, column));
                 run_effects(&inner, &ui, effects);
             }
         });

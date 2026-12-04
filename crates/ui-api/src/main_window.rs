@@ -22,6 +22,79 @@ pub struct MainWindow {
     pub detail: Option<Box<EntryDetail>>,
     /// Which pane has the keyboard focus.
     pub focus: Pane,
+    /// Widths of the entry list columns (D136). The same for the header and every row.
+    pub columns: ColumnWidths,
+}
+
+/// A column of the entry list.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Column {
+    /// The title.
+    Title,
+    /// The user name.
+    Username,
+    /// The URL, or the group path while a search lists the whole database.
+    Third,
+}
+
+/// Widths of the three text columns of the entry list, in logical pixels. The app decides them
+/// (fitted to the content, or the user's own); the GUI draws them and does not change them
+/// by itself.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct ColumnWidths {
+    /// Title column.
+    pub title: u16,
+    /// User name column.
+    pub username: u16,
+    /// URL (or group) column.
+    pub third: u16,
+}
+
+impl ColumnWidths {
+    /// Narrowest width a column may have.
+    pub const MIN: u16 = 40;
+    /// Widest width a column may have.
+    pub const MAX: u16 = 1200;
+
+    /// The width of `column`.
+    pub fn get(&self, column: Column) -> u16 {
+        match column {
+            Column::Title => self.title,
+            Column::Username => self.username,
+            Column::Third => self.third,
+        }
+    }
+
+    /// Sets the width of `column`.
+    pub fn set(&mut self, column: Column, width: u16) {
+        match column {
+            Column::Title => self.title = width,
+            Column::Username => self.username = width,
+            Column::Third => self.third = width,
+        }
+    }
+
+    /// The same widths, each brought within [`MIN`](Self::MIN) and [`MAX`](Self::MAX).
+    #[must_use]
+    pub fn clamped(self) -> Self {
+        let fit = |w: u16| w.clamp(Self::MIN, Self::MAX);
+        Self {
+            title: fit(self.title),
+            username: fit(self.username),
+            third: fit(self.third),
+        }
+    }
+}
+
+impl Default for ColumnWidths {
+    /// What the list shows before the app has measured anything.
+    fn default() -> Self {
+        Self {
+            title: 150,
+            username: 120,
+            third: 180,
+        }
+    }
 }
 
 /// Header of the main window: which database is open and its state.

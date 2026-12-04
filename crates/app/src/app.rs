@@ -394,7 +394,11 @@ impl App {
                     snapshot.unlock = Some(Box::new(self.unlock.screen(&self.texts, system)));
                 }
                 Some(db) => {
-                    snapshot.main = Some(Box::new(db.main_window(&ctx, self.read_only)));
+                    snapshot.main = Some(Box::new(db.main_window(
+                        &ctx,
+                        self.read_only,
+                        self.persist.columns,
+                    )));
                     snapshot.editor = self
                         .draft
                         .as_ref()

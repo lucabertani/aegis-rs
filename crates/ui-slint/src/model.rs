@@ -72,6 +72,8 @@ pub(crate) struct Dirty {
     pub list: bool,
     /// The selected entry.
     pub selection: bool,
+    /// The widths of the entry list columns.
+    pub columns: bool,
     /// The detail pane (including what is revealed in it).
     pub detail: bool,
     /// The dialog.
@@ -106,6 +108,7 @@ impl Dirty {
             groups: true,
             list: true,
             selection: true,
+            columns: true,
             detail: true,
             dialog: true,
             notice: true,
@@ -126,6 +129,7 @@ impl Dirty {
         self.groups |= other.groups;
         self.list |= other.list;
         self.selection |= other.selection;
+        self.columns |= other.columns;
         self.detail |= other.detail;
         self.dialog |= other.dialog;
         self.notice |= other.notice;
@@ -191,6 +195,10 @@ impl Dirty {
                 list: true,
                 selection: true,
                 search: true,
+                ..Self::default()
+            },
+            StateUpdate::Columns(_) => Self {
+                columns: true,
                 ..Self::default()
             },
             StateUpdate::SelectedEntry(_) => Self {
@@ -516,6 +524,7 @@ mod tests {
             },
             detail: None,
             focus: Pane::Entries,
+            columns: Default::default(),
         })
     }
 
@@ -698,6 +707,16 @@ mod tests {
                 notice: true,
                 ..Dirty::default()
             }
+        );
+
+        let columns = dirty(&mut core, StateUpdate::Columns(Default::default()));
+        assert_eq!(
+            columns,
+            Dirty {
+                columns: true,
+                ..Dirty::default()
+            },
+            "only the widths are applied, no row is rebuilt"
         );
 
         let dialogs = dirty(&mut core, StateUpdate::Dialogs(Vec::new()));
