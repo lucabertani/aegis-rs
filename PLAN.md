@@ -222,6 +222,6 @@ Le nuove domande vanno aggiunte qui, numerate da 720 in poi.
 | # | Domanda | Opzioni | Raccomandazione |
 |---|---------|---------|-----------------|
 
-In corso: nessuno step. **Da riprendere**: la prova dell'8.1 su macchina pulita, la firma Firefox dell'8.2 e l'8.3. Ambiente della prova nei browser: chiavi native messaging nel registro dell'utente che puntano a `scratchpad\br\bin\aegis.exe` (D120; si tolgono con `aegis.exe --uninstall`).
+In corso: nessuno step. **Da riprendere**: lo step 7.10 (D130); la prova dell'8.1 su macchina pulita, la firma Firefox dell'8.2 e l'8.3. Ambiente della prova nei browser: chiavi native messaging nel registro dell'utente che puntano a `scratchpad\br\bin\aegis.exe` (D120; si tolgono con `aegis.exe --uninstall`).
 
 ---
