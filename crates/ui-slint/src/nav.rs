@@ -669,6 +669,23 @@ pub(crate) fn fit_column(state: &Snapshot, column: i32) -> Vec<Effect> {
     vec![main_action(MainAction::FitColumn(column))]
 }
 
+/// The room of the three list columns changed (the window was resized, or the list is shown for
+/// the first time). It does not need a database: the app keeps it for the first list.
+pub(crate) fn set_column_space(space: i32) -> Vec<Effect> {
+    match u16::try_from(space) {
+        Ok(space) if space > 0 => vec![main_action(MainAction::SetColumnSpace(space))],
+        _ => Vec::new(),
+    }
+}
+
+/// "Automatic widths" in the menu of the list header: the app forgets the user's widths.
+pub(crate) fn automatic_columns(state: &Snapshot) -> Vec<Effect> {
+    if state.main.is_none() || !state.dialogs.is_empty() || covered(state) {
+        return Vec::new();
+    }
+    vec![main_action(MainAction::AutomaticColumns)]
+}
+
 /// A click on the entry list row at `position`.
 pub(crate) fn click_entry(state: &Snapshot, position: usize) -> Vec<Effect> {
     let Some(main) = state.main.as_deref() else {

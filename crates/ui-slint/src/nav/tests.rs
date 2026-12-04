@@ -431,6 +431,33 @@ fn dragging_a_header_border_sends_the_widths_and_a_double_click_a_fit() {
 }
 
 #[test]
+fn the_room_of_the_columns_and_the_automatic_widths_reach_the_app() {
+    let mut state = state_with(3, Some(1), Some(1));
+    assert_eq!(
+        only_main(&set_column_space(640)),
+        MainAction::SetColumnSpace(640)
+    );
+    // a list that is not laid out yet has no room: nothing to say
+    assert!(set_column_space(0).is_empty());
+    assert!(set_column_space(-20).is_empty());
+    assert!(
+        set_column_space(100_000).is_empty(),
+        "more than a window can be"
+    );
+    assert_eq!(
+        only_main(&automatic_columns(&state)),
+        MainAction::AutomaticColumns
+    );
+    // the menu is not for the editor or a dialog; the room is told whatever is on screen
+    state.editor = Some(Box::new(crate::editor::tests::editor()));
+    assert!(automatic_columns(&state).is_empty());
+    assert_eq!(
+        only_main(&set_column_space(300)),
+        MainAction::SetColumnSpace(300)
+    );
+}
+
+#[test]
 fn the_buttons_create_and_edit_entries() {
     let state = state_with(3, Some(2), Some(2));
     let effects = command(&state, NONE, Command::NewEntry);

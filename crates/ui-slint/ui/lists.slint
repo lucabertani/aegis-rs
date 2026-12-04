@@ -166,6 +166,8 @@ export component ColumnGrip inherits Rectangle {
     in property <length> max-column-width: 1200px;
     callback released();
     callback fit();
+    // the right button was released over the grip, at this x in the grip's parent
+    callback context-menu(length);
 
     property <length> width-at-press;
 
@@ -184,6 +186,8 @@ export component ColumnGrip inherits Rectangle {
                 } else if event.kind == PointerEventKind.up && root.column-width != root.width-at-press {
                     root.released();
                 }
+            } else if event.button == PointerEventButton.right && event.kind == PointerEventKind.up {
+                root.context-menu(root.x + ta.mouse-x);
             }
         }
         moved => {
@@ -215,6 +219,11 @@ export component ColumnHeader inherits Rectangle {
     callback released();
     // the user double-clicked the grip after column 0, 1 or 2
     callback fit(int);
+    // the right button was released over the header, at this place in it (D139/916)
+    callback context-menu(length, length);
+    // what the three columns have together: the width of the header less where the first one
+    // starts, the gaps, the space after the last one and the scroll bar of the list below
+    out property <length> room: max(0px, root.width - root.x0 - 3 * Skin.space-m - 12px);
 
     property <length> x0: Skin.space-m + Skin.icon-size + Skin.space-m;
     property <length> x1: root.x0 + root.width-title + Skin.space-m;
@@ -222,6 +231,13 @@ export component ColumnHeader inherits Rectangle {
 
     height: 24px;
     clip: true;
+    TouchArea {
+        pointer-event(event) => {
+            if event.button == PointerEventButton.right && event.kind == PointerEventKind.up {
+                root.context-menu(self.mouse-x, self.mouse-y);
+            }
+        }
+    }
     Text {
         x: root.x0;
         width: root.width-title;
@@ -266,6 +282,9 @@ export component ColumnHeader inherits Rectangle {
         fit => {
             root.fit(0);
         }
+        context-menu(x) => {
+            root.context-menu(x, root.height);
+        }
     }
     ColumnGrip {
         x: root.x2 - Skin.space-m / 2 - self.width / 2;
@@ -277,6 +296,9 @@ export component ColumnHeader inherits Rectangle {
         fit => {
             root.fit(1);
         }
+        context-menu(x) => {
+            root.context-menu(x, root.height);
+        }
     }
     ColumnGrip {
         x: root.x2 + root.width-third + Skin.space-m / 2 - self.width / 2;
@@ -287,6 +309,9 @@ export component ColumnHeader inherits Rectangle {
         }
         fit => {
             root.fit(2);
+        }
+        context-menu(x) => {
+            root.context-menu(x, root.height);
         }
     }
 }

@@ -271,3 +271,58 @@ fn the_passkey_prompt_opens_changes_and_closes_with_updates() {
     assert!(snapshot.apply(StateUpdate::PasskeyPrompt(None)));
     assert!(!snapshot.is_open(Surface::PasskeyPrompt));
 }
+
+#[test]
+fn columns_that_do_not_fit_get_narrower_in_proportion_but_not_under_the_minimum() {
+    let wide = ColumnWidths {
+        title: 200,
+        username: 200,
+        third: 400,
+    };
+    let free = [false; 3];
+    // it fits: nothing changes
+    assert_eq!(wide.fitted_into(800, free), wide);
+    assert_eq!(wide.fitted_into(900, free), wide);
+    // half the room: half of each, rounded down
+    let half = wide.fitted_into(400, free);
+    assert_eq!((half.title, half.username, half.third), (100, 100, 200));
+    // a column that would be under the minimum stays at the minimum, the others share the rest
+    let uneven = ColumnWidths {
+        title: 400,
+        username: 60,
+        third: 400,
+    };
+    let narrow = uneven.fitted_into(300, free);
+    assert_eq!(narrow.username, ColumnWidths::MIN);
+    assert_eq!(narrow.title, 130);
+    assert!(narrow.title + narrow.username + narrow.third <= 300);
+    // no room at all: every column at the minimum
+    let none = wide.fitted_into(10, free);
+    assert_eq!(
+        none,
+        ColumnWidths {
+            title: 40,
+            username: 40,
+            third: 40
+        }
+    );
+}
+
+#[test]
+fn columns_the_user_chose_are_not_shrunk_and_leave_less_room_to_the_others() {
+    let widths = ColumnWidths {
+        title: 300,
+        username: 100,
+        third: 300,
+    };
+    let locked = [true, false, false];
+    let out = widths.fitted_into(500, locked);
+    assert_eq!(out.title, 300, "the user's width stays");
+    assert_eq!(out.username + out.third, 200);
+    assert_eq!((out.username, out.third), (50, 150));
+    // the user's alone are wider than the room: the others get the minimum
+    let tight = widths.fitted_into(250, locked);
+    assert_eq!((tight.title, tight.username, tight.third), (300, 40, 40));
+    // all locked: nothing changes whatever the room
+    assert_eq!(widths.fitted_into(10, [true; 3]), widths);
+}

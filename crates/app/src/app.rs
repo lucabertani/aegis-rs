@@ -88,13 +88,14 @@ pub enum Timer {
 /// until "the user acts" (D61/176, D79/260) is removed only by the first (D80/269). Not commands:
 /// the GUI is ready, the window back in front, plain activity (key, click or scroll that
 /// commanded nothing), the keyboard
-/// focus moving to another pane, and the GUI starting or stopping to watch a TOTP code (the
-/// window does that by itself).
+/// focus moving to another pane, the GUI starting or stopping to watch a TOTP code (the
+/// window does that by itself) and the GUI telling the room of the entry list (it does that when
+/// the window changes size).
 fn is_command(action: &Action) -> bool {
     !matches!(
         action,
         Action::App(AppAction::Ready | AppAction::Activity | AppAction::WindowActivated)
-            | Action::Main(MainAction::Focus(_))
+            | Action::Main(MainAction::Focus(_) | MainAction::SetColumnSpace(_))
             | Action::WatchTotp(_)
     )
 }
@@ -163,6 +164,9 @@ pub struct App {
     pub(crate) park_hold_until: Option<u64>,
     /// The tray has already trimmed the working set without parking (D96/431, see `park`).
     pub(crate) tray_trimmed: bool,
+    /// Pixels the GUI has for the three columns of the entry list together, as it last said
+    /// (D139/913); `None` until it has.
+    pub(crate) column_space: Option<u16>,
     pub(crate) read_only: bool,
     pub(crate) draft: Option<Draft>,
     pub(crate) popup: Option<Popup>,
@@ -273,6 +277,7 @@ impl App {
             parked: None,
             park_hold_until: None,
             tray_trimmed: false,
+            column_space: None,
             read_only: false,
             draft: None,
             popup: None,
@@ -398,6 +403,7 @@ impl App {
                         &ctx,
                         self.read_only,
                         self.persist.columns,
+                        self.column_space,
                     )));
                     snapshot.editor = self
                         .draft

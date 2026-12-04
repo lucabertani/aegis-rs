@@ -76,6 +76,62 @@ impl ColumnWidths {
         }
     }
 
+    /// The same widths with the columns that are not `locked` (the user's are) made narrower, in
+    /// proportion, until the three fit into `space` pixels together. No column goes below
+    /// [`MIN`](Self::MIN); when even that does not fit, the free columns are `MIN` wide.
+    #[must_use]
+    pub fn fitted_into(self, space: u16, locked: [bool; 3]) -> Self {
+        let wanted = [self.title, self.username, self.third];
+        let free = |i: usize| !locked[i];
+        let fixed: u32 = (0..3)
+            .filter(|i| !free(*i))
+            .map(|i| u32::from(wanted[i]))
+            .sum();
+        let room = u32::from(space).saturating_sub(fixed);
+        let wanted_free: u32 = (0..3)
+            .filter(|i| free(*i))
+            .map(|i| u32::from(wanted[i]))
+            .sum();
+        if wanted_free <= room {
+            return self;
+        }
+        // proportional shares; a column whose share is under the minimum stays at the minimum
+        // and the others share what is left
+        let min = u32::from(Self::MIN);
+        let mut pinned = [false; 3];
+        let (mut left, mut sum) = (room, wanted_free);
+        loop {
+            let mut again = false;
+            for i in 0..3 {
+                if free(i) && !pinned[i] && sum > 0 && u32::from(wanted[i]) * left / sum < min {
+                    pinned[i] = true;
+                    left = left.saturating_sub(min);
+                    sum -= u32::from(wanted[i]);
+                    again = true;
+                    break;
+                }
+            }
+            if !again {
+                break;
+            }
+        }
+        let mut out = wanted;
+        for i in 0..3 {
+            if free(i) {
+                out[i] = if pinned[i] || sum == 0 {
+                    Self::MIN
+                } else {
+                    u16::try_from(u32::from(wanted[i]) * left / sum).unwrap_or(Self::MAX)
+                };
+            }
+        }
+        Self {
+            title: out[0],
+            username: out[1],
+            third: out[2],
+        }
+    }
+
     /// The same widths, each brought within [`MIN`](Self::MIN) and [`MAX`](Self::MAX).
     #[must_use]
     pub fn clamped(self) -> Self {
