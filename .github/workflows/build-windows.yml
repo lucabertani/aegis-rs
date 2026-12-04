@@ -1,0 +1,87 @@
+name: Build Windows
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      release:
+        description: "Create a GitHub release (tag v<version>, version taken from Cargo.toml)"
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+
+      # Static CRT linking (+crt-static): the exe is fully standalone,
+      # no VC++ redistributable needed on the target machine.
+      - name: Build release (static CRT)
+        env:
+          RUSTFLAGS: -C target-feature=+crt-static
+        run: cargo build --release --locked -p aegis --target x86_64-pc-windows-msvc
+
+      # tools/package-windows.ps1 packs target/release/aegis.exe: put the exe there,
+      # then let the script check its version information and write the zip.
+      - name: Package
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path target/release | Out-Null
+          Copy-Item target/x86_64-pc-windows-msvc/release/aegis.exe target/release/aegis.exe
+          ./tools/package-windows.ps1 -SkipBuild
+          Copy-Item (Get-Item dist/aegis-*-windows-x64.zip).FullName dist/aegis-windows-x64.zip
+          $hash = (Get-FileHash dist/aegis-windows-x64.zip -Algorithm SHA256).Hash.ToLower()
+          Set-Content -Path dist/aegis-windows-x64.zip.sha256 -Value "$hash  aegis-windows-x64.zip" -Encoding ascii
+
+      - name: Upload package
+        uses: actions/upload-artifact@v4
+        with:
+          name: aegis-windows-x64
+          path: |
+            dist/aegis-windows-x64.zip
+            dist/aegis-windows-x64.zip.sha256
+
+  # Releases are created only on manual runs: tag "v<version>", title "Aegis v<version>",
+  # with the version of [workspace.package] in Cargo.toml (the one in the exe's version information).
+  # The asset keeps a fixed name, so the README can link releases/latest/download/aegis-windows-x64.zip.
+  release:
+    needs: build-windows
+    if: github.event_name == 'workflow_dispatch' && inputs.release
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Read version
+        id: version
+        run: echo "version=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version *= *"\(.*\)"/\1/p' Cargo.toml)" >> "$GITHUB_OUTPUT"
+
+      - name: Download package
+        uses: actions/download-artifact@v4
+        with:
+          name: aegis-windows-x64
+          path: dist
+
+      - name: Create GitHub release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ steps.version.outputs.version }}
+          name: "Aegis v${{ steps.version.outputs.version }}"
+          files: |
+            dist/aegis-windows-x64.zip
+            dist/aegis-windows-x64.zip.sha256

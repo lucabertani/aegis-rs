@@ -24,7 +24,7 @@ Password manager personale su archivio `.kdbx`: app desktop nativa in Rust + est
 - **Attenzione (5.4, D96/461):** un avvio di `aegis` senza `--data-dir` scrive in silenzio nel registro dell'utente la registrazione native messaging di Firefox.
 - **Scelte di fondo:** GUI Slint 1.18.1 con renderer software (D33), crate `ui-slint`; KDBX con la copia nostra di `keepass` 0.17.0 in `vendor/keepass` (D36); `platform` usa solo la crate `windows` (D66); toolchain Rust 1.100.0; codice nostro sempre formattato con `cargo fmt`, `vendor/keepass` escluso (D69).
 - **Strumenti, demo, memcheck e ultimi numeri di memoria:** in [`docs/plan/tools.md`](docs/plan/tools.md). Con 5.000 voci V1 e V2 rispettati dal 4.13 (16,0 MB aperta, 0,8 MB in tray).
-- **Prove a mano ancora da fare:** secondo avvio che porta in primo piano la finestra del primo, anche dalla tray (3.12); date nell'altra stagione (3.12); file chiave vero, Hello e finestre "scegli file" dai pulsanti della GUI (4.3, 4.4a); avviso del font su un PC senza "Segoe Fluent Icons" (4.9).
+- **Prove a mano:** tutte fatte. Il 2026-12-04 l'utente ha provato le ultime (3.12, 4.3, 4.4a, 4.6 "Avvia con Windows", 4.9) e l'estensione firmata in Firefox: "funziona alla grande" (D134).
 - **Da ricordare agli step futuri:** 4.6: la GUI rifiuta, mentre si registra la shortcut, i tasti senza codice fisso (D68/216). 4.10: su un database aperto dalla sola custodia o da Hello i cambi di master password, file chiave e cifratura sono rifiutati (D75/240): la GUI può disattivarli in anticipo.
 - **Escluso:** variante `gpui-fast` (fork di un mese; ribaltabile dall'utente). Non più necessario il prototipo a due processi.
 
@@ -221,6 +221,6 @@ Le nuove domande vanno aggiunte qui, numerate da 720 in poi.
 | # | Domanda | Opzioni | Raccomandazione |
 |---|---------|---------|-----------------|
 
-In corso: nessuno step. Fasi 4–8 complete. **Da riprendere**: Fase 9 (macOS), rimandata. Ambiente della prova nei browser: chiavi native messaging nel registro dell'utente che puntano a `scratchpad\br\bin\aegis.exe` (D120; si tolgono con `aegis.exe --uninstall`).
+In corso: nessuno step. Fasi 4–8 complete. **Da riprendere**: Fase 9 (macOS), rimandata ancora (D134). Build Windows su GitHub Actions: `.github/workflows/build-windows.yml` (D134). Ambiente della prova nei browser: chiavi native messaging nel registro dell'utente che puntano a `scratchpad\br\bin\aegis.exe` (D120; si tolgono con `aegis.exe --uninstall`).
 
 ---
