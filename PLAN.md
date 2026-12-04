@@ -84,6 +84,7 @@ aegis/
 - Una crate `ui-*` dipende **solo** da `ui-api` e dal proprio framework. Non vede `core`, `platform`, `ipc`. Non contiene logica: disegna lo stato e inoltra le azioni.
 - Tray, shortcut globale, auto-type e appunti stanno in `platform`, non nella GUI: cambiare framework non li tocca.
 - La scelta della GUI è una feature di compilazione dell'eseguibile `aegis`. Sostituire la GUI = scrivere una nuova crate `ui-*`, nient'altro.
+- **Eccezioni accettate (D133/891):** codice Windows anche fuori da `platform`: l'eseguibile `aegis` (avvio, ponte), `nm-host` con la crate `windows` per la pipe, due blocchi `cfg(windows)` in `ui-slint` per API di winit; nel core solo `cfg(unix)` della libreria standard. Da rivedere con la Fase 9 (macOS).
 - **Verifica automatica:** (1) un test controlla il grafo delle dipendenze e fallisce se una `ui-*` importa altro; (2) tutta la logica applicativa è testata attraverso `ui-null`, quindi funziona per costruzione senza alcun framework.
 
 ### 2.2 Dialogo app ↔ estensione
@@ -219,10 +220,7 @@ Le nuove domande vanno aggiunte qui, numerate da 720 in poi.
 
 | # | Domanda | Opzioni | Raccomandazione |
 |---|---------|---------|-----------------|
-| 890 | (8.3) V4: il popup di ricerca rapida alla prima apertura misura 40,5–55,9 ms in `quick_demo` (soglia 50 ms); al 4.7 l'eseguibile vero aveva dato 36 ms alla prima apertura e 47–49 ms alle riaperture | A) accettare; B) rimisurare sull'eseguibile vero shortcut → popup, poi decidere; C) step di ottimizzazione | B, poi A se sotto i 50 ms |
-| 891 | (8.3) V6: codice del sistema operativo fuori da `platform`: eseguibile `aegis` (previsto), `nm-host` con la crate `windows` (pipe), due blocchi `cfg(windows)` in `ui-slint` (API winit), `cfg(unix)` solo std nel core | A) accettare e annotarlo in §2; B) spostare la parte Windows di `nm-host` in `platform` e un'interfaccia per i blocchi winit | A |
-| 892 | (8.3) KeePassXC misurato oggi in sola lettura: 48,1 MB, contro i 21,1 MB di riferimento di V1 (stato dell'istanza diverso dal protocollo della Fase 0) | A) tenere 21,1 MB come soglia fissa; B) rimisurare KeePassXC con il protocollo della Fase 0 | A |
 
-In corso: nessuno step. Fasi 4–8 complete. **Da riprendere**: domande 890–892; Fase 9 (macOS) rimandata. Ambiente della prova nei browser: chiavi native messaging nel registro dell'utente che puntano a `scratchpad\br\bin\aegis.exe` (D120; si tolgono con `aegis.exe --uninstall`).
+In corso: nessuno step. Fasi 4–8 complete. **Da riprendere**: Fase 9 (macOS), rimandata. Ambiente della prova nei browser: chiavi native messaging nel registro dell'utente che puntano a `scratchpad\br\bin\aegis.exe` (D120; si tolgono con `aegis.exe --uninstall`).
 
 ---
