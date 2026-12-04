@@ -6,7 +6,7 @@ use aegis_ui_api::{
     Appearance, AttachmentId, AttachmentRow, Catalog, ChoiceRole, DatabaseHeader, Dialog,
     DialogChoice, DialogKind, EntryDetail, EntryList, EntryRow, FieldId, FieldRow, GroupNode,
     GroupTree, HistoryRow, Language, Lifecycle, PasskeyId, PasskeyRow, Revision, RowOrder,
-    RowTable, RowText, RowView, Theme, TotpStatus, VersionId,
+    RowTable, RowText, RowView, Theme, TotpStatus, UrlId, UrlRow, VersionId,
 };
 
 use super::*;
@@ -71,6 +71,16 @@ fn detail(n: u8) -> Box<EntryDetail> {
         title: format!("entry {n}"),
         username: "me".to_owned(),
         url: "x.example".to_owned(),
+        other_urls: vec![
+            UrlRow {
+                id: UrlId::new(0),
+                url: "y.example".to_owned(),
+            },
+            UrlRow {
+                id: UrlId::new(1),
+                url: "z.example".to_owned(),
+            },
+        ],
         notes: String::new(),
         has_password: true,
         tags: Vec::new(),
@@ -825,6 +835,34 @@ fn the_buttons_of_the_panes_send_the_matching_actions() {
             ..
         })]
     ));
+}
+
+#[test]
+fn each_other_url_is_opened_and_copied_by_its_own_identifier() {
+    let state = state_with(3, Some(2), Some(2));
+    match command(&state, NONE, Command::OpenOtherUrl(1)).as_slice() {
+        [Effect::Send(Action::Main(MainAction::OpenOtherUrl(entry, url)))] => {
+            assert_eq!(*entry, eid(2));
+            assert_eq!(*url, UrlId::new(1));
+        }
+        other => panic!("{other:?}"),
+    }
+    match command(&state, NONE, Command::CopyOtherUrl(0)).as_slice() {
+        [
+            Effect::Send(Action::Deliver {
+                entry,
+                credential,
+                delivery: Delivery::Copy,
+            }),
+        ] => {
+            assert_eq!(*entry, eid(2));
+            assert_eq!(*credential, Credential::OtherUrl(UrlId::new(0)));
+        }
+        other => panic!("{other:?}"),
+    }
+    // a position that is not there asks nothing
+    assert!(command(&state, NONE, Command::OpenOtherUrl(2)).is_empty());
+    assert!(command(&state, NONE, Command::CopyOtherUrl(2)).is_empty());
 }
 
 #[test]

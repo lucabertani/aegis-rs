@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use crate::{
     AttachmentId, AttachmentRow, Bounds, CivilDateTime, EntryId, FieldId, GroupId, HistoryRow,
-    IconRef, PasskeyRow, SecretState, Strength, TotpStatus, VersionId,
+    IconRef, PasskeyRow, SecretState, Strength, TotpStatus, UrlRow, VersionId,
 };
 
 /// What the editor is editing.
@@ -37,6 +37,10 @@ pub struct EntryEditor {
     pub username: String,
     /// URL.
     pub url: String,
+    /// The other URLs of the entry (the "additional URLs" KeePassXC keeps in `KP2A_URL*`
+    /// fields), in order; none is empty text the user has not typed yet, except the one just
+    /// added.
+    pub other_urls: Vec<UrlRow>,
     /// Notes.
     pub notes: String,
     /// The password, without its value (revealed on request, typed by the user, or set by the
@@ -52,7 +56,7 @@ pub struct EntryEditor {
     pub expiry: Option<CivilDateTime>,
     /// Icon (`None`: the default icon).
     pub icon: Option<IconRef>,
-    /// Custom fields, TOTP fields excluded (D37).
+    /// Custom fields, TOTP fields, passkey fields and the other URLs excluded (D37).
     pub fields: Vec<EditorField>,
     /// Attachments.
     pub attachments: Vec<AttachmentRow>,

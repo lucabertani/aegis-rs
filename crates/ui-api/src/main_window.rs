@@ -2,7 +2,9 @@
 
 use std::sync::Arc;
 
-use crate::{AttachmentId, EntryId, FieldId, GroupId, IconRef, PasskeyId, RowView, VersionId};
+use crate::{
+    AttachmentId, EntryId, FieldId, GroupId, IconRef, PasskeyId, RowView, UrlId, VersionId,
+};
 
 /// The main window of an unlocked database.
 #[derive(Debug, Clone, PartialEq)]
@@ -105,6 +107,9 @@ pub struct EntryDetail {
     pub username: String,
     /// URL.
     pub url: String,
+    /// The other URLs of the entry (not empty), in order; they have an identifier of their
+    /// own because the pane can open or copy each one.
+    pub other_urls: Vec<UrlRow>,
     /// Notes.
     pub notes: String,
     /// The entry has a non-empty password (shown masked).
@@ -121,7 +126,7 @@ pub struct EntryDetail {
     pub created: Option<String>,
     /// Last modification time, formatted.
     pub modified: Option<String>,
-    /// Custom fields, TOTP fields excluded (D37).
+    /// Custom fields, TOTP fields, passkey fields and the other URLs excluded (D37).
     pub fields: Vec<FieldRow>,
     /// Attachments (names and sizes; the content never crosses to the GUI).
     pub attachments: Vec<AttachmentRow>,
@@ -147,6 +152,15 @@ pub struct FieldRow {
     pub protected: bool,
     /// The value when not protected; `None` when protected.
     pub value: Option<String>,
+}
+
+/// One of the other URLs of an entry, in the detail pane or the editor.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UrlRow {
+    /// The URL (in the detail pane: its position in the list).
+    pub id: UrlId,
+    /// The URL as stored.
+    pub url: String,
 }
 
 /// An attachment of an entry.

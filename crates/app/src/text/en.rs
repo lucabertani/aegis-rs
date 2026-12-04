@@ -103,6 +103,7 @@ pub(super) fn label(key: TextKey) -> &'static str {
         FieldNeverExpires => "Never expires",
         FieldIcon => "Icon",
         FieldCustomFields => "Custom fields",
+        FieldOtherUrls => "Other URLs",
         FieldAttachments => "Attachments",
         FieldHistory => "History",
         FieldTotp => "One-time password",
@@ -114,6 +115,7 @@ pub(super) fn label(key: TextKey) -> &'static str {
         EditorTitleNew => "New entry",
         EditorTitleEdit => "Edit entry",
         EditorAddField => "Add field",
+        EditorAddUrl => "Add URL",
         EditorFieldName => "Name",
         EditorFieldValue => "Value",
         EditorAddAttachment => "Add attachment",
@@ -550,6 +552,8 @@ pub(super) fn msg(msg: &Msg) -> String {
         RemoveFieldText(name) => {
             format!("The field “{name}” and its value will be removed from this entry.")
         }
+        RemoveOtherUrlTitle => "Remove the URL".into(),
+        RemoveOtherUrlText(url) => format!("The URL “{url}” will be removed from this entry."),
         RemoveAttachmentTitle => "Remove the attachment".into(),
         RemoveAttachmentText(name) => {
             format!("The attachment “{name}” will be removed from this entry.")

@@ -66,6 +66,9 @@ pub enum Credential {
     Totp,
     /// The URL.
     Url,
+    /// One of the other URLs of the entry (the identifier is the one of the
+    /// [`UrlRow`](crate::UrlRow) of the detail pane).
+    OtherUrl(crate::UrlId),
     /// A custom field.
     Field(crate::FieldId),
 }

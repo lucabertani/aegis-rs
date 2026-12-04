@@ -13,6 +13,7 @@ use std::sync::Arc;
 
 use aegis_core::pwgen;
 use aegis_core::totp::{Algorithm, Encoder, TotpConfig};
+use aegis_core::urlmatch::free_additional_url_name;
 use aegis_core::vault::{self as core, EntryFields, Vault};
 use aegis_platform::PickRequest;
 use aegis_ui_api::{
@@ -20,7 +21,7 @@ use aegis_ui_api::{
     EditorField, EditorPart, EditorTarget, EntryEditor, FieldError, FieldId, GeneratorAction,
     GeneratorOptions, GeneratorPanel, IconRef, NoticeKind, RevealTarget, SecretState, SecretText,
     StateUpdate, Strength, StrengthLevel, Surface, TextKey, TotpAlgorithm, TotpEditor, TotpParams,
-    TotpStatus, VersionId,
+    TotpStatus, UrlId, UrlRow, VersionId,
 };
 use zeroize::Zeroizing;
 
@@ -67,6 +68,15 @@ struct DraftField {
     value: FieldValue,
 }
 
+/// One of the entry's other URLs (an additional URL field, see `urlmatch`) in the draft.
+struct DraftUrl {
+    id: u64,
+    /// The name the field has in the vault now (`KP2A_URL`, `KP2A_URL_1`, ...), `None` for a
+    /// URL not added yet. An existing URL keeps its name when the text changes.
+    orig: Option<String>,
+    value: String,
+}
+
 struct DraftAttachment {
     id: u64,
     /// The name the attachment has in the vault now, `None` for one not added yet.
@@ -97,6 +107,8 @@ struct Content {
     title: String,
     username: String,
     url: String,
+    /// The texts of the other URLs that are not empty.
+    other_urls: Vec<String>,
     notes: String,
     tags: Vec<String>,
     expiry: Option<CivilDateTime>,
@@ -112,6 +124,8 @@ pub(crate) struct Draft {
     title: String,
     username: String,
     url: String,
+    other_urls: Vec<DraftUrl>,
+    removed_urls: Vec<String>,
     notes: String,
     password: PasswordDraft,
     password_present: bool,
@@ -135,6 +149,12 @@ impl Draft {
             title: self.title.clone(),
             username: self.username.clone(),
             url: self.url.clone(),
+            other_urls: self
+                .other_urls
+                .iter()
+                .map(|u| u.value.trim().to_owned())
+                .filter(|v| !v.is_empty())
+                .collect(),
             notes: self.notes.clone(),
             tags: self.tags.clone(),
             expiry: self.expiry,
@@ -169,6 +189,7 @@ impl Draft {
                 )
             })
             || !self.removed_fields.is_empty()
+            || !self.removed_urls.is_empty()
             || !self.removed_attachments.is_empty()
             || self.original.as_ref() != Some(&self.content())
     }
@@ -186,6 +207,8 @@ impl Draft {
             title: String::new(),
             username: username.to_owned(),
             url: String::new(),
+            other_urls: Vec::new(),
+            removed_urls: Vec::new(),
             notes: String::new(),
             password: PasswordDraft::Unchanged,
             password_present: false,
@@ -225,10 +248,19 @@ impl Draft {
             .expiry
             .map(|t| civil_from_timestamp(t, clock.utc_offset_seconds_at(t.unix_seconds())));
         draft.icon = icon_ref(entry.icon());
-        for field in entry
-            .custom_fields()
-            .filter(|f| !f.is_totp() && !f.is_passkey())
-        {
+        for field in entry.custom_fields().filter(|f| f.is_additional_url()) {
+            let value = entry.unprotected_field(field.name).unwrap_or_default();
+            // an empty one stays in the entry, untouched (KeePassXC ignores it too)
+            if !value.trim().is_empty() {
+                let id = draft.token();
+                draft.other_urls.push(DraftUrl {
+                    id,
+                    orig: Some(field.name.to_owned()),
+                    value: value.to_owned(),
+                });
+            }
+        }
+        for field in entry.custom_fields().filter(crate::db::is_listed) {
             let id = draft.token();
             let value = if field.protected {
                 FieldValue::Secret {
@@ -439,6 +471,14 @@ impl App {
             title: draft.title.clone(),
             username: draft.username.clone(),
             url: draft.url.clone(),
+            other_urls: draft
+                .other_urls
+                .iter()
+                .map(|u| UrlRow {
+                    id: UrlId::new(u.id),
+                    url: u.value.clone(),
+                })
+                .collect(),
             notes: draft.notes.clone(),
             password: match &draft.password {
                 PasswordDraft::Set(secret) => SecretState {
@@ -745,6 +785,10 @@ impl App {
                 self.ask_remove_attachment(attachment);
                 return;
             }
+            EditorAction::RemoveOtherUrl(url) => {
+                self.ask_remove_other_url(url);
+                return;
+            }
             EditorAction::RemoveTotp => {
                 self.ask_removal(
                     Msg::RemoveTotpTitle,
@@ -770,6 +814,27 @@ impl App {
             EditorAction::SetTitle(text) => draft.title = text,
             EditorAction::SetUsername(text) => draft.username = text,
             EditorAction::SetUrl(text) => draft.url = text,
+            EditorAction::AddOtherUrl => {
+                let id = draft.token();
+                draft.other_urls.push(DraftUrl {
+                    id,
+                    orig: None,
+                    value: String::new(),
+                });
+            }
+            EditorAction::SetOtherUrl { url, value } => {
+                if let Some(found) = draft.other_urls.iter_mut().find(|u| u.id == url.get()) {
+                    found.value = value;
+                }
+            }
+            EditorAction::RemoveOtherUrl(url) => {
+                if let Some(position) = draft.other_urls.iter().position(|u| u.id == url.get()) {
+                    let removed = draft.other_urls.remove(position);
+                    if let Some(orig) = removed.orig {
+                        draft.removed_urls.push(orig);
+                    }
+                }
+            }
             EditorAction::SetNotes(text) => draft.notes = text,
             EditorAction::SetPassword(secret) => draft.password = PasswordDraft::Set(secret),
             EditorAction::SetTags(tags) => {
@@ -932,6 +997,23 @@ impl App {
         );
     }
 
+    fn ask_remove_other_url(&mut self, url: UrlId) {
+        let Some(text) = self
+            .draft
+            .as_ref()
+            .and_then(|d| d.other_urls.iter().find(|u| u.id == url.get()))
+            .map(|u| u.value.clone())
+        else {
+            return;
+        };
+        self.ask_removal(
+            Msg::RemoveOtherUrlTitle,
+            Msg::RemoveOtherUrlText(text),
+            TextKey::Remove,
+            Pending::RemoveOtherUrl(url),
+        );
+    }
+
     fn ask_remove_attachment(&mut self, attachment: AttachmentId) {
         let Some(name) = self
             .draft
@@ -971,6 +1053,10 @@ impl App {
 
     pub(crate) fn remove_field_confirmed(&mut self, field: FieldId) {
         self.remove_from_draft(EditorAction::RemoveField(field));
+    }
+
+    pub(crate) fn remove_other_url_confirmed(&mut self, url: UrlId) {
+        self.remove_from_draft(EditorAction::RemoveOtherUrl(url));
     }
 
     pub(crate) fn remove_attachment_confirmed(&mut self, attachment: AttachmentId) {
@@ -1693,6 +1779,7 @@ fn apply(
     }
 
     changes += apply_fields(vault, draft, id)?;
+    changes += apply_other_urls(vault, draft, id)?;
     changes += apply_attachments(vault, draft, id)?;
 
     if draft.totp.changed {
@@ -1817,6 +1904,58 @@ fn apply_fields(vault: &mut Vault, draft: &mut Draft, id: core::EntryId) -> Resu
                         *current = None;
                     }
                 }
+            }
+        }
+    }
+    Ok(changes)
+}
+
+/// Saves the other URLs as KeePassXC 2.8 keeps them, in fields named `KP2A_URL`, `KP2A_URL_1`, ...:
+/// a URL that was there keeps its field (and name), a new one takes the first free name, one
+/// that was emptied or removed loses its field, and no empty field is written.
+fn apply_other_urls(
+    vault: &mut Vault,
+    draft: &mut Draft,
+    id: core::EntryId,
+) -> Result<usize, Problem> {
+    let fail = |error: core::EditError| general(&error);
+    let mut changes = 0usize;
+    let removed: Vec<String> = std::mem::take(&mut draft.removed_urls);
+    for name in removed {
+        match vault.delete_custom_field(id, &name) {
+            Ok(()) => changes += 1,
+            Err(core::EditError::FieldNotFound(_)) => {}
+            Err(error) => return Err(fail(error)),
+        }
+    }
+    for index in 0..draft.other_urls.len() {
+        let value = draft.other_urls[index].value.trim().to_owned();
+        match draft.other_urls[index].orig.clone() {
+            Some(name) if value.is_empty() => {
+                vault.delete_custom_field(id, &name).map_err(fail)?;
+                changes += 1;
+                draft.other_urls[index].orig = None;
+            }
+            Some(name) => {
+                if vault
+                    .set_custom_field_value(id, &name, &value)
+                    .map_err(fail)?
+                {
+                    changes += 1;
+                }
+            }
+            None if value.is_empty() => {}
+            None => {
+                let taken: Vec<String> = vault
+                    .entry(id)
+                    .map(|e| e.custom_fields().map(|f| f.name.to_owned()).collect())
+                    .unwrap_or_default();
+                let name = free_additional_url_name(taken.iter().map(String::as_str));
+                vault
+                    .add_custom_field(id, &name, &value, false)
+                    .map_err(fail)?;
+                changes += 1;
+                draft.other_urls[index].orig = Some(name);
             }
         }
     }

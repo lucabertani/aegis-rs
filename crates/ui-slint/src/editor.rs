@@ -16,6 +16,8 @@
 //! |                   | `Tab`, `Shift+Tab`      | next / previous control (Slint)                   |
 //! | title, user name, URL | `Enter`             | save the entry                                    |
 //! | tag box           | `Enter`                 | add the tag                                       |
+//! | other URL         | `Enter`                 | save the entry                                    |
+//! | its "+" / trash   | `Enter`, `Space`        | add one (the keyboard goes to it) / remove it (asks) |
 //! | new field's name  | `Enter`                 | add the field                                     |
 //! | field name        | `Enter`                 | rename the field                                  |
 //! | the icon picker   | arrows, `Home`, `End`   | move over the icons                               |
@@ -39,7 +41,7 @@ use aegis_ui_api::{
     Action, AttachmentId, Catalog, CivilDateTime, CustomIconId, EditorAction, EditorPart,
     EditorTarget, EntryEditor, FieldId, GeneratorAction, GeneratorOptions, IconRef, IconTable,
     RevealTarget, SecretText, Strength, StrengthLevel, TextKey, TotpAlgorithm, TotpOwner,
-    TotpParams, TotpStatus,
+    TotpParams, TotpStatus, UrlId,
 };
 
 use crate::icons;
@@ -96,6 +98,13 @@ pub(crate) struct RowView {
     pub changed: bool,
     pub revealed: bool,
     pub error: String,
+}
+
+/// One of the other URLs of the editor.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct UrlView {
+    pub id: UrlId,
+    pub url: String,
 }
 
 /// An attachment of the editor.
@@ -238,6 +247,7 @@ pub(crate) struct EditorView {
     pub title: String,
     pub username: String,
     pub url: String,
+    pub other_urls: Vec<UrlView>,
     pub notes: String,
     pub password: SecretView,
     pub strength: Option<StrengthView>,
@@ -360,6 +370,14 @@ pub(crate) fn editor_view(
         title: editor.title.clone(),
         username: editor.username.clone(),
         url: editor.url.clone(),
+        other_urls: editor
+            .other_urls
+            .iter()
+            .map(|row| UrlView {
+                id: row.id,
+                url: row.url.clone(),
+            })
+            .collect(),
         notes: editor.notes.clone(),
         password: SecretView {
             has_value: editor.password.has_value,
@@ -549,6 +567,12 @@ pub(crate) enum Event<'a> {
     Title(&'a str),
     Username(&'a str),
     Url(&'a str),
+    /// The "+" of the other URLs: a new empty one at the end.
+    AddOtherUrl,
+    /// The text of the other URL at this position edited.
+    OtherUrl(usize, &'a str),
+    /// The trash button of the other URL at this position.
+    RemoveOtherUrl(usize),
     Notes(&'a str),
     /// The whole new password typed.
     Password(&'a str),
@@ -682,6 +706,18 @@ pub(crate) fn actions(
         Event::Title(text) => one(EditorAction::SetTitle(text.to_owned())),
         Event::Username(text) => one(EditorAction::SetUsername(text.to_owned())),
         Event::Url(text) => one(EditorAction::SetUrl(text.to_owned())),
+        Event::AddOtherUrl => one(EditorAction::AddOtherUrl),
+        Event::OtherUrl(at, text) => match editor.other_urls.get(at) {
+            Some(row) if row.url != text => one(EditorAction::SetOtherUrl {
+                url: row.id,
+                value: text.to_owned(),
+            }),
+            _ => Vec::new(),
+        },
+        Event::RemoveOtherUrl(at) => match editor.other_urls.get(at) {
+            Some(row) => one(EditorAction::RemoveOtherUrl(row.id)),
+            None => Vec::new(),
+        },
         Event::Notes(text) => one(EditorAction::SetNotes(text.to_owned())),
         Event::Password(text) => one(EditorAction::SetPassword(SecretText::copy_of(text))),
         Event::TogglePassword => {
@@ -1046,17 +1082,20 @@ pub(crate) enum EditBox {
     /// The digits and the period of the one-time password.
     TotpDigits,
     TotpPeriod,
+    /// The box of an other URL.
+    OtherUrl(UrlId),
 }
 
 impl EditBox {
     /// The box of a code of the markup; `index` is the position of the row for the boxes of a
-    /// custom field or of an attachment, and `ids` and `attachments` the fields and the
-    /// attachments in the order of the rows.
+    /// custom field, of an attachment or of an other URL, and `ids`, `attachments` and `urls` the
+    /// fields, the attachments and the other URLs in the order of the rows.
     pub(crate) fn from_code(
         code: i32,
         index: i32,
         ids: &[FieldId],
         attachments: &[AttachmentId],
+        urls: &[UrlId],
     ) -> Option<Self> {
         let at = usize::try_from(index).ok();
         let row = || at.and_then(|at| ids.get(at)).copied();
@@ -1077,6 +1116,7 @@ impl EditBox {
             14 => Some(Self::GeneratorLength),
             15 => Some(Self::TotpDigits),
             16 => Some(Self::TotpPeriod),
+            17 => at.and_then(|at| urls.get(at)).copied().map(Self::OtherUrl),
             _ => None,
         }
     }
@@ -1173,6 +1213,25 @@ pub(crate) fn merge_rows(
         .collect()
 }
 
+/// The other URLs to put in the markup: the new ones from the state, with the text the user is
+/// typing kept (matched by URL, like the rows of the fields).
+pub(crate) fn merge_urls(
+    old: &[UrlView],
+    new: Vec<UrlView>,
+    typing: Option<EditBox>,
+) -> Vec<UrlView> {
+    new.into_iter()
+        .map(|mut row| {
+            if typing == Some(EditBox::OtherUrl(row.id))
+                && let Some(before) = old.iter().find(|candidate| candidate.id == row.id)
+            {
+                row.url.clone_from(&before.url);
+            }
+            row
+        })
+        .collect()
+}
+
 /// The attachments to put in the markup: the new ones from the state, with the name the user is
 /// typing kept (matched by attachment, like the rows of the fields).
 pub(crate) fn merge_attachments(
@@ -1198,7 +1257,7 @@ pub(crate) mod tests {
 
     use aegis_ui_api::{
         Bounds, CustomIcon, EditorField, FieldError, Language, SecretState, Strength, TotpEditor,
-        TotpStatus,
+        TotpStatus, UrlRow,
     };
 
     use super::*;
@@ -1249,6 +1308,16 @@ pub(crate) mod tests {
             title: "Bank".to_owned(),
             username: "me".to_owned(),
             url: "https://bank.example".to_owned(),
+            other_urls: vec![
+                UrlRow {
+                    id: UrlId::new(20),
+                    url: "https://bank.example/pro".to_owned(),
+                },
+                UrlRow {
+                    id: UrlId::new(21),
+                    url: "https://bank.example/old".to_owned(),
+                },
+            ],
             notes: "n".to_owned(),
             password: SecretState {
                 has_value: true,
@@ -1711,6 +1780,55 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn the_other_urls_send_their_own_actions() {
+        let state = editor();
+        assert!(matches!(
+            only_editor(send(&state, Event::AddOtherUrl)),
+            EditorAction::AddOtherUrl
+        ));
+        assert!(matches!(
+            only_editor(send(&state, Event::OtherUrl(1, "https://x.example"))),
+            EditorAction::SetOtherUrl { url, value }
+                if url == UrlId::new(21) && value == "https://x.example"
+        ));
+        // text left as it was asks nothing, and neither does a row that is not there
+        assert!(send(&state, Event::OtherUrl(0, "https://bank.example/pro")).is_empty());
+        assert!(send(&state, Event::OtherUrl(2, "x")).is_empty());
+        assert!(matches!(
+            only_editor(send(&state, Event::RemoveOtherUrl(0))),
+            EditorAction::RemoveOtherUrl(url) if url == UrlId::new(20)
+        ));
+        assert!(send(&state, Event::RemoveOtherUrl(2)).is_empty());
+    }
+
+    #[test]
+    fn the_other_urls_are_drawn_in_order_and_keep_what_is_typed() {
+        let state = editor();
+        let table = table(0);
+        let shown = editor_view(&state, "Fixture", &table, &NoReveals, &catalog());
+        let urls: Vec<&str> = shown.other_urls.iter().map(|u| u.url.as_str()).collect();
+        assert_eq!(
+            urls,
+            ["https://bank.example/pro", "https://bank.example/old"]
+        );
+        let view = |text: &str| UrlView {
+            id: UrlId::new(20),
+            url: text.to_owned(),
+        };
+        let old = vec![view("https://typ")];
+        let new = vec![view("https://t")];
+        assert_eq!(merge_urls(&old, new.clone(), None)[0].url, "https://t");
+        assert_eq!(
+            merge_urls(&old, new.clone(), Some(EditBox::OtherUrl(UrlId::new(20))))[0].url,
+            "https://typ"
+        );
+        assert_eq!(
+            merge_urls(&old, new, Some(EditBox::OtherUrl(UrlId::new(21))))[0].url,
+            "https://t"
+        );
+    }
+
+    #[test]
     fn save_and_cancel_are_the_apps_to_decide() {
         let state = editor();
         assert!(matches!(
@@ -1805,7 +1923,8 @@ pub(crate) mod tests {
     fn boxes_have_numbers() {
         let ids = [FieldId::new(10), FieldId::new(11)];
         let attachments = [AttachmentId::new(5)];
-        let of = |code, index| EditBox::from_code(code, index, &ids, &attachments);
+        let urls = [UrlId::new(20), UrlId::new(21)];
+        let of = |code, index| EditBox::from_code(code, index, &ids, &attachments, &urls);
         assert_eq!(
             of(13, 0),
             Some(EditBox::AttachmentName(AttachmentId::new(5)))
@@ -1823,7 +1942,9 @@ pub(crate) mod tests {
         assert_eq!(of(9, 0), Some(EditBox::Expiry(9)));
         assert_eq!(of(15, 0), Some(EditBox::TotpDigits));
         assert_eq!(of(16, 0), Some(EditBox::TotpPeriod));
-        assert_eq!(of(17, 0), None);
+        assert_eq!(of(17, 1), Some(EditBox::OtherUrl(UrlId::new(21))));
+        assert_eq!(of(17, 2), None, "a row that is not there");
+        assert_eq!(of(18, 0), None);
         assert_eq!(of(-1, 0), None);
     }
 

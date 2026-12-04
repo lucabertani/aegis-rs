@@ -117,12 +117,12 @@ pub use editor::{
 };
 pub use ids::{
     AttachmentId, ChoiceId, CustomIconId, DialogId, EntryId, FieldId, GroupId, PasskeyId, Revision,
-    VersionId,
+    UrlId, VersionId,
 };
 pub use list::{EntryRow, RowOrder, RowTable, RowText, RowView};
 pub use main_window::{
     AttachmentRow, DatabaseHeader, EntryDetail, EntryList, FieldRow, GroupNode, GroupTree,
-    HistoryRow, MainWindow, Pane, PasskeyRow, TotpStatus,
+    HistoryRow, MainWindow, Pane, PasskeyRow, TotpStatus, UrlRow,
 };
 pub use passkey_prompt::{PasskeyOperation, PasskeyPrompt};
 pub use port::{ActionSink, Frontend, UpdateSink};

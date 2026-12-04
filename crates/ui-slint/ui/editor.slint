@@ -16,7 +16,7 @@ import { CheckBox, ComboBox } from "choices.slint";
 import { Label, SecondaryLabel, SectionHeader, Separator } from "text.slint";
 import { TagChip, CountdownBar } from "feedback.slint";
 import { ScrollView } from "std-widgets.slint";
-import { EditorLabels, EditorFieldData, EditorAttachmentData, EditorVersionData } from "data.slint";
+import { EditorLabels, EditorFieldData, EditorAttachmentData, EditorVersionData, EditorUrlData } from "data.slint";
 
 export global EditorState {
     in-out property <bool> open: false;
@@ -55,6 +55,9 @@ export global EditorState {
     in property <[string]> std-glyphs;
     in property <[image]> custom-images;
 
+    in-out property <[EditorUrlData]> other-urls;
+    // the row that takes the keyboard when it appears (the "+" was pressed), -1: none
+    in-out property <int> url-focus: -1;
     in-out property <[EditorFieldData]> fields;
     in-out property <string> new-field-name;
     in-out property <bool> new-field-protected: false;
@@ -125,7 +128,7 @@ export global EditorState {
     in-out property <int> refocus: 0;
     // The control that asked a question (a removal asks first), so that the keyboard goes back
     // to it when the question is cancelled: 0 none, 1 a custom field, 2 an attachment, 3 a tag,
-    // 4 the one-time password. For a row: its position and how many rows there were (when the
+    // 4 the one-time password, 5 an other URL. For a row: its position and how many rows there were (when the
     // answer was yes the row is gone, and the keyboard goes to the box of its list instead).
     in-out property <int> opener-kind: 0;
     in-out property <int> opener-at: -1;
@@ -138,8 +141,11 @@ export global EditorState {
     // a box took or lost the keyboard: 0..5 as above and 5 the tag box, 6 the name and 7 the value
     // of a custom field (the row number is the second argument), 8..12 the expiry, 13 the name of
     // an attachment (the row number again), 14 the length of the generator, 15 the digits and 16
-    // the period of the one-time password
+    // the period of the one-time password, 17 an other URL (the row number again)
     callback box-focus(int, int, bool);
+    callback url-add();
+    callback url-value(int, string);
+    callback url-remove(int);
     callback totp-setup(string);
     callback totp-toggle-secret();
     callback totp-toggle-code();
@@ -730,6 +736,23 @@ export component EditorScreen inherits Rectangle {
             fields-timer.running = true;
         }
     }
+    // a removed other URL took the keyboard with it: it goes to the "+" of its list
+    property <bool> urls-touched: false;
+    property <int> url-count: EditorState.other-urls.length;
+    changed url-count => {
+        if root.urls-touched {
+            root.urls-touched = false;
+            urls-timer.running = true;
+        }
+    }
+    urls-timer := Timer {
+        interval: 50ms;
+        running: false;
+        triggered => {
+            self.running = false;
+            add-url-button.focus();
+        }
+    }
     changed tag-count => {
         if root.tags-touched {
             root.tags-touched = false;
@@ -812,6 +835,7 @@ export component EditorScreen inherits Rectangle {
             root.opener-pending = false;
             EditorState.opener-kind = 0;
             root.fields-touched = false;
+            root.urls-touched = false;
             root.tags-touched = false;
             root.attachments-touched = false;
             root.totp-touched = false;
@@ -1030,6 +1054,89 @@ export component EditorScreen inherits Rectangle {
                             }
                             changed focused => {
                                 EditorState.box-focus(2, 0, self.focused);
+                            }
+                        }
+                    }
+
+                    // other URLs (the additional URLs of KeePassXC)
+                    VerticalLayout {
+                        spacing: Skin.space-s;
+                        SectionHeader {
+                            text: EditorState.t.other-urls;
+                        }
+                        for row[index] in EditorState.other-urls: HorizontalLayout {
+                            spacing: Skin.space-m;
+                            Timer {
+                                interval: 50ms;
+                                running: EditorState.url-focus == index;
+                                triggered => {
+                                    EditorState.url-focus = -1;
+                                    url-box.focus();
+                                }
+                            }
+                            url-box := TextField {
+                                horizontal-stretch: 1;
+                                text <=> row.value;
+                                clearable: false;
+                                focus-gained(y, h) => {
+                                    root.reveal(y, h);
+                                }
+                                edited(text) => {
+                                    EditorState.url-value(index, text);
+                                }
+                                accepted(text) => {
+                                    EditorState.save();
+                                }
+                                changed focused => {
+                                    EditorState.box-focus(17, index, self.focused);
+                                }
+                            }
+                            VerticalLayout {
+                                alignment: center;
+                                Timer {
+                                    interval: 50ms;
+                                    running: root.opener-pending && EditorState.opener-kind == 5
+                                        && EditorState.opener-at == index
+                                        && EditorState.opener-count == EditorState.other-urls.length;
+                                    triggered => {
+                                        root.opener-pending = false;
+                                        EditorState.opener-kind = 0;
+                                        url-remove-button.focus();
+                                    }
+                                }
+                                url-remove-button := IconButton {
+                                    icon: IconName.delete;
+                                    kind: ButtonKind.danger;
+                                    tooltip: EditorState.t.remove;
+                                    changed has-focus => {
+                                        if self.has-focus {
+                                            root.reveal(self.absolute-position.y, self.height);
+                                        }
+                                    }
+                                    clicked => {
+                                        root.urls-touched = true;
+                                        EditorState.opener-kind = 5;
+                                        EditorState.opener-at = index;
+                                        EditorState.opener-count = EditorState.other-urls.length;
+                                        EditorState.url-remove(index);
+                                    }
+                                }
+                            }
+                        }
+                        HorizontalLayout {
+                            alignment: start;
+                            add-url-button := IconButton {
+                                icon: IconName.add;
+                                tooltip: EditorState.t.add-url;
+                                changed has-focus => {
+                                    if self.has-focus {
+                                        root.reveal(self.absolute-position.y, self.height);
+                                    }
+                                }
+                                clicked => {
+                                    EditorState.url-focus = EditorState.other-urls.length;
+                                    EditorState.url-add();
+                                }
                             }
                         }
                     }

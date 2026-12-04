@@ -1252,6 +1252,7 @@ impl App {
             Pending::DeleteEntryToBin(id) => self.delete_entry_to_bin(id),
             Pending::DeleteGroupToBin(id) => self.delete_group_to_bin(id),
             Pending::RemoveField(id) => self.remove_field_confirmed(id),
+            Pending::RemoveOtherUrl(id) => self.remove_other_url_confirmed(id),
             Pending::RemoveAttachment(id) => self.remove_attachment_confirmed(id),
             Pending::ReplaceTags(tags) => self.replace_tags_confirmed(tags),
             Pending::RemoveTotp => self.remove_totp_confirmed(),

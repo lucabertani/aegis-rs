@@ -454,6 +454,10 @@ pub enum Msg {
     RemoveFieldTitle,
     /// Remove a custom field (its name).
     RemoveFieldText(String),
+    /// Title of the remove-other-URL question.
+    RemoveOtherUrlTitle,
+    /// Remove one of the other URLs (the URL).
+    RemoveOtherUrlText(String),
     /// Title of the remove-attachment question.
     RemoveAttachmentTitle,
     /// Remove an attachment (its name).
@@ -1085,7 +1089,7 @@ mod tests {
     }
 
     /// Number of variants of [`Msg`]; [`position`] numbers them from 0.
-    const VARIANTS: usize = 170;
+    const VARIANTS: usize = 172;
 
     /// The number of each variant. No wildcard: a new variant does not compile until it is
     /// numbered here, and [`every_message_has_a_sample`] then checks that it has a sample.
@@ -1262,6 +1266,8 @@ mod tests {
             RemoveMasterPasswordText => 167,
             RemoveMasterKeyFileTitle => 168,
             RemoveMasterKeyFileText => 169,
+            RemoveOtherUrlTitle => 170,
+            RemoveOtherUrlText(_) => 171,
         }
     }
 
@@ -1427,6 +1433,8 @@ mod tests {
             Msg::DeleteGroupToBinText(text(), 3),
             Msg::RemoveFieldTitle,
             Msg::RemoveFieldText(text()),
+            Msg::RemoveOtherUrlTitle,
+            Msg::RemoveOtherUrlText(text()),
             Msg::RemoveAttachmentTitle,
             Msg::RemoveAttachmentText(text()),
             Msg::RemoveTagTitle,

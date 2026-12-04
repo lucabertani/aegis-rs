@@ -35,7 +35,7 @@ use aegis_ui_api::{
     IconRef, IconTable, Language, Lifecycle, MainAction, MainWindow, Notice, NoticeKind, Pane,
     RevealTarget, Revision, RowOrder, RowTable, RowText, RowView, SecretState, SecretText,
     Snapshot, StateUpdate, Strength, StrengthLevel, TextKey, Theme, TotpAlgorithm, TotpCode,
-    TotpEditor, TotpOwner, TotpParams, TotpStatus, Transient, UiUpdate, UpdateSink,
+    TotpEditor, TotpOwner, TotpParams, TotpStatus, Transient, UiUpdate, UpdateSink, UrlId, UrlRow,
 };
 use aegis_ui_api::{
     AttachmentId, AttachmentRow, GeneratorAction, GeneratorOptions, GeneratorPanel, HistoryRow,
@@ -96,6 +96,8 @@ fn text_of(key: TextKey, italian: bool) -> String {
         TextKey::EditorTitleNew => ("New entry", "Nuova voce"),
         TextKey::EditorTitleEdit => ("Edit entry", "Modifica voce"),
         TextKey::EditorAddField => ("Add field", "Aggiungi campo"),
+        TextKey::EditorAddUrl => ("Add URL", "Aggiungi un indirizzo"),
+        TextKey::FieldOtherUrls => ("Other URLs", "Altri indirizzi"),
         TextKey::EditorFieldName => ("Field name", "Nome del campo"),
         TextKey::EditorFieldValue => ("Value", "Valore"),
         TextKey::EditorStandardIcons => ("Standard icons", "Icone standard"),
@@ -269,6 +271,8 @@ struct Entry {
     title: String,
     username: String,
     url: String,
+    /// The other URLs of the entry.
+    other_urls: Vec<String>,
     notes: String,
     password: String,
     tags: Vec<String>,
@@ -334,6 +338,9 @@ struct Draft {
     /// The ids of the custom fields, in order.
     ids: Vec<u64>,
     next_id: u64,
+    /// The ids of the other URLs, in order.
+    url_ids: Vec<u64>,
+    next_url: u64,
     errors: Vec<FieldError>,
 }
 
@@ -358,6 +365,8 @@ struct Demo {
     draft: Option<Draft>,
     dialogs: Vec<Dialog>,
     discard: Option<(DialogId, ChoiceId)>,
+    /// The question about removing an other URL: the dialog, its "remove" choice and the URL.
+    remove_url: Option<(DialogId, ChoiceId, UrlId)>,
     next_token: u64,
     italian: bool,
     dark: bool,
@@ -387,6 +396,10 @@ impl Demo {
             title: title.to_owned(),
             username: format!("luca@{}.example.com", title.to_lowercase()),
             url: format!("https://www.{}.example.com/login", title.to_lowercase()),
+            other_urls: vec![
+                format!("https://accounts.{}.example.org", title.to_lowercase()),
+                format!("{}.example.net/app", title.to_lowercase()),
+            ],
             notes: "Recovery codes are in the safe.\nAsk before changing the phone number."
                 .to_owned(),
             password: "correct-horse-battery-staple-9".to_owned(),
@@ -451,6 +464,7 @@ impl Demo {
             draft: None,
             dialogs: Vec::new(),
             discard: None,
+            remove_url: None,
             next_token: 100,
             italian,
             dark,
@@ -578,6 +592,15 @@ impl Demo {
             title: viewing.map_or_else(|| e.title.clone(), |v| e.history[v].1.clone()),
             username: e.username.clone(),
             url: e.url.clone(),
+            other_urls: e
+                .other_urls
+                .iter()
+                .enumerate()
+                .map(|(n, url)| UrlRow {
+                    id: UrlId::new(n as u64),
+                    url: url.clone(),
+                })
+                .collect(),
             notes: e.notes.clone(),
             has_password: !e.password.is_empty(),
             tags: e.tags.clone(),
@@ -630,6 +653,15 @@ impl Demo {
             title: e.title.clone(),
             username: e.username.clone(),
             url: e.url.clone(),
+            other_urls: e
+                .other_urls
+                .iter()
+                .zip(&draft.url_ids)
+                .map(|(url, id)| UrlRow {
+                    id: UrlId::new(*id),
+                    url: url.clone(),
+                })
+                .collect(),
             notes: e.notes.clone(),
             password: SecretState {
                 has_value: !e.password.is_empty(),
@@ -722,6 +754,7 @@ impl Demo {
                 title: String::new(),
                 username: "luca".to_owned(),
                 url: String::new(),
+                other_urls: Vec::new(),
                 notes: String::new(),
                 password: String::new(),
                 tags: Vec::new(),
@@ -736,7 +769,10 @@ impl Demo {
             },
         };
         let ids: Vec<u64> = (1..=entry.fields.len() as u64).collect();
+        let url_ids: Vec<u64> = (1..=entry.other_urls.len() as u64).collect();
         self.draft = Some(Draft {
+            next_url: url_ids.len() as u64 + 1,
+            url_ids,
             index,
             original: entry.clone(),
             entry,
@@ -1134,6 +1170,46 @@ impl FakeApp {
                 }
                 self.push_editor(&demo);
             }
+            EditorAction::RemoveOtherUrl(url) => {
+                // the real app asks first (D123)
+                let id = DialogId::new(demo.token());
+                let remove = ChoiceId::new(demo.token());
+                let keep = ChoiceId::new(demo.token());
+                let text = {
+                    let draft = demo.draft.as_ref().expect("draft");
+                    draft
+                        .url_ids
+                        .iter()
+                        .position(|n| *n == url.get())
+                        .map(|at| draft.entry.other_urls[at].clone())
+                };
+                let Some(text) = text else {
+                    return;
+                };
+                demo.dialogs.push(Dialog {
+                    id,
+                    kind: DialogKind::Confirm,
+                    title: "Remove the URL".to_owned(),
+                    message: format!("The URL “{text}” will be removed from this entry."),
+                    detail: None,
+                    choices: vec![
+                        DialogChoice {
+                            id: remove,
+                            label: "Remove".to_owned(),
+                            role: ChoiceRole::Destructive,
+                        },
+                        DialogChoice {
+                            id: keep,
+                            label: "Cancel".to_owned(),
+                            role: ChoiceRole::Cancel,
+                        },
+                    ],
+                    default_choice: Some(keep),
+                    cancel_choice: Some(keep),
+                });
+                demo.remove_url = Some((id, remove, url));
+                self.state(StateUpdate::Dialogs(demo.dialogs.clone()));
+            }
             EditorAction::RemoveAttachment(id) => {
                 let draft = demo.draft.as_mut().expect("draft");
                 draft.entry.attachments.retain(|a| a.0 != id.get());
@@ -1276,6 +1352,22 @@ fn apply(draft: &mut Draft, action: EditorAction) {
         EditorAction::SetTitle(text) => draft.entry.title = text,
         EditorAction::SetUsername(text) => draft.entry.username = text,
         EditorAction::SetUrl(text) => draft.entry.url = text,
+        EditorAction::AddOtherUrl => {
+            draft.entry.other_urls.push(String::new());
+            draft.url_ids.push(draft.next_url);
+            draft.next_url += 1;
+        }
+        EditorAction::SetOtherUrl { url, value } => {
+            if let Some(at) = draft.url_ids.iter().position(|n| *n == url.get()) {
+                draft.entry.other_urls[at] = value;
+            }
+        }
+        EditorAction::RemoveOtherUrl(url) => {
+            if let Some(at) = draft.url_ids.iter().position(|n| *n == url.get()) {
+                draft.entry.other_urls.remove(at);
+                draft.url_ids.remove(at);
+            }
+        }
         EditorAction::SetNotes(text) => draft.entry.notes = text,
         EditorAction::SetPassword(secret) => {
             draft.entry.password = secret.as_str().to_owned();
@@ -1435,6 +1527,15 @@ impl ActionSink for FakeApp {
                     && choice == discard
                 {
                     self.close_editor(&mut demo);
+                }
+                if let Some((id, remove, url)) = demo.remove_url.take()
+                    && id == dialog
+                    && choice == remove
+                {
+                    if let Some(draft) = demo.draft.as_mut() {
+                        apply(draft, EditorAction::RemoveOtherUrl(url));
+                    }
+                    self.push_editor(&demo);
                 }
             }
             Action::Reveal(target) => {

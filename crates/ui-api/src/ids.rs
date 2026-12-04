@@ -85,6 +85,12 @@ token_id!(
     FieldId
 );
 token_id!(
+    /// An additional URL of the entry shown in the detail pane (its position in the list) or in
+    /// the editor (allocated by the app). Valid while the entry (or the editor) that listed it is
+    /// shown.
+    UrlId
+);
+token_id!(
     /// A history version of an entry. Allocated by the app; valid while the entry that listed
     /// it is shown.
     VersionId
