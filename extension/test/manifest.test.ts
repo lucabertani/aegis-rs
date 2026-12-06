@@ -44,4 +44,6 @@ test("manifest: Chrome and Edge carry the same public key (fixed id, D105/551); 
   const firefox = merged("firefox");
   assert.equal(firefox.key, undefined);
   assert.equal(firefox.browser_specific_settings.gecko.id, "aegis@aegis.local");
+  // Firefox's data consent: the extension sends nothing anywhere but the local app.
+  assert.deepEqual(firefox.browser_specific_settings.gecko.data_collection_permissions, { required: ["none"] });
 });

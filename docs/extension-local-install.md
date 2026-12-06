@@ -47,4 +47,5 @@ user's own developer account, on the `unlisted` channel: the add-on is not liste
 - The id stays `aegis@aegis.local`, the one the native host registration expects.
 - To sign again: raise `version` in the manifest (AMO refuses a version it already has), `npm run build`, then
   `web-ext sign --channel=unlisted --source-dir dist/firefox --artifacts-dir dist/signed` with the account's API key
-  and secret in `WEB_EXT_API_KEY` / `WEB_EXT_API_SECRET` (never in the repository).
+  and secret in `WEB_EXT_API_KEY` / `WEB_EXT_API_SECRET` (never in the repository). On the development machine they
+  live in `extension/.env`, ignored by git: `set -a; . ./.env; set +a` before `web-ext sign`.

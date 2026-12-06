@@ -9,6 +9,8 @@
 
 node_modules/
 extension/dist/
+# AMO signing credentials of the Firefox build
+extension/.env
 
 # Root-level screenshots only.
 /*.png

@@ -1,0 +1,26 @@
+<!doctype html>
+<!-- AD FS sign-in page (sts3.reply.eu) as its own script leaves it: the placeholder of the username names a
+     surname ("n.surname"), which must not make the field "other data". -->
+<html><head><title>Sign In</title></head><body>
+<form method="post" id="loginForm" autocomplete="off" novalidate="novalidate" action="/adfs/ls/?wa=wsignin1.0&amp;wtrealm=https%3A%2F%2Fgeco.reply.com&amp;wctx=rm%3D0%26id%3Dpassive%26ru%3D%252f&amp;client-request-id=2c0465b4-132d-4781-1684-0b8000000063">
+  <div id="error" class="fieldMargin error smallText"><span id="errorText" for="" aria-live="assertive" role="alert"></span></div>
+  <div id="formsAuthenticationArea">
+    <div id="userNameArea">
+      <div class="title"><strong>Username *</strong></div>
+      <label id="userNameInputLabel" for="userNameInput" class="hidden">User Account</label>
+      <input id="userNameInput" name="UserName" type="email" value="" tabindex="1" class="text fullWidth" spellcheck="false" placeholder="Username (n.surname)" autocomplete="off">
+    </div>
+    <div id="passwordArea">
+      <div class="title"><strong>Password *</strong></div>
+      <label id="passwordInputLabel" for="passwordInput" class="hidden">Password</label>
+      <input id="passwordInput" name="Password" type="password" tabindex="2" class="text fullWidth" placeholder="Password" autocomplete="off">
+    </div>
+    <div id="kmsiArea" style="display:none">
+      <input type="checkbox" name="Kmsi" id="kmsiInput" value="true" tabindex="3">
+      <label for="kmsiInput">Keep me signed in</label>
+    </div>
+    <div id="submissionArea" class="submitMargin"><span id="submitButton" class="submit" tabindex="4" role="button">Sign in</span></div>
+  </div>
+  <input id="optionForms" type="hidden" name="AuthMethod" value="FormsAuthentication">
+</form>
+</body></html>

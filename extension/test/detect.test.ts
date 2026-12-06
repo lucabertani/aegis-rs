@@ -253,3 +253,11 @@ test("stop() disconnects: later changes are ignored", async () => {
   await sleep(60);
   assert.equal(d.groups().length, 0);
 });
+
+test("AD FS sign-in: a surname in the username's placeholder does not hide the username", async () => {
+  const { doc } = await open("adfs-login.html");
+  const d = detect(doc);
+  assert.equal(d.groups().length, 1);
+  assert.deepEqual(names(d.groups()[0]!), { step: "single", user: "UserName", pass: "Password" });
+  d.stop();
+});

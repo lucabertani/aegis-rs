@@ -180,15 +180,25 @@ function buttonsOf(c: Element | null): string[] {
   return out;
 }
 
+/**
+ * The page's own code calls the field a username: `autocomplete=username`, or a username word in its
+ * `name` / `id` with no word of other data there. Such a field is not excluded by other data mentioned
+ * only in its placeholder or label, as in the ADFS page whose placeholder reads "Username (n.surname)".
+ */
+function namedUsername(i: Info): boolean {
+  if (i.auto.includes("username")) return true;
+  const own = describe(i.el, ["name", "id"]);
+  return hasToken(own, USERNAME_STRONG) && !hasToken(own, OTHER_DATA);
+}
+
 /** Hard reasons why a text field is not a username: search, newsletter, OTP, other data. */
 function isDistractor(i: Info, c: Element | null, signup = false): boolean {
   const type = (i.el.getAttribute("type") ?? "").toLowerCase();
   if (type === "search") return true;
   if (i.auto.some((a) => BAD_AUTOCOMPLETE.has(a) || a.startsWith("cc-"))) return true;
   if (i.el.closest("[role=search]") || c?.matches("[role=search]")) return true;
-  if (hasToken(i.desc, SEARCH) || hasToken(i.desc, OTP) || hasToken(i.desc, OTHER_DATA) || hasToken(i.desc, NEWSLETTER)) {
-    return true;
-  }
+  if (hasToken(i.desc, SEARCH) || hasToken(i.desc, OTP) || hasToken(i.desc, NEWSLETTER)) return true;
+  if (hasToken(i.desc, OTHER_DATA) && !namedUsername(i)) return true;
   const mode = (i.el.getAttribute("inputmode") ?? "").toLowerCase();
   const max = Number(i.el.getAttribute("maxlength") ?? "");
   if ((mode === "numeric" || i.el.getAttribute("pattern")?.startsWith("[0-9]")) && max > 0 && max <= 8) return true;
