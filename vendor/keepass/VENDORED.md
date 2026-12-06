@@ -60,8 +60,7 @@ To see the full difference: extract `keepass-0.17.0.crate` and `diff -r` its `sr
 
 New module `src/secure.rs`: `reserve` (grows a `Zeroizing<Vec<u8>>` by hand, zeroizing the old
 block), `read_to_end`, `SecretWriter` (`io::Write`), `SecretString` (`fmt::Write`), `into_string`
-(decrypted bytes -> `String` without a copy), `wipe` (zeroize an unprotected attachment copy),
-`scrubbed` (runs the work in its own, never-inlined frame, then overwrites 64 KiB of stack below
+(decrypted bytes -> `String` without a copy), `scrubbed` (runs the work in its own, never-inlined frame, then overwrites 64 KiB of stack below
 the caller).
 
 - `key/mod.rs`: `KeyElement` is `Zeroizing<Vec<u8>>`. Key-file parsing reads borrowed XML events
@@ -85,10 +84,12 @@ the caller).
   differ (mtime 0, OS 255).
 - `format/kdbx4/parse.rs`: composite key, transformed key, master key, HMAC keys `Zeroizing`;
   decrypted and decompressed payload `Zeroizing`; the XML is moved down inside the payload buffer
-  (`drain`) instead of copied (`xml.to_vec()` upstream); inner random stream key `Zeroizing`.
+  (`drain`) instead of copied (`xml.to_vec()` upstream), unless the attachments take most of the
+  buffer (then copied, see §17); inner random stream key `Zeroizing`.
   `decrypt_kdbx4` returns a struct (`DecryptedKdbx4`) instead of a tuple.
 - `format/kdbx4/dump.rs`: same for the save path; payload built in a pre-sized `SecretWriter`;
-  unprotected attachment copies wiped after writing; intermediates dropped as soon as used.
+  the attachments are borrowed from the database, not copied (see §17); intermediates dropped as
+  soon as used.
 - `format/kdbx3.rs`, `format/kdb.rs`: key material `Zeroizing`; KDBX 3 block assembly pre-sized
   and `Zeroizing`.
 - `format/xml_db/mod.rs`: the XML is serialized into a `SecretString` (upstream:
@@ -522,3 +523,70 @@ after, same machine at the same moment.
   entries, fields and attachments; the unknown-elements fixture; documents out of schema order go
   the old way; what the old reader refuses is refused; a duplicate entry is reported as such).
   The Argon2 files are compared in `--release -- --ignored`.
+
+## 17. Header checks, timestamps, custom data, saving and deleting (commit `34a4dd5`)
+
+Written by another tool without an entry here; reviewed, commented (`Aegis:`) and documented
+afterwards. Each item has a unit test in its file.
+
+- Header lengths. `format/kdbx3.rs` (`parse_outer_header`, block loop of `decrypt_kdbx3`),
+  `format/kdbx4/parse.rs` (`parse_outer_header`, `parse_inner_header`),
+  `format/variant_dictionary.rs` (`VariantDictionary::parse`): offsets computed with checked
+  arithmetic, and a fixed-size field must have exactly its size: KDBX 3 compression flags (4),
+  transform rounds (8), inner stream id (4); KDBX 4 compression id (4) and inner stream id (4);
+  variant dictionary `UInt32`/`Int32` (4), `UInt64`/`Int64` (8), `Bool` (1). Upstream read them
+  with `byteorder`'s `read_*`, which panicked on a shorter field and read the start of a longer
+  one; a `Bool` of any length other than a single 0 byte was true. Now an error: new variants
+  `Kdbx3OuterHeaderError::InvalidFieldLength`, `Kdbx4OuterHeaderError::InvalidFieldLength`,
+  `Kdbx4InnerHeaderError::InvalidFieldLength`, `VariantDictionaryError::InvalidValueLength`
+  (public enums; a longer field, accepted before, is now refused). The `byteorder` reads are gone
+  from these parsers (the writer still uses `WriteBytesExt`).
+- Timestamps. `format/xml_db/timestamp.rs`: a base64 timestamp that is not 8 bytes is padded with
+  zeros or cut to 8, as KeePassXC's `KdbxXmlReader::readDateTime` does (upstream: panic on a
+  shorter one, first 8 bytes of a longer one); seconds out of `chrono`'s range are an error
+  instead of a panic. `format/xml_db/times.rs`: `ExpiryTime` is read through `cs_opt_string`
+  (`deserialize_expiry_time`): an empty element gives the KDBX epoch, 0001-01-01, as KeePassXC's
+  `readDateTime` reads base64 of nothing padded with zeros (upstream: panic on an empty element);
+  a missing element stays the default timestamp (`NaiveDateTime::default()`, 1970-01-01, as
+  upstream). Only matters when `Expires` is true (D143).
+- Custom data. `format/xml_db/meta.rs`: a `CustomData/Item/Value` is always read as a string
+  (`CustomDataValue::String`). Upstream decoded anything that happened to be valid base64
+  (`true`, `auto`, `1234`, the empty string) into `Binary`, so such values were lost as text and
+  a verified save of them failed. The `Binary` variant is still written (as base64) but is then
+  read back as `String`, so a database holding one would fail Aegis' verification after a save;
+  nothing creates one today except tests (`meta.rs`, `aegis-core` `step15_tests.rs`, which does not
+  save it).
+- Saving without copies. `format/xml_db/mod.rs` (`to_xml`): returns the header attachments as
+  references into the database, in id order (the same order as `with_dense_attachment_ids`),
+  instead of clones; `format/kdbx4/dump.rs` writes them from there. With no copies,
+  `secure::wipe` (which zeroized the unprotected copies) had no use and was removed. The XML
+  buffer is sized up front (`estimate_xml_capacity`). `format/xml_db/meta.rs`: `From<&..>`
+  conversions for `Meta`, `CustomData` (`IndexMap` and `OrderedMap`), `CustomDataValue`,
+  `MemoryProtection`, `Icon` (the by-value ones delegate to them), `CustomData::from_db_iter`
+  (was `db_to_xml`), so the meta, custom data and icons are no longer cloned before converting;
+  `xml_db/entry.rs`, `xml_db/group.rs` use them.
+- Opening. `format/kdbx4/parse.rs` (`decrypt_kdbx4_with`): when the buffer is much larger than
+  the XML (capacity over twice the XML and over 64 KiB: the inner header attachments dominate),
+  the XML is copied into a buffer of its own and the payload buffer is zeroized and freed before
+  the database is built; otherwise the XML is moved down with `drain` as before (§1). After the
+  `drain` the spare capacity is zeroized at once, because `get_xml` hands the buffer out of its
+  `Zeroizing`. The encrypted payload is dropped as soon as it is decrypted.
+- Deleting. `db/types/mod.rs`: `Database::refresh_attachment_refs_batch` (the recount of
+  `refresh_attachment_refs` for a set of attachments in one pass over the entries) and
+  `Database::remove_entries_and_groups_bulk` (removes entries and groups, their custom icon
+  back-references, history versions included, the `last_top_visible_entry` hints and the
+  `Meta` group UUIDs that named them, then recounts the attachments they used).
+  `db/types/group.rs`: `GroupMut::remove` collects the subtree and calls it (upstream:
+  `EntryMut::remove` per entry and a recursive call per child group, each scanning all groups
+  and attachments); new public `GroupMut::clear_contents` removes everything inside a group but
+  keeps the group (`aegis-core` uses it to empty the recycle bin). `db/types/entry.rs`
+  (`EntryMut::remove`): several attachments are recounted with the batch function. Same result
+  as before, fewer passes. Mechanical: icon back-reference sets use `remove` instead of
+  `retain`, the `last_top_visible_entry` loop iterates `values_mut()`.
+- Tests: `kdbx3::tests::truncated_kdbx3_outer_header_fields_return_error`,
+  `kdbx4::parse::tests` (2), `variant_dictionary_tests::invalid_value_lengths_return_error_instead_of_panicking`,
+  `timestamp::tests::test_deserialize_odd_lengths_and_overflow_timestamps_never_panic`,
+  `times::tests::test_empty_and_malformed_expiry_time_never_panic`,
+  `meta::tests::test_deserialize_custom_data_keeps_base64_looking_strings` (two older `meta`
+  tests now expect a string where they expected `Binary`). No regression test in
+  `tests/regressions.rs`.

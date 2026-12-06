@@ -6,8 +6,10 @@ import type { LoginItem, Problem } from "./bridge.ts";
 import { isSite } from "./never.ts";
 
 export type PopupRequest =
-  /** The state of the connection, the database and the logins of the active tab's site. */
-  | { kind: "aegis.popup.snapshot" }
+  /** The state of the connection, the database and the logins of the active tab's site; `retry` after "Try again". */
+  | { kind: "aegis.popup.snapshot"; retry?: true }
+  /** The popup is closing: a pairing error it was showing is forgotten (EXT-B01). */
+  | { kind: "aegis.popup.close" }
   /** Ask the app to show its unlock request (D23). */
   | { kind: "aegis.popup.unlock" }
   /** Fill the active tab with this login. */
@@ -56,7 +58,9 @@ export function parsePopupRequest(message: unknown): PopupRequest | null {
   if (!isRecord(message)) return null;
   switch (message.kind) {
     case "aegis.popup.snapshot":
-      return { kind: "aegis.popup.snapshot" };
+      return message.retry === true ? { kind: "aegis.popup.snapshot", retry: true } : { kind: "aegis.popup.snapshot" };
+    case "aegis.popup.close":
+      return { kind: "aegis.popup.close" };
     case "aegis.popup.unlock":
       return { kind: "aegis.popup.unlock" };
     case "aegis.popup.fill":

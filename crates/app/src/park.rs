@@ -21,21 +21,26 @@
 //!
 //! # When
 //!
-//! - **Parked** at the end of every input ([`App::park_if_idle`]) while: a database is open, the
+//! - **Parked** once per turn of the runner, after the inputs ([`App::park_if_idle`], from
+//!   [`App::pump`]) while: a database is open, the
 //!   main surfaces are not wanted (tray) and the GUI has no window (the quick-search popup
 //!   included); nothing is unsaved; no editor draft and no database-settings draft is open
 //!   (D96/431: the model stays, but the working set is still trimmed, once per stay in the
 //!   tray); no dialog, no file request, no
 //!   save, no reload and no background open is pending; nothing is revealed or watched; the file
-//!   on disk is still the one read (otherwise the change is handled first, by 2.7). Any refusal
-//!   (of the core or of the memory protection) simply keeps the model, as before this step.
+//!   on disk is still the one read (otherwise the change is handled first, by 2.7). A refusal
+//!   (of the core or of the memory protection) keeps the model; one that would repeat the same
+//!   cost (a changed file, read and hashed again; a failed memory protection) is remembered and
+//!   not tried again until a save, a reload, an unlock or the file found unchanged again.
 //! - **Reopened** ([`App::unpark`]) when something needs the database: the main window shown
 //!   again, the quick-search popup opened from the shortcut, a browser request, the user's
-//!   "check now", a change of the file seen by the poll. The reopen is synchronous (no key
+//!   "check now". The reopen is synchronous (no key
 //!   derivation; times in the step's report, question 432) and brings back the same vault, the
 //!   same view (group, selection, expansion, search) and the same rules (key custody flags,
-//!   master password kept). Right after it the file is checked as the poll checks it, so a file
-//!   changed while in the tray is handled as by step 2.7 (read again when nothing is local).
+//!   master password kept). Right after it the file is checked as the poll checks it.
+//! - **Checked while parked** by the poll: a file that changed is read again in the background
+//!   with the parked credentials and parked again, without reopening the old model; a missing or
+//!   unreadable file is reported once and the database stays parked.
 //! - **Held** after a browser request served while parked (D96/433): the model stays in memory
 //!   for 30 s after the last request (each one restarts the 30 s), then the next tick parks
 //!   again ([`Timer::ParkHold`](crate::Timer)). The passkey requests too (step 7.6, D113/681;
@@ -71,8 +76,10 @@ pub(crate) const BROWSER_HOLD_MS: u64 = 30_000;
 pub(crate) enum ParkRefused {
     #[default]
     None,
-    /// `VaultFile::park` refused because the file on disk did not match the handle's baseline;
-    /// carries the file's [`Stamp`](crate::watch::Stamp) at the time of refusal.
+    /// `VaultFile::park` refused because the file on disk has other contents than the handle's
+    /// baseline (`DiskState::Changed`, found by reading and hashing it); carries the file's
+    /// [`Stamp`](crate::watch::Stamp) at the time of refusal. A missing or unreadable file is not
+    /// remembered: that refusal is cheap and parking is tried again at the next turn.
     FileChanged(crate::watch::Stamp),
     /// Another refusal (memory protection failed, credentials required, file not written yet).
     Other,
@@ -286,10 +293,14 @@ impl App {
             Ok(parts) => parts,
             // the file changed on disk: remember the refusal so subsequent idle ticks do not
             // re-read and SHA-256 the whole file in a loop; cleared on save, reload, or disk
-            // state returning to matching
-            Err(ParkRefusal::FileChanged(_)) => {
-                self.park_refused =
-                    ParkRefused::FileChanged(crate::watch::stamp_of(db.file.path()));
+            // state returning to matching. A missing or unreadable file (held open by another
+            // program) fails fast: tried again at the next turn, so the model does not stay in
+            // memory once the file can be read again (D94/370)
+            Err(ParkRefusal::FileChanged(state)) => {
+                if state == core::DiskState::Changed {
+                    self.park_refused =
+                        ParkRefused::FileChanged(crate::watch::stamp_of(db.file.path()));
+                }
                 return;
             }
             Err(_) => {
@@ -346,11 +357,13 @@ impl App {
     ) -> Result<Parked, ParkRefused> {
         let (file, key) = match vault_file.park() {
             Ok(parts) => parts,
-            Err(ParkRefusal::FileChanged(_)) => {
+            Err(ParkRefusal::FileChanged(core::DiskState::Changed)) => {
                 return Err(ParkRefused::FileChanged(crate::watch::stamp_of(
                     vault_file.path(),
                 )));
             }
+            // missing or unreadable right now: nothing is remembered, the next turn tries again
+            Err(ParkRefusal::FileChanged(_)) => return Err(ParkRefused::None),
             Err(_) => return Err(ParkRefused::Other),
         };
         let Some((mut protected, len)) = encode_secrets(&key, password) else {

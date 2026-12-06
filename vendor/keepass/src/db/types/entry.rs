@@ -727,6 +727,7 @@ impl EntryMut<'_> {
         // entries and drop it only if none is left. Upstream removed it as soon as its
         // back-reference set was empty, and that set was not filled when the file was read, so
         // deleting one of two entries sharing an attachment lost it for the other one too.
+        // Several attachments are recounted in one pass over the entries.
         if attachment_ids.len() == 1 {
             if let Some(&attachment_id) = attachment_ids.first() {
                 self.database.refresh_attachment_refs(attachment_id);

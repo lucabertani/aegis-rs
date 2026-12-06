@@ -103,6 +103,29 @@ export function hasOtherData(tok: Tokenized, isEmailType = false): boolean {
   return false;
 }
 
+/**
+ * True when `tok` matches a non-TOTP word (`NOT_OTP`).
+ * When `allowPin` is true (the field explicitly identifies as an OTP via `OTP_STRONG` or
+ * `autocomplete="one-time-code"`, e.g. Google's `name="totpPin"`), the generic `"pin"` token
+ * is ignored while non-TOTP channels and unrelated data (`sms`, `phone`, `email`, `card`, …)
+ * remain blocked.
+ */
+export function hasNotOtp(tok: Tokenized, allowPin = false): boolean {
+  if (tok.tokenSet.size === 0) return false;
+  if (!allowPin) return hasTokenized(tok, NOT_OTP);
+  for (const t of tok.tokenSet) {
+    if (t === "pin") continue;
+    if (NOT_OTP.has(t)) return true;
+  }
+  for (const seg of tok.segments) {
+    if (seg.joined.length < 6) continue;
+    for (const w of NOT_OTP) {
+      if (w.length >= 6 && seg.joined.includes(w)) return true;
+    }
+  }
+  return false;
+}
+
 /** True when any token (or the concatenation of all tokens) is in `words`. */
 export function hasToken(text: string, words: ReadonlySet<string>): boolean {
   const ts = tokens(text);

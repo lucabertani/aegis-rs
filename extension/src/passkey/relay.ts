@@ -30,6 +30,24 @@ export class Relay {
   start(): void {
     if (!this.#win.isSecureContext) return;
     this.#win.addEventListener(REQUEST_EVENT, (event) => this.#onRequest(event), true);
+    // The document is left (navigation, reload, closed): a request still waiting in the app is given up. Not on the
+    // tab's "loading" status, which in Chrome also changes for an iframe or a same-document navigation.
+    this.#win.addEventListener("pagehide", () => this.#abandon(), true);
+  }
+
+  #abandon(): void {
+    if (this.#pending === null) return;
+    this.#pending = null;
+    this.#cancel();
+  }
+
+  /** The app may be asking the user: it learns that nobody waits (D126). Best effort. */
+  #cancel(): void {
+    try {
+      this.#send({ kind: "aegis.passkey.cancel" }).catch(() => undefined);
+    } catch {
+      // the extension was reloaded: nobody to tell
+    }
   }
 
   #reply(message: PageReply): void {
@@ -43,12 +61,7 @@ export class Relay {
     if (request.op === "cancel") {
       if (this.#pending === request.id) {
         this.#pending = null;
-        // The app may be asking the user: it learns that nobody waits (D126). Best effort.
-        try {
-          this.#send({ kind: "aegis.passkey.cancel" }).catch(() => undefined);
-        } catch {
-          // the extension was reloaded: nobody to tell
-        }
+        this.#cancel();
       }
       return;
     }

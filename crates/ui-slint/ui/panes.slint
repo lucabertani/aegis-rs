@@ -4,13 +4,13 @@
 
 import { Skin } from "skin.slint";
 import { Icon, IconName } from "icon.slint";
-import { Button, ButtonKind, IconButton } from "button.slint";
+import { Button, ButtonKind, IconButton, Tips } from "button.slint";
 import { Label, SecondaryLabel, SectionHeader, Separator } from "text.slint";
 import { ListRow, TreeRow, ColumnHeader } from "lists.slint";
 import { Badge, TagChip, EmptyState, Tone, CountdownBar } from "feedback.slint";
 import { ListView, ScrollView } from "std-widgets.slint";
 import {
-    Labels, CommandFlags, Cmd, GroupRowData, EntryRowData, DetailData, TotpData,
+    Labels, CommandFlags, Cmd, GroupRowData, EntryRowData, EntryMenuItemData, DetailData, TotpData,
 } from "data.slint";
 
 // The box of a pane: the panel colour and a border that turns into the focus ring while the pane
@@ -206,12 +206,30 @@ export component EntriesPane inherits Rectangle {
     callback space-changed(int);
     // the user chose "Automatic widths" in the menu of the header (D139/916)
     callback automatic-widths();
+    // the right-click context menu of an entry row: items populated by Rust
+    in property <[EntryMenuItemData]> entry-menu-items;
+    in property <int> entry-menu-actions: 0;
+    in property <int> entry-menu-separators: 0;
+    // right-click or Menu key on row `index`: Rust populates `entry-menu-items` and returns true
+    // when the menu should open
+    callback entry-context-menu(int) -> bool;
+    // the user chose item `index` of the entry context menu
+    callback entry-menu-chosen(int);
+    // keyboard navigation inside the entry context menu ("down", "up", "home", "end")
+    callback entry-menu-move(string, int) -> int;
     out property <bool> focused: scope.has-focus;
     // the menu of the header: where it opens (in this pane) and whether the keyboard opened it
     property <length> menu-width: 210px;
     property <length> menu-x: 0px;
     property <length> menu-y: 0px;
     property <bool> menu-by-key: false;
+    // the right-click context menu of an entry row
+    property <length> entry-menu-width: 270px;
+    property <length> entry-menu-x: 0px;
+    property <length> entry-menu-y: 0px;
+    property <int> entry-menu-hover: -1;
+    property <length> entry-menu-h: root.entry-menu-actions * Skin.row-height
+        + root.entry-menu-separators * 9px + 2 * Skin.space-xs + 2 * Skin.border-width;
     property <length> room: header.room;
     changed room => {
         root.report-space();
@@ -226,11 +244,24 @@ export component EntriesPane inherits Rectangle {
     }
     // opens the menu of the header at `x`, `y` in the header
     function open-menu(x: length, y: length, by-key: bool) {
+        Tips.shown = false;
         root.menu-by-key = by-key;
         root.menu-x = max(0px, min(header.absolute-position.x - root.absolute-position.x + x,
             root.width - root.menu-width));
         root.menu-y = header.absolute-position.y - root.absolute-position.y + y;
         menu.show();
+    }
+    // opens the right-click context menu for entry row `index` at `(x, y)` in this pane
+    function open-entry-menu(index: int, x: length, y: length, by-key: bool) {
+        Tips.shown = false;
+        if !root.entry-context-menu(index) {
+            return;
+        }
+        root.entry-menu-hover = by-key ? root.entry-menu-move("home", -1) : -1;
+        root.entry-menu-x = max(0px, min(x, root.width - root.entry-menu-width));
+        let preferred-y = (y + root.entry-menu-h > root.height) ? (y - root.entry-menu-h) : y;
+        root.entry-menu-y = max(0px, min(preferred-y, max(0px, root.height - root.entry-menu-h)));
+        entry-menu.show();
     }
     // changes when the list shows another set of rows (another group, a search): it goes back
     // to the top, then to the selection
@@ -268,9 +299,16 @@ export component EntriesPane inherits Rectangle {
 
     scope := FocusScope {
         key-pressed(event) => {
-            // the menu of the header, from the keyboard: the Menu key or Shift+F10
+            // Menu key or Shift+F10: entry context menu when an entry is selected, else header menu
             if event.text == Key.Menu || (event.text == Key.F10 && event.modifiers.shift) {
-                root.open-menu(Skin.space-m, header.height, true);
+                if root.selected >= 0 {
+                    let row-y = list.absolute-position.y - root.absolute-position.y
+                        + root.selected * Skin.row-height + list.content-y + Skin.row-height;
+                    root.open-entry-menu(root.selected,
+                        Skin.space-m + Skin.icon-size + Skin.space-m, row-y, true);
+                } else {
+                    root.open-menu(Skin.space-m, header.height, true);
+                }
                 return accept;
             }
             if root.key(event.text, event.modifiers.control, event.modifiers.shift,
@@ -361,6 +399,15 @@ export component EntriesPane inherits Rectangle {
                                 scope.focus();
                                 root.row-activated(index);
                             }
+                            context-menu(mx, my) => {
+                                scope.focus();
+                                root.open-entry-menu(
+                                    index,
+                                    lr.absolute-position.x - root.absolute-position.x + mx,
+                                    lr.absolute-position.y - root.absolute-position.y + my,
+                                    false,
+                                );
+                            }
                             // the cells have the widths of the header, the same for every row; the
                             // last one takes what is left
                             Rectangle {
@@ -419,19 +466,19 @@ export component EntriesPane inherits Rectangle {
         menu-keys := FocusScope {
             key-pressed(event) => {
                 if event.text == Key.Return || event.text == " " {
-                    menu.close();
-                    scope.focus();
                     root.automatic-widths();
+                    scope.focus();
+                    menu.close();
                     return accept;
                 }
                 if event.text == Key.Escape || event.text == Key.Menu {
-                    menu.close();
                     scope.focus();
+                    menu.close();
                     return accept;
                 }
                 if event.text == Key.Tab || event.text == Key.Backtab {
-                    menu.close();
                     scope.focus();
+                    menu.close();
                     return reject;
                 }
                 accept
@@ -458,9 +505,138 @@ export component EntriesPane inherits Rectangle {
                         }
                         item-area := TouchArea {
                             clicked => {
-                                menu.close();
-                                scope.focus();
                                 root.automatic-widths();
+                                scope.focus();
+                                menu.close();
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // the right-click context menu of an entry row: quick copy, open URL, edit, restore, delete,
+    // new entry. Drawn inside the window with full keyboard support (Up/Down/Home/End/Enter/Esc).
+    entry-menu := PopupWindow {
+        x: root.entry-menu-x;
+        y: root.entry-menu-y;
+        width: root.entry-menu-width;
+        height: root.entry-menu-h;
+        close-policy: close-on-click-outside;
+        forward-focus: entry-menu-keys;
+        entry-menu-keys := FocusScope {
+            key-pressed(event) => {
+                if event.text == Key.DownArrow {
+                    root.entry-menu-hover = root.entry-menu-move("down", root.entry-menu-hover);
+                    return accept;
+                }
+                if event.text == Key.UpArrow {
+                    root.entry-menu-hover = root.entry-menu-move("up", root.entry-menu-hover);
+                    return accept;
+                }
+                if event.text == Key.Home {
+                    root.entry-menu-hover = root.entry-menu-move("home", root.entry-menu-hover);
+                    return accept;
+                }
+                if event.text == Key.End {
+                    root.entry-menu-hover = root.entry-menu-move("end", root.entry-menu-hover);
+                    return accept;
+                }
+                if event.text == Key.Return || event.text == " " {
+                    if root.entry-menu-hover >= 0 {
+                        root.entry-menu-chosen(root.entry-menu-hover);
+                        scope.focus();
+                        entry-menu.close();
+                    }
+                    return accept;
+                }
+                if event.text == Key.Escape || event.text == Key.Menu {
+                    scope.focus();
+                    entry-menu.close();
+                    return accept;
+                }
+                if event.text == Key.Tab || event.text == Key.Backtab {
+                    scope.focus();
+                    entry-menu.close();
+                    return reject;
+                }
+                accept
+            }
+
+            Rectangle {
+                background: Skin.panel;
+                border-width: Skin.border-width;
+                border-color: Skin.border-strong;
+                border-radius: Skin.radius;
+                VerticalLayout {
+                    padding: Skin.space-xs;
+                    spacing: 0px;
+                    for item[i] in root.entry-menu-items: Rectangle {
+                        height: item.separator ? 9px : Skin.row-height;
+                        if item.separator: Rectangle {
+                            x: Skin.space-s;
+                            y: 4px;
+                            width: parent.width - 2 * Skin.space-s;
+                            height: Skin.border-width;
+                            background: Skin.border;
+                        }
+                        if !item.separator: Rectangle {
+                            property <bool> active: item.enabled && root.entry-menu-hover == i;
+                            width: parent.width;
+                            height: parent.height;
+                            border-radius: Skin.radius;
+                            background: self.active
+                                ? (item.danger ? Skin.danger-fill : Skin.selection-bg)
+                                : transparent;
+                            HorizontalLayout {
+                                padding-left: Skin.space-m;
+                                padding-right: Skin.space-m;
+                                spacing: Skin.space-m;
+                                VerticalLayout {
+                                    alignment: center;
+                                    Icon {
+                                        name: item.icon;
+                                        size: 14px;
+                                        icon-color: !item.enabled ? Skin.text-disabled
+                                            : active ? (item.danger ? Skin.text-on-accent : Skin.selection-text)
+                                            : item.danger ? Skin.danger : Skin.text-secondary;
+                                    }
+                                }
+                                Text {
+                                    horizontal-stretch: 1;
+                                    min-width: 0px;
+                                    text: item.label;
+                                    font-size: Skin.font-size;
+                                    vertical-alignment: center;
+                                    overflow: elide;
+                                    color: !item.enabled ? Skin.text-disabled
+                                        : active ? (item.danger ? Skin.text-on-accent : Skin.selection-text)
+                                        : item.danger ? Skin.danger : Skin.text;
+                                }
+                                if item.shortcut != "": Text {
+                                    text: item.shortcut;
+                                    font-size: Skin.font-size-small;
+                                    vertical-alignment: center;
+                                    color: !item.enabled ? Skin.text-disabled
+                                        : active ? (item.danger ? Skin.text-on-accent : Skin.selection-text)
+                                        : Skin.text-secondary;
+                                }
+                            }
+                            row-ta := TouchArea {
+                                enabled: item.enabled;
+                                changed has-hover => {
+                                    if self.has-hover {
+                                        root.entry-menu-hover = i;
+                                    } else if root.entry-menu-hover == i {
+                                        root.entry-menu-hover = -1;
+                                    }
+                                }
+                                clicked => {
+                                    root.entry-menu-chosen(i);
+                                    scope.focus();
+                                    entry-menu.close();
+                                }
                             }
                         }
                     }

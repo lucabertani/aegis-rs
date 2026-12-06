@@ -81,7 +81,7 @@ export const LIMITS = {
   /** Text fields (`rp_name`, `user_name`), in UTF-8 bytes. */
   text: 16 * 1024,
   userId: 64,
-  challenge: 1024,
+  challenge: 32 * 1024,
   credentialId: 1023,
   credentialList: 64,
   algorithms: 32,

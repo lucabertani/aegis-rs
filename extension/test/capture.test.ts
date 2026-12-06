@@ -841,3 +841,23 @@ test("EXT-D15.8: Try again after a failed update shows Updated (not Saved), and 
   const answer = next.sent.filter((m) => m.kind === "aegis.answer" && m.answer === "accept").at(-1) as { entry: string | null };
   assert.equal(answer.entry, null, "#lastEntry was reset for the new proposal");
 });
+
+test("an icon-only button that shows the password is not a submission; a click in a field inside a clickable box neither", async () => {
+  const b = new Browser();
+  const p = await b.open("spa-login.html");
+  const eye = p.doc.createElement("button");
+  eye.type = "button";
+  eye.className = "password-toggle";
+  eye.appendChild(p.doc.createElementNS("http://www.w3.org/2000/svg", "svg"));
+  p.doc.getElementById("box")!.appendChild(eye);
+  p.type("#u", "half@user.test");
+  p.type("#p", "half-typ");
+  p.click(eye);
+  await new Promise((r) => setTimeout(r, 30));
+  assert.equal(captures(p).length, 0, "the eye shows the password, nothing is sent");
+  // the whole box made clickable by the page: a click in the password field is typing, not a submission
+  p.doc.getElementById("box")!.setAttribute("role", "button");
+  p.click(p.field("#p"));
+  await new Promise((r) => setTimeout(r, 30));
+  assert.equal(captures(p).length, 0, "a click in the field is not a submission");
+});

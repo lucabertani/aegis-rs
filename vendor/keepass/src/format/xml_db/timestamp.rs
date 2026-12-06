@@ -1,5 +1,3 @@
-use std::convert::TryFrom;
-
 use base64::{engine::general_purpose as base64_engine, Engine as _};
 use chrono::NaiveDateTime;
 use serde::{Deserialize, Serialize, Serializer};
@@ -74,9 +72,13 @@ impl<'de> Deserialize<'de> for Timestamp {
                     .decode(t)
                     .map_err(serde::de::Error::custom)?;
 
-                let bytes = <[u8; 8]>::try_from(v.as_slice()).map_err(|_| {
-                    serde::de::Error::custom(format!("expected 8-byte timestamp, got {} bytes", v.len()))
-                })?;
+                // Aegis: as KeePassXC (`KdbxXmlReader::readDateTime`), a value shorter than 8 bytes is
+                // padded with zeros and a longer one cut to 8 (upstream panicked on a short one and read
+                // the first 8 of a long one); out-of-range seconds are an error instead of a panic.
+                let mut bytes = [0u8; 8];
+                let n = v.len().min(8);
+                #[allow(clippy::indexing_slicing)] // n <= 8 and n <= v.len()
+                bytes[..n].copy_from_slice(&v[..n]);
                 let seconds = i64::from_le_bytes(bytes);
                 let delta = chrono::TimeDelta::try_seconds(seconds)
                     .ok_or_else(|| serde::de::Error::custom("timestamp seconds out of range"))?;
@@ -166,14 +168,23 @@ mod tests {
     }
 
     #[test]
-    fn test_deserialize_malformed_and_overflow_timestamps_never_panic() {
-        // empty, short, and overlong base64 payloads must return Err instead of panicking
-        for bad in ["", "AA==", "AQIDBAU=", "AAAAAAAAAAAAAAAA"] {
-            let xml = format!("<Test>{bad}</Test>");
-            assert!(
-                quick_xml::de::from_str::<Test<Timestamp>>(&xml).is_err(),
-                "expected error for timestamp {:?}",
-                bad
+    fn test_deserialize_odd_lengths_and_overflow_timestamps_never_panic() {
+        // empty, short and overlong base64 payloads are read as KeePassXC reads them (zero padding,
+        // first 8 bytes), never a panic
+        for (text, seconds) in [
+            ("", 0i64),
+            ("AA==", 0),
+            ("AQIDBAU=", 0x05_0403_0201),
+            ("AQAAAAAAAAACAAAAAAAAAA==", 1),
+        ] {
+            let xml = format!("<Test>{text}</Test>");
+            let read = quick_xml::de::from_str::<Test<Timestamp>>(&xml)
+                .unwrap_or_else(|e| panic!("timestamp {:?}: {}", text, e));
+            assert_eq!(
+                read.0.time,
+                get_epoch_baseline() + chrono::TimeDelta::seconds(seconds),
+                "timestamp {:?}",
+                text
             );
         }
         // i64::MAX and i64::MIN seconds overflow chrono::TimeDelta / NaiveDateTime

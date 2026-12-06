@@ -324,8 +324,10 @@ test("EXT-D01: watchedAncestors ignores unrelated class/style and childList nois
   assert.deepEqual(dModal.groups().map(names), [{ step: "single", user: "email", pass: "password" }]);
   dModal.stop();
 
-  // 4. Repeated non-shadow custom elements (e.g. Web Components) do not rescan on every insertion.
+  // 4. Repeated non-shadow custom elements (e.g. Web Components, defined as on YouTube) do not rescan on every insertion.
+  // (A tag not defined yet keeps being looked at: it may attach a shadow root with a form once defined.)
   const wc = fromHtml(`<!doctype html><html><body><div id="list"></div></body></html>`);
+  wc.win.customElements.define("yt-icon", class extends wc.win.HTMLElement {});
   const dWc = detect(wc.doc);
   let wcScans = 0;
   const realWc = dWc.scanNow.bind(dWc);
@@ -656,4 +658,124 @@ test("EXT-D15.4: onFocus skips already-scanned unrelated inputs and stop() clear
   assert.equal(d.otpFor(p.doc.getElementById("otp")!), null);
   assert.equal(d.groups().length, 0);
   assert.equal(d.otpGroups().length, 0);
+});
+
+test("OTP detection: totpPin (Google) and explicit OTP + pin names are detected while static PINs and SMS/email OTPs stay excluded", async () => {
+  const p = fromHtml(`<!doctype html><html><body>
+    <form id="google-totp">
+      <input type="tel" name="totpPin" id="totpPin" autocomplete="off" aria-label="Inserisci il codice">
+      <button type="submit">Avanti</button>
+    </form>
+    <form id="pw-totp-pin">
+      <input type="password" name="totpPin" autocomplete="off">
+    </form>
+    <form id="otp-pin">
+      <input type="text" name="otp_pin" inputmode="numeric">
+    </form>
+    <form id="otc-pin">
+      <input type="tel" name="pin" autocomplete="one-time-code">
+    </form>
+    <form id="static-pin-text">
+      <input type="text" name="pin" maxlength="6" inputmode="numeric">
+    </form>
+    <form id="static-pin-pw">
+      <input type="password" name="pin" maxlength="6" inputmode="numeric">
+    </form>
+    <form id="sms-otp">
+      <input type="tel" name="sms_otp" autocomplete="one-time-code" maxlength="6">
+    </form>
+    <form id="sms-pin">
+      <input type="tel" name="sms_pin" autocomplete="one-time-code" maxlength="6">
+    </form>
+    <form id="email-totp">
+      <input type="text" name="email_totp" maxlength="6">
+    </form>
+  </body></html>`);
+  const d = detect(p.doc);
+  assert.deepEqual(
+    d.otpGroups().map((g) => g.fields[0]!.form?.id),
+    ["google-totp", "pw-totp-pin", "otp-pin", "otc-pin"],
+  );
+  // Static password PIN still stays a password login field, not an OTP.
+  assert.deepEqual(d.groups().map(names), [{ step: "second", user: null, pass: "pin" }]);
+  d.stop();
+});
+
+test("hidden fields revealed by a class on <body>, <html> or a sibling are found without a focus", async () => {
+  const p = fromHtml(`<!doctype html><html><head><style>
+    .step, .mfa, .menu { display: none; }
+    body.open .step { display: block; }
+    html.mfa-on .mfa { display: block; }
+    .toggle.open + .menu { display: block; }
+  </style></head><body>
+    <div class="step"><form id="first"><input type="email" name="email" autocomplete="username"><button>Next</button></form></div>
+    <div class="mfa"><form id="code"><input name="otp" autocomplete="one-time-code" inputmode="numeric" maxlength="6"></form></div>
+    <header><span class="toggle">Sign in</span><div class="menu"><form id="menu"><input name="username"><input type="password" name="password"></form></div></header>
+  </body></html>`);
+  const d = detect(p.doc);
+  assert.equal(d.groups().length, 0);
+  assert.equal(d.otpGroups().length, 0);
+  p.doc.body.classList.add("open");
+  await until(() => d.groups().some((g) => g.username?.form?.id === "first"), "the first step shown by a class on <body>");
+  p.doc.documentElement.classList.add("mfa-on");
+  await until(() => d.otpGroups().length === 1, "the code field shown by a class on <html>");
+  p.doc.querySelector(".toggle")!.classList.add("open");
+  await until(() => d.groups().some((g) => g.password?.form?.id === "menu"), "the menu shown by a class on a sibling");
+  d.stop();
+});
+
+test("a login in a disabled fieldset is found once the page enables it", async () => {
+  const p = fromHtml(`<!doctype html><html><body>
+    <form id="login"><fieldset id="fs" disabled><input name="username"><input type="password" name="password"></fieldset></form>
+  </body></html>`);
+  const d = detect(p.doc);
+  assert.equal(d.groups().length, 0);
+  p.doc.getElementById("fs")!.removeAttribute("disabled");
+  await until(() => d.groups().length === 1, "the login after the fieldset is enabled");
+  assert.deepEqual(d.groups().map(names), [{ step: "single", user: "username", pass: "password" }]);
+  d.stop();
+});
+
+test("a password field that also names a code stays a password; a row of mixed lengths is not a code row", () => {
+  const p = fromHtml(`<!doctype html><html><body>
+    <form id="vpn"><input name="user"><label for="pw">Password + OTP</label><input type="password" id="pw" name="secret"></form>
+    <form id="mfa"><input name="login"><input type="password" name="mfa_password"></form>
+    <form id="verification">
+      <input name="a" maxlength="2" inputmode="numeric"><input name="b" maxlength="2" inputmode="numeric">
+      <input name="c" maxlength="4" inputmode="numeric"><input name="d" maxlength="3" inputmode="numeric">
+      <input name="e" maxlength="3" inputmode="numeric"><input name="f" maxlength="4" inputmode="numeric">
+      <p>Enter your verification code</p>
+    </form>
+    <form id="paste"><p>Verification code</p>
+      <input name="c1" maxlength="6" inputmode="numeric" autocomplete="one-time-code"><input name="c2" maxlength="1" inputmode="numeric">
+      <input name="c3" maxlength="1" inputmode="numeric"><input name="c4" maxlength="1" inputmode="numeric">
+      <input name="c5" maxlength="1" inputmode="numeric"><input name="c6" maxlength="1" inputmode="numeric">
+    </form>
+  </body></html>`);
+  const d = detect(p.doc);
+  const logins = d.groups().map((g) => g.password?.form?.id);
+  assert.ok(logins.includes("vpn"), "Password + OTP stays a login password");
+  assert.ok(logins.includes("mfa"), "mfa_password stays a login password");
+  const rows = d.otpGroups().map((g) => [g.fields[0]!.form?.id, g.fields.length]);
+  assert.ok(!rows.some(([id, n]) => id === "verification" && (n as number) > 1), `no code row in the verification form: ${JSON.stringify(rows)}`);
+  assert.deepEqual(rows.filter(([id]) => id === "paste"), [["paste", 6]]);
+  d.stop();
+});
+
+test("a form in the shadow root of a custom element defined later is found when the page changes around it", async () => {
+  const p = fromHtml(`<!doctype html><html><body>
+    <input name="q" placeholder="Search"><x-login id="host"></x-login>
+  </body></html>`);
+  const d = detect(p.doc);
+  assert.equal(d.groups().length, 0);
+  const W = p.win as unknown as typeof globalThis;
+  W.customElements.define("x-login", class extends W.HTMLElement {
+    constructor() {
+      super();
+      this.attachShadow({ mode: "open" }).innerHTML = '<form><input name="username"><input type="password" name="password"></form>';
+    }
+  });
+  p.doc.getElementById("host")!.classList.add("ready");
+  await until(() => d.groups().length === 1, "the login in the late shadow root");
+  d.stop();
 });

@@ -190,29 +190,22 @@ pub(crate) fn decrypt_kdbx4_with(data: &[u8], key: OpenKey<'_>) -> Result<Decryp
     let (header_attachments, inner_header, body_start) = parse_inner_header(&payload)
         .map_err(|e| DatabaseOpenError::Format(DatabaseFormatError::Kdbx4(Kdbx4OpenError::InnerHeader(e))))?;
 
-    // after inner header is one XML document.
+    // after inner header is one XML document. Aegis: moved down in place instead of copied
+    // (`xml.to_vec()` upstream); the bytes left past the new length are zeroized with the buffer.
     if body_start > payload.len() {
         return Err(DatabaseOpenError::UnexpectedEof);
     }
     let xml_len = payload.len() - body_start;
     let xml = if body_start > 0 && payload.capacity() > xml_len.saturating_mul(2).max(64 * 1024) {
-        // Aegis: inner header attachments dominated the buffer; copy only the XML into a
-        // right-sized zeroizing buffer and immediately zeroize + free the large payload buffer
-        // before XML parsing allocates the database model.
-        let slice = payload.get(body_start..).ok_or(DatabaseOpenError::UnexpectedEof)?;
-        let xml_copy = Zeroizing::new(slice.to_vec());
+        // Aegis: the inner header attachments take most of the buffer: the XML is copied into a
+        // buffer of its own and the large one is zeroized and freed before the database is built
+        let xml = Zeroizing::new(payload.get(body_start..).ok_or(DatabaseOpenError::UnexpectedEof)?.to_vec());
         drop(payload);
-        xml_copy
-    } else if body_start > 0 {
-        // Move the XML down in place and zeroize the vacated tail bytes before truncating so no
-        // inner-header secret bytes remain in spare capacity.
-        payload.copy_within(body_start.., 0);
-        if let Some(tail) = payload.get_mut(xml_len..) {
-            tail.zeroize();
-        }
-        payload.truncate(xml_len);
-        payload
+        xml
     } else {
+        payload.drain(..body_start);
+        // Aegis: `get_xml` hands the buffer out of its `Zeroizing`: clear the stale bytes now
+        payload.spare_capacity_mut().zeroize();
         payload
     };
 
@@ -270,6 +263,8 @@ fn parse_outer_header(data: &[u8]) -> Result<(KDBX4OuterHeader, usize), Kdbx4Out
         // )
 
         let entry_type = data.get(pos).ok_or(Kdbx4OuterHeaderError::UnexpectedEof)?;
+        // Aegis: offsets with checked arithmetic; a fixed-size field must have exactly its size
+        // (`InvalidFieldLength`; upstream panicked on a shorter one and read the start of a longer one)
         let len_start = pos.checked_add(1).ok_or(Kdbx4OuterHeaderError::UnexpectedEof)?;
         let len_end = pos.checked_add(5).ok_or(Kdbx4OuterHeaderError::UnexpectedEof)?;
         let entry_length_bytes: [u8; 4] = data
@@ -402,7 +397,7 @@ pub enum Kdbx4OuterHeaderError {
     #[error("Outer header incomplete - missing {0}")]
     Incomplete(&'static str),
 
-    /// An outer header field had an unexpected byte length
+    /// Aegis: an outer header field had an unexpected byte length
     #[error(
         "Invalid outer header field length for entry {entry_type}: expected {expected} bytes, got {actual}"
     )]
@@ -429,6 +424,7 @@ fn parse_inner_header(
 
     loop {
         let entry_type = *data.get(pos).ok_or(Kdbx4InnerHeaderError::UnexpectedEof)?;
+        // Aegis: as in the outer header (checked offsets, exact size of the stream id)
         let len_start = pos.checked_add(1).ok_or(Kdbx4InnerHeaderError::UnexpectedEof)?;
         let len_end = pos.checked_add(5).ok_or(Kdbx4InnerHeaderError::UnexpectedEof)?;
 
@@ -526,7 +522,7 @@ pub enum Kdbx4InnerHeaderError {
     #[error("Unexpected end of file while parsing inner header")]
     UnexpectedEof,
 
-    /// An inner header field had an unexpected byte length
+    /// Aegis: an inner header field had an unexpected byte length
     #[error(
         "Invalid inner header field length for entry {entry_type}: expected {expected} bytes, got {actual}"
     )]

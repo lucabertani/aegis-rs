@@ -337,7 +337,7 @@ fn a_file_changed_while_parked_is_read_again_when_the_popup_opens() {
 }
 
 #[test]
-fn a_file_gone_while_parked_is_reported_once_and_the_model_stays_until_it_is_back() {
+fn a_file_gone_while_parked_is_reported_once_and_the_database_stays_parked() {
     let (h, path) = open_standard();
     to_tray(&h);
     let kept = std::fs::read(&path).unwrap();
@@ -366,29 +366,34 @@ fn a_file_gone_while_parked_is_reported_once_and_the_model_stays_until_it_is_bac
 
 #[cfg(windows)]
 #[test]
-fn an_unreadable_file_while_parked_is_reported_without_unparking() {
+fn a_file_held_open_elsewhere_delays_parking_only_until_it_can_be_read() {
     use std::os::windows::fs::OpenOptionsExt;
 
+    let hold = |path: &std::path::Path| {
+        std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(path)
+            .expect("hold the file")
+    };
     let (h, path) = open_standard();
+    // held exclusively (an antivirus, a sync client) when the window goes to the tray
+    let held = hold(&path);
     to_tray(&h);
-    assert!(parked(&h));
-    let held = std::fs::OpenOptions::new()
-        .read(true)
-        .share_mode(0)
-        .open(&path)
-        .expect("hold the file");
-    h.event(Event::FileMaybeChanged);
-    assert!(parked(&h), "unreadable file must not unpark the vault");
-    assert_eq!(h.memory.unprotects(), 0);
-    let notice = h.app(|a| a.snapshot().notice).expect("the user is told");
-    assert_eq!(notice.kind, aegis_ui_api::NoticeKind::Warning);
-    h.event(Event::FileMaybeChanged);
+    assert!(
+        !parked(&h),
+        "the file cannot be read: the model stays for now"
+    );
+    drop(held);
+    h.advance(POLL);
+    assert!(parked(&h), "parked once the file can be read again");
+    // held while parked: the poll sees the same file, the database stays parked
+    let held = hold(&path);
+    h.advance(POLL);
+    h.advance(POLL);
     assert!(parked(&h));
     assert_eq!(h.memory.unprotects(), 0);
     drop(held);
-    h.event(Event::FileMaybeChanged);
-    assert!(parked(&h));
-    assert_eq!(h.memory.unprotects(), 0);
 }
 
 #[test]
@@ -414,10 +419,17 @@ fn a_refused_park_is_not_retried_on_subsequent_idle_ticks_until_reset() {
     to_tray(&h);
     assert!(parked(&h));
 
-    // file missing before going to tray: park is refused once and not retried until file matches
+    // a file whose contents changed but whose size and time did not (the quick poll cannot see
+    // it): parking reads and hashes it once, and not again at every tick of this stay
     let (h, path) = open_standard();
-    let kept = std::fs::read(&path).unwrap();
-    std::fs::remove_file(&path).unwrap();
+    let modified = std::fs::metadata(&path).unwrap().modified().unwrap();
+    let mut bytes = std::fs::read(&path).unwrap();
+    let last = bytes.len() - 1;
+    bytes[last] ^= 0xff;
+    std::fs::write(&path, &bytes).unwrap();
+    let file = std::fs::OpenOptions::new().write(true).open(&path).unwrap();
+    file.set_modified(modified).unwrap();
+    drop(file);
     to_tray(&h);
     assert!(!parked(&h));
     assert_eq!(h.app(|a| a.park_attempts()), 1, "tried once on HideToTray");
@@ -428,13 +440,20 @@ fn a_refused_park_is_not_retried_on_subsequent_idle_ticks_until_reset() {
     assert_eq!(
         h.app(|a| a.park_attempts()),
         1,
-        "must not re-read/re-hash .kdbx on subsequent idle ticks after FileChanged refusal"
+        "must not re-read/re-hash .kdbx on subsequent idle ticks after a FileChanged refusal"
     );
-    // restoring the matching file lets the next poll clear the refusal and park
+
+    // a missing file fails fast: tried again at every turn, parked as soon as it is back
+    let (h, path) = open_standard();
+    let kept = std::fs::read(&path).unwrap();
+    std::fs::remove_file(&path).unwrap();
+    to_tray(&h);
+    assert!(!parked(&h));
+    h.advance(POLL);
+    assert!(!parked(&h));
     std::fs::write(&path, kept).unwrap();
     h.advance(POLL);
     assert!(parked(&h));
-    assert_eq!(h.app(|a| a.park_attempts()), 2);
 }
 
 // ---- locks and quit wipe what was kept -------------------------------------------------------

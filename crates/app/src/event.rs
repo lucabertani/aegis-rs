@@ -151,8 +151,5 @@ pub(crate) enum JobOutcome {
         result: Result<Box<VaultFile>, Failure>,
     },
     /// A background full content check (`Check::Full`) triggered on window activation finished.
-    DiskChecked {
-        ticket: u64,
-        state: core::DiskState,
-    },
+    DiskChecked { ticket: u64, state: core::DiskState },
 }

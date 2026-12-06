@@ -178,10 +178,9 @@ fn window_activated_detects_same_size_same_mtime_change_in_background() {
     assert_eq!(dialog_count(&h), 0, "not blocked synchronously");
     assert_eq!(h.spawner.pending(), 1, "background full check spawned");
     h.run_jobs();
-    let dialog = h
-        .ui
-        .top_dialog()
-        .expect("background full check detected same-size/same-mtime change");
+    let dialog =
+        h.ui.top_dialog()
+            .expect("background full check detected same-size/same-mtime change");
     assert_eq!(dialog.kind, DialogKind::FileChangedOnDisk);
 }
 
@@ -209,7 +208,11 @@ fn window_activated_background_check_ignores_stale_results_after_lock_and_save()
     // run the stale Check::Full job queued before our save
     h.run_jobs();
     assert_eq!(dialog_count(&h), 0, "stale check must not open a dialog");
-    assert_eq!(h.spawner.pending(), 0, "stale check must not trigger reload");
+    assert_eq!(
+        h.spawner.pending(),
+        0,
+        "stale check must not trigger reload"
+    );
 }
 
 #[test]
@@ -224,7 +227,11 @@ fn disk_checks_are_skipped_while_a_save_is_pending() {
         app.handle_event(Event::FileMaybeChanged);
     });
     assert_eq!(dialog_count(&h), 0, "skipped while save is pending");
-    assert_eq!(h.spawner.pending(), 0, "no background check while save is pending");
+    assert_eq!(
+        h.spawner.pending(),
+        0,
+        "no background check while save is pending"
+    );
 }
 
 #[test]

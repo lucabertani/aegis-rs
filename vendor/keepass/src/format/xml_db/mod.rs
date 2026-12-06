@@ -161,6 +161,8 @@ pub enum ParseXmlError {
     UnknownElement(#[from] unknown::UnknownXmlError),
 }
 
+/// Aegis: a rough size of the XML of one entry (fields, protected ones as base64, attachment
+/// references), to size the output buffer of [to_xml] up front.
 #[cfg(feature = "save_kdbx4")]
 fn estimate_entry_xml_bytes(entry: &crate::db::Entry) -> usize {
     let mut bytes = 512usize;
@@ -177,6 +179,8 @@ fn estimate_entry_xml_bytes(entry: &crate::db::Entry) -> usize {
     bytes
 }
 
+/// Aegis: a rough size of the whole XML (icons, groups, entries and their history), plus a
+/// quarter, at least 64 KiB, so that [to_xml] rarely has to grow its buffer.
 #[cfg(feature = "save_kdbx4")]
 fn estimate_xml_capacity(db: &crate::db::Database) -> usize {
     let mut bytes = 4096usize;

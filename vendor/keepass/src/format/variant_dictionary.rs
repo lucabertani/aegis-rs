@@ -47,6 +47,9 @@ impl VariantDictionary {
     }
 
     pub(crate) fn parse(buffer: &[u8]) -> Result<VariantDictionary, VariantDictionaryError> {
+        // Aegis: offsets with checked arithmetic; a number or bool must have exactly its size
+        // (`InvalidValueLength`; upstream panicked on a shorter value, read the start of a longer
+        // one and took any bool other than a single 0 byte as true)
         let version: [u8; 2] = buffer
             .get(0..2)
             .ok_or(VariantDictionaryError::UnexpectedEof)?
@@ -425,7 +428,7 @@ pub enum VariantDictionaryError {
     #[error("Unexpected end of file while parsing VariantDictionary")]
     UnexpectedEof,
 
-    /// A typed value had an unexpected byte length.
+    /// Aegis: a typed value had an unexpected byte length.
     #[error(
         "Invalid value length for type {value_type:#04x}: expected {expected} bytes, got {actual}"
     )]

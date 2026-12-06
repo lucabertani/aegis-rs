@@ -59,6 +59,22 @@ export interface ConnectOptions {
  * the browser's port to the native host went away. Not an answer, not a protocol error: the request can be made again
  * on a new connection (see `retryingConnect`).
  */
+/** The native host said nothing within the time allowed. */
+class InboxTimeout extends Error {
+  constructor() {
+    super("timed out waiting for the native host");
+    this.name = "InboxTimeout";
+  }
+}
+
+/** Nobody approved the association in the app within the time allowed (the popup says so, EXT-B01). */
+export class ApprovalTimeout extends Error {
+  constructor() {
+    super("timed out waiting for the approval in the app");
+    this.name = "ApprovalTimeout";
+  }
+}
+
 export class ConnectionLost extends Error {
   constructor(message: string) {
     super(message);
@@ -136,7 +152,7 @@ class Inbox {
     if (this.#items.length > 0) return Promise.resolve(this.#items.shift());
     if (this.#error) return Promise.reject(this.#error);
     return new Promise((resolve, reject) => {
-      const timer = timeoutMs === null ? undefined : setTimeout(() => this.fail(new Error("timed out waiting for the native host")), timeoutMs);
+      const timer = timeoutMs === null ? undefined : setTimeout(() => this.fail(new InboxTimeout()), timeoutMs);
       this.#waiter = { resolve, reject, timer };
     });
   }
@@ -207,7 +223,13 @@ export class Connection {
         options.onPairingCode?.(code);
         try {
           port.postMessage(frame);
-          const id = session.onAssociated(await inbox.next(approvalMs));
+          let approval: unknown;
+          try {
+            approval = await inbox.next(approvalMs);
+          } catch (e) {
+            throw e instanceof InboxTimeout ? new ApprovalTimeout() : e;
+          }
+          const id = session.onAssociated(approval);
           pairing = { id, key };
           await options.storage.save(pairing);
         } finally {

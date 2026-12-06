@@ -23,8 +23,9 @@ use crate::{Error, ErrorCode, Result};
 
 /// Longest relying party ID accepted, in bytes (a DNS name).
 pub const MAX_RP_ID_LEN: usize = 253;
-/// Longest challenge accepted, in bytes.
-pub const MAX_CHALLENGE_LEN: usize = 1024;
+/// Longest challenge accepted, in bytes (WebAuthn sets no upper bound; providers like Google
+/// embed multi-kilobyte signed payloads in the challenge).
+pub const MAX_CHALLENGE_LEN: usize = 32 * 1024;
 /// Longest user handle (`user.id`), in bytes (WebAuthn: 64).
 pub const MAX_USER_ID_LEN: usize = 64;
 /// Longest credential ID, in bytes (WebAuthn: 1023).

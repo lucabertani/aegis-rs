@@ -288,11 +288,12 @@ impl VaultFile {
     /// module documentation). If the path is a symbolic link, the file it points to is
     /// replaced and the link stays as it is; the generator in the metadata becomes `Aegis`.
     ///
-    /// Steps: unless overwriting is forced, check that the file is unchanged on disk
-    /// ([`Check::Full`]); refuse a read-only target; create a temporary file in the same
+    /// Steps: unless overwriting is forced, check that the file is unchanged on disk (a quick
+    /// [`Check::Quick`] before the key derivation, then [`Check::Full`] right before replacing);
+    /// refuse a read-only target; create a temporary file in the same
     /// directory (removing leftovers of earlier crashed saves); encrypt the vault into it; flush
     /// and `sync_all`; read it back and compare; optionally decrypt and compare
-    /// ([`SaveOptions::verify`]); check the file on disk again right before replacing; rename
+    /// ([`SaveOptions::verify`]); check the file on disk again ([`Check::Full`]); rename
     /// the temporary file over the target.
     ///
     /// On success the handle remembers the new file (so [`disk_state`](Self::disk_state) says

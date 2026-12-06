@@ -56,6 +56,8 @@ fn parse_outer_header(data: &[u8]) -> Result<KDBX3Header, Kdbx3OuterHeaderError>
         // )
 
         let entry_type = *data.get(pos).ok_or(Kdbx3OuterHeaderError::UnexpectedEof)?;
+        // Aegis: offsets with checked arithmetic; a fixed-size field must have exactly its size
+        // (`InvalidFieldLength`; upstream panicked on a shorter one and read the start of a longer one)
         let len_start = pos.checked_add(1).ok_or(Kdbx3OuterHeaderError::UnexpectedEof)?;
         let len_end = pos.checked_add(3).ok_or(Kdbx3OuterHeaderError::UnexpectedEof)?;
 
@@ -212,7 +214,7 @@ pub enum Kdbx3OuterHeaderError {
     #[error("Unexpected end of file while reading outer header")]
     UnexpectedEof,
 
-    /// An outer header field had an unexpected byte length
+    /// Aegis: an outer header field had an unexpected byte length
     #[error(
         "Invalid outer header field length for entry {entry_type}: expected {expected} bytes, got {actual}"
     )]
@@ -312,6 +314,7 @@ pub(crate) fn decrypt_kdbx3(
         //   block_buffer_compressed: [u8, block_size]      // Block data, possibly compressed
         // )
 
+        // Aegis: offsets with checked arithmetic (upstream: plain additions)
         let hash_start = pos.checked_add(4).ok_or(DatabaseOpenError::UnexpectedEof)?;
         let hash_end = pos.checked_add(36).ok_or(DatabaseOpenError::UnexpectedEof)?;
         let size_end = pos.checked_add(40).ok_or(DatabaseOpenError::UnexpectedEof)?;

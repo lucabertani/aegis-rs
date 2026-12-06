@@ -43,6 +43,8 @@ export component ListRow inherits Rectangle {
     out property <bool> has-hover: ta.has-hover;
     callback clicked;
     callback double-clicked;
+    // the right button was released over the row, at this place in the row
+    callback context-menu(length, length);
 
     height: Skin.row-height;
     background: root.selected ? Skin.selection-bg : (ta.has-hover && root.enabled) ? Skin.hover : transparent;
@@ -71,6 +73,11 @@ export component ListRow inherits Rectangle {
         }
         double-clicked => {
             root.double-clicked();
+        }
+        pointer-event(event) => {
+            if event.button == PointerEventButton.right && event.kind == PointerEventKind.up {
+                root.context-menu(self.mouse-x, self.mouse-y);
+            }
         }
     }
 }

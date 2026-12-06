@@ -426,6 +426,9 @@ pub(crate) enum Command {
     CopyTotp,
     /// Show the one-time code of the selected entry, or stop showing it (D58/141).
     ToggleTotp,
+    /// Back to the automatic widths of the entry list's columns (D139/916; also in the entry's
+    /// menu, so the Menu key and Shift+F10 still reach it, D143).
+    AutomaticWidths,
     OpenUrl,
     /// Open the other URL at this position.
     OpenOtherUrl(usize),
@@ -468,6 +471,7 @@ pub(crate) fn command(state: &Snapshot, revealed: &impl Revealed, command: Comma
         return Vec::new();
     }
     match command {
+        Command::AutomaticWidths => automatic_columns(state),
         Command::ToggleTotp => {
             let Some(detail) = main.detail.as_deref() else {
                 return Vec::new();
@@ -615,8 +619,10 @@ fn command_in(main: &MainWindow, command: Command) -> Vec<Effect> {
             None => return Vec::new(),
         },
         Command::BackToEntry => main_action(MainAction::ShowVersion(None)),
-        // the toggles are handled by `command`, which knows what is revealed
-        Command::EmptyBin
+        // the toggles are handled by `command`, which knows what is revealed; the widths by
+        // `command` too, which has the whole state
+        Command::AutomaticWidths
+        | Command::EmptyBin
         | Command::TogglePassword
         | Command::ToggleField(_)
         | Command::ToggleTotp => {
@@ -700,6 +706,105 @@ pub(crate) fn click_entry(state: &Snapshot, position: usize) -> Vec<Effect> {
         }
         _ => Vec::new(),
     }
+}
+
+/// Right-click (or keyboard Menu key) on the entry list row at `position`: resolves the target
+/// entry and returns any selection effect needed so the row becomes selected immediately.
+pub(crate) fn open_entry_menu(state: &Snapshot, position: usize) -> Option<(EntryId, Vec<Effect>)> {
+    let main = state.main.as_deref()?;
+    if !state.dialogs.is_empty() || covered(state) {
+        return None;
+    }
+    let row = main.list.rows.row(position)?;
+    let effects = if main.list.selected != Some(row.id) {
+        vec![main_action(MainAction::SelectEntry(Some(row.id)))]
+    } else {
+        Vec::new()
+    };
+    Some((row.id, effects))
+}
+
+/// Executes a command chosen from the entry context menu, targeting `target` directly so a quick
+/// click right after right-clicking an unselected row never acts on the previous entry.
+pub(crate) fn entry_menu_command(
+    state: &Snapshot,
+    target: EntryId,
+    command: Command,
+) -> Vec<Effect> {
+    let Some(main) = state.main.as_deref() else {
+        return Vec::new();
+    };
+    if !state.dialogs.is_empty() || covered(state) {
+        return Vec::new();
+    }
+    let effect = match command {
+        Command::CopyUsername => deliver(target, Credential::Username),
+        Command::CopyPassword => deliver(target, Credential::Password),
+        Command::CopyUrl => deliver(target, Credential::Url),
+        Command::CopyTotp => deliver(target, Credential::Totp),
+        Command::OpenUrl => main_action(MainAction::OpenUrl(target)),
+        Command::EditEntry => main_action(MainAction::EditEntry(target)),
+        Command::DeleteEntry => main_action(MainAction::DeleteEntry(target)),
+        Command::RestoreEntry => {
+            let in_bin = main
+                .list
+                .rows
+                .position_of(target)
+                .and_then(|pos| main.list.rows.row(pos))
+                .map(|row| row.in_recycle_bin)
+                .or_else(|| {
+                    main.detail
+                        .as_deref()
+                        .filter(|d| d.id == target)
+                        .map(|d| d.in_recycle_bin)
+                })
+                .unwrap_or(false);
+            if !in_bin {
+                return Vec::new();
+            }
+            main_action(MainAction::RestoreEntry(target))
+        }
+        Command::NewEntry => return command_in(main, Command::NewEntry),
+        Command::AutomaticWidths => return automatic_columns(state),
+        _ => return Vec::new(),
+    };
+    vec![effect]
+}
+
+/// Moves the keyboard highlight inside a context menu, skipping separators and disabled items.
+/// `direction` is `"down"`, `"up"`, `"home"`, or `"end"`. Returns `-1` when no item is enabled.
+pub(crate) fn menu_move(items: &[views::EntryMenuItemView], current: i32, direction: &str) -> i32 {
+    let is_selectable = |i: usize| items.get(i).is_some_and(|it| !it.separator && it.enabled);
+    let len = items.len();
+    if len == 0 {
+        return -1;
+    }
+    let found = match direction {
+        "home" => (0..len).find(|&i| is_selectable(i)),
+        "end" => (0..len).rev().find(|&i| is_selectable(i)),
+        "down" => {
+            let start = usize::try_from(current)
+                .ok()
+                .filter(|&i| i < len)
+                .map(|i| (i + 1) % len)
+                .unwrap_or(0);
+            (0..len)
+                .map(|step| (start + step) % len)
+                .find(|&i| is_selectable(i))
+        }
+        "up" => {
+            let start = usize::try_from(current)
+                .ok()
+                .filter(|&i| i < len)
+                .map(|i| (i + len - 1) % len)
+                .unwrap_or(len - 1);
+            (0..len)
+                .map(|step| (start + len - step) % len)
+                .find(|&i| is_selectable(i))
+        }
+        _ => None,
+    };
+    found.and_then(|i| i32::try_from(i).ok()).unwrap_or(-1)
 }
 
 /// A click on the group tree row at `position`.

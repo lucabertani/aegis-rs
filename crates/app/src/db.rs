@@ -319,11 +319,7 @@ impl Db {
 
     /// The column widths for the list as it is now: the user's where there are any, the rest
     /// fitted to the rows (from cache) and to the room `space`.
-    pub(crate) fn column_widths(
-        &self,
-        user: UserColumns,
-        space: Option<u16>,
-    ) -> ui::ColumnWidths {
+    pub(crate) fn column_widths(&self, user: UserColumns, space: Option<u16>) -> ui::ColumnWidths {
         let searching = self.searching();
         if let Some(fixed) = columns::all_user(user, searching) {
             return fixed;

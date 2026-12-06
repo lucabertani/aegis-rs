@@ -52,9 +52,9 @@ mod settings_window;
 use generated::{
     AttachmentData, Cmd, CommandFlags, CryptoData, CryptoLabels, CryptoLimitsData, DbLabels,
     DbSettingsState, DetailData, DialogChoiceData, EditorAttachmentData, EditorFieldData,
-    EditorLabels, EditorState, EditorUrlData, EditorVersionData, EntryRowData, FieldData,
-    GroupRowData, HistoryData, IntRange, Labels, MainWindow as WindowUi, PasskeyData, Skin,
-    TotpData, UnlockLabels,
+    EditorLabels, EditorState, EditorUrlData, EditorVersionData, EntryMenuItemData, EntryRowData,
+    FieldData, GroupRowData, HistoryData, IconName, IntRange, Labels, MainWindow as WindowUi,
+    PasskeyData, Skin, TotpData, UnlockLabels,
 };
 // (the settings window has its own file; its types are used there)
 
@@ -225,6 +225,9 @@ struct Inner {
     settings_typing: Cell<Option<crate::settings::NumberBox>>,
     /// The last key tried while recording the shortcut was refused (D68/216).
     key_rejected: Cell<bool>,
+    /// The entry the right-click context menu was opened for, and the items shown in it.
+    entry_menu_target: Cell<Option<EntryId>>,
+    entry_menu_items: RefCell<Vec<views::EntryMenuItemView>>,
 }
 
 /// Maximum side length (in pixels) accepted when decoding a custom icon PNG for the UI cache.
@@ -459,6 +462,8 @@ impl SlintFrontend {
                 images: Rc::new(RefCell::new(Images::default())),
                 settings_typing: Cell::new(None),
                 key_rejected: Cell::new(false),
+                entry_menu_target: Cell::new(None),
+                entry_menu_items: RefCell::new(Vec::new()),
             }),
             window: None,
             popup: None,
@@ -1036,6 +1041,72 @@ fn tone_code(tone: Tone) -> i32 {
     }
 }
 
+fn entry_menu_icon(icon: views::EntryMenuIcon) -> IconName {
+    match icon {
+        views::EntryMenuIcon::None => IconName::None,
+        views::EntryMenuIcon::User => IconName::User,
+        views::EntryMenuIcon::Key => IconName::Key,
+        views::EntryMenuIcon::Globe => IconName::Globe,
+        views::EntryMenuIcon::Totp => IconName::Totp,
+        views::EntryMenuIcon::ExternalLink => IconName::ExternalLink,
+        views::EntryMenuIcon::Edit => IconName::Edit,
+        views::EntryMenuIcon::Restore => IconName::Restore,
+        views::EntryMenuIcon::Delete => IconName::Delete,
+        views::EntryMenuIcon::Add => IconName::Add,
+    }
+}
+
+fn set_entry_menu(ui: &WindowUi, inner: &Inner, items: Vec<views::EntryMenuItemView>) {
+    let mut actions = 0i32;
+    let mut separators = 0i32;
+    let model: Vec<EntryMenuItemData> = items
+        .iter()
+        .map(|item| {
+            if item.separator {
+                separators += 1;
+            } else {
+                actions += 1;
+            }
+            EntryMenuItemData {
+                separator: item.separator,
+                danger: item.danger,
+                enabled: item.enabled,
+                icon: entry_menu_icon(item.icon),
+                label: item.label.as_str().into(),
+                shortcut: item.shortcut.as_str().into(),
+            }
+        })
+        .collect();
+    *inner.entry_menu_items.borrow_mut() = items;
+    ui.set_entry_menu_actions(actions);
+    ui.set_entry_menu_separators(separators);
+    ui.set_entry_menu_items(ModelRc::new(VecModel::from(model)));
+}
+
+/// Keeps the entry context menu in sync if detail/commands/language arrive for its target entry.
+fn refresh_entry_menu_if_open(
+    ui: &WindowUi,
+    inner: &Inner,
+    state: &Snapshot,
+    main: &aegis_ui_api::MainWindow,
+) {
+    let Some(target) = inner.entry_menu_target.get() else {
+        return;
+    };
+    let Some(row) = main
+        .list
+        .rows
+        .position_of(target)
+        .and_then(|pos| main.list.rows.row(pos))
+    else {
+        return;
+    };
+    let items = views::entry_menu_items(main, &state.catalog, row);
+    if *inner.entry_menu_items.borrow() != items {
+        set_entry_menu(ui, inner, items);
+    }
+}
+
 /// Copies the parts of the state that changed into the window. Returns `true` when the custom icon
 /// table changed.
 fn sync_parts(window: &WindowState, inner: &Inner, core: &Core, dirty: Dirty, fresh: bool) -> bool {
@@ -1063,6 +1134,8 @@ fn sync_parts(window: &WindowState, inner: &Inner, core: &Core, dirty: Dirty, fr
     let face_changed = window.face.replace(face) != face;
     if face_changed {
         inner.typing_in.set(None);
+        inner.entry_menu_target.set(None);
+        inner.entry_menu_items.borrow_mut().clear();
         ui.invoke_clear_secrets();
         clear_editor_secrets(window);
         dbwindow::clear_secrets(window);
@@ -1197,6 +1270,9 @@ fn sync_parts(window: &WindowState, inner: &Inner, core: &Core, dirty: Dirty, fr
             delete_entry: can.delete_entry,
             restore_entry: can.restore_entry,
         });
+    }
+    if dirty.detail || dirty.commands || dirty.labels {
+        refresh_entry_menu_if_open(ui, inner, state, main);
     }
     if dirty.notice {
         match state.notice.as_ref() {
@@ -1937,6 +2013,72 @@ fn connect(ui: &WindowUi, inner: &Rc<Inner>, custom_images: &Rc<CustomImagesMode
                 let effects = nav_state(&inner, |state| nav::open_entry(state, position));
                 run_effects(&inner, &ui, effects);
             }
+        });
+    }
+    {
+        let inner = Rc::clone(inner);
+        let weak = ui.as_weak();
+        ui.on_entry_context_menu(move |position| {
+            let (Some(ui), Ok(position)) = (weak.upgrade(), usize::try_from(position)) else {
+                return false;
+            };
+            let opened = {
+                let core = inner.core.borrow();
+                let Some(state) = core.state() else {
+                    return false;
+                };
+                let Some((target, effects)) = nav::open_entry_menu(state, position) else {
+                    return false;
+                };
+                let Some(main) = state.main.as_deref() else {
+                    return false;
+                };
+                let Some(row) = main.list.rows.row(position) else {
+                    return false;
+                };
+                let items = views::entry_menu_items(main, &state.catalog, row);
+                Some((target, items, effects))
+            };
+            let Some((target, items, effects)) = opened else {
+                return false;
+            };
+            inner.entry_menu_target.set(Some(target));
+            set_entry_menu(&ui, &inner, items);
+            run_effects(&inner, &ui, effects);
+            true
+        });
+    }
+    {
+        let inner = Rc::clone(inner);
+        let weak = ui.as_weak();
+        ui.on_entry_menu_chosen(move |index| {
+            let (Some(ui), Ok(index)) = (weak.upgrade(), usize::try_from(index)) else {
+                return;
+            };
+            let Some(target) = inner.entry_menu_target.get() else {
+                return;
+            };
+            let command = {
+                let items = inner.entry_menu_items.borrow();
+                items
+                    .get(index)
+                    .filter(|item| !item.separator && item.enabled)
+                    .map(|item| item.command)
+            };
+            let Some(command) = command else {
+                return;
+            };
+            let effects = nav_state(&inner, |state| {
+                nav::entry_menu_command(state, target, command)
+            });
+            run_effects(&inner, &ui, effects);
+        });
+    }
+    {
+        let inner = Rc::clone(inner);
+        ui.on_entry_menu_move(move |direction, current| {
+            let items = inner.entry_menu_items.borrow();
+            nav::menu_move(&items, current, &direction)
         });
     }
     {

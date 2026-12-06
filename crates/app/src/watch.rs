@@ -165,7 +165,9 @@ impl App {
             return;
         }
         match state {
-            DiskState::Missing | DiskState::Unreadable(_) => self.report_disk_state(observed, false),
+            DiskState::Missing | DiskState::Unreadable(_) => {
+                self.report_disk_state(observed, false)
+            }
             DiskState::Changed => self.start_reload_parked(),
             DiskState::Unchanged => {}
         }
@@ -234,7 +236,8 @@ impl App {
             return;
         }
         // a save is queued or being retried: the save checks the file itself and asks if needed
-        if self.save.requested || self.save.retry_at.is_some() {
+        // (the user's "check now" still answers)
+        if origin != Origin::User && (self.save.requested || self.save.retry_at.is_some()) {
             return;
         }
         let check = if origin == Origin::Poll {
@@ -270,6 +273,10 @@ impl App {
             return;
         }
         if let Some(expected_hash) = expected_hash {
+            if self.watch.full_check_ticket.is_some() {
+                // a confirmation already runs (Alt-Tab again): its answer covers this activation
+                return;
+            }
             let ticket = self.token();
             self.watch.full_check_ticket = Some(ticket);
             self.services.spawner.spawn(Box::new(move || {
@@ -301,13 +308,7 @@ impl App {
         self.handle_disk_state(state, &path, Origin::Hint, Check::Full);
     }
 
-    fn handle_disk_state(
-        &mut self,
-        state: DiskState,
-        path: &Path,
-        origin: Origin,
-        check: Check,
-    ) {
+    fn handle_disk_state(&mut self, state: DiskState, path: &Path, origin: Origin, check: Check) {
         let user = origin == Origin::User;
         if state == DiskState::Unchanged {
             self.watch.asked = None;

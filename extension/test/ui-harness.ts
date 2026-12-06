@@ -11,7 +11,7 @@ import { Capture } from "../src/capture.ts";
 import { FieldDetector } from "../src/detect/detector.ts";
 import { Gateway, type Sender, type Target } from "../src/gateway.ts";
 import type { Login, Request, Response } from "../src/message.ts";
-import { Connection, type PairingStorage } from "../src/native.ts";
+import { ApprovalTimeout, Connection, type PairingStorage } from "../src/native.ts";
 import { MemoryNever } from "../src/never.ts";
 import type { OnceFlag } from "../src/once.ts";
 import { PopupService, type PairingError, type PairingWatch } from "../src/popup-service.ts";
@@ -231,7 +231,7 @@ export class Browser {
           if (this.#connection === pending) this.#connection = null;
           if (e instanceof RemoteError && e.code === "denied") {
             this.#lastPairingError = "denied";
-          } else if (hadPairingCode && e instanceof Error && /timed out/.test(e.message)) {
+          } else if (hadPairingCode && e instanceof ApprovalTimeout) {
             this.#lastPairingError = "timeout";
           }
           if (hadPairingCode) for (const view of this.popups) void view.refresh();

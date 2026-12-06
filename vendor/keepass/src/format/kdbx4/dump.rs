@@ -150,7 +150,8 @@ pub(crate) fn dump_kdbx4_with(
         .inner_cipher_config
         .get_cipher(&inner_random_stream_key)?;
 
-    // convert database to XML and borrow header attachments without cloning their buffers
+    // convert database to XML and header attachments. Aegis: the attachments are borrowed from the
+    // database, not cloned, so no unprotected copy is left to wipe (upstream: cloned)
     let (xml, attachments) = crate::format::xml_db::to_xml(db, &mut *inner_cipher)?;
 
     // dump inner header into buffer. Aegis: sized up front and zeroized on drop (it holds every

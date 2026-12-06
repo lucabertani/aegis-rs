@@ -259,6 +259,17 @@ test("get without rpId and allowCredentials: the app picks among the site's pass
   assert.equal("userHandle" in cred.toJSON().response, false);
 });
 
+test("get: large multi-kilobyte challenge (e.g. Google / YouTube ~5 KiB) is served by Aegis", async () => {
+  const w = await world();
+  const p = page(w);
+  const largeChallenge = new Uint8Array(5044);
+  for (let i = 0; i < largeChallenge.length; i++) largeChallenge[i] = i & 0xff;
+  const cred = await creds(p).get(getOptions({}, { challenge: largeChallenge }));
+  assert.equal(p.system.length, 0, "served by Aegis, not system authenticator");
+  const clientData = JSON.parse(new TextDecoder().decode(cred.response.clientDataJSON));
+  assert.equal(clientData.challenge, toBase64Url(largeChallenge));
+});
+
 // ---- what goes to the browser's own authenticator ---------------------------------------------------------------
 
 test("refused or impossible in Aegis: the browser's own function with the page's very arguments", async () => {
@@ -323,7 +334,7 @@ test("requests Aegis does not take go to the browser untouched, without contacti
     ["no public-key parameter", "create", createOptions({}, { pubKeyCredParams: [{ type: "other", alg: -7 }] })],
     ["an rp id with an empty label", "create", createOptions({}, { rp: { id: "example..test", name: "E" } })],
     ["an rp id with a trailing dot", "get", getOptions({}, { rpId: "example.test." })],
-    ["a challenge longer than 1024 bytes", "get", getOptions({}, { challenge: new Uint8Array(1025) })],
+    ["a challenge longer than 32 KiB", "get", getOptions({}, { challenge: new Uint8Array(32 * 1024 + 1) })],
     ["an empty challenge", "create", createOptions({}, { challenge: new Uint8Array(0) })],
     ["a challenge that is not a BufferSource", "get", getOptions({}, { challenge: "abc" })],
     ["a user id of 65 bytes", "create", createOptions({}, { user: { id: new Uint8Array(65), name: "a" } })],
@@ -496,6 +507,20 @@ test("the relay tells the background when the page's AbortSignal fires", async (
   assert.deepEqual(p.sent.at(-1), { kind: "aegis.passkey.cancel" });
 });
 
+test("the page is left while the app asks the user: the relay gives the request up", async () => {
+  const w = await world();
+  const p = page(w);
+  w.answer = () => new Promise<never>(() => undefined) as never;
+  void creds(p).get(getOptions()).catch(() => undefined);
+  await new Promise((r) => setTimeout(r, 5));
+  assert.equal(p.sent.length, 1);
+  p.win.dispatchEvent(new p.win.Event("pagehide"));
+  assert.deepEqual(p.sent.at(-1), { kind: "aegis.passkey.cancel" });
+  // nothing in flight any more: leaving again sends nothing
+  p.win.dispatchEvent(new p.win.Event("pagehide"));
+  assert.equal(p.sent.length, 2);
+});
+
 // ---- hostile pages ------------------------------------------------------------------------------------------
 
 test("hostile: the URL is the browser's; fields a page adds to its request are dropped", async () => {
@@ -567,7 +592,7 @@ test("hostile: malformed requests reaching the background are not sent to the ap
   const good = { challenge: toBase64(CHALLENGE), allow: [], userVerification: "preferred" };
   const bad: unknown[] = [
     { ...good, challenge: "not base64!" },
-    { ...good, challenge: toBase64(new Uint8Array(1025)) },
+    { ...good, challenge: toBase64(new Uint8Array(32 * 1024 + 1)) },
     { ...good, rpId: "example..test" },
     { ...good, rpId: "a".repeat(254) },
     { ...good, allow: Array.from({ length: 65 }, () => toBase64(CRED)) },

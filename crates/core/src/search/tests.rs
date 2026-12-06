@@ -938,8 +938,21 @@ fn score_fast_paths_keep_exact_score_and_matched_fields() {
     // When Title matches (`best >= 300`), lower-weight fields like Notes (max 200) and Custom
     // (max 300) cannot improve `best`, but `MatchedFields` must still include them when they match.
     let index = index_of(&[
-        (1, 1, text("alpha", "user", "https://example.com", "contains alpha in notes")),
-        (2, 1, text("alpha", "user", "https://example.com", "unrelated notes")),
+        (
+            1,
+            1,
+            text(
+                "alpha",
+                "user",
+                "https://example.com",
+                "contains alpha in notes",
+            ),
+        ),
+        (
+            2,
+            1,
+            text("alpha", "user", "https://example.com", "unrelated notes"),
+        ),
     ]);
     let hits = find(&index, "alpha");
     assert_eq!(hits.len(), 2);

@@ -22,21 +22,21 @@ import { SettingsScreen, AboutScreen, SettingsState, SettingsLabels, AboutLabels
 import { QuickPopup, QuickLabels, QuickHintData } from "quick.slint";
 import { PasskeyPromptWindow } from "passkey.slint";
 import {
-    Labels, CommandFlags, Cmd, GroupRowData, EntryRowData, FieldData, AttachmentData, HistoryData,
-    PasskeyData, DetailData, TotpData, DialogChoiceData, UnlockLabels, CryptoLabels, CryptoData,
-    IntRange, CryptoLimitsData, EditorLabels, EditorFieldData, EditorAttachmentData,
-    EditorVersionData,
+    Labels, CommandFlags, Cmd, GroupRowData, EntryRowData, EntryMenuItemData, FieldData,
+    AttachmentData, HistoryData, PasskeyData, DetailData, TotpData, DialogChoiceData, UnlockLabels,
+    CryptoLabels, CryptoData, IntRange, CryptoLimitsData, EditorLabels, EditorFieldData,
+    EditorAttachmentData, EditorVersionData,
 } from "data.slint";
 
 // Rust reads and writes the look through this global (`dark`, `icon-font`), and fills these
 // structures.
 export {
-    Skin, Labels, CommandFlags, Cmd, GroupRowData, EntryRowData, FieldData, AttachmentData,
-    HistoryData, PasskeyData, DetailData, TotpData, DialogChoiceData, UnlockLabels, CryptoLabels,
-    CryptoData, IntRange, CryptoLimitsData, EditorLabels, EditorFieldData, EditorAttachmentData,
-    EditorVersionData, EditorState, DbSettingsState, DbLabels, SettingsState, SettingsLabels,
-    AboutLabels,
-    QuickPopup, QuickLabels, QuickHintData, PasskeyPromptWindow,
+    Skin, IconName, Labels, CommandFlags, Cmd, GroupRowData, EntryRowData, EntryMenuItemData,
+    FieldData, AttachmentData, HistoryData, PasskeyData, DetailData, TotpData, DialogChoiceData,
+    UnlockLabels, CryptoLabels, CryptoData, IntRange, CryptoLimitsData, EditorLabels,
+    EditorFieldData, EditorAttachmentData, EditorVersionData, EditorState, DbSettingsState,
+    DbLabels, SettingsState, SettingsLabels, AboutLabels, QuickPopup, QuickLabels, QuickHintData,
+    PasskeyPromptWindow,
 }
 
 export component MainWindow inherits ThemedWindow {
@@ -83,6 +83,9 @@ export component MainWindow inherits ThemedWindow {
     in property <int> selected-group: -1;
     in property <[EntryRowData]> entries;
     in property <int> selected-entry: -1;
+    in property <[EntryMenuItemData]> entry-menu-items;
+    in property <int> entry-menu-actions: 0;
+    in property <int> entry-menu-separators: 0;
     in property <bool> searching: false;
     in property <int> entries-token: 0;
     // widths of the columns of the entry list (the app decides, D136)
@@ -124,6 +127,9 @@ export component MainWindow inherits ThemedWindow {
     callback open-settings;
     callback entry-clicked(int);
     callback entry-activated(int);
+    callback entry-context-menu(int) -> bool;
+    callback entry-menu-chosen(int);
+    callback entry-menu-move(string, int) -> int;
     // the user changed the widths of the columns (in pixels), or asked to fit column 0, 1 or 2
     callback columns-changed(int, int, int);
     callback column-fit(int);
@@ -510,6 +516,9 @@ export component MainWindow inherits ThemedWindow {
                     can: root.can;
                     rows: root.entries;
                     selected: root.selected-entry;
+                    entry-menu-items: root.entry-menu-items;
+                    entry-menu-actions: root.entry-menu-actions;
+                    entry-menu-separators: root.entry-menu-separators;
                     searching: root.searching;
                     scroll-token: root.entries-token;
                     col-title <=> root.col-title;
@@ -535,6 +544,15 @@ export component MainWindow inherits ThemedWindow {
                     }
                     row-activated(index) => {
                         root.entry-activated(index);
+                    }
+                    entry-context-menu(index) => {
+                        return root.entry-context-menu(index);
+                    }
+                    entry-menu-chosen(index) => {
+                        root.entry-menu-chosen(index);
+                    }
+                    entry-menu-move(dir, current) => {
+                        return root.entry-menu-move(dir, current);
                     }
                     command(cmd, index) => {
                         root.command(cmd, index);

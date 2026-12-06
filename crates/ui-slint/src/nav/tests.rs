@@ -448,6 +448,15 @@ fn the_room_of_the_columns_and_the_automatic_widths_reach_the_app() {
         only_main(&automatic_columns(&state)),
         MainAction::AutomaticColumns
     );
+    // the same item in the entry's menu (D143)
+    assert_eq!(
+        only_main(&entry_menu_command(
+            &state,
+            eid(1),
+            Command::AutomaticWidths
+        )),
+        MainAction::AutomaticColumns
+    );
     // the menu is not for the editor or a dialog; the room is told whatever is on screen
     state.editor = Some(Box::new(crate::editor::tests::editor()));
     assert!(automatic_columns(&state).is_empty());
@@ -1201,4 +1210,93 @@ fn the_code_cannot_be_asked_for_behind_a_dialog_or_the_editor() {
     assert!(!command(&state, NONE, Command::ToggleTotp).is_empty());
     state.editor = Some(Box::new(crate::editor::tests::editor()));
     assert!(command(&state, NONE, Command::ToggleTotp).is_empty());
+}
+
+#[test]
+fn entry_context_menu_selects_and_targets_clicked_row_directly() {
+    // Row 0 (eid(1)) is selected; right-clicking row 2 (eid(3)) selects eid(3) and any menu
+    // command acts on eid(3) directly even before `main.detail` catches up.
+    let state = state_with(3, Some(1), Some(1));
+    let (target, effects) = open_entry_menu(&state, 2).expect("row 2 exists");
+    assert_eq!(target, eid(3));
+    assert_eq!(only_main(&effects), MainAction::SelectEntry(Some(eid(3))));
+
+    // Right-clicking the already-selected row needs no extra selection action.
+    let (same, same_effects) = open_entry_menu(&state, 0).expect("row 0 exists");
+    assert_eq!(same, eid(1));
+    assert!(same_effects.is_empty());
+
+    // Out-of-bounds row returns None.
+    assert!(open_entry_menu(&state, 9).is_none());
+
+    // Commands act on `target` (eid(3)), NOT on stale `main.detail` (eid(1)).
+    assert!(matches!(
+        entry_menu_command(&state, target, Command::CopyPassword).as_slice(),
+        [Effect::Send(Action::Deliver {
+            entry,
+            credential: Credential::Password,
+            delivery: Delivery::Copy,
+        })] if *entry == eid(3)
+    ));
+    assert!(matches!(
+        entry_menu_command(&state, target, Command::CopyTotp).as_slice(),
+        [Effect::Send(Action::Deliver {
+            entry,
+            credential: Credential::Totp,
+            delivery: Delivery::Copy,
+        })] if *entry == eid(3)
+    ));
+    assert_eq!(
+        only_main(&entry_menu_command(&state, target, Command::OpenUrl)),
+        MainAction::OpenUrl(eid(3))
+    );
+    assert_eq!(
+        only_main(&entry_menu_command(&state, target, Command::EditEntry)),
+        MainAction::EditEntry(eid(3))
+    );
+    assert_eq!(
+        only_main(&entry_menu_command(&state, target, Command::DeleteEntry)),
+        MainAction::DeleteEntry(eid(3))
+    );
+    // Restore is refused when the entry is not in the recycle bin.
+    assert!(entry_menu_command(&state, target, Command::RestoreEntry).is_empty());
+}
+
+#[test]
+fn menu_move_skips_separators_and_disabled_items_with_wraparound() {
+    let mut state = state_with(2, Some(1), Some(1));
+    let main = state.main.as_deref().unwrap();
+    let mut row = row(1);
+    row.text = aegis_ui_api::RowText::new("Item", "", ""); // username & url empty -> disabled
+    let items = views::entry_menu_items(main, &state.catalog, &row);
+    // Index 0: CopyUsername (disabled)
+    // Index 1: CopyPassword (enabled)
+    // Index 2: CopyUrl (disabled)
+    // Index 3: separator
+    // Index 4: OpenUrl (disabled)
+    // Index 5: separator
+    // Index 6: EditEntry (enabled)
+    // Index 7: DeleteEntry (enabled)
+    // Index 8: separator
+    // Index 9: NewEntry (enabled)
+    // Index 10: separator
+    // Index 11: AutomaticWidths (enabled)
+    assert_eq!(menu_move(&items, -1, "home"), 1);
+    assert_eq!(menu_move(&items, -1, "end"), 11);
+    assert_eq!(menu_move(&items, 1, "down"), 6);
+    assert_eq!(menu_move(&items, 6, "down"), 7);
+    assert_eq!(menu_move(&items, 7, "down"), 9);
+    assert_eq!(menu_move(&items, 9, "down"), 11);
+    assert_eq!(menu_move(&items, 11, "down"), 1, "wraps to first enabled");
+    assert_eq!(menu_move(&items, 1, "up"), 11, "wraps to last enabled");
+    assert_eq!(
+        menu_move(&items, 6, "up"),
+        1,
+        "skips separators and disabled"
+    );
+
+    // Blocked when dialog is open.
+    state.dialogs.push(confirm_dialog());
+    assert!(open_entry_menu(&state, 0).is_none());
+    assert!(entry_menu_command(&state, eid(1), Command::CopyPassword).is_empty());
 }

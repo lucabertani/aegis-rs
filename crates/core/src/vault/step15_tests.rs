@@ -1658,6 +1658,10 @@ fn custom_data_base64_looking_strings_survive_verified_save() {
 
     let reopened = VaultFile::open(&path, password(PW)).unwrap();
     for (k, v) in cases {
-        assert_eq!(reopened.vault().metadata().custom_data(k), Some(v), "key {k}");
+        assert_eq!(
+            reopened.vault().metadata().custom_data(k),
+            Some(v),
+            "key {k}"
+        );
     }
 }

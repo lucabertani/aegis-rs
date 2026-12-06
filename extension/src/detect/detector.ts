@@ -4,13 +4,15 @@
 // Cost control: mutations only arm a timer (debounce, with a maximum wait so a page that
 // mutates continuously is still scanned); a scan uses a 2-level strategy (composed walk when
 // ShadowRoots/frames exist, native `querySelectorAll` fast-path once verified shadow-free),
-// attribute mutations are filtered O(1) via `watchedAncestors`, and consecutive scans are
+// attribute mutations are filtered O(1) via `watchedAncestors` (other attribute changes, while some fillable
+// input is hidden or not usable, lead to a scan at most every second), and consecutive scans are
 // spaced by at least four times the duration of the last one (capped at 3s).
 //
 // Nothing here talks to the page: no events dispatched, no globals, no messages.
 
 import { classifyAll, type ClassifyOptions, type LoginGroup, type LoginStep, type OtpGroup, type PasswordForm } from "./classify.ts";
 import { collect, FILLABLE_INPUT_SELECTOR, isFillableInput, type CollectOptions } from "./collect.ts";
+import { isUsable } from "./visibility.ts";
 
 export type FieldRole = "username" | "password";
 
@@ -37,6 +39,12 @@ const ATTRS = [
 ];
 
 const MAX_BACKOFF_MS = 3000;
+/**
+ * Longest wait for a scan after an attribute change outside the watched ancestors, while the page has fillable inputs
+ * that are hidden or not usable yet: a login shown by a class on a sibling, an element far up the tree, a stylesheet
+ * rule, or a fieldset enabled after loading is still found within this time (the cheap filter alone would miss it).
+ */
+const LAZY_ATTR_SCAN_MS = 1000;
 const FILLABLE_OR_FRAME_SELECTOR = `${FILLABLE_INPUT_SELECTOR}, iframe, frame`;
 
 export class FieldDetector {
@@ -55,6 +63,10 @@ export class FieldDetector {
   private trackedFormFields = new Set<Element>();
   private watchedAncestors = new Set<Element>();
   private scannedVisibleInputs = new Set<Element>();
+  /** The last scan found fillable inputs that are hidden or not usable: other attribute changes may reveal them. */
+  private hiddenFillable = false;
+  /** The last full walk found custom elements not defined yet (their shadow root, with a form, may come later). */
+  private undefinedCustom = false;
   private readonly seenLightCustomTags = new Set<string>();
   private readonly pendingLightCustomTags = new Set<string>();
   private timer: ReturnType<typeof setTimeout> | null = null;
@@ -107,6 +119,8 @@ export class FieldDetector {
     this.trackedFormFields.clear();
     this.watchedAncestors.clear();
     this.scannedVisibleInputs.clear();
+    this.hiddenFillable = false;
+    this.undefinedCustom = false;
     this.seenLightCustomTags.clear();
     this.pendingLightCustomTags.clear();
     this.listeners.clear();
@@ -154,7 +168,10 @@ export class FieldDetector {
 
     if (!usedFastPath) {
       const noShadowsOrFrames = found.shadowRoots.length === 0 && (!this.opts.descendFrames || found.frames.length === 0);
-      this.canUseFastPath = noShadowsOrFrames;
+      // A custom element not defined yet may attach a shadow root later, which no mutation of the light DOM reports:
+      // the fast path (which does not enter shadow roots) waits until every custom element on the page is defined.
+      this.undefinedCustom = hasUndefinedCustomElements(this.doc);
+      this.canUseFastPath = noShadowsOrFrames && !this.undefinedCustom;
       if (this.pendingLightCustomTags.size > 0) {
         if (found.shadowRoots.length === 0) {
           for (const tag of this.pendingLightCustomTags) this.seenLightCustomTags.add(tag);
@@ -168,6 +185,7 @@ export class FieldDetector {
     const otps: OtpGroup[] = [];
     const watched = new Set<Element>();
     const scannedVisible = new Set<Element>();
+    let hiddenFillable = false;
     const pathname = this.opts.pathname?.() ?? safePathname(this.doc);
     for (const d of found.documents) {
       if (d.inputs.length === 0) continue;
@@ -178,19 +196,24 @@ export class FieldDetector {
       otps.push(...res.otps);
 
       const invisibleSet = new Set<Element>(res.invisible);
-      let hasInvisiblePassword = false;
-      for (const el of res.invisible) {
-        addAncestors(el, watched);
-        if (!hasInvisiblePassword && (el.getAttribute("type") ?? "").trim().toLowerCase() === "password") {
-          hasInvisiblePassword = true;
-        }
-      }
-      if (hasInvisiblePassword) {
+      for (const el of res.invisible) addAncestors(el, watched);
+      // A class on <body> or <html> often reveals a login (`body.login-open .modal`, a first step with only the
+      // username, a code field): watched whenever a fillable input is hidden, not only a password.
+      if (res.invisible.length > 0) {
+        hiddenFillable = true;
         if (d.doc.body) watched.add(d.doc.body);
         if (d.doc.documentElement) watched.add(d.doc.documentElement);
       }
       for (const el of d.inputs) {
-        if (!invisibleSet.has(el)) scannedVisible.add(el);
+        if (invisibleSet.has(el)) continue;
+        if (isFillableInput(el) && !isUsable(el)) {
+          // visible but disabled or read-only (a `<fieldset disabled>` enabled after hydration): its focus and the
+          // changes around it must still lead to a scan
+          hiddenFillable = true;
+          addAncestors(el, watched);
+          continue;
+        }
+        scannedVisible.add(el);
       }
     }
 
@@ -238,6 +261,7 @@ export class FieldDetector {
     this.trackedFormFields = formFields;
     this.watchedAncestors = watched;
     this.scannedVisibleInputs = scannedVisible;
+    this.hiddenFillable = hiddenFillable;
     this.lastScanEnd = this.now();
     this.lastScanCost = Math.max(0, this.lastScanEnd - t0);
     if (changed) for (const cb of [...this.listeners]) cb(groups);
@@ -284,6 +308,7 @@ export class FieldDetector {
   private onMutations(records: MutationRecord[]): void {
     if (!this.running) return;
     let relevant = false;
+    let lazy = false;
     const limit = Math.min(records.length, 100);
     for (let i = 0; i < limit && !relevant; i++) {
       const r = records[i]!;
@@ -293,6 +318,7 @@ export class FieldDetector {
           relevant = r.attributeName === "type" || isFillableInput(target as HTMLInputElement);
         } else if (this.inputsSeen) {
           relevant = this.watchedAncestors.has(target);
+          if (!relevant && (this.hiddenFillable || this.undefinedCustom)) lazy = true;
         }
       } else {
         relevant =
@@ -306,6 +332,21 @@ export class FieldDetector {
       relevant = true; // a big batch: look, but once
     }
     if (relevant) this.schedule();
+    else if (lazy) this.scheduleLazy();
+  }
+
+  /** A scan at most every `LAZY_ATTR_SCAN_MS` for attribute changes that might reveal a hidden field (see there). */
+  private scheduleLazy(): void {
+    if (!this.running || this.timer !== null) return;
+    const delay = this.lastScanEnd + LAZY_ATTR_SCAN_MS - this.now();
+    if (delay <= 0) {
+      this.schedule();
+      return;
+    }
+    this.timer = setTimeout(() => {
+      this.timer = null;
+      if (this.running) this.scanNow();
+    }, delay);
   }
 
   private touchesAdded(nodes: NodeList): boolean {
@@ -345,7 +386,8 @@ export class FieldDetector {
         return true;
       }
       if (!shadow && tag.includes("-") && !this.seenLightCustomTags.has(tag)) {
-        this.pendingLightCustomTags.add(tag);
+        // only a defined element tells that the tag has no shadow root (`customElements` is null in content scripts)
+        if (isDefined(el)) this.pendingLightCustomTags.add(tag);
         this.canUseFastPath = false;
         return true;
       }
@@ -422,6 +464,23 @@ function addAncestors(el: Element, out: Set<Element>): void {
     if (tag === "body" || tag === "html") break;
     if (out.has(n)) break;
     out.add(n);
+  }
+}
+
+/** True when the document has a custom element that is not defined yet (it may attach a shadow root once defined). */
+function hasUndefinedCustomElements(doc: Document): boolean {
+  try {
+    return doc.querySelector(":not(:defined)") !== null;
+  } catch {
+    return true; // a selector engine without `:defined`: stay on the full walk
+  }
+}
+
+function isDefined(el: Element): boolean {
+  try {
+    return el.matches(":defined");
+  } catch {
+    return false;
   }
 }
 

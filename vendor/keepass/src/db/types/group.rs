@@ -600,6 +600,10 @@ impl GroupMut<'_> {
     }
 
     /// Deletes this group and all its child groups and entries from the database.
+    ///
+    /// Aegis: collects the subtree first and removes it in one pass
+    /// (`Database::remove_entries_and_groups_bulk`) instead of `EntryMut::remove` per entry and a
+    /// recursive call per child group (each of which scanned all groups and attachments).
     pub fn remove(self) {
         // Remove from parent
         if let Some(parent_id) = self.parent {

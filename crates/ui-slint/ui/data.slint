@@ -2,6 +2,8 @@
 // `ui-api`; the markup only draws them. No visible string is written here: every text of the
 // window is in `Labels` (the app's catalogue) or in the data itself (already translated).
 
+import { IconName } from "icon.slint";
+
 // The fixed labels, from the app's catalogue (names follow the catalogue keys).
 export struct Labels {
     title: string,
@@ -122,6 +124,16 @@ export struct EntryRowData {
     image: image,
     expired: bool,
     in-bin: bool,
+}
+
+// One row of the entry list's right-click context menu (or a separator when `separator` is true).
+export struct EntryMenuItemData {
+    separator: bool,
+    danger: bool,
+    enabled: bool,
+    icon: IconName,
+    label: string,
+    shortcut: string,
 }
 
 export struct FieldData {

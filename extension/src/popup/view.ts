@@ -59,7 +59,7 @@ export class PopupView {
   async refresh(retry = false): Promise<void> {
     const token = ++this.#token;
     if (this.#shown === "") this.#draw("loading", (box) => box.append(this.#p(this.#s.connecting)));
-    const request = (retry ? { kind: "aegis.popup.snapshot", retry: true } : { kind: "aegis.popup.snapshot" }) as PopupRequest;
+    const request: PopupRequest = retry ? { kind: "aegis.popup.snapshot", retry: true } : { kind: "aegis.popup.snapshot" };
     const snapshot = parseSnapshot(await this.#send(request));
     if (token !== this.#token) return;
     this.#render(snapshot);

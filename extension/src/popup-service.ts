@@ -78,17 +78,14 @@ export class PopupService {
   /** Answers a message from the popup, or null when it is not for us. */
   async handle(message: unknown, sender: PopupSender): Promise<Snapshot | UnlockReply | FillReply | NeverReply | null> {
     if (!this.#fromPopup(sender)) return null;
-    if (typeof message === "object" && message !== null && (message as { kind?: unknown }).kind === "aegis.popup.close") {
-      this.#options.pairing.clearError?.();
-      return null;
-    }
     const request = parsePopupRequest(message);
     if (!request) return null;
     switch (request.kind) {
-      case "aegis.popup.snapshot": {
-        const retry = typeof message === "object" && message !== null && (message as { retry?: unknown }).retry === true;
-        return this.snapshot({ retry });
-      }
+      case "aegis.popup.snapshot":
+        return this.snapshot({ retry: request.retry === true });
+      case "aegis.popup.close":
+        this.#options.pairing.clearError?.();
+        return null;
       case "aegis.popup.unlock":
         return this.unlock();
       case "aegis.popup.fill":

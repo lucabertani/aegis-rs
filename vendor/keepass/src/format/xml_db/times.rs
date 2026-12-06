@@ -54,14 +54,16 @@ impl From<crate::db::Times> for Times {
     }
 }
 
-/// Deserializes `<ExpiryTime>`, treating an empty element (`<ExpiryTime/>`) as the default
-/// timestamp (consistent with `cs_opt_string` on the other timestamp fields) while still
-/// rejecting malformed non-empty timestamps with a typed error.
+/// Aegis: reads `<ExpiryTime>` through [cs_opt_string]: an empty (or blank) element is the KDBX
+/// epoch, 0001-01-01, as KeePassXC reads it (`KdbxXmlReader::readDateTime` pads the empty base64
+/// value with zeros; upstream panicked). A missing element stays the default timestamp. Text that
+/// is neither ISO 8601 nor base64 is still an error.
 fn deserialize_expiry_time<'de, D>(deserializer: D) -> Result<Timestamp, D::Error>
 where
     D: serde::Deserializer<'de>,
 {
-    Ok(cs_opt_string::deserialize(deserializer)?.unwrap_or_default())
+    Ok(cs_opt_string::deserialize(deserializer)?
+        .unwrap_or_else(|| Timestamp::new_base64(crate::format::xml_db::timestamp::get_epoch_baseline())))
 }
 
 #[allow(clippy::unwrap_used)]
@@ -114,9 +116,14 @@ mod tests {
     fn test_empty_and_malformed_expiry_time_never_panic() {
         let empty = "<Times><ExpiryTime/></Times>";
         let times: Times = quick_xml::de::from_str(empty).unwrap();
-        assert_eq!(times.expiry_time.time, Timestamp::default().time);
+        assert_eq!(times.expiry_time.time, crate::format::xml_db::timestamp::get_epoch_baseline());
 
-        let truncated = "<Times><ExpiryTime>AA==</ExpiryTime></Times>";
-        assert!(quick_xml::de::from_str::<Times>(truncated).is_err());
+        // a short base64 value is padded with zeros (see `Timestamp`): the KDBX epoch
+        let short = "<Times><ExpiryTime>AA==</ExpiryTime></Times>";
+        let times: Times = quick_xml::de::from_str(short).unwrap();
+        assert_eq!(times.expiry_time.time, crate::format::xml_db::timestamp::get_epoch_baseline());
+
+        let malformed = "<Times><ExpiryTime>not a date</ExpiryTime></Times>";
+        assert!(quick_xml::de::from_str::<Times>(malformed).is_err());
     }
 }

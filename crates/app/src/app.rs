@@ -533,7 +533,7 @@ impl App {
             }
             Event::FileMaybeChanged => {
                 if self.parked.is_some() {
-                    self.poll_parked(aegis_core::vault::Check::Full);
+                    self.poll_parked(aegis_core::vault::Check::Quick);
                 } else {
                     self.check_disk(Origin::Hint);
                 }

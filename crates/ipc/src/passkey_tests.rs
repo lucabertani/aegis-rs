@@ -457,6 +457,19 @@ fn passkey_requests_reject_bad_fields() {
     }
     let text = good("").replace(r#""challenge":"AAEC""#, r#""challenge":"""#);
     assert_eq!(decode(text).unwrap_err().code(), ErrorCode::Malformed);
+    // multi-kilobyte challenges (e.g. Google/YouTube ~5 KiB) are accepted up to MAX_CHALLENGE_LEN
+    let big_ok = base64_encode(&[0x5a; 5044]);
+    let text = good("").replace(
+        r#""challenge":"AAEC""#,
+        &format!(r#""challenge":"{big_ok}""#),
+    );
+    assert!(decode(text).is_ok());
+    let too_big = base64_encode(&[0x5a; crate::passkey::MAX_CHALLENGE_LEN + 1]);
+    let text = good("").replace(
+        r#""challenge":"AAEC""#,
+        &format!(r#""challenge":"{too_big}""#),
+    );
+    assert_eq!(decode(text).unwrap_err().code(), ErrorCode::TooLarge);
 }
 
 // ---- registration and assertion through the messages -----------------------------------------

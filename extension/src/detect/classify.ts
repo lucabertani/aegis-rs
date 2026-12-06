@@ -18,7 +18,6 @@ import {
   LOGIN_CONTEXT,
   NEWSLETTER,
   NEW_PASSWORD,
-  NOT_OTP,
   OTP,
   OTP_CONTEXT,
   OTP_STRONG,
@@ -30,6 +29,7 @@ import {
   describeParts,
   fromSegments,
   hasExactToken,
+  hasNotOtp,
   hasOtherData,
   hasTokenized,
   labelParts,
@@ -251,10 +251,13 @@ function inspectVisible(el: HTMLInputElement, order: number, known: WeakSet<Elem
   const desc = descExtraTok.segments.length > 0 ? fromSegments([...ownSegs, ...descExtraTok.segments]) : own;
 
   // A "password" field asking for a one-time code is a code field, not a login password (step 6.7, EXT-D09).
-  // Require `one-time-code` OR a strong OTP name without `NOT_OTP` so static PINs/access codes stay passwords.
+  // Require `one-time-code` OR a strong OTP name without `NOT_OTP` (allowing `pin` alongside a strong OTP token,
+  // e.g. `totpPin`) so static PINs/access codes stay passwords. A field that also names a password
+  // ("Password + OTP" of VPN portals, `mfa_password`) stays a password.
   const isPasswordOtp =
     type === "password" &&
-    (auto.includes("one-time-code") || (hasTokenized(own, OTP_STRONG) && !hasTokenized(own, NOT_OTP)));
+    (auto.includes("one-time-code") ||
+      (hasTokenized(own, OTP_STRONG) && !hasNotOtp(own, true) && !hasTokenized(own, PASSWORD_WORDS)));
   const isPassword =
     (type === "password" && !isPasswordOtp) ||
     (known?.has(el) === true && (type === "text" || type === ""));
@@ -403,7 +406,8 @@ function otpCandidate(i: Info, claimed: ReadonlySet<HTMLInputElement>): boolean 
   if (i.type !== "number" && !TEXT_TYPES.has(i.type)) return false;
   const otherData = i.auto.some((a) => a !== "one-time-code" && (BAD_AUTOCOMPLETE.has(a) || a.startsWith("cc-") || a.startsWith("tel") || a === "email" || a === "username"));
   if (otherData || i.el.closest("[role=search]")) return false;
-  return !hasTokenized(i.own, NOT_OTP) && !hasTokenized(i.own, SEARCH) && !hasTokenized(i.own, NEWSLETTER);
+  const allowPin = i.auto.includes("one-time-code") || hasTokenized(i.own, OTP_STRONG);
+  return !hasNotOtp(i.own, allowPin) && !hasTokenized(i.own, SEARCH) && !hasTokenized(i.own, NEWSLETTER);
 }
 
 function otpScore(i: Info, cache: ScanCache): number {
@@ -441,17 +445,18 @@ function otpScore(i: Info, cache: ScanCache): number {
   return named ? score : 0; // digits and a length alone do not make a code field
 }
 
-function isRelaxedOtpBox(i: Info): boolean {
+/** Words that make a field a password even when it also names a one-time code. */
+const PASSWORD_WORDS: ReadonlySet<string> = new Set(["password", "passwd", "pwd", "pass"]);
+
+/**
+ * A box of a relaxed row (D104/543: rows of 6–8 one-digit boxes): one character, or numeric without a length; only the
+ * first box may take more characters (up to the whole code, so that a pasted code fits).
+ */
+function isRelaxedOtpBox(i: Info, first: boolean): boolean {
   const max = i.el.maxLength;
   if (max === 1) return true;
-  if (max > 1 && max <= OTP_MAX_BOXES) return true;
-  if (max !== -1) return false;
-  return (
-    hasDigitHint(i.el, i.type) ||
-    i.auto.includes("one-time-code") ||
-    hasTokenized(i.own, OTP_STRONG) ||
-    hasExactToken(i.own, OTP_WEAK)
-  );
+  if (max > 1) return first && max <= OTP_MAX_BOXES;
+  return hasDigitHint(i.el, i.type);
 }
 
 /** Rows of 6 to 8 one-digit boxes next to each other, and the single fields that look like a code field. */
@@ -497,13 +502,13 @@ function findOtp(infos: readonly Info[], claimed: ReadonlySet<HTMLInputElement>,
     row = [];
   };
   for (const i of infos) {
-    const box = !used.has(i.el) && otpCandidate(i, claimed) && isRelaxedOtpBox(i);
-    if (box && (row.length === 0 || near(row[0]!, i))) {
+    const candidate = !used.has(i.el) && otpCandidate(i, claimed);
+    if (candidate && row.length > 0 && near(row[0]!, i) && isRelaxedOtpBox(i, false)) {
       row.push(i);
       continue;
     }
     flushRelaxed();
-    if (box) row = [i];
+    if (candidate && isRelaxedOtpBox(i, true)) row = [i];
   }
   flushRelaxed();
 

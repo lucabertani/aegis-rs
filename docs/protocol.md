@@ -168,7 +168,7 @@ Codifica: binari in base64 standard (§2.1; l'estensione converte da/verso il ba
 | `rp_name` | testo | `rp.name`; titolo della voce "`<nome> (Passkey)`"; se vuoto si usa l'rp id |
 | `user_id` | binario, 1–64 byte | `user.id` (user handle) |
 | `user_name` | testo | `user.name` |
-| `challenge` | binario, 1–1024 byte | |
+| `challenge` | binario, 1–32768 byte (32 KiB) | Alcuni siti (es. Google) incorporano payload firmati di più KiB nella challenge |
 | `algorithms` | array di stringhe, ≤ 32, facoltativo | `pubKeyCredParams[].alg`. Vuoto/assente = predefinito WebAuthn (ES256, RS256) |
 | `exclude` | array di binari (≤ 1023 byte), ≤ 64, facoltativo | `excludeCredentials[].id` |
 | `user_verification` | `required` / `preferred` / `discouraged`, facoltativo | Predefinito `preferred` |

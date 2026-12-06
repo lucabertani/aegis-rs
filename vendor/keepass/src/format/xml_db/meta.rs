@@ -154,6 +154,8 @@ impl From<Meta> for crate::db::Meta {
     }
 }
 
+/// Aegis: by reference, so that saving does not clone the meta and its custom data first (the
+/// by-value conversion below delegates to it); the same for the other `From<&..>` impls here.
 #[cfg(feature = "save_kdbx4")]
 impl From<&crate::db::Meta> for Meta {
     fn from(db: &crate::db::Meta) -> Self {
@@ -303,6 +305,7 @@ impl CustomData {
     }
 }
 
+/// Aegis: by reference (see `From<&crate::db::Meta>`).
 #[cfg(feature = "save_kdbx4")]
 impl From<&IndexMap<String, crate::db::CustomDataItem>> for CustomData {
     fn from(db: &IndexMap<String, crate::db::CustomDataItem>) -> Self {
@@ -356,7 +359,7 @@ impl From<CustomData> for IndexMap<String, crate::db::CustomDataItem> {
 }
 
 /// Aegis: the custom data of an entry is an [OrderedMap][crate::db::OrderedMap] (step 4.13);
-/// same conversion as for an `IndexMap`.
+/// same conversion as for an `IndexMap`, also by reference (see `From<&crate::db::Meta>`).
 #[cfg(feature = "save_kdbx4")]
 impl From<&crate::db::OrderedMap<crate::db::CustomDataItem>> for CustomData {
     fn from(db: &crate::db::OrderedMap<crate::db::CustomDataItem>) -> Self {
@@ -401,6 +404,7 @@ impl From<CustomDataValue> for crate::db::CustomDataValue {
     }
 }
 
+/// Aegis: by reference (see `From<&crate::db::Meta>`).
 impl From<&crate::db::CustomDataValue> for CustomDataValue {
     fn from(db: &crate::db::CustomDataValue) -> Self {
         match db {
@@ -478,6 +482,7 @@ impl From<MemoryProtection> for crate::db::MemoryProtection {
     }
 }
 
+/// Aegis: by reference (see `From<&crate::db::Meta>`).
 impl From<&crate::db::MemoryProtection> for MemoryProtection {
     fn from(db: &crate::db::MemoryProtection) -> Self {
         Self {
@@ -519,6 +524,7 @@ pub struct Icon {
     pub data: Vec<u8>,
 }
 
+/// Aegis: by reference, so that saving does not clone every custom icon first.
 impl From<&crate::db::CustomIcon> for Icon {
     fn from(db: &crate::db::CustomIcon) -> Self {
         Self {

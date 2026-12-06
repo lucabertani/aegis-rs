@@ -518,10 +518,7 @@ impl App {
                         rows,
                     });
                 }
-                cache
-                    .as_ref()
-                    .map(|c| c.rows.clone())
-                    .unwrap_or_default()
+                cache.as_ref().map(|c| c.rows.clone()).unwrap_or_default()
             }
         };
         let password_strength = match &draft.password {

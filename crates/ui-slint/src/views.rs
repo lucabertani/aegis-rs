@@ -551,6 +551,187 @@ pub(crate) fn commands(main: &MainWindow) -> Commands {
     }
 }
 
+/// Icon drawn beside an item of the entry list's right-click context menu.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum EntryMenuIcon {
+    None,
+    User,
+    Key,
+    Globe,
+    Totp,
+    ExternalLink,
+    Edit,
+    Restore,
+    Delete,
+    Add,
+}
+
+/// One row of the entry list's right-click context menu (or a separator).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct EntryMenuItemView {
+    pub separator: bool,
+    pub danger: bool,
+    pub enabled: bool,
+    pub icon: EntryMenuIcon,
+    pub label: String,
+    pub shortcut: String,
+    pub command: crate::nav::Command,
+}
+
+impl EntryMenuItemView {
+    fn action(
+        icon: EntryMenuIcon,
+        label: &str,
+        shortcut: &str,
+        enabled: bool,
+        danger: bool,
+        command: crate::nav::Command,
+    ) -> Self {
+        Self {
+            separator: false,
+            danger,
+            enabled,
+            icon,
+            label: label.to_owned(),
+            shortcut: shortcut.to_owned(),
+            command,
+        }
+    }
+
+    fn separator() -> Self {
+        Self {
+            separator: true,
+            danger: false,
+            enabled: false,
+            icon: EntryMenuIcon::None,
+            label: String::new(),
+            shortcut: String::new(),
+            command: crate::nav::Command::Save,
+        }
+    }
+}
+
+/// Builds the right-click context menu for `row` in the entry list.
+///
+/// Availability of username, URL, TOTP and recycle-bin actions comes straight from `row` (no
+/// async wait on the detail pane). Password presence uses `main.detail` when it already matches
+/// `row.id` and defaults to `true` while the detail pane catches up after right-clicking an
+/// unselected row.
+pub(crate) fn entry_menu_items(
+    main: &MainWindow,
+    catalog: &Catalog,
+    row: &EntryRow,
+) -> Vec<EntryMenuItemView> {
+    use crate::nav::Command;
+
+    let has_username = !row.username().is_empty();
+    let has_password = match main.detail.as_deref() {
+        Some(detail) if detail.id == row.id => detail.has_password,
+        _ => true,
+    };
+    let has_url = !row.url().is_empty();
+    let has_totp = row.has_totp;
+    let in_bin = row.in_recycle_bin;
+    let can_new = commands(main).new_entry;
+    let enter_key = catalog.get(TextKey::MainKeyEnter);
+    let del_key = catalog.get(TextKey::MainKeyDelete);
+
+    let mut items = Vec::with_capacity(12);
+    items.push(EntryMenuItemView::action(
+        EntryMenuIcon::User,
+        catalog.get(TextKey::QuickCopyUsername),
+        "Ctrl+B",
+        has_username,
+        false,
+        Command::CopyUsername,
+    ));
+    items.push(EntryMenuItemView::action(
+        EntryMenuIcon::Key,
+        catalog.get(TextKey::QuickCopyPassword),
+        "Ctrl+P",
+        has_password,
+        false,
+        Command::CopyPassword,
+    ));
+    items.push(EntryMenuItemView::action(
+        EntryMenuIcon::Globe,
+        catalog.get(TextKey::MainCopyUrl),
+        "",
+        has_url,
+        false,
+        Command::CopyUrl,
+    ));
+    if has_totp {
+        items.push(EntryMenuItemView::action(
+            EntryMenuIcon::Totp,
+            catalog.get(TextKey::QuickCopyTotp),
+            "Ctrl+T",
+            true,
+            false,
+            Command::CopyTotp,
+        ));
+    }
+    items.push(EntryMenuItemView::separator());
+    items.push(EntryMenuItemView::action(
+        EntryMenuIcon::ExternalLink,
+        catalog.get(TextKey::MainOpenUrl),
+        "Ctrl+U",
+        has_url,
+        false,
+        Command::OpenUrl,
+    ));
+    items.push(EntryMenuItemView::separator());
+    items.push(EntryMenuItemView::action(
+        EntryMenuIcon::Edit,
+        catalog.get(TextKey::MainEditEntry),
+        enter_key,
+        true,
+        false,
+        Command::EditEntry,
+    ));
+    if in_bin {
+        items.push(EntryMenuItemView::action(
+            EntryMenuIcon::Restore,
+            catalog.get(TextKey::Restore),
+            "",
+            true,
+            false,
+            Command::RestoreEntry,
+        ));
+    }
+    items.push(EntryMenuItemView::action(
+        EntryMenuIcon::Delete,
+        catalog.get(TextKey::MainDeleteEntry),
+        del_key,
+        true,
+        true,
+        Command::DeleteEntry,
+    ));
+    if can_new {
+        items.push(EntryMenuItemView::separator());
+        items.push(EntryMenuItemView::action(
+            EntryMenuIcon::Add,
+            catalog.get(TextKey::MainNewEntry),
+            "",
+            true,
+            false,
+            Command::NewEntry,
+        ));
+    }
+    // the header's menu item here too: with an entry selected the Menu key and Shift+F10 open
+    // this menu, and the columns must stay reachable from the keyboard (D143)
+    items.push(EntryMenuItemView::separator());
+    items.push(EntryMenuItemView::action(
+        EntryMenuIcon::None,
+        catalog.get(TextKey::MainAutomaticWidths),
+        "",
+        true,
+        false,
+        Command::AutomaticWidths,
+    ));
+    items
+}
+
 /// The title of the window: the database name (a star before it while there are unsaved
 /// changes) and the name of the program.
 pub(crate) fn window_title(main: &MainWindow, catalog: &Catalog) -> String {
@@ -1147,5 +1328,95 @@ mod tests {
         assert_eq!(window_title(&main, &catalog()), "*Family - <app.name>");
         main.header.name.clear();
         assert_eq!(window_title(&main, &catalog()), "*<app.name>");
+    }
+
+    #[test]
+    fn entry_menu_reflects_username_password_url_totp_recycle_bin_and_language() {
+        use crate::nav::Command;
+
+        let mut main = main_with(vec![node(1, 0, "Root")], Some(1));
+        let full = EntryRow {
+            id: EntryId::from_bytes([1; 16]),
+            text: aegis_ui_api::RowText::new("Bank", "alice", "https://bank.example"),
+            group_path: "".into(),
+            icon: None,
+            expired: false,
+            has_totp: true,
+            has_attachments: false,
+            in_recycle_bin: false,
+        };
+        let en = catalog();
+        let items = entry_menu_items(&main, &en, &full);
+        let cmds: Vec<Command> = items
+            .iter()
+            .filter(|i| !i.separator)
+            .map(|i| i.command)
+            .collect();
+        assert_eq!(
+            cmds,
+            vec![
+                Command::CopyUsername,
+                Command::CopyPassword,
+                Command::CopyUrl,
+                Command::CopyTotp,
+                Command::OpenUrl,
+                Command::EditEntry,
+                Command::DeleteEntry,
+                Command::NewEntry,
+                Command::AutomaticWidths,
+            ]
+        );
+        assert!(items.iter().filter(|i| !i.separator).all(|i| i.enabled));
+        let edit = items
+            .iter()
+            .find(|i| i.command == Command::EditEntry)
+            .unwrap();
+        let delete = items
+            .iter()
+            .find(|i| i.command == Command::DeleteEntry)
+            .unwrap();
+        // the names of Enter and Delete come from the catalogue (translated by the app)
+        assert_eq!(edit.shortcut, "<main.key_enter>");
+        assert_eq!(delete.shortcut, "<main.key_delete>");
+        assert!(delete.danger);
+
+        // Entry without username, URL, TOTP, password (detail matches), in recycle bin.
+        let mut bare_detail = detail();
+        bare_detail.id = EntryId::from_bytes([2; 16]);
+        bare_detail.has_password = false;
+        bare_detail.in_recycle_bin = true;
+        main.detail = Some(Box::new(bare_detail));
+        let mut bin_group = node(2, 1, "Bin");
+        bin_group.is_recycle_bin = true;
+        main.groups.nodes = Arc::from(vec![node(1, 0, "Root"), bin_group]);
+        main.selected_group = Some(GroupId::from_bytes([2; 16]));
+        let bare = EntryRow {
+            id: EntryId::from_bytes([2; 16]),
+            text: aegis_ui_api::RowText::new("Note", "", ""),
+            group_path: "Bin".into(),
+            icon: None,
+            expired: false,
+            has_totp: false,
+            has_attachments: false,
+            in_recycle_bin: true,
+        };
+        let bare_items = entry_menu_items(&main, &en, &bare);
+        let enabled_of = |c: Command| {
+            bare_items
+                .iter()
+                .find(|i| !i.separator && i.command == c)
+                .map(|i| i.enabled)
+        };
+        assert_eq!(enabled_of(Command::CopyUsername), Some(false));
+        assert_eq!(enabled_of(Command::CopyPassword), Some(false));
+        assert_eq!(enabled_of(Command::CopyUrl), Some(false));
+        assert_eq!(enabled_of(Command::OpenUrl), Some(false));
+        assert_eq!(enabled_of(Command::CopyTotp), None, "omitted when no TOTP");
+        assert_eq!(
+            enabled_of(Command::RestoreEntry),
+            Some(true),
+            "shown in bin"
+        );
+        assert_eq!(enabled_of(Command::NewEntry), None, "omitted in bin");
     }
 }

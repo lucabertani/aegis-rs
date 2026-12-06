@@ -4,7 +4,7 @@
 
 import { onCommand } from "./commands.ts";
 import { Gateway } from "./gateway.ts";
-import { Connection, HOST_NAME, appStateAfter, retryingConnect, type AppState, type NativePort } from "./native.ts";
+import { ApprovalTimeout, Connection, HOST_NAME, appStateAfter, retryingConnect, type AppState, type NativePort } from "./native.ts";
 import { indexedDbStore, pairingStorage } from "./pairing-store.ts";
 import { keyStoreNever, NEVER_RECORD } from "./never.ts";
 import { Passkeys } from "./passkeys.ts";
@@ -88,7 +88,7 @@ function connection(): Promise<Connection> {
         appState = appStateAfter(e);
         if (e instanceof RemoteError && e.code === "denied") {
           lastPairingError = "denied";
-        } else if (hadPairingCode && e instanceof Error && /timed out/.test(e.message)) {
+        } else if (hadPairingCode && e instanceof ApprovalTimeout) {
           lastPairingError = "timeout";
         }
         if (hadPairingCode) popupChanged();
@@ -128,7 +128,6 @@ chrome.tabs.onRemoved.addListener((tabId) => passkeys.cancelTab(tabId));
 // A page finished loading: a proposal to save the credentials just submitted is drawn there (step 6.6).
 // `status` is delivered without the `tabs` permission (the URL is not, and is not used).
 chrome.tabs.onUpdated.addListener((tabId, changeInfo) => {
-  if (changeInfo.status === "loading") passkeys.cancelTab(tabId);
   if (changeInfo.status === "complete") gateway.tabLoaded(tabId);
 });
 

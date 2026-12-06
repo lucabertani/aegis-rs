@@ -162,7 +162,11 @@ fn json_object_key_limit_and_duplicate_check() {
             if i > 0 {
                 s.push(',');
             }
-            let key_idx = if duplicate_last && i + 1 == count { 0 } else { i };
+            let key_idx = if duplicate_last && i + 1 == count {
+                0
+            } else {
+                i
+            };
             s.push_str(&format!(r#""k{key_idx}":{i}"#));
         }
         s.push('}');
@@ -173,7 +177,9 @@ fn json_object_key_limit_and_duplicate_check() {
     let max_ok = make_obj(MAX_OBJECT_KEYS, false);
     let parsed = Value::parse(max_ok.as_bytes()).unwrap();
     assert_eq!(
-        parsed.get(&format!("k{}", MAX_OBJECT_KEYS - 1)).and_then(Value::as_u64),
+        parsed
+            .get(&format!("k{}", MAX_OBJECT_KEYS - 1))
+            .and_then(Value::as_u64),
         Some((MAX_OBJECT_KEYS - 1) as u64)
     );
 

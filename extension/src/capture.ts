@@ -47,6 +47,15 @@ interface Candidate {
 
 const BUTTONS = "button, input[type=submit], input[type=button], input[type=image], [role=button]";
 const MAX_BLOCK_LEVELS = 6;
+/** How far up from the clicked node a button is looked for (an icon inside a few wrappers inside the button). */
+const MAX_BUTTON_LEVELS = 10;
+
+function isTypingField(el: Element): boolean {
+  if (el.localName === "textarea" || el.localName === "select") return true;
+  if (el.localName !== "input") return false;
+  const type = (el as HTMLInputElement).type;
+  return type !== "submit" && type !== "button" && type !== "image" && type !== "reset";
+}
 
 /** Buttons that are not "send the form": they show the password, cancel, generate one, sign in elsewhere. */
 const NOT_SUBMIT: ReadonlySet<string> = new Set([
@@ -69,7 +78,12 @@ function composedContains(ancestor: Element, el: Element): boolean {
 
 function labelOf(button: Element): string {
   const own = ["aria-label", "title", "id", "name", "data-testid", "value"].map((a) => button.getAttribute(a) ?? "").join(" ");
-  return `${own} ${(button.textContent ?? "").trim().slice(0, 60)}`;
+  const text = (button.textContent ?? "").trim().slice(0, 60);
+  // A button with a visible label says what it does in it ("Sign in", even with `class="show-loader"`); an icon-only
+  // one (the eye that shows the password) says it only in its class.
+  const visible = ["aria-label", "title", "value"].map((a) => button.getAttribute(a) ?? "").join(" ") + text;
+  const iconOnly = !/[\p{L}\p{N}]/u.test(visible);
+  return iconOnly ? `${own} ${text} ${button.getAttribute("class") ?? ""}` : `${own} ${text}`;
 }
 
 function trimmed(field: HTMLInputElement | null): string | null {
@@ -144,10 +158,17 @@ export class Capture {
 
   /** The submit-like button an event came from, or null (a link, a toggle, anything else). */
   #buttonOf(e: Event): Element | null {
-    for (const node of e.composedPath()) {
+    const path = e.composedPath();
+    const first = path[0] as Element | undefined;
+    // a click in a field (even one inside a clickable container) is not a click on a button
+    if (first && first.nodeType === 1 && isTypingField(first)) return null;
+    const levels = Math.min(path.length, MAX_BUTTON_LEVELS);
+    for (let i = 0; i < levels; i++) {
+      const node = path[i];
       if (!node || (node as Node).nodeType !== 1) continue;
       const el = node as Element;
-      if (el.localName === "body" || el.localName === "html") break;
+      const tag = el.localName;
+      if (tag === "form" || tag === "body" || tag === "html") break;
       if (!el.matches(BUTTONS)) continue;
       if ((el as HTMLButtonElement).type === "reset") return null;
       return hasToken(labelOf(el), NOT_SUBMIT) ? null : el;
