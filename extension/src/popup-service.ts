@@ -24,12 +24,19 @@ export interface ActiveTab {
   url?: string;
 }
 
+/** Terminal outcome of a pairing attempt held until an explicit retry or popup close (EXT-B01). */
+export type PairingError = "denied" | "timeout";
+
 /** What the background knows about an association in progress. */
 export interface PairingWatch {
   /** The confirmation code now being shown in the app's window, if any. */
   current(): string | null;
   /** Calls back whenever the code changes; returns the way to stop. */
   subscribe(listener: (code: string | null) => void): () => void;
+  /** Terminal error from the last pairing attempt (null when none). */
+  lastError?(): PairingError | null;
+  /** Clears any stored pairing error so the next snapshot may connect again. */
+  clearError?(): void;
 }
 
 export interface PopupServiceOptions {
@@ -71,11 +78,17 @@ export class PopupService {
   /** Answers a message from the popup, or null when it is not for us. */
   async handle(message: unknown, sender: PopupSender): Promise<Snapshot | UnlockReply | FillReply | NeverReply | null> {
     if (!this.#fromPopup(sender)) return null;
+    if (typeof message === "object" && message !== null && (message as { kind?: unknown }).kind === "aegis.popup.close") {
+      this.#options.pairing.clearError?.();
+      return null;
+    }
     const request = parsePopupRequest(message);
     if (!request) return null;
     switch (request.kind) {
-      case "aegis.popup.snapshot":
-        return this.snapshot();
+      case "aegis.popup.snapshot": {
+        const retry = typeof message === "object" && message !== null && (message as { retry?: unknown }).retry === true;
+        return this.snapshot({ retry });
+      }
       case "aegis.popup.unlock":
         return this.unlock();
       case "aegis.popup.fill":
@@ -86,7 +99,8 @@ export class PopupService {
     }
   }
 
-  async snapshot(): Promise<Snapshot> {
+  async snapshot(options: { retry?: boolean } = {}): Promise<Snapshot> {
+    if (options.retry) this.#options.pairing.clearError?.();
     const [state, never] = await Promise.all([this.#state(), this.#neverList()]);
     return { ...state, never };
   }
@@ -100,6 +114,9 @@ export class PopupService {
   }
 
   async #state(): Promise<SnapshotState> {
+    const { pairing } = this.#options;
+    const pairingError = pairing.lastError?.() ?? null;
+    if (pairingError !== null) return pairingError === "denied" ? { conn: "denied" } : { conn: "error" };
     const tab = await this.#tab();
     const url = isServedUrl(tab?.url) ? tab.url : null;
     const site = url === null ? null : new URL(url).host;
@@ -108,7 +125,6 @@ export class PopupService {
       (error: unknown) => ({ error }),
     );
     // An association waits for the user in the app, up to minutes: the popup shows the code meanwhile.
-    const { pairing } = this.#options;
     let stop: () => void = () => undefined;
     const shown = new Promise<{ code: string }>((resolve) => {
       const now = pairing.current();

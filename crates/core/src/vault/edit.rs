@@ -880,15 +880,29 @@ impl Vault {
         let groups: Vec<kp::GroupId> = bin.group_ids().collect();
         let now = Times::now();
         for entry in entries {
-            self.remove_entry_for_good(entry, now);
+            self.db.deleted_objects.insert(entry.uuid(), Some(now));
             removed.entries += 1;
         }
         for group in groups {
-            let part = self.remove_group_for_good(group, now);
-            removed.entries += part.entries;
-            removed.groups += part.groups;
+            let mut pending = vec![group];
+            while let Some(id) = pending.pop() {
+                let Some(found) = self.db.get_group(id) else {
+                    continue;
+                };
+                pending.extend(found.group_ids());
+                let group_entries: Vec<kp::EntryId> = found.entry_ids().collect();
+                for entry in group_entries {
+                    self.db.deleted_objects.insert(entry.uuid(), Some(now));
+                    removed.entries += 1;
+                }
+                self.db.deleted_objects.insert(id.uuid(), Some(now));
+                removed.groups += 1;
+            }
         }
         if removed != Removed::default() {
+            if let Some(mut bin) = self.db.group_mut(bin_id) {
+                bin.clear_contents();
+            }
             self.touch_group(bin_id, now);
             self.mark_modified();
         }

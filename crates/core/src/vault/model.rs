@@ -426,6 +426,11 @@ impl<'a> EntryView<'a> {
         self.entry.tags.iter().collect()
     }
 
+    /// The tags as a borrowing iterator, in file order (no temporary `Vec`).
+    pub(crate) fn tags_iter(&self) -> impl Iterator<Item = &'a str> + use<'a> {
+        self.entry.tags.iter()
+    }
+
     /// True when the entry expires and its expiry time is before `now`. Same as
     /// [`EntryTimes::is_expired_at`] on [`times`](Self::times).
     pub fn is_expired_at(&self, now: Timestamp) -> bool {
@@ -453,6 +458,48 @@ impl<'a> EntryView<'a> {
                 name,
                 protected: value.is_protected(),
             })
+    }
+
+    /// Custom fields paired with their unprotected value (if not protected), in a single pass
+    /// over the entry's fields without repeated lookups.
+    pub(crate) fn custom_fields_with_unprotected(
+        &self,
+    ) -> impl Iterator<Item = (FieldInfo<'a>, Option<&'a str>)> + use<'a> {
+        self.entry
+            .fields
+            .iter()
+            .filter(|(name, _)| !fields::KNOWN_FIELDS.contains(name))
+            .map(|(name, value)| {
+                let unprotected = match value {
+                    kp::Value::Unprotected(text) => Some(text.as_str()),
+                    kp::Value::Protected(_) => None,
+                };
+                (
+                    FieldInfo {
+                        name,
+                        protected: value.is_protected(),
+                    },
+                    unprotected,
+                )
+            })
+    }
+
+    /// Every URL candidate of the entry (`URL` field and non-empty unprotected `KP2A_URL*`
+    /// fields) in a single pass over the entry's fields without repeated linear lookups.
+    pub(crate) fn url_candidates(&self) -> impl Iterator<Item = &'a str> + use<'a> {
+        self.entry.fields.iter().filter_map(|(name, value)| {
+            if name == fields::URL {
+                let text = value.get().as_str();
+                (!text.is_empty()).then_some(text)
+            } else if name.starts_with(crate::urlmatch::ADDITIONAL_URL_FIELD_PREFIX) {
+                match value {
+                    kp::Value::Unprotected(text) if !text.is_empty() => Some(text.as_str()),
+                    _ => None,
+                }
+            } else {
+                None
+            }
+        })
     }
 
     /// The value of the field `name` if it exists and is **not** protected. A protected value is
@@ -829,14 +876,26 @@ impl fmt::Debug for Metadata<'_> {
 pub(crate) struct GroupWalk<'a> {
     db: &'a Database,
     stack: Vec<&'a kp::Group>,
+    /// Optional group whose entire subtree is skipped (e.g. the recycle bin).
+    skip: Option<kp::GroupId>,
 }
 
 impl<'a> GroupWalk<'a> {
     pub(crate) fn new(db: &'a Database, root: &'a kp::Group) -> Self {
-        Self {
-            db,
-            stack: vec![root],
-        }
+        Self::new_excluding(db, root, None)
+    }
+
+    pub(crate) fn new_excluding(
+        db: &'a Database,
+        root: &'a kp::Group,
+        skip: Option<kp::GroupId>,
+    ) -> Self {
+        let stack = if skip == Some(root.id()) {
+            Vec::new()
+        } else {
+            vec![root]
+        };
+        Self { db, stack, skip }
     }
 }
 
@@ -846,9 +905,14 @@ impl<'a> Iterator for GroupWalk<'a> {
     fn next(&mut self) -> Option<Self::Item> {
         let group = self.stack.pop()?;
         let db = self.db;
+        let skip = self.skip;
         let first = self.stack.len();
-        self.stack
-            .extend(group.group_ids().filter_map(|id| db.get_group(id)));
+        self.stack.extend(
+            group
+                .group_ids()
+                .filter(|&id| skip != Some(id))
+                .filter_map(|id| db.get_group(id)),
+        );
         // pushed in file order; reverse so the first child is popped first
         self.stack[first..].reverse();
         Some(GroupView::new(db, group))

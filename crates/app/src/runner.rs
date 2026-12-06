@@ -289,11 +289,10 @@ impl SyncPort {
 
     /// Lets time pass for the app: ticks, then pumps. Use after moving a fake clock.
     pub fn tick(&self) {
-        self.drain();
-        self.with_app(|app| {
-            app.tick();
-            app.pump();
-        });
+        if !lock(&self.queue).is_empty() {
+            self.drain();
+        }
+        self.with_app(App::tick);
         self.drain();
     }
 

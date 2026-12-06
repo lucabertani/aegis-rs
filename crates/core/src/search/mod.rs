@@ -58,7 +58,7 @@ mod tests;
 use std::collections::HashMap;
 use std::mem::size_of;
 
-use crate::vault::{EntryId, GroupId, GroupView, Vault};
+use crate::vault::{EntryId, EntryView, GroupId, GroupView, Vault};
 
 /// Separator between the fields of an entry in the index; it cannot be typed in a query term.
 const SEPARATOR: char = '\u{1}';
@@ -150,8 +150,9 @@ pub struct SearchOptions {
     pub limit: Option<usize>,
 }
 
-/// Text of one entry, as given to the index builder. `custom` holds the field name and, for an
-/// unprotected field, its value; `None` means the value is withheld.
+/// Text of one entry, as given to the index builder in unit tests. `custom` holds the field name
+/// and, for an unprotected field, its value; `None` means the value is withheld.
+#[cfg(test)]
 struct EntryText<'a> {
     title: &'a str,
     username: &'a str,
@@ -225,9 +226,10 @@ impl SearchIndex {
     /// `searchable` returns true (the predicate looks at the entry's own group only; children
     /// are asked separately).
     pub fn build_with(vault: &Vault, mut searchable: impl FnMut(&GroupView<'_>) -> bool) -> Self {
-        let mut builder = Builder::default();
+        let group_count = vault.group_count();
+        let mut builder = Builder::with_capacity(group_count, vault.entry_count());
         // group identifier -> (index in the builder, unfolded path)
-        let mut paths: HashMap<GroupId, (u32, String)> = HashMap::new();
+        let mut paths: HashMap<GroupId, (u32, String)> = HashMap::with_capacity(group_count);
         for group in vault.groups() {
             let path = match group.parent().and_then(|parent| paths.get(&parent)) {
                 // children of the root: just the name
@@ -239,26 +241,7 @@ impl SearchIndex {
             let index = builder.add_group(&path, group.in_recycle_bin());
             if searchable(&group) {
                 for entry in group.entries() {
-                    let text = EntryText {
-                        title: unless(entry.title_protected(), entry.title()),
-                        username: unless(entry.username_protected(), entry.username()),
-                        url: unless(entry.url_protected(), entry.url()),
-                        notes: unless(entry.notes_protected(), entry.notes()),
-                        tags: entry.tags(),
-                        custom: entry
-                            .custom_fields()
-                            .filter(|field| !field.is_totp())
-                            .map(|field| {
-                                let value = if field.protected {
-                                    None
-                                } else {
-                                    entry.unprotected_field(field.name)
-                                };
-                                (field.name, value)
-                            })
-                            .collect(),
-                    };
-                    builder.add_entry(entry.id(), index, &text);
+                    builder.add_entry_view(index, entry);
                 }
             }
             paths.insert(group.id(), (index, path));
@@ -314,30 +297,38 @@ impl SearchIndex {
             );
             return self.hits(&found);
         }
-        // does the group's path contain each term? (cheap quick reject for the path field)
-        let path_has: Vec<Vec<bool>> = terms
-            .iter()
-            .map(|term| {
-                self.groups
-                    .iter()
-                    .map(|g| self.path_of(g).contains(term))
-                    .collect()
-            })
-            .collect();
+        // Precompute `tier(path, term)` once per `(term, group)` into a flat buffer so scoring
+        // never recomputes path tiers per entry (and `path_tier > 0` serves as the presence check).
+        let group_count = self.groups.len();
+        let mut path_tiers = Vec::with_capacity(terms.len().saturating_mul(group_count));
+        for term in &terms {
+            for g in &self.groups {
+                path_tiers.push(tier(self.path_of(g), term));
+            }
+        }
         for (i, entry) in self.entries.iter().enumerate() {
             if !visible(entry) {
                 continue;
             }
             let blob = self.blob_of(entry);
             let group = entry.group as usize;
-            let all_present = terms
-                .iter()
-                .zip(&path_has)
-                .all(|(term, in_path)| blob.contains(term) || in_path[group]);
+            let mut blob_mask = 0u64;
+            let mut all_present = true;
+            for (t, term) in terms.iter().enumerate() {
+                let in_path = path_tiers[t * group_count + group] > 0;
+                if blob.contains(term) {
+                    if t < 64 {
+                        blob_mask |= 1u64 << t;
+                    }
+                } else if !in_path {
+                    all_present = false;
+                    break;
+                }
+            }
             if !all_present {
                 continue;
             }
-            let (score, fields) = self.score(entry, &terms);
+            let (score, fields) = self.score(entry, &terms, &path_tiers, group_count, blob_mask);
             found.push(Found {
                 score,
                 index: i,
@@ -369,28 +360,55 @@ impl SearchIndex {
     }
 
     /// Score and matched fields of an entry that contains every term somewhere.
-    fn score(&self, entry: &EntryInfo, terms: &[&str]) -> (u32, MatchedFields) {
+    fn score(
+        &self,
+        entry: &EntryInfo,
+        terms: &[&str],
+        path_tiers: &[u32],
+        group_count: usize,
+        blob_mask: u64,
+    ) -> (u32, MatchedFields) {
         let blob = self.blob_of(entry);
-        let path = self.path_of(self.group(entry.group));
+        let group = entry.group as usize;
         let slots = self.slots_of(entry);
         let mut total = 0;
-        let mut mask = 0;
-        for term in terms {
-            let mut best = 0;
-            let mut start = 0usize;
-            for slot in slots {
-                let end = slot.end() as usize;
-                let tier = tier(blob.get(start..end).unwrap_or(""), term);
-                start = end + SEPARATOR.len_utf8();
-                if tier > 0 {
-                    best = best.max(tier * slot.kind().weight());
-                    mask |= slot.kind().bit();
-                }
-            }
-            let tier = tier(path, term);
-            if tier > 0 {
-                best = best.max(tier * Field::Path.weight());
+        let mut mask = 0u8;
+        for (t, term) in terms.iter().enumerate() {
+            let path_tier = path_tiers[t * group_count + group];
+            let mut best = if path_tier > 0 {
                 mask |= Field::Path.bit();
+                path_tier * Field::Path.weight()
+            } else {
+                0
+            };
+            let in_blob = if t < 64 {
+                (blob_mask & (1u64 << t)) != 0
+            } else {
+                blob.contains(term)
+            };
+            if in_blob {
+                let mut start = 0usize;
+                for slot in slots {
+                    let end = slot.end() as usize;
+                    let field_text = blob.get(start..end).unwrap_or("");
+                    start = end + SEPARATOR.len_utf8();
+                    let kind = slot.kind();
+                    let weight = kind.weight();
+                    if weight * 100 <= best {
+                        // This slot cannot improve `best`; skip entirely if its field bit is
+                        // already set, otherwise check presence with fast `.contains(term)` to
+                        // keep `(score, MatchedFields)` bit-for-bit identical (D52).
+                        if (mask & kind.bit()) == 0 && field_text.contains(term) {
+                            mask |= kind.bit();
+                        }
+                    } else {
+                        let t_val = tier(field_text, term);
+                        if t_val > 0 {
+                            best = best.max(t_val * weight);
+                            mask |= kind.bit();
+                        }
+                    }
+                }
             }
             total += best;
         }
@@ -477,6 +495,15 @@ struct Builder {
 }
 
 impl Builder {
+    fn with_capacity(group_count: usize, entry_count: usize) -> Self {
+        Self {
+            text: String::with_capacity(entry_count.saturating_mul(128)),
+            groups: Vec::with_capacity(group_count),
+            entries: Vec::with_capacity(entry_count),
+            slots: Vec::with_capacity(entry_count.saturating_mul(5)),
+        }
+    }
+
     /// Adds a group with its unfolded `path`; returns its index.
     fn add_group(&mut self, path: &str, in_bin: bool) -> u32 {
         let path_start = self.text.len();
@@ -489,6 +516,53 @@ impl Builder {
         to_u32(self.groups.len() - 1)
     }
 
+    /// Streams an entry's fields straight from its vault view without allocating temporary `Vec`s.
+    fn add_entry_view(&mut self, group: u32, entry: EntryView<'_>) {
+        let start = self.text.len();
+        let slot_start = self.slots.len();
+        // the title slot always exists (even empty) and is the first one
+        self.field(
+            start,
+            Field::Title,
+            unless(entry.title_protected(), entry.title()),
+        );
+        self.field(
+            start,
+            Field::Username,
+            unless(entry.username_protected(), entry.username()),
+        );
+        self.field(
+            start,
+            Field::Url,
+            unless(entry.url_protected(), entry.url()),
+        );
+        self.field(
+            start,
+            Field::Notes,
+            unless(entry.notes_protected(), entry.notes()),
+        );
+        for tag in entry.tags_iter() {
+            self.field(start, Field::Tag, tag);
+        }
+        for (field, value) in entry.custom_fields_with_unprotected() {
+            if !field.is_totp() {
+                self.field(start, Field::Custom, field.name);
+                if let Some(value) = value {
+                    self.field(start, Field::Custom, value);
+                }
+            }
+        }
+        self.entries.push(EntryInfo {
+            id: entry.id(),
+            group,
+            start,
+            len: to_u32(self.text.len() - start),
+            slot_start: to_u32(slot_start),
+            slot_count: to_u32(self.slots.len() - slot_start),
+        });
+    }
+
+    #[cfg(test)]
     fn add_entry(&mut self, id: EntryId, group: u32, entry: &EntryText<'_>) {
         let start = self.text.len();
         let slot_start = self.slots.len();

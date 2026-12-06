@@ -2,13 +2,15 @@
 // changes, and answers "is this field a login field, and of which kind".
 //
 // Cost control: mutations only arm a timer (debounce, with a maximum wait so a page that
-// mutates continuously is still scanned); a scan is a single bounded walk of the tree,
-// and consecutive scans are spaced by at least four times the duration of the last one.
+// mutates continuously is still scanned); a scan uses a 2-level strategy (composed walk when
+// ShadowRoots/frames exist, native `querySelectorAll` fast-path once verified shadow-free),
+// attribute mutations are filtered O(1) via `watchedAncestors`, and consecutive scans are
+// spaced by at least four times the duration of the last one (capped at 3s).
 //
 // Nothing here talks to the page: no events dispatched, no globals, no messages.
 
 import { classifyAll, type ClassifyOptions, type LoginGroup, type LoginStep, type OtpGroup, type PasswordForm } from "./classify.ts";
-import { collect, type CollectOptions } from "./collect.ts";
+import { collect, FILLABLE_INPUT_SELECTOR, isFillableInput, type CollectOptions } from "./collect.ts";
 
 export type FieldRole = "username" | "password";
 
@@ -34,12 +36,15 @@ const ATTRS = [
   "placeholder",
 ];
 
+const MAX_BACKOFF_MS = 3000;
+const FILLABLE_OR_FRAME_SELECTOR = `${FILLABLE_INPUT_SELECTOR}, iframe, frame`;
+
 export class FieldDetector {
   private readonly doc: Document;
   private readonly view: Window & typeof globalThis;
   private readonly opts: Required<Pick<DetectorOptions, "debounceMs" | "maxWaitMs">> & DetectorOptions;
   private readonly observer: MutationObserver;
-  private readonly observed = new WeakSet<Node>();
+  private observed = new WeakSet<Node>();
   private readonly known = new WeakSet<Element>();
   private readonly listeners = new Set<Listener>();
   private current: LoginGroup[] = [];
@@ -47,12 +52,18 @@ export class FieldDetector {
   private currentOtps: OtpGroup[] = [];
   private otpByElement = new Map<Element, OtpGroup>();
   private byElement = new Map<Element, FieldInfo>();
+  private trackedFormFields = new Set<Element>();
+  private watchedAncestors = new Set<Element>();
+  private scannedVisibleInputs = new Set<Element>();
+  private readonly seenLightCustomTags = new Set<string>();
+  private readonly pendingLightCustomTags = new Set<string>();
   private timer: ReturnType<typeof setTimeout> | null = null;
   private firstPending = 0;
   private lastScanEnd = 0;
   private lastScanCost = 0;
   private running = false;
   private inputsSeen = false;
+  private canUseFastPath = false;
 
   constructor(doc: Document, opts: DetectorOptions = {}) {
     const view = doc.defaultView;
@@ -67,7 +78,7 @@ export class FieldDetector {
     if (this.running) return;
     this.running = true;
     const o = { capture: true, passive: true } as const;
-    this.doc.addEventListener("load", this.poke, o); // iframes finishing loading
+    if (this.opts.descendFrames) this.doc.addEventListener("load", this.onLoad, o);
     this.doc.addEventListener("focusin", this.onFocus, o);
     this.view.addEventListener("popstate", this.poke, o);
     this.view.addEventListener("hashchange", this.poke, o);
@@ -78,12 +89,26 @@ export class FieldDetector {
     if (!this.running) return;
     this.running = false;
     this.observer.disconnect();
-    this.doc.removeEventListener("load", this.poke, true);
+    this.observed = new WeakSet<Node>();
+    if (this.opts.descendFrames) this.doc.removeEventListener("load", this.onLoad, true);
     this.doc.removeEventListener("focusin", this.onFocus, true);
     this.view.removeEventListener("popstate", this.poke, true);
     this.view.removeEventListener("hashchange", this.poke, true);
     if (this.timer !== null) clearTimeout(this.timer);
     this.timer = null;
+    this.firstPending = 0;
+    this.canUseFastPath = false;
+    this.inputsSeen = false;
+    this.current = [];
+    this.currentForms = [];
+    this.currentOtps = [];
+    this.byElement.clear();
+    this.otpByElement.clear();
+    this.trackedFormFields.clear();
+    this.watchedAncestors.clear();
+    this.scannedVisibleInputs.clear();
+    this.seenLightCustomTags.clear();
+    this.pendingLightCustomTags.clear();
     this.listeners.clear();
   }
 
@@ -122,21 +147,51 @@ export class FieldDetector {
     if (this.timer !== null) clearTimeout(this.timer);
     this.timer = null;
     this.firstPending = 0;
-    const t0 = Date.now();
-    const found = collect(this.doc, this.opts);
+    const t0 = this.now();
+    const usedFastPath = this.canUseFastPath;
+    const found = collect(this.doc, usedFastPath ? { ...this.opts, fastPath: true } : { ...this.opts, fastPath: false });
     this.inputsSeen = found.documents.some((d) => d.inputs.length > 0);
+
+    if (!usedFastPath) {
+      const noShadowsOrFrames = found.shadowRoots.length === 0 && (!this.opts.descendFrames || found.frames.length === 0);
+      this.canUseFastPath = noShadowsOrFrames;
+      if (this.pendingLightCustomTags.size > 0) {
+        if (found.shadowRoots.length === 0) {
+          for (const tag of this.pendingLightCustomTags) this.seenLightCustomTags.add(tag);
+        }
+        this.pendingLightCustomTags.clear();
+      }
+    }
 
     const groups: LoginGroup[] = [];
     const forms: PasswordForm[] = [];
     const otps: OtpGroup[] = [];
+    const watched = new Set<Element>();
+    const scannedVisible = new Set<Element>();
     const pathname = this.opts.pathname?.() ?? safePathname(this.doc);
     for (const d of found.documents) {
       if (d.inputs.length === 0) continue;
       const cls: ClassifyOptions = { pathname: d.doc === this.doc ? pathname : safePathname(d.doc), knownPasswords: this.known };
-      const found = classifyAll(d.inputs, cls);
-      groups.push(...found.logins);
-      forms.push(...found.forms);
-      otps.push(...found.otps);
+      const res = classifyAll(d.inputs, cls);
+      groups.push(...res.logins);
+      forms.push(...res.forms);
+      otps.push(...res.otps);
+
+      const invisibleSet = new Set<Element>(res.invisible);
+      let hasInvisiblePassword = false;
+      for (const el of res.invisible) {
+        addAncestors(el, watched);
+        if (!hasInvisiblePassword && (el.getAttribute("type") ?? "").trim().toLowerCase() === "password") {
+          hasInvisiblePassword = true;
+        }
+      }
+      if (hasInvisiblePassword) {
+        if (d.doc.body) watched.add(d.doc.body);
+        if (d.doc.documentElement) watched.add(d.doc.documentElement);
+      }
+      for (const el of d.inputs) {
+        if (!invisibleSet.has(el)) scannedVisible.add(el);
+      }
     }
 
     if (this.running) {
@@ -147,25 +202,50 @@ export class FieldDetector {
 
     const map = new Map<Element, FieldInfo>();
     for (const g of groups) {
-      if (g.username) map.set(g.username, { role: "username", step: g.step, group: g });
+      if (g.username) {
+        map.set(g.username, { role: "username", step: g.step, group: g });
+        addAncestors(g.username, watched);
+      }
       if (g.password) {
         map.set(g.password, { role: "password", step: g.step, group: g });
         this.known.add(g.password);
+        addAncestors(g.password, watched);
       }
     }
-    for (const f of forms) this.known.add(f.fresh);
+    const formFields = new Set<Element>();
+    for (const f of forms) {
+      this.known.add(f.fresh);
+      for (const el of [f.username, f.current, f.fresh, f.confirm]) {
+        if (el) {
+          formFields.add(el);
+          addAncestors(el, watched);
+        }
+      }
+    }
     const otpMap = new Map<Element, OtpGroup>();
-    for (const g of otps) for (const f of g.fields) otpMap.set(f, g);
+    for (const g of otps) {
+      for (const f of g.fields) {
+        otpMap.set(f, g);
+        addAncestors(f, watched);
+      }
+    }
     const changed = !sameFields(this.byElement, map) || !sameForms(this.currentForms, forms) || !sameOtps(this.currentOtps, otps);
     this.current = groups;
     this.currentForms = forms;
     this.currentOtps = otps;
     this.byElement = map;
     this.otpByElement = otpMap;
-    this.lastScanEnd = Date.now();
-    this.lastScanCost = this.lastScanEnd - t0;
+    this.trackedFormFields = formFields;
+    this.watchedAncestors = watched;
+    this.scannedVisibleInputs = scannedVisible;
+    this.lastScanEnd = this.now();
+    this.lastScanCost = Math.max(0, this.lastScanEnd - t0);
     if (changed) for (const cb of [...this.listeners]) cb(groups);
     return changed;
+  }
+
+  private now(): number {
+    return (this.view.performance ?? globalThis.performance).now();
   }
 
   private observe(root: Node): void {
@@ -176,9 +256,29 @@ export class FieldDetector {
 
   private readonly poke = (): void => this.schedule();
 
+  private readonly onLoad = (e: Event): void => {
+    const tag = (e.target as Element | null)?.localName;
+    if (tag === "iframe" || tag === "frame") {
+      this.canUseFastPath = false;
+      this.schedule();
+    }
+  };
+
   private readonly onFocus = (e: Event): void => {
-    const t = e.target as Element | null;
-    if (t && t.localName === "input" && !this.byElement.has(t) && !this.otpByElement.has(t)) this.schedule();
+    const raw = (typeof e.composedPath === "function" ? e.composedPath()[0] : null) ?? e.target;
+    if (!raw || (raw as Node).nodeType !== 1) return;
+    const t = raw as Element;
+    if (t.localName !== "input") return;
+    if (!isFillableInput(t as HTMLInputElement)) return;
+    const root = t.getRootNode();
+    const inShadow = isShadowRoot(root);
+    if (inShadow && !this.observed.has(root)) {
+      this.canUseFastPath = false;
+    }
+    if (this.byElement.has(t) || this.otpByElement.has(t) || this.trackedFormFields.has(t)) return;
+    if (this.scannedVisibleInputs.has(t)) return;
+    if (inShadow) this.canUseFastPath = false;
+    this.schedule();
   };
 
   private onMutations(records: MutationRecord[]): void {
@@ -188,24 +288,116 @@ export class FieldDetector {
     for (let i = 0; i < limit && !relevant; i++) {
       const r = records[i]!;
       if (r.type === "attributes") {
-        // Attribute noise on a page without any input (animations, counters) is ignored.
-        relevant = this.inputsSeen || (r.target as Element).localName === "input";
+        const target = r.target as Element;
+        if (target.localName === "input") {
+          relevant = r.attributeName === "type" || isFillableInput(target as HTMLInputElement);
+        } else if (this.inputsSeen) {
+          relevant = this.watchedAncestors.has(target);
+        }
       } else {
-        relevant = touchesFields(r.addedNodes) || touchesFields(r.removedNodes) || this.current.length > 0;
+        relevant =
+          this.touchesAdded(r.addedNodes) ||
+          this.touchesRemoved(r.removedNodes) ||
+          (r.removedNodes.length > 0 && this.hasDisconnectedTracked());
       }
     }
-    if (records.length > limit) relevant = true; // a big batch: look, but once
+    if (records.length > limit) {
+      this.canUseFastPath = false;
+      relevant = true; // a big batch: look, but once
+    }
     if (relevant) this.schedule();
+  }
+
+  private touchesAdded(nodes: NodeList): boolean {
+    const len = nodes.length;
+    if (len === 0) return false;
+    const descend = Boolean(this.opts.descendFrames);
+    const selector = descend ? FILLABLE_OR_FRAME_SELECTOR : FILLABLE_INPUT_SELECTOR;
+    const n = Math.min(len, 20);
+    for (let i = 0; i < n; i++) {
+      const node = nodes[i]!;
+      if (node.nodeType !== 1) continue;
+      const el = node as Element;
+      const tag = el.localName;
+      if (tag === "input") {
+        if (isFillableInput(el as HTMLInputElement)) return true;
+        continue;
+      }
+      if (descend && (tag === "iframe" || tag === "frame")) {
+        this.canUseFastPath = false;
+        return true;
+      }
+      const shadow = el.shadowRoot;
+      if (shadow) {
+        this.canUseFastPath = false;
+        if (shadow.querySelector(selector)) return true;
+        if (!this.observed.has(shadow)) {
+          this.observe(shadow);
+          if (hasNestedShadowCandidate(shadow)) return true;
+        }
+      }
+      if (el.firstElementChild?.shadowRoot) {
+        this.canUseFastPath = false;
+        return true;
+      }
+      if (el.childElementCount > 0 && el.querySelector(selector)) {
+        if (descend && el.querySelector("iframe, frame")) this.canUseFastPath = false;
+        return true;
+      }
+      if (!shadow && tag.includes("-") && !this.seenLightCustomTags.has(tag)) {
+        this.pendingLightCustomTags.add(tag);
+        this.canUseFastPath = false;
+        return true;
+      }
+    }
+    if (len > n) {
+      this.canUseFastPath = false;
+      return true;
+    }
+    return false;
+  }
+
+  private touchesRemoved(nodes: NodeList): boolean {
+    const len = nodes.length;
+    if (len === 0) return false;
+    const descend = Boolean(this.opts.descendFrames);
+    const selector = descend ? FILLABLE_OR_FRAME_SELECTOR : FILLABLE_INPUT_SELECTOR;
+    const n = Math.min(len, 20);
+    for (let i = 0; i < n; i++) {
+      const node = nodes[i]!;
+      if (node.nodeType !== 1) continue;
+      const el = node as Element;
+      if (this.byElement.has(el) || this.otpByElement.has(el) || this.trackedFormFields.has(el)) return true;
+      const tag = el.localName;
+      if (tag === "input") {
+        if (isFillableInput(el as HTMLInputElement)) return true;
+        continue;
+      }
+      if (descend && (tag === "iframe" || tag === "frame")) return true;
+      if (el.shadowRoot && el.shadowRoot.querySelector(selector)) return true;
+      if (el.childElementCount > 0 && el.querySelector(selector)) return true;
+    }
+    return len > n;
+  }
+
+  private hasDisconnectedTracked(): boolean {
+    for (const el of this.byElement.keys()) if (!el.isConnected) return true;
+    for (const el of this.otpByElement.keys()) if (!el.isConnected) return true;
+    for (const el of this.trackedFormFields) if (!el.isConnected) return true;
+    return false;
   }
 
   private schedule(): void {
     if (!this.running) return;
-    const now = Date.now();
+    const now = this.now();
     if (this.firstPending === 0) this.firstPending = now;
     if (this.timer !== null) clearTimeout(this.timer);
     const spacing = Math.max(0, this.lastScanEnd + this.lastScanCost * 4 - now);
-    const quiet = Math.max(this.opts.debounceMs, spacing);
-    const wait = Math.min(quiet, Math.max(0, this.firstPending + this.opts.maxWaitMs - now));
+    const cappedSpacing = Math.min(spacing, MAX_BACKOFF_MS);
+    const wait = Math.max(
+      cappedSpacing,
+      Math.min(this.opts.debounceMs, Math.max(0, this.firstPending + this.opts.maxWaitMs - now)),
+    );
     this.timer = setTimeout(() => {
       this.timer = null;
       if (this.running) this.scanNow();
@@ -213,18 +405,33 @@ export class FieldDetector {
   }
 }
 
-/** Cheap relevance test: does a batch of added/removed nodes contain an input, an iframe or a shadow host? */
-function touchesFields(nodes: NodeList): boolean {
-  const n = Math.min(nodes.length, 20);
-  for (let i = 0; i < n; i++) {
-    const node = nodes[i]!;
-    if (node.nodeType !== 1) continue;
-    const el = node as Element;
-    if (el.localName === "input" || el.localName === "iframe" || el.shadowRoot) return true;
-    if (el.childElementCount > 0 && el.querySelector("input, iframe")) return true;
-    if (el.childElementCount > 0 && el.localName.includes("-")) return true; // custom element: may attach its shadow later
+function isShadowRoot(node: Node): node is ShadowRoot {
+  return (node as Partial<ShadowRoot>).host !== undefined;
+}
+
+function parentAcrossShadow(n: Element): Element | null {
+  if (n.parentElement) return n.parentElement;
+  const root = n.getRootNode() as Partial<ShadowRoot>;
+  return root.host ?? null;
+}
+
+/** Adds composed ancestors of `el` up to (excluding) `<body>` / `<html>`. */
+function addAncestors(el: Element, out: Set<Element>): void {
+  for (let n = parentAcrossShadow(el); n; n = parentAcrossShadow(n)) {
+    const tag = n.localName;
+    if (tag === "body" || tag === "html") break;
+    if (out.has(n)) break;
+    out.add(n);
   }
-  return nodes.length > n;
+}
+
+function hasNestedShadowCandidate(shadow: ShadowRoot): boolean {
+  const children = shadow.children;
+  for (let i = 0; i < children.length; i++) {
+    const c = children[i]!;
+    if (c.shadowRoot || c.localName.includes("-")) return true;
+  }
+  return false;
 }
 
 function safePathname(doc: Document): string {

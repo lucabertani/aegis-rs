@@ -14,7 +14,7 @@ import type { Login, Request, Response } from "../src/message.ts";
 import { Connection, type PairingStorage } from "../src/native.ts";
 import { MemoryNever } from "../src/never.ts";
 import type { OnceFlag } from "../src/once.ts";
-import { PopupService, type PairingWatch } from "../src/popup-service.ts";
+import { PopupService, type PairingError, type PairingWatch } from "../src/popup-service.ts";
 import { PopupView } from "../src/popup/view.ts";
 import { MemoryRemembered, type RememberedStore } from "../src/remembered.ts";
 import type { Bytes } from "../src/bytes.ts";
@@ -119,6 +119,8 @@ export interface BrowserOptions {
   navigationMs?: number;
   /** "Aegis is not running" once per browser session (default: memory, fresh for each `Browser`). */
   unavailableOnce?: OnceFlag;
+  /** How long an association waits for approval in the app (default: 3000ms in tests). */
+  approvalTimeoutMs?: number;
 }
 
 export const POPUP_URL = "moz-extension://aegis-test/popup.html";
@@ -135,7 +137,7 @@ export interface FakeTab {
 /** One "browser": a fake app, a gateway, and tabs that pages can be loaded into. */
 export class Browser {
   readonly state = new AppState();
-  readonly app: FakeApp;
+  app: FakeApp;
   readonly pushes: { target: Target; push: Push }[] = [];
   readonly pushListeners = new Map<string, (push: Push) => void>();
   readonly gateway: Gateway;
@@ -149,6 +151,7 @@ export class Browser {
   readonly popups: PopupView[] = [];
   readonly pairingCodes: (string | null)[] = [];
   #pairingCode: string | null = null;
+  #lastPairingError: PairingError | null = null;
   readonly #pairingListeners = new Set<(code: string | null) => void>();
   readonly #options: BrowserOptions;
   #primed = false;
@@ -163,6 +166,10 @@ export class Browser {
       subscribe: (listener) => {
         this.#pairingListeners.add(listener);
         return () => void this.#pairingListeners.delete(listener);
+      },
+      lastError: () => this.#lastPairingError,
+      clearError: () => {
+        this.#lastPairingError = null;
       },
     };
     this.popup = new PopupService({
@@ -210,14 +217,39 @@ export class Browser {
   #connect(): Promise<Connection> {
     this.state.connects++;
     if (this.state.off) return Promise.reject(new RemoteError("app_unavailable"));
-    this.#connection ??= this.#open();
+    if (!this.#connection) {
+      let hadPairingCode = false;
+      const pending = this.#open(() => {
+        hadPairingCode = true;
+      }).then(
+        (opened) => {
+          this.#lastPairingError = null;
+          if (hadPairingCode) for (const view of this.popups) void view.refresh();
+          return opened;
+        },
+        (e: unknown) => {
+          if (this.#connection === pending) this.#connection = null;
+          if (e instanceof RemoteError && e.code === "denied") {
+            this.#lastPairingError = "denied";
+          } else if (hadPairingCode && e instanceof Error && /timed out/.test(e.message)) {
+            this.#lastPairingError = "timeout";
+          }
+          if (hadPairingCode) for (const view of this.popups) void view.refresh();
+          throw e;
+        },
+      );
+      this.#connection = pending;
+    }
     return this.#connection;
   }
 
-  async #open(): Promise<Connection> {
+  async #open(onHadPairingCode: () => void): Promise<Connection> {
     if (this.#options.paired && !this.#primed) {
       this.#primed = true;
       (await Connection.open({ connect: () => new FakeApp({ pairings: this.pairings }), storage: this.storage, browser: "firefox", extension: "0.1.0", pairingName: "Firefox" })).close();
+    }
+    if (this.app.state.kind !== "await_hello") {
+      this.app = new FakeApp({ pairings: this.pairings, approve: this.#options.approve, respond: (request) => this.state.respond(request) });
     }
     return Connection.open({
       connect: () => this.app,
@@ -226,13 +258,13 @@ export class Browser {
       extension: "0.1.0",
       pairingName: "Firefox",
       handshakeTimeoutMs: 1000,
-      approvalTimeoutMs: 3000,
+      approvalTimeoutMs: this.#options.approvalTimeoutMs ?? 3000,
       requestTimeoutMs: 1000,
       onPairingCode: (code) => {
+        if (code !== null) onHadPairingCode();
         this.#pairingCode = code;
         this.pairingCodes.push(code);
         for (const listener of [...this.#pairingListeners]) listener(code);
-        if (code === null) for (const view of this.popups) void view.refresh();
       },
       onEvent: (event) => {
         this.gateway.onAppEvent(event);
@@ -292,9 +324,9 @@ export class Page {
   readonly proposals: ProposalController;
   readonly capture: Capture;
   readonly filled: FilledRegistry;
-  readonly root: ShadowRoot;
-  /** Every shadow root the content script made, in order: the overlay's, then the bar's. */
+  /** Every shadow root the content script made, in creation order. */
   readonly roots: ShadowRoot[] = [];
+  readonly #rootsByHost = new WeakMap<Element, ShadowRoot>();
   readonly sent: ToBackground[] = [];
   readonly replies: unknown[] = [];
   trusted = true;
@@ -307,12 +339,12 @@ export class Page {
     this.doc = dom.window.document;
     options.beforeStart?.(this.win);
     // The page cannot reach a closed shadow root; the test spies on `attachShadow` to look inside.
-    const box: { root: ShadowRoot | null } = { root: null };
     const roots = this.roots;
+    const rootsByHost = this.#rootsByHost;
     const original = this.win.Element.prototype.attachShadow;
     this.win.Element.prototype.attachShadow = function (this: Element, init: ShadowRootInit) {
       const root = original.call(this, init);
-      if (box.root === null) box.root = root;
+      rootsByHost.set(this, root);
       roots.push(root);
       return root;
     };
@@ -347,20 +379,22 @@ export class Page {
     this.proposals = new ProposalController({ doc: this.doc, detector: this.detector, bridge, language: options.language ?? "en", isTrusted, watchMs: 400, pollMs: 10, savedMs: 300 });
     this.capture = new Capture({ doc: this.doc, detector: this.detector, bridge, filled: this.filled, isTrusted, onPending: (p) => this.proposals.watch(p), dedupeMs: options.dedupeMs });
     this.capture.start();
-    if (box.root === null) {
-      // No field, no overlay element yet: the host is created in the constructor, so this is a bug.
-      throw new Error("the overlay did not attach a shadow root");
-    }
-    this.root = box.root;
     browser.pushListeners.set(`${tabId}:${frameId}`, (push) => {
       this.controller.onPush(push);
       this.proposals.onPush(push);
     });
   }
 
+  /** The overlay's shadow root, once created (null on pages with no login fields). */
+  get root(): ShadowRoot | null {
+    const h = this.controller.overlay.host;
+    return h ? (this.#rootsByHost.get(h) ?? null) : null;
+  }
+
   /** The bar's root, once it was drawn. */
   get barRoot(): ShadowRoot | null {
-    return this.roots[1] ?? null;
+    const h = this.proposals.bar.host;
+    return h ? (this.#rootsByHost.get(h) ?? null) : null;
   }
 
   get bar(): Element | null {
@@ -397,15 +431,17 @@ export class Page {
   }
 
   get host(): HTMLElement {
-    return this.controller.overlay.host;
+    const h = this.controller.overlay.host;
+    if (!h) throw new Error("overlay host not created");
+    return h;
   }
 
   get icons(): Element[] {
-    return [...this.root.querySelectorAll(".icon")];
+    return [...(this.root?.querySelectorAll(".icon") ?? [])];
   }
 
   get menu(): Element | null {
-    return this.root.querySelector(".menu");
+    return this.root?.querySelector(".menu") ?? null;
   }
 
   get menuText(): string {
@@ -413,7 +449,7 @@ export class Page {
   }
 
   get items(): Element[] {
-    return [...this.root.querySelectorAll(".item")];
+    return [...(this.root?.querySelectorAll(".item") ?? [])];
   }
 
   field(selector: string): HTMLInputElement {

@@ -15,4 +15,8 @@ chrome.runtime.onMessage.addListener((message: unknown, sender) => {
   return false;
 });
 
+window.addEventListener("pagehide", () => {
+  chrome.runtime.sendMessage({ kind: "aegis.popup.close" }).catch(() => undefined);
+});
+
 void view.refresh();

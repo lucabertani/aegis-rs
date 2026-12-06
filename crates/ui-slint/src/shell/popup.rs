@@ -79,8 +79,8 @@ impl Drop for PopupWindow {
 impl SlintFrontend {
     /// Brings the popup window in line with the state, after an update that [`PopupChange`] says
     /// touches it.
-    pub(super) fn sync_popup(&mut self, change: PopupChange) {
-        if !change.any() {
+    pub(super) fn sync_popup(&mut self, change: PopupChange, parent_icons_changed: bool) {
+        if !change.any() && !parent_icons_changed {
             return;
         }
         let opened = {
@@ -97,7 +97,7 @@ impl SlintFrontend {
         if self.popup.is_none() {
             self.build_popup();
         } else {
-            self.fill_popup(change.full);
+            self.fill_popup(change.full, parent_icons_changed);
         }
         if change.raise
             && let Some(popup) = &self.popup
@@ -134,7 +134,7 @@ impl SlintFrontend {
             token: Cell::new(0),
             alive,
         });
-        self.fill_popup(true);
+        self.fill_popup(true, false);
         let Some(popup) = &self.popup else {
             return;
         };
@@ -150,7 +150,7 @@ impl SlintFrontend {
 
     /// Copies the state into the window; `full` also the parts that change rarely (texts, theme,
     /// shortcuts, the target window).
-    fn fill_popup(&self, full: bool) {
+    fn fill_popup(&self, full: bool, parent_icons_changed: bool) {
         let core = self.inner.core.borrow();
         let Some((state, quick)) = core
             .state()
@@ -166,12 +166,13 @@ impl SlintFrontend {
             .inner
             .images
             .borrow_mut()
-            .set_table(state.icons.clone());
+            .set_table(state.icons.clone())
+            || parent_icons_changed;
         if full {
             fill_texts(ui, state, quick);
         }
-        popup.rows.replace(Some(quick.rows.clone()), true);
-        if icons_changed {
+        let replaced = popup.rows.replace(Some(quick.rows.clone()), true);
+        if icons_changed && !replaced {
             popup.rows.redraw();
         }
         ui.set_suggested(i32::try_from(quick.suggested).unwrap_or(i32::MAX));

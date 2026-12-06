@@ -329,3 +329,51 @@ fn automatic_widths_forget_what_the_user_chose() {
     let again = open_standard(&store);
     assert_eq!(columns(&again), fitted);
 }
+
+#[test]
+fn repeated_column_space_updates_are_stable_and_reflect_cache_invalidation() {
+    let store = FakeSettingsStore::default();
+    let h = open_standard(&store);
+    let natural = columns(&h);
+
+    // resize back and forth: cached natural widths produce identical results every time
+    space(&h, 300);
+    let at_300 = columns(&h);
+    assert!(total(at_300) <= 300);
+    space(&h, 450);
+    let at_450 = columns(&h);
+    space(&h, 300);
+    assert_eq!(columns(&h), at_300, "resizing back is deterministic");
+    space(&h, 450);
+    assert_eq!(columns(&h), at_450);
+    space(&h, 5000);
+    assert_eq!(columns(&h), natural);
+
+    // adding an entry with a much longer title invalidates the cached widths
+    h.send(Action::Main(MainAction::NewEntry {
+        group: group(&h, "Root"),
+    }));
+    h.send(Action::Editor(aegis_ui_api::EditorAction::SetTitle(
+        "A very long entry title that definitely widens the column".into(),
+    )));
+    h.send(Action::Editor(aegis_ui_api::EditorAction::Save));
+    let widened = columns(&h);
+    assert!(widened.title > natural.title);
+    space(&h, 300);
+    assert!(total(columns(&h)) <= 300);
+    space(&h, 5000);
+    assert_eq!(columns(&h), widened);
+
+    // with all three columns fixed by the user, SetColumnSpace sends no redundant update
+    h.send(Action::Main(MainAction::SetColumnWidths(OWN)));
+    let sent_before = h.sent_log().len();
+    space(&h, 240);
+    space(&h, 360);
+    space(&h, 800);
+    assert_eq!(columns(&h), OWN);
+    assert_eq!(
+        h.sent_log().len(),
+        sent_before,
+        "all-user widths early-return on SetColumnSpace"
+    );
+}

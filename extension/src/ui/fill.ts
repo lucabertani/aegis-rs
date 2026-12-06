@@ -115,6 +115,21 @@ function nativeSetter(view: Window & typeof globalThis): ((this: HTMLInputElemen
   return descriptor?.set ?? null;
 }
 
+/** The deepest focused element, walking through open shadow roots. */
+function deepActiveElement(doc: Document): Element | null {
+  let active: Element | null = doc.activeElement;
+  while (active?.shadowRoot?.activeElement) active = active.shadowRoot.activeElement;
+  return active;
+}
+
+function isDisabled(field: HTMLInputElement): boolean {
+  try {
+    return field.matches(":disabled");
+  } catch {
+    return field.disabled;
+  }
+}
+
 /**
  * Writes `value` into `field` and fires the events of the sequence above. Does not check anything:
  * `fillGroup` decides whether the field may be written.
@@ -123,7 +138,7 @@ export function setValue(field: HTMLInputElement, value: string): void {
   const view = field.ownerDocument.defaultView;
   if (!view) return;
   const key = { key: "Unidentified", bubbles: true, composed: true };
-  if (field.ownerDocument.activeElement !== field) field.focus();
+  if (deepActiveElement(field.ownerDocument) !== field) field.focus();
   field.dispatchEvent(new view.KeyboardEvent("keydown", key));
   const set = nativeSetter(view);
   if (set) set.call(field, value);
@@ -141,7 +156,7 @@ interface Planned {
 
 function judge(field: HTMLInputElement | null, value: string | undefined, overwrite: Overwrite): FieldOutcome | Planned {
   if (field === null || value === undefined || !field.isConnected) return "none";
-  if (field.readOnly || field.disabled) return "readonly";
+  if (field.readOnly || isDisabled(field)) return "readonly";
   if (field.maxLength >= 0 && value.length > field.maxLength) return "too_long";
   if (overwrite === "never" && field.value.trim() !== "" && field.value !== value) return "kept";
   return { field, value };
@@ -178,7 +193,7 @@ export function fillOtp(group: OtpGroup, code: string, options: FillOptions = {}
     return result;
   }
   const doc = fields[0]!.ownerDocument;
-  const before = doc.activeElement;
+  const before = deepActiveElement(doc);
   for (const v of verdicts) {
     if (typeof v === "string") continue;
     setValue(v.field, v.value);
@@ -207,7 +222,7 @@ export function fillGroup(group: LoginGroup, credentials: Credentials, options: 
     return result;
   }
   const doc = (group.username ?? group.password)?.ownerDocument;
-  const before = doc?.activeElement ?? null;
+  const before = doc ? deepActiveElement(doc) : null;
   for (const name of ["username", "password"] as const) {
     const v = verdicts[name];
     if (typeof v === "string") {

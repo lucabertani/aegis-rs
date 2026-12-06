@@ -215,3 +215,40 @@ test("a field that left the page is skipped", async () => {
   p.field("#u").remove();
   assert.deepEqual(fillGroup(g, { username: "alice", password: "pw" }), { username: "none", password: "filled" });
 });
+
+test("EXT-D15.9: inputs inside a disabled <fieldset> are treated as disabled and never touched", async () => {
+  const p = await plain();
+  const fieldset = p.doc.createElement("fieldset");
+  fieldset.disabled = true;
+  const u = p.field("#u");
+  const pw = p.field("#p");
+  u.parentElement!.insertBefore(fieldset, u);
+  fieldset.append(u, pw);
+  assert.equal(u.disabled, false, "own .disabled property is still false");
+  assert.equal(u.matches(":disabled"), true, ":disabled catches fieldset[disabled]");
+  assert.deepEqual(fillGroup({ username: u, password: pw, form: u.form, step: "single" }, { username: "alice", password: "pw" }), {
+    username: "readonly",
+    password: "readonly",
+  });
+  assert.equal(u.value, "");
+  assert.equal(pw.value, "");
+});
+
+test("EXT-D15.9: focus restoration walks through open Shadow DOM", async () => {
+  const p = await plain();
+  const host = p.doc.createElement("div");
+  const shadow = host.attachShadow({ mode: "open" });
+  const u = p.doc.createElement("input");
+  u.type = "text";
+  const pw = p.doc.createElement("input");
+  pw.type = "password";
+  shadow.append(u, pw);
+  p.doc.body.appendChild(host);
+  u.focus();
+  assert.equal(shadow.activeElement, u);
+  assert.deepEqual(fillGroup({ username: u, password: pw, form: null, step: "single" }, { username: "alice", password: "pw" }), {
+    username: "filled",
+    password: "filled",
+  });
+  assert.equal(shadow.activeElement, u, "focus restored to the input inside the shadow root");
+});

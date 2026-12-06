@@ -164,6 +164,10 @@ pub struct App {
     pub(crate) park_hold_until: Option<u64>,
     /// The tray has already trimmed the working set without parking (D96/431, see `park`).
     pub(crate) tray_trimmed: bool,
+    /// Why parking was last refused, so idle ticks do not re-read/re-hash the file in a loop.
+    pub(crate) park_refused: crate::park::ParkRefused,
+    /// Number of times `db.file.park()` was attempted (for tests and measurements).
+    pub(crate) park_attempts: u32,
     /// Pixels the GUI has for the three columns of the entry list together, as it last said
     /// (D139/913); `None` until it has.
     pub(crate) column_space: Option<u16>,
@@ -277,6 +281,8 @@ impl App {
             parked: None,
             park_hold_until: None,
             tray_trimmed: false,
+            park_refused: crate::park::ParkRefused::None,
+            park_attempts: 0,
             column_space: None,
             read_only: false,
             draft: None,
@@ -483,7 +489,6 @@ impl App {
             } => self.deliver(entry, credential, delivery),
             Action::WatchTotp(owner) => self.watch_totp(owner),
         }
-        self.park_if_idle();
         self.sync_tray();
         self.browser_sync_lock();
     }
@@ -528,7 +533,7 @@ impl App {
             }
             Event::FileMaybeChanged => {
                 if self.parked.is_some() {
-                    self.poll_parked();
+                    self.poll_parked(aegis_core::vault::Check::Full);
                 } else {
                     self.check_disk(Origin::Hint);
                 }
@@ -536,7 +541,6 @@ impl App {
             Event::Browser(event) => self.on_browser_event(event),
             Event::JobDone(done) => self.on_job_done(done),
         }
-        self.park_if_idle();
         self.sync_tray();
         self.browser_sync_lock();
     }
@@ -555,7 +559,6 @@ impl App {
         self.poll_disk_if_due(now);
         self.expire_notice(now);
         self.expire_passkey(now);
-        self.park_if_idle();
         self.sync_tray();
         self.browser_sync_lock();
     }
@@ -634,8 +637,8 @@ impl App {
             }
             // counted with every other action, before it is dispatched (see `handle`)
             AppAction::Activity => {}
-            // the window is in front again: look at the file (thorough and silent, D79/262)
-            AppAction::WindowActivated => self.check_disk(Origin::Hint),
+            // the window is in front again: quick check now, async full confirmation in background (D79/262)
+            AppAction::WindowActivated => self.check_disk_on_activate(),
             AppAction::Lock => self.request_leave(Leaving::Lock),
             AppAction::Save => self.explicit_save(),
             AppAction::OpenSettings => {
@@ -1127,6 +1130,7 @@ impl App {
             self.services.clipboard.clear();
         }
         self.park_hold_until = None;
+        self.park_refused = crate::park::ParkRefused::None;
         self.passkey_refuse_on_lock();
         self.draft = None;
         self.db_settings = None;
@@ -1163,6 +1167,7 @@ impl App {
         self.popup = None;
         self.passkey = None;
         self.stop_watching();
+        self.park_refused = crate::park::ParkRefused::None;
         self.drop_parked(false);
         if let Some(db) = self.db.take() {
             db.file.lock();
@@ -1313,5 +1318,6 @@ impl App {
     pub(crate) fn request_save(&mut self, overwrite: bool) {
         self.save.requested = true;
         self.save.overwrite |= overwrite;
+        self.watch.full_check_ticket = None;
     }
 }

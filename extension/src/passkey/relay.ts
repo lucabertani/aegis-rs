@@ -28,6 +28,7 @@ export class Relay {
   }
 
   start(): void {
+    if (!this.#win.isSecureContext) return;
     this.#win.addEventListener(REQUEST_EVENT, (event) => this.#onRequest(event), true);
   }
 

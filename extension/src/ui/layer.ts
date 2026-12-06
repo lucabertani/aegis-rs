@@ -274,6 +274,7 @@ export class HostLayer {
   #raises: number[] = [];
   /** A raise was denied by the limit and no show succeeded since: the page is above the host (step 6.16). */
   #covered = false;
+  #popoverObserver: MutationObserver | null = null;
 
   constructor(doc: Document, host: HTMLElement, onModal?: () => void) {
     this.#doc = doc;
@@ -284,11 +285,6 @@ export class HostLayer {
     this.#popover = typeof (host as Partial<PopoverHost>).showPopover === "function" && typeof (host as Partial<PopoverHost>).hidePopover === "function";
     if (this.#popover) {
       host.setAttribute("popover", "manual");
-      // On the host itself: a `toggle` does not leave a shadow root, and the host may be in one (663).
-      host.addEventListener("toggle", this.#onOwnToggle);
-      // The attribute taken away or changed: Firefox closes the popover without a `toggle` (measured, 6.14).
-      const win = doc.defaultView;
-      if (win && typeof win.MutationObserver === "function") new win.MutationObserver(this.#onOwnToggle).observe(host, { attributes: true, attributeFilter: ["popover"] });
     }
   }
 
@@ -365,6 +361,16 @@ export class HostLayer {
     if (!this.#attached) {
       this.#attached = true;
       this.#modals.subscribe(this.#onPage);
+      if (this.#popover) {
+        // On the host itself: a `toggle` does not leave a shadow root, and the host may be in one (663).
+        this.#host.addEventListener("toggle", this.#onOwnToggle);
+        // The attribute taken away or changed: Firefox closes the popover without a `toggle` (measured, 6.14).
+        const win = this.#doc.defaultView;
+        if (win && typeof win.MutationObserver === "function") {
+          this.#popoverObserver = new win.MutationObserver(this.#onOwnToggle);
+          this.#popoverObserver.observe(this.#host, { attributes: true, attributeFilter: ["popover"] });
+        }
+      }
     }
     this.#reshows = []; // an action of the user or of the overlay: the re-shows start again
     this.#raises = [];
@@ -376,6 +382,11 @@ export class HostLayer {
     if (this.#attached) {
       this.#attached = false;
       this.#modals.unsubscribe(this.#onPage);
+      if (this.#popover) {
+        this.#host.removeEventListener("toggle", this.#onOwnToggle);
+        this.#popoverObserver?.disconnect();
+        this.#popoverObserver = null;
+      }
     }
     this.#modals.anchor(this, []);
     this.#hide();

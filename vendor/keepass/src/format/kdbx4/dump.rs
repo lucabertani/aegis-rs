@@ -150,8 +150,8 @@ pub(crate) fn dump_kdbx4_with(
         .inner_cipher_config
         .get_cipher(&inner_random_stream_key)?;
 
-    // convert database to XML and header attachments
-    let (xml, mut attachments) = crate::format::xml_db::to_xml(db, &mut *inner_cipher)?;
+    // convert database to XML and borrow header attachments without cloning their buffers
+    let (xml, attachments) = crate::format::xml_db::to_xml(db, &mut *inner_cipher)?;
 
     // dump inner header into buffer. Aegis: sized up front and zeroized on drop (it holds every
     // attachment and the XML in clear)
@@ -162,10 +162,7 @@ pub(crate) fn dump_kdbx4_with(
         inner_random_stream_key,
         unknown_fields: db.unknown_header_fields.inner.clone(),
     };
-    let dumped = inner_header.dump(&attachments, &mut payload);
-    // the unprotected attachment copies are not zeroized on drop by their type
-    attachments.iter_mut().for_each(crate::secure::wipe);
-    dumped?;
+    inner_header.dump(&attachments, &mut payload)?;
 
     payload.write_all(&xml)?;
     drop(xml);
@@ -235,7 +232,7 @@ impl KDBX4OuterHeader {
 impl KDBX4InnerHeader {
     fn dump(
         &self,
-        header_attachments: &[Value<Vec<u8>>],
+        header_attachments: &[&Value<Vec<u8>>],
         writer: &mut dyn Write,
     ) -> Result<(), DatabaseSaveError> {
         writer.write_all(&[INNER_HEADER_RANDOM_STREAM_ID])?;

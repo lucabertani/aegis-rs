@@ -68,7 +68,7 @@ function composedContains(ancestor: Element, el: Element): boolean {
 }
 
 function labelOf(button: Element): string {
-  const own = ["aria-label", "title", "id", "name", "class", "data-testid", "value"].map((a) => button.getAttribute(a) ?? "").join(" ");
+  const own = ["aria-label", "title", "id", "name", "data-testid", "value"].map((a) => button.getAttribute(a) ?? "").join(" ");
   return `${own} ${(button.textContent ?? "").trim().slice(0, 60)}`;
 }
 
@@ -108,7 +108,7 @@ export class Capture {
 
   readonly #onSubmit = (e: Event): void => {
     if (!this.#trusted(e)) return;
-    const form = e.target;
+    const form = e.composedPath?.()[0] ?? e.target;
     if (!form || (form as Element).localName !== "form") return;
     for (const c of this.#candidates()) if (c.form === form) this.#submit(c);
   };
@@ -144,9 +144,10 @@ export class Capture {
 
   /** The submit-like button an event came from, or null (a link, a toggle, anything else). */
   #buttonOf(e: Event): Element | null {
-    for (const node of e.composedPath().slice(0, 5)) {
+    for (const node of e.composedPath()) {
       if (!node || (node as Node).nodeType !== 1) continue;
       const el = node as Element;
+      if (el.localName === "body" || el.localName === "html") break;
       if (!el.matches(BUTTONS)) continue;
       if ((el as HTMLButtonElement).type === "reset") return null;
       return hasToken(labelOf(el), NOT_SUBMIT) ? null : el;

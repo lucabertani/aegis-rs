@@ -54,6 +54,7 @@ export global EditorState {
     in property <int> icon-current: -1;
     in property <[string]> std-glyphs;
     in property <[image]> custom-images;
+    in-out property <bool> picker-open: false;
 
     in-out property <[EditorUrlData]> other-urls;
     // the row that takes the keyboard when it appears (the "+" was pressed), -1: none
@@ -165,6 +166,8 @@ export global EditorState {
     callback icon-delete(int);
     // an arrow key in the picker: the new cursor, or -1 when it is not a movement
     callback picker-move(string, int) -> int;
+    // the icon picker opened or closed (drives the lazy custom-images model)
+    callback picker-toggled(bool);
     callback field-add(string, bool);
     callback field-rename(int, string);
     callback field-value(int, string);
@@ -707,7 +710,15 @@ component GeneratorPanel inherits Rectangle {
 }
 
 export component EditorScreen inherits Rectangle {
-    property <bool> picker-open: false;
+    function set-picker-open(open: bool) {
+        if open {
+            EditorState.picker-toggled(true);
+            EditorState.picker-open = true;
+        } else {
+            EditorState.picker-open = false;
+            EditorState.picker-toggled(false);
+        }
+    }
     property <string> mask: "••••••••";
     // A row or a tag that held the keyboard can go away (removed), and the keyboard would be
     // nowhere: after the user adds or removes one, it goes to the box of its list. (Adding a field
@@ -908,9 +919,9 @@ export component EditorScreen inherits Rectangle {
                                 }
                                 glyph: EditorState.icon-glyph;
                                 image: EditorState.icon-image;
-                                active: root.picker-open;
+                                active: EditorState.picker-open;
                                 clicked => {
-                                    root.picker-open = !root.picker-open;
+                                    root.set-picker-open(!EditorState.picker-open);
                                 }
                             }
                         }
@@ -936,13 +947,13 @@ export component EditorScreen inherits Rectangle {
                             }
                         }
                     }
-                    if root.picker-open: IconPicker {
+                    if EditorState.picker-open: IconPicker {
                         t: EditorState.t;
                         std-glyphs: EditorState.std-glyphs;
                         custom-images: EditorState.custom-images;
                         current: EditorState.icon-current;
                         picked(index) => {
-                            root.picker-open = false;
+                            root.set-picker-open(false);
                             icon-button.take-focus();
                             EditorState.icon-picked(index);
                         }
@@ -956,7 +967,7 @@ export component EditorScreen inherits Rectangle {
                             return EditorState.picker-move(key, cursor);
                         }
                         closed => {
-                            root.picker-open = false;
+                            root.set-picker-open(false);
                             icon-button.take-focus();
                         }
                     }

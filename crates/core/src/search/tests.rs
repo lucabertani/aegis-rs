@@ -932,3 +932,40 @@ fn report() {
         );
     }
 }
+
+#[test]
+fn score_fast_paths_keep_exact_score_and_matched_fields() {
+    // When Title matches (`best >= 300`), lower-weight fields like Notes (max 200) and Custom
+    // (max 300) cannot improve `best`, but `MatchedFields` must still include them when they match.
+    let index = index_of(&[
+        (1, 1, text("alpha", "user", "https://example.com", "contains alpha in notes")),
+        (2, 1, text("alpha", "user", "https://example.com", "unrelated notes")),
+    ]);
+    let hits = find(&index, "alpha");
+    assert_eq!(hits.len(), 2);
+    assert_eq!(hits[0].id, eid(1));
+    assert_eq!(hits[0].score, 100 * 10);
+    assert!(hits[0].fields.contains(Field::Title));
+    assert!(hits[0].fields.contains(Field::Notes));
+    assert!(!hits[0].fields.contains(Field::Path));
+
+    assert_eq!(hits[1].id, eid(2));
+    assert_eq!(hits[1].score, 100 * 10);
+    assert!(hits[1].fields.contains(Field::Title));
+    assert!(!hits[1].fields.contains(Field::Notes));
+
+    // Path-only term combined with blob term and >64 terms in a single query.
+    let mut query_terms: Vec<String> = (0..66).map(|i| format!("t{i:02}")).collect();
+    let notes = query_terms.join(" ");
+    query_terms.push("work".to_owned()); // matches only group 1 path ("Work/Mail")
+    let query = query_terms.join(" ");
+    let index = index_of(&[(1, 1, text("entry", "", "", &notes))]);
+    let hits = find(&index, &query);
+    assert_eq!(hits.len(), 1);
+    assert!(hits[0].fields.contains(Field::Notes));
+    assert!(hits[0].fields.contains(Field::Path));
+    assert!(!hits[0].fields.contains(Field::Title));
+    // 66 terms in notes: "t00" is prefix (80*2=160), "t01".."t65" are word-starts (65*60*2=7800),
+    // plus "work" is prefix of path "work/mail" (80*4=320)
+    assert_eq!(hits[0].score, 80 * 2 + 65 * 60 * 2 + 80 * 4);
+}

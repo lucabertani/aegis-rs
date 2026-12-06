@@ -303,7 +303,10 @@ fn a_file_changed_while_parked_is_read_again_by_the_poll_and_parked_again() {
     to_tray(&h);
     external_entry(&path, "External");
     h.advance(POLL);
-    assert!(!parked(&h), "opened again to look");
+    assert!(
+        parked(&h),
+        "stays parked while reloading without decrypting the old vault"
+    );
     assert_eq!(h.spawner.pending(), 1, "the reload of step 2.7");
     h.run_jobs();
     assert!(parked(&h), "parked with the new file");
@@ -340,20 +343,98 @@ fn a_file_gone_while_parked_is_reported_once_and_the_model_stays_until_it_is_bac
     let kept = std::fs::read(&path).unwrap();
     std::fs::remove_file(&path).unwrap();
     h.advance(POLL);
-    assert_eq!(h.memory.unprotects(), 1, "opened again to look");
+    assert_eq!(
+        h.memory.unprotects(),
+        0,
+        "missing file while parked does not unpark the vault"
+    );
     let notice = h.app(|a| a.snapshot().notice).expect("the user is told");
     assert_eq!(notice.kind, aegis_ui_api::NoticeKind::Warning);
-    // the bytes on disk are not the vault's any more: the model stays, as before step 4.8
-    assert!(!parked(&h));
+    assert!(parked(&h), "the database stays parked in the tray");
     h.advance(POLL);
     h.advance(POLL);
-    assert_eq!(h.memory.unprotects(), 1);
+    assert_eq!(h.memory.unprotects(), 0);
+    assert!(parked(&h));
     h.event(Event::ShowMainWindow);
+    assert_eq!(h.memory.unprotects(), 1, "unparked when the window opens");
     assert_eq!(h.ui.main_titles(), ["Bank", "Shop"]);
     // the file back as it was: parked again on the way to the tray
     std::fs::write(&path, kept).unwrap();
     to_tray(&h);
     assert!(parked(&h));
+}
+
+#[cfg(windows)]
+#[test]
+fn an_unreadable_file_while_parked_is_reported_without_unparking() {
+    use std::os::windows::fs::OpenOptionsExt;
+
+    let (h, path) = open_standard();
+    to_tray(&h);
+    assert!(parked(&h));
+    let held = std::fs::OpenOptions::new()
+        .read(true)
+        .share_mode(0)
+        .open(&path)
+        .expect("hold the file");
+    h.event(Event::FileMaybeChanged);
+    assert!(parked(&h), "unreadable file must not unpark the vault");
+    assert_eq!(h.memory.unprotects(), 0);
+    let notice = h.app(|a| a.snapshot().notice).expect("the user is told");
+    assert_eq!(notice.kind, aegis_ui_api::NoticeKind::Warning);
+    h.event(Event::FileMaybeChanged);
+    assert!(parked(&h));
+    assert_eq!(h.memory.unprotects(), 0);
+    drop(held);
+    h.event(Event::FileMaybeChanged);
+    assert!(parked(&h));
+    assert_eq!(h.memory.unprotects(), 0);
+}
+
+#[test]
+fn a_refused_park_is_not_retried_on_subsequent_idle_ticks_until_reset() {
+    // memory protection refusal: tried once per tray stay, never retried every 5s
+    let (h, _) = open_standard();
+    let protects_before = h.memory.protects();
+    h.memory.set_failing_protect(true);
+    to_tray(&h);
+    assert!(!parked(&h));
+    assert_eq!(h.memory.protects(), protects_before + 1);
+    for _ in 0..5 {
+        h.advance(POLL);
+    }
+    assert_eq!(
+        h.memory.protects(),
+        protects_before + 1,
+        "must not re-read/re-hash/re-protect on subsequent idle ticks"
+    );
+    // leaving the tray resets the refusal so the next stay can park once protection works
+    h.event(Event::ShowMainWindow);
+    h.memory.set_failing_protect(false);
+    to_tray(&h);
+    assert!(parked(&h));
+
+    // file missing before going to tray: park is refused once and not retried until file matches
+    let (h, path) = open_standard();
+    let kept = std::fs::read(&path).unwrap();
+    std::fs::remove_file(&path).unwrap();
+    to_tray(&h);
+    assert!(!parked(&h));
+    assert_eq!(h.app(|a| a.park_attempts()), 1, "tried once on HideToTray");
+    for _ in 0..5 {
+        h.advance(POLL);
+    }
+    assert!(!parked(&h));
+    assert_eq!(
+        h.app(|a| a.park_attempts()),
+        1,
+        "must not re-read/re-hash .kdbx on subsequent idle ticks after FileChanged refusal"
+    );
+    // restoring the matching file lets the next poll clear the refusal and park
+    std::fs::write(&path, kept).unwrap();
+    h.advance(POLL);
+    assert!(parked(&h));
+    assert_eq!(h.app(|a| a.park_attempts()), 2);
 }
 
 // ---- locks and quit wipe what was kept -------------------------------------------------------

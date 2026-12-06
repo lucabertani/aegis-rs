@@ -210,8 +210,15 @@ impl Vault {
     fn limits_changed(&mut self) {
         self.db.meta.settings_changed = Some(Times::now());
         let entries: Vec<_> = self.db.iter_all_entries().map(|entry| entry.id()).collect();
+        let mut removed_any = false;
         for entry in entries {
-            self.trim_history(entry);
+            if self.trim_history_only(entry) > 0 {
+                removed_any = true;
+            }
+        }
+        if removed_any {
+            self.db.remove_unused_attachments();
+            self.db.rebuild_custom_icon_refs();
         }
         self.mark_modified();
     }

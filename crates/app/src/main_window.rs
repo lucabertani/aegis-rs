@@ -199,7 +199,7 @@ impl App {
             return;
         };
         let list = db.entry_list();
-        let columns = columns::widths(user_columns, &list.rows, db.searching(), space);
+        let columns = db.column_widths(user_columns, space);
         let updates = vec![
             StateUpdate::Header(db.header(&ctx, read_only)),
             StateUpdate::Groups {
@@ -249,7 +249,7 @@ impl App {
         let rows = db.entry_list().rows;
         let searching = db.searching();
         let space = self.column_space;
-        let mut widths = columns::widths(self.persist.columns, &rows, searching, space);
+        let mut widths = db.column_widths(self.persist.columns, space);
         let fitted = columns::fit_column(&rows, searching, column, widths, space);
         widths.set(column, fitted);
         self.set_column_widths(widths);
@@ -268,6 +268,13 @@ impl App {
             return;
         }
         self.column_space = Some(space);
+        if self
+            .db
+            .as_ref()
+            .is_some_and(|db| columns::all_user(self.persist.columns, db.searching()).is_some())
+        {
+            return;
+        }
         self.push_columns();
     }
 
@@ -277,7 +284,7 @@ impl App {
         let Some(db) = self.db.as_ref() else {
             return;
         };
-        let widths = db.column_widths(&db.order(), user, space);
+        let widths = db.column_widths(user, space);
         self.push(Surface::Main, StateUpdate::Columns(widths));
     }
 
@@ -291,7 +298,7 @@ impl App {
         db.query = query;
         let order = db.order();
         let selected = db.selected.map(entry_id);
-        let columns = db.column_widths(&order, user_columns, space);
+        let columns = db.column_widths(user_columns, space);
         let mut updates = Vec::new();
         if was_searching != db.searching() {
             // the list changes between "a group" and "the whole database"
@@ -328,11 +335,7 @@ impl App {
             tree: db.group_tree(),
             selected: Some(group_id(group)),
         }];
-        updates.push(StateUpdate::Columns(db.column_widths(
-            &order,
-            user_columns,
-            space,
-        )));
+        updates.push(StateUpdate::Columns(db.column_widths(user_columns, space)));
         updates.push(StateUpdate::EntryOrder {
             query: String::new(),
             order,

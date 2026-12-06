@@ -169,14 +169,15 @@ export class Controller {
     const { detector } = this.#options;
     // With a modal dialog open (or the page in fullscreen) only the fields inside it can be used: the others are inert
     // (D113/671, same search as the icons, D112/663-664). None of them inside: nothing to fill, rather than an inert field.
-    const scope = this.#overlay.layer.scope;
+    const scope = this.#overlay.layer?.scope ?? null;
     const usable = (el: Element | null | undefined): boolean => !el || scope === null || within(el, scope);
     const all = detector.groups();
     const groups = scope === null ? all : all.filter((g) => [g.username, g.password].some((f) => f && usable(f)));
     const otps = scope === null ? detector.otpGroups() : detector.otpGroups().filter((g) => g.fields[0] && usable(g.fields[0]));
     const active = this.#active();
-    const focusedCode = active ? detector.otpFor(active) : null;
-    const focusedLogin = all.find((g) => g.username === active || g.password === active);
+    const usableActive = active && usable(active) ? active : null;
+    const focusedCode = usableActive ? (otps.find((g) => g.fields.includes(usableActive as HTMLInputElement)) ?? null) : null;
+    const focusedLogin = usableActive ? groups.find((g) => g.username === usableActive || g.password === usableActive) : undefined;
     const code = focusedCode ?? (focusedLogin || groups.length > 0 ? null : (otps[0] ?? null));
     if (code) return this.#fillCodeFor(code, entry);
     const group = focusedLogin ?? groups[0];
@@ -236,7 +237,7 @@ export class Controller {
     if (reply?.state === "ok" && min > 0 && reply.expiresIn < min) {
       const wait = Math.max(0, reply.expiresIn) * 1000 + (this.#options.codeSlackMs ?? CODE_SLACK_MS);
       reply = null; // the old code is not kept while waiting
-      if (field) this.#show(field, "loading");
+      if (field?.isConnected) this.#show(field, "loading");
       await new Promise((resolve) => setTimeout(resolve, wait));
       if (token !== this.#token) return null;
       reply = await ask();
@@ -292,6 +293,16 @@ export class Controller {
   }
 
   #show(field: Element, kind: MenuView["kind"], view?: MenuView): void {
+    if (!field.isConnected) {
+      if (this.#overlay.isMenuOpen) {
+        this.#overlay.closeMenu();
+        this.#afterClose();
+      } else {
+        this.#field = null;
+        this.#view = null;
+      }
+      return;
+    }
     this.#field = field;
     this.#view = kind;
     this.#overlay.showMenu(field, view ?? ({ kind } as MenuView));
@@ -314,7 +325,7 @@ export class Controller {
     }, delay);
     const reply = parseLoginsReply(await this.#send({ kind: "aegis.logins", unlock: fresh }));
     clearTimeout(timer);
-    if (token !== this.#token) return;
+    if (token !== this.#token || !field.isConnected) return;
     if (reply.state !== "ok") return this.#show(field, reply.state);
     const { logins, remembered, site } = reply;
     if (isCode) return this.#offerCodes(field, logins, remembered, site, fresh, token);
@@ -348,7 +359,7 @@ export class Controller {
 
   async #fillCode(field: Element, entry: string, token: number): Promise<void> {
     const reply = await this.#obtainCode(entry, token, field);
-    if (reply === null) return;
+    if (reply === null || !field.isConnected) return;
     if (reply.state === "no_totp") return this.#show(field, "no_code");
     if (reply.state !== "ok") return this.#show(field, reply.state satisfies Problem);
     const group = this.#options.detector.otpFor(field);
@@ -366,7 +377,7 @@ export class Controller {
     const info = this.#options.detector.infoFor(field);
     if (!info) return;
     const reply = parseCredentialsReply(await this.#send({ kind: "aegis.credentials", entry, part: PART[info.step], remember: info.step === "first" }));
-    if (token !== this.#token) return;
+    if (token !== this.#token || !field.isConnected) return;
     if (reply.state !== "ok") return this.#show(field, reply.state satisfies Problem);
     // The group may have changed while the app answered: use the field's current group.
     const now = this.#options.detector.infoFor(field);

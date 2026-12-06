@@ -16,9 +16,6 @@ use std::{fmt, io::Write};
 
 use zeroize::{Zeroize, Zeroizing};
 
-#[cfg(feature = "save_kdbx4")]
-use crate::db::Value;
-
 /// Bytes of stack overwritten by [`scrubbed`]. The deepest part of an open/save is the XML
 /// (de)serialization; 64 KiB covers it with a wide margin on the 1 MiB main-thread stack of
 /// Windows.
@@ -129,15 +126,6 @@ pub(crate) fn into_string(mut bytes: Zeroizing<Vec<u8>>) -> String {
             raw.zeroize();
             s
         }
-    }
-}
-
-#[cfg(feature = "save_kdbx4")]
-/// Zeroizes the data of an unprotected attachment copy that is about to be dropped (protected
-/// values are zeroized by `SecretBox` on drop already).
-pub(crate) fn wipe(value: &mut Value<Vec<u8>>) {
-    if let Value::Unprotected(data) = value {
-        data.zeroize();
     }
 }
 

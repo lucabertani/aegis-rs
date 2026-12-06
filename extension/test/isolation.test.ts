@@ -49,7 +49,7 @@ test("the host's tag name is random for each page", async () => {
 test("the host's own styling cannot be changed by the page's stylesheet", async () => {
   const b = new Browser();
   const p = await b.open("classic-form.html");
-  const css = p.root.querySelector("style");
+  const css = p.root!.querySelector("style");
   const sheets = (p.root as unknown as { adoptedStyleSheets?: unknown[] }).adoptedStyleSheets;
   assert.ok(css !== null || (sheets?.length ?? 0) > 0, "the overlay carries its own stylesheet");
   const text = css?.textContent ?? "";
@@ -96,8 +96,8 @@ test("synthetic events from the page do not open or drive the menu (isTrusted)",
   assert.ok(icon);
   icon.dispatchEvent(new p.win.MouseEvent("click", { bubbles: true, composed: true }));
   icon.click();
-  real.overlay.host.dispatchEvent(new p.win.MouseEvent("click", { bubbles: true, composed: true }));
-  real.overlay.host.click();
+  real.overlay.host!.dispatchEvent(new p.win.MouseEvent("click", { bubbles: true, composed: true }));
+  real.overlay.host!.click();
   p.key(p.field("#u"), "ArrowDown", { altKey: true });
   p.key(p.field("#p"), "ArrowDown", { altKey: true });
   await sleep(30);

@@ -155,42 +155,44 @@ impl From<Meta> for crate::db::Meta {
 }
 
 #[cfg(feature = "save_kdbx4")]
-impl From<crate::db::Meta> for Meta {
-    fn from(db: crate::db::Meta) -> Self {
+impl From<&crate::db::Meta> for Meta {
+    fn from(db: &crate::db::Meta) -> Self {
         Self {
             generator: db.generator.clone(),
             database_name: db.database_name.clone(),
-            database_name_changed: db.database_name_changed.as_ref().map(|t| (*t).into()),
+            database_name_changed: db.database_name_changed.map(Timestamp::from),
             database_description: db.database_description.clone(),
-            database_description_changed: db.database_description_changed.as_ref().map(|t| (*t).into()),
+            database_description_changed: db.database_description_changed.map(Timestamp::from),
             default_username: db.default_username.clone(),
-            default_username_changed: db.default_username_changed.as_ref().map(|t| (*t).into()),
+            default_username_changed: db.default_username_changed.map(Timestamp::from),
             maintenance_history_days: db.maintenance_history_days,
             color: db.color.clone(),
-            master_key_changed: db.master_key_changed.as_ref().map(|t| (*t).into()),
+            master_key_changed: db.master_key_changed.map(Timestamp::from),
             master_key_change_rec: db.master_key_change_rec,
             master_key_change_force: db.master_key_change_force,
-            memory_protection: db.memory_protection.as_ref().map(|mp| mp.clone().into()),
+            memory_protection: db.memory_protection.as_ref().map(MemoryProtection::from),
             custom_icons: None, // Handled separately
             recycle_bin_enabled: db.recyclebin_enabled,
             recycle_bin_uuid: db.recyclebin_uuid.map(UUID),
-            recycle_bin_changed: db.recyclebin_changed.as_ref().map(|t| (*t).into()),
+            recycle_bin_changed: db.recyclebin_changed.map(Timestamp::from),
             entry_templates_group: db.entry_templates_group.map(UUID),
-            entry_templates_group_changed: db.entry_templates_group_changed.as_ref().map(|t| (*t).into()),
+            entry_templates_group_changed: db.entry_templates_group_changed.map(Timestamp::from),
             last_selected_group: db.last_selected_group.map(UUID),
             last_top_visible_group: db.last_top_visible_group.map(UUID),
             history_max_items: db.history_max_items,
             history_max_size: db.history_max_size,
-            settings_changed: db.settings_changed.as_ref().map(|t| (*t).into()),
+            settings_changed: db.settings_changed.map(Timestamp::from),
             binaries: None, // Handled separately
-            custom_data: Some(CustomData::db_to_xml(
-                &db.custom_data
-                    .iter()
-                    .map(|(k, v)| (k.clone(), v.clone()))
-                    .collect::<Vec<_>>(),
-            )),
+            custom_data: Some(CustomData::from(&db.custom_data)),
             unknown_xml: None, // Handled separately
         }
+    }
+}
+
+#[cfg(feature = "save_kdbx4")]
+impl From<crate::db::Meta> for Meta {
+    fn from(db: crate::db::Meta) -> Self {
+        Self::from(&db)
     }
 }
 
@@ -277,20 +279,20 @@ impl CustomData {
     }
 
     #[cfg(feature = "save_kdbx4")]
-    fn db_to_xml(db: &[(String, crate::db::CustomDataItem)]) -> Self {
-        let items = db
-            .iter()
+    fn from_db_iter<'a>(iter: impl IntoIterator<Item = (&'a str, &'a crate::db::CustomDataItem)>) -> Self {
+        let items = iter
+            .into_iter()
             .map(|(key, item)| {
                 let value = item
                     .value
                     .as_ref()
-                    .map(|v| v.clone().into())
-                    .unwrap_or(CustomDataValue::String(String::new()));
+                    .map(CustomDataValue::from)
+                    .unwrap_or_else(|| CustomDataValue::String(String::new()));
 
-                let last_modification_time = item.last_modification_time.as_ref().map(|t| (*t).into());
+                let last_modification_time = item.last_modification_time.map(Timestamp::from);
 
                 CustomDataItem {
-                    key: key.clone(),
+                    key: key.to_owned(),
                     value,
                     last_modification_time,
                 }
@@ -301,6 +303,13 @@ impl CustomData {
     }
 }
 
+#[cfg(feature = "save_kdbx4")]
+impl From<&IndexMap<String, crate::db::CustomDataItem>> for CustomData {
+    fn from(db: &IndexMap<String, crate::db::CustomDataItem>) -> Self {
+        Self::from_db_iter(db.iter().map(|(k, v)| (k.as_str(), v)))
+    }
+}
+
 impl From<IndexMap<String, crate::db::CustomDataItem>> for CustomData {
     fn from(db: IndexMap<String, crate::db::CustomDataItem>) -> Self {
         let items = db
@@ -308,11 +317,10 @@ impl From<IndexMap<String, crate::db::CustomDataItem>> for CustomData {
             .map(|(key, item)| {
                 let value = item
                     .value
-                    .as_ref()
-                    .map(|v| v.clone().into())
-                    .unwrap_or(CustomDataValue::String(String::new()));
+                    .map(CustomDataValue::from)
+                    .unwrap_or_else(|| CustomDataValue::String(String::new()));
 
-                let last_modification_time = item.last_modification_time.as_ref().map(|t| (*t).into());
+                let last_modification_time = item.last_modification_time.map(Timestamp::from);
 
                 CustomDataItem {
                     key,
@@ -349,6 +357,13 @@ impl From<CustomData> for IndexMap<String, crate::db::CustomDataItem> {
 
 /// Aegis: the custom data of an entry is an [OrderedMap][crate::db::OrderedMap] (step 4.13);
 /// same conversion as for an `IndexMap`.
+#[cfg(feature = "save_kdbx4")]
+impl From<&crate::db::OrderedMap<crate::db::CustomDataItem>> for CustomData {
+    fn from(db: &crate::db::OrderedMap<crate::db::CustomDataItem>) -> Self {
+        Self::from_db_iter(db.iter())
+    }
+}
+
 impl From<crate::db::OrderedMap<crate::db::CustomDataItem>> for CustomData {
     fn from(db: crate::db::OrderedMap<crate::db::CustomDataItem>) -> Self {
         db.into_iter().collect::<IndexMap<_, _>>().into()
@@ -386,6 +401,15 @@ impl From<CustomDataValue> for crate::db::CustomDataValue {
     }
 }
 
+impl From<&crate::db::CustomDataValue> for CustomDataValue {
+    fn from(db: &crate::db::CustomDataValue) -> Self {
+        match db {
+            crate::db::CustomDataValue::String(s) => CustomDataValue::String(s.clone()),
+            crate::db::CustomDataValue::Binary(b) => CustomDataValue::Binary(b.clone()),
+        }
+    }
+}
+
 impl From<crate::db::CustomDataValue> for CustomDataValue {
     fn from(db: crate::db::CustomDataValue) -> Self {
         match db {
@@ -400,13 +424,11 @@ impl<'de> Deserialize<'de> for CustomDataValue {
     where
         D: serde::Deserializer<'de>,
     {
-        let s = String::deserialize(deserializer)?;
-
-        // Try to decode as base64, if it fails, treat it as a regular string
-        match base64_engine::STANDARD.decode(&s) {
-            Ok(v) => Ok(CustomDataValue::Binary(v)),
-            Err(_) => Ok(CustomDataValue::String(s)),
-        }
+        // Aegis: in the KDBX XML schema (and KeePass / KeePassXC), `<CustomData><Item><Value>`
+        // is always a UTF-8 XML text string. Upstream's heuristic of calling `base64::decode`
+        // corrupted valid strings like "true", "auto", "none", "1234", and "" into `Binary`,
+        // causing save verification mismatches and losing string values on read.
+        String::deserialize(deserializer).map(CustomDataValue::String)
     }
 }
 
@@ -456,8 +478,8 @@ impl From<MemoryProtection> for crate::db::MemoryProtection {
     }
 }
 
-impl From<crate::db::MemoryProtection> for MemoryProtection {
-    fn from(db: crate::db::MemoryProtection) -> Self {
+impl From<&crate::db::MemoryProtection> for MemoryProtection {
+    fn from(db: &crate::db::MemoryProtection) -> Self {
         Self {
             protect_title: Some(db.protect_title),
             protect_username: Some(db.protect_username),
@@ -465,6 +487,12 @@ impl From<crate::db::MemoryProtection> for MemoryProtection {
             protect_url: Some(db.protect_url),
             protect_notes: Some(db.protect_notes),
         }
+    }
+}
+
+impl From<crate::db::MemoryProtection> for MemoryProtection {
+    fn from(db: crate::db::MemoryProtection) -> Self {
+        Self::from(&db)
     }
 }
 
@@ -491,13 +519,25 @@ pub struct Icon {
     pub data: Vec<u8>,
 }
 
-impl From<crate::db::CustomIcon> for Icon {
-    fn from(db: crate::db::CustomIcon) -> Self {
+impl From<&crate::db::CustomIcon> for Icon {
+    fn from(db: &crate::db::CustomIcon) -> Self {
         Self {
             uuid: UUID(db.id().uuid()),
             name: db.name.clone(),
-            last_modification_time: db.last_modification_time.map(|t| t.into()),
+            last_modification_time: db.last_modification_time.map(Timestamp::from),
             data: db.data.clone(),
+        }
+    }
+}
+
+impl From<crate::db::CustomIcon> for Icon {
+    fn from(db: crate::db::CustomIcon) -> Self {
+        let uuid = UUID(db.id().uuid());
+        Self {
+            uuid,
+            name: db.name,
+            last_modification_time: db.last_modification_time.map(Timestamp::from),
+            data: db.data,
         }
     }
 }
@@ -580,8 +620,8 @@ mod tests {
         }
         assert_eq!(cd.items[1].key, "binary_key");
         match &cd.items[1].value {
-            CustomDataValue::Binary(b) => assert_eq!(b, &vec![1, 2, 3, 4, 5]),
-            _ => panic!("Expected binary value"),
+            CustomDataValue::String(s) => assert_eq!(s, "AQIDBAU="),
+            _ => panic!("Expected string value"),
         }
     }
 
@@ -930,12 +970,44 @@ mod tests {
         );
         assert_eq!(cd.items[1].key, "binary_key");
         match &cd.items[1].value {
-            CustomDataValue::Binary(b) => assert_eq!(b, &vec![1, 2, 3, 4, 5]),
-            _ => panic!("Expected binary value"),
+            CustomDataValue::String(s) => assert_eq!(s, "AQIDBAU="),
+            _ => panic!("Expected string value"),
         }
         assert_eq!(
             cd.items[1].last_modification_time.as_ref().unwrap().time,
             NaiveDateTime::from_str("2023-10-05T12:34:56").unwrap()
+        );
+    }
+
+    #[test]
+    fn test_deserialize_custom_data_keeps_base64_looking_strings() {
+        let xml = r#"<CustomData>
+            <Item><Key>a</Key><Value>true</Value></Item>
+            <Item><Key>b</Key><Value>auto</Value></Item>
+            <Item><Key>c</Key><Value>none</Value></Item>
+            <Item><Key>d</Key><Value>1234</Value></Item>
+            <Item><Key>e</Key><Value></Value></Item>
+            <Item><Key>f</Key><Value/></Item>
+        </CustomData>"#;
+        let cd: CustomData = quick_xml::de::from_str(xml).unwrap();
+        let got: Vec<(&str, &str)> = cd
+            .items
+            .iter()
+            .map(|item| match &item.value {
+                CustomDataValue::String(s) => (item.key.as_str(), s.as_str()),
+                CustomDataValue::Binary(_) => panic!("unexpected Binary for {}", item.key),
+            })
+            .collect();
+        assert_eq!(
+            got,
+            vec![
+                ("a", "true"),
+                ("b", "auto"),
+                ("c", "none"),
+                ("d", "1234"),
+                ("e", ""),
+                ("f", ""),
+            ]
         );
     }
 }

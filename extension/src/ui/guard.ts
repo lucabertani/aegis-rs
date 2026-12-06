@@ -53,12 +53,50 @@ function opacityOf(value: string): number {
   return Number.isFinite(n) ? n : 1;
 }
 
-/** `filter: opacity(x)` with x < 1 (any number of them, in % or as a number). */
+/** Below this, brightness() or contrast() obscures the overlay into flat black/gray. */
+const MIN_VISIBLE_FACTOR = 0.05;
+/** Above this blur radius (in CSS px), the overlay is unreadable. */
+const MAX_BLUR_PX = 5;
+
+const BLUR_UNIT_PX: Record<string, number> = {
+  "": 1,
+  px: 1,
+  em: 16,
+  rem: 16,
+  pt: 4 / 3,
+  pc: 16,
+  cm: 96 / 2.54,
+  mm: 96 / 25.4,
+  in: 96,
+};
+
+/**
+ * Obscuring CSS filters that hide the overlay without blocking benign themes (Dark Reader, grayscale, invert, etc.):
+ * - `opacity(x)` with x < 1
+ * - `brightness(x)` or `contrast(x)` with x < 0.05 (e.g. `brightness(0)`, `contrast(0)`)
+ * - `blur(x)` with radius > 5px
+ */
 function filterSeeThrough(filter: string): boolean {
-  for (const m of filter.matchAll(/opacity\(\s*([0-9.]+)(%?)\s*\)/gi)) {
+  for (const m of filter.matchAll(/opacity\(\s*([0-9]*\.?[0-9]+)(%?)\s*\)/gi)) {
     const n = Number.parseFloat(m[1] ?? "");
     if (!Number.isFinite(n)) return true;
     if ((m[2] === "%" ? n / 100 : n) < OPAQUE) return true;
+  }
+  for (const m of filter.matchAll(/(?:brightness|contrast)\(\s*([0-9]*\.?[0-9]+)(%?)\s*\)/gi)) {
+    const n = Number.parseFloat(m[1] ?? "");
+    if (!Number.isFinite(n)) return true;
+    if ((m[2] === "%" ? n / 100 : n) < MIN_VISIBLE_FACTOR) return true;
+  }
+  for (const m of filter.matchAll(/blur\(\s*([0-9]*\.?[0-9]+)\s*([a-z%]*)\s*\)/gi)) {
+    const n = Number.parseFloat(m[1] ?? "");
+    if (!Number.isFinite(n)) return true;
+    const unit = (m[2] ?? "").toLowerCase();
+    if (unit === "vw" || unit === "vh" || unit === "vmin" || unit === "vmax") {
+      if (n > 0.5) return true;
+      continue;
+    }
+    const px = n * (BLUR_UNIT_PX[unit] ?? 1);
+    if (px > MAX_BLUR_PX) return true;
   }
   return false;
 }

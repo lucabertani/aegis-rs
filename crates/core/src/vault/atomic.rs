@@ -138,6 +138,11 @@ impl Fs for StdFs {
         let mut file = File::open(path)?;
         // the file is ciphertext: no need to wipe this buffer
         let mut data = Vec::new();
+        if let Ok(meta) = file.metadata()
+            && let Ok(len) = usize::try_from(meta.len())
+        {
+            let _ = data.try_reserve_exact(len.saturating_add(1));
+        }
         file.read_to_end(&mut data)?;
         let stat = Stat::of(&file.metadata()?);
         Ok((data, stat))

@@ -205,8 +205,8 @@ export class Connection {
         const key = randomBytes(KEY_LEN);
         const { code, frame } = await session.associate(key, options.pairingName);
         options.onPairingCode?.(code);
-        port.postMessage(frame);
         try {
+          port.postMessage(frame);
           const id = session.onAssociated(await inbox.next(approvalMs));
           pairing = { id, key };
           await options.storage.save(pairing);

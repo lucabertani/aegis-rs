@@ -335,6 +335,31 @@ impl App {
             has_key_file: vault.has_key_file(),
         };
         let path = db.file.path().display().to_string();
+        self.write_custody_key(path, flags, key);
+    }
+
+    /// Like [`store_custody`](Self::store_custody) for a [`VaultFile`] that is not installed in
+    /// `self.db` (a parked database reloaded in the tray).
+    pub(crate) fn store_custody_for(&mut self, file: &VaultFile, custody_blocked: bool) {
+        if !self.settings.values.key_custody {
+            return;
+        }
+        let vault = file.vault();
+        if custody_blocked || vault.is_file_key_only() {
+            return;
+        }
+        let Some(key) = file.file_key() else {
+            return;
+        };
+        let flags = KeyFlags {
+            has_password: vault.has_password(),
+            has_key_file: vault.has_key_file(),
+        };
+        let path = file.path().display().to_string();
+        self.write_custody_key(path, flags, key);
+    }
+
+    fn write_custody_key(&mut self, path: String, flags: KeyFlags, key: FileKey) {
         let protected = self.services.protector.protect(key.expose_bytes());
         drop(key);
         let written = protected

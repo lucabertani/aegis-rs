@@ -1,3 +1,5 @@
+use std::convert::TryFrom;
+
 use base64::{engine::general_purpose as base64_engine, Engine as _};
 use chrono::NaiveDateTime;
 use serde::{Deserialize, Serialize, Serializer};
@@ -72,11 +74,15 @@ impl<'de> Deserialize<'de> for Timestamp {
                     .decode(t)
                     .map_err(serde::de::Error::custom)?;
 
-                // Cast the decoded base64 Vec into the array expected by i64::from_le_bytes
-                let mut a: [u8; 8] = [0, 0, 0, 0, 0, 0, 0, 0];
-                #[allow(clippy::indexing_slicing)] // v is guaranteed to be at least 8 bytes long
-                a.copy_from_slice(&v[0..8]);
-                let ndt = get_epoch_baseline() + chrono::Duration::seconds(i64::from_le_bytes(a));
+                let bytes = <[u8; 8]>::try_from(v.as_slice()).map_err(|_| {
+                    serde::de::Error::custom(format!("expected 8-byte timestamp, got {} bytes", v.len()))
+                })?;
+                let seconds = i64::from_le_bytes(bytes);
+                let delta = chrono::TimeDelta::try_seconds(seconds)
+                    .ok_or_else(|| serde::de::Error::custom("timestamp seconds out of range"))?;
+                let ndt = get_epoch_baseline()
+                    .checked_add_signed(delta)
+                    .ok_or_else(|| serde::de::Error::custom("timestamp out of range"))?;
 
                 Ok(Timestamp::new_base64(ndt))
             }
@@ -157,5 +163,28 @@ mod tests {
 
         let serialized = quick_xml::se::to_string(&Test(ts)).unwrap();
         assert_eq!(serialized, "<Test>AQAAAAAAAAA=</Test>");
+    }
+
+    #[test]
+    fn test_deserialize_malformed_and_overflow_timestamps_never_panic() {
+        // empty, short, and overlong base64 payloads must return Err instead of panicking
+        for bad in ["", "AA==", "AQIDBAU=", "AAAAAAAAAAAAAAAA"] {
+            let xml = format!("<Test>{bad}</Test>");
+            assert!(
+                quick_xml::de::from_str::<Test<Timestamp>>(&xml).is_err(),
+                "expected error for timestamp {:?}",
+                bad
+            );
+        }
+        // i64::MAX and i64::MIN seconds overflow chrono::TimeDelta / NaiveDateTime
+        for extreme in [i64::MAX, i64::MIN, i64::MAX / 2, i64::MIN / 2] {
+            let b64 = base64_engine::STANDARD.encode(extreme.to_le_bytes());
+            let xml = format!("<Test>{b64}</Test>");
+            assert!(
+                quick_xml::de::from_str::<Test<Timestamp>>(&xml).is_err(),
+                "expected error for overflow timestamp {}",
+                extreme
+            );
+        }
     }
 }

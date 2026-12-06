@@ -136,7 +136,7 @@ test("701: the page's element in fullscreen: the host goes inside it and only it
   await fullscreen(second);
   assert.equal(p.host.parentNode, second, "inside the fullscreen element");
   assert.equal(top(tl), p.host, "and on top of it");
-  assert.equal(p.controller.overlay.layer.fullscreen, second);
+  assert.equal(p.controller.overlay.layer!.fullscreen, second);
   assert.deepEqual(ids(p), ["u2", "p2"]);
   assert.equal(drawnForUser(p.host, null, second), true);
   // Its icon works, the one of a field outside does nothing.
@@ -149,7 +149,7 @@ test("701: the page's element in fullscreen: the host goes inside it and only it
   assert.equal(p.host.parentNode, p.doc.documentElement, "back under <html>");
   assert.equal(top(tl), p.host);
   assert.deepEqual(shown(p), [true, true, true, true]);
-  assert.equal(p.controller.overlay.layer.fullscreen, null);
+  assert.equal(p.controller.overlay.layer!.fullscreen, null);
 });
 
 test("701: the prefixed webkitRequestFullscreen() moves the host too", async () => {
@@ -175,7 +175,7 @@ test("701: an element that cannot hold the host (<video>): no overlay at all unt
   const video = p.doc.createElement("video");
   p.doc.body.appendChild(video);
   await fullscreen(video);
-  assert.equal(p.controller.overlay.layer.blocked, true);
+  assert.equal(p.controller.overlay.layer!.blocked, true);
   assert.equal(p.host.matches(":popover-open"), false, "our host is closed");
   assert.deepEqual(shown(p), [false, false], "no icon");
   assert.ok(!tl.order.includes(p.host));
@@ -185,7 +185,7 @@ test("701: an element that cannot hold the host (<video>): no overlay at all unt
   assert.equal(p.menu, null);
   // The page showing a popover meanwhile does not bring the host back.
   await exitFullscreen(p);
-  assert.equal(p.controller.overlay.layer.blocked, false);
+  assert.equal(p.controller.overlay.layer!.blocked, false);
   assert.equal(p.host.matches(":popover-open"), true, "back");
   assert.equal(top(tl), p.host);
   assert.deepEqual(shown(p), [true, true]);
@@ -304,17 +304,17 @@ test("701: fullscreen and a modal dialog open together: the dialog wins (questio
   await until(() => p.controller.overlay.iconStates.length === 4, "4 fields");
   await fullscreen(second);
   assert.equal(p.host.parentNode, dialog);
-  assert.equal(p.controller.overlay.layer.scope, dialog);
+  assert.equal(p.controller.overlay.layer!.scope, dialog);
   assert.deepEqual(ids(p), ["u2", "p2"]);
   assert.equal(top(tl), p.host);
   await exitFullscreen(p);
   // A part of the dialog in fullscreen: the host goes into it, only its icons stay.
   await fullscreen(inside);
   assert.equal(p.host.parentNode, inside);
-  assert.equal(p.controller.overlay.layer.scope, inside);
-  assert.equal(p.controller.overlay.layer.modal, null);
+  assert.equal(p.controller.overlay.layer!.scope, inside);
+  assert.equal(p.controller.overlay.layer!.modal, null);
   assert.deepEqual(ids(p), ["u2", "p2"]);
-  assert.equal(drawnForUser(p.host, p.controller.overlay.layer.modal, p.controller.overlay.layer.fullscreen), true);
+  assert.equal(drawnForUser(p.host, p.controller.overlay.layer!.modal, p.controller.overlay.layer!.fullscreen), true);
   await exitFullscreen(p);
   assert.equal(p.host.parentNode, dialog, "back in the dialog");
   // The dialog itself in fullscreen: the dialog.
@@ -338,10 +338,10 @@ test("701: a video in fullscreen inside a modal dialog: no overlay (the dialog's
   await until(() => p.host.parentNode === dialog, "inside");
   await until(() => p.controller.overlay.iconStates.length === 4, "4 fields");
   await fullscreen(video);
-  assert.equal(p.controller.overlay.layer.blocked, true);
+  assert.equal(p.controller.overlay.layer!.blocked, true);
   assert.deepEqual(shown(p), [false, false, false, false]);
   await exitFullscreen(p);
-  assert.equal(p.controller.overlay.layer.blocked, false);
+  assert.equal(p.controller.overlay.layer!.blocked, false);
   assert.deepEqual(ids(p), ["u2", "p2"]);
 });
 
@@ -351,4 +351,18 @@ test("701: a fill from the popup during fullscreen takes the group inside the fu
   assert.deepEqual(await p.controller.onCommand({ kind: "aegis.fill", entry: ENTRY }), { state: "ok" });
   assert.equal(filled(p, "#u2") && filled(p, "#p2"), true);
   assert.equal(filled(p, "#u") || filled(p, "#p"), false);
+});
+
+test("EXT-D15.6: an inert focused field outside an open modal dialog is ignored by popup fill", async () => {
+  const { p } = await open("classic-form.html", pageAndDialog);
+  const dialog = p.doc.querySelector("#dlg") as HTMLDialogElement;
+  p.field("#u").focus();
+  dialog.showModal();
+  await until(() => p.host.parentNode === dialog, "inside");
+  await until(() => p.controller.overlay.iconStates.length === 4, "4 fields");
+  // Even if jsdom leaves activeElement on the inert #u outside the dialog, fill must target #u2/#p2 inside the dialog.
+  assert.equal(p.doc.activeElement, p.field("#u"));
+  assert.deepEqual(await p.controller.onCommand({ kind: "aegis.fill", entry: ENTRY }), { state: "ok" });
+  assert.equal(filled(p, "#u2") && filled(p, "#p2"), true, "dialog fields filled");
+  assert.equal(filled(p, "#u") || filled(p, "#p"), false, "inert focused field outside dialog not filled");
 });

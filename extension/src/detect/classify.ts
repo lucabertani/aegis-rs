@@ -11,6 +11,7 @@
 // usually its confirmation). Excluded altogether: search, newsletter, one-time codes, hidden or
 // disabled fields.
 
+import { isFillableInput } from "./collect.ts";
 import {
   CURRENT_PASSWORD,
   LOGIN_BUTTON,
@@ -18,7 +19,6 @@ import {
   NEWSLETTER,
   NEW_PASSWORD,
   NOT_OTP,
-  OTHER_DATA,
   OTP,
   OTP_CONTEXT,
   OTP_STRONG,
@@ -27,10 +27,14 @@ import {
   SUBSCRIBE_BUTTON,
   USERNAME_STRONG,
   USERNAME_WEAK,
-  describe,
-  hasToken,
-  labelText,
-  tokens,
+  describeParts,
+  fromSegments,
+  hasExactToken,
+  hasOtherData,
+  hasTokenized,
+  labelParts,
+  tokenizeSegments,
+  type Tokenized,
 } from "./signals.ts";
 import { isUsable, isVisible } from "./visibility.ts";
 
@@ -74,6 +78,8 @@ export interface Classified {
   logins: LoginGroup[];
   forms: PasswordForm[];
   otps: OtpGroup[];
+  /** Fillable inputs that were invisible during this scan (for ancestor watching). */
+  invisible: HTMLInputElement[];
 }
 
 export interface ClassifyOptions {
@@ -94,16 +100,93 @@ const BAD_AUTOCOMPLETE = new Set([
   "organization", "cc-number", "cc-name", "cc-exp", "cc-csc", "bday", "sex", "url", "transaction-amount", "nickname",
 ]);
 
+const NAME_ID_ATTRS = ["name", "id"] as const;
+const OWN_EXTRA_ATTRS = ["placeholder", "aria-label", "formcontrolname"] as const;
+const DESC_EXTRA_ATTRS = ["class", "data-testid", "data-test"] as const;
+const CONTAINER_ATTRS = ["id", "class", "name", "action", "aria-label", "data-testid", "role"] as const;
+
 interface Info {
   el: HTMLInputElement;
   order: number;
+  type: string;
   chain: Element[];
   isPassword: boolean;
+  isPasswordOtp: boolean;
   isText: boolean;
-  visible: boolean;
   usable: boolean;
   auto: string[];
-  desc: string;
+  desc: Tokenized;
+  own: Tokenized;
+  nameId: Tokenized;
+}
+
+class ScanCache {
+  private readonly containers = new Map<Info, Element | null>();
+  private readonly containerToks = new Map<Element, Tokenized>();
+  private readonly otpContextToks = new Map<Element, Tokenized>();
+  private readonly buttonToks = new Map<Element, Tokenized[]>();
+  readonly distractorNoPw = new Map<Info, boolean>();
+  readonly distractorWithPw = new Map<Info, boolean>();
+
+  container(i: Info): Element | null {
+    if (this.containers.has(i)) return this.containers.get(i)!;
+    let c: Element | null;
+    if (i.el.form) {
+      c = i.el.form;
+    } else {
+      c = null;
+      const limit = Math.min(i.chain.length, NEAR_LEVELS);
+      for (let k = 0; k < limit; k++) {
+        const a = i.chain[k]!;
+        if (a.matches("form, [role=form], [role=search], dialog, section, main, fieldset")) {
+          c = a;
+          break;
+        }
+      }
+      if (!c) c = i.chain[1] ?? i.chain[0] ?? null; // the grandparent: the field's own "row" and its block
+    }
+    this.containers.set(i, c);
+    return c;
+  }
+
+  containerTok(c: Element): Tokenized {
+    let tok = this.containerToks.get(c);
+    if (!tok) {
+      tok = tokenizeSegments(describeParts(c, CONTAINER_ATTRS));
+      this.containerToks.set(c, tok);
+    }
+    return tok;
+  }
+
+  otpContextTok(c: Element): Tokenized {
+    let tok = this.otpContextToks.get(c);
+    if (!tok) {
+      const parts = describeParts(c, CONTAINER_ATTRS);
+      const text = limitedText(c, 300);
+      if (text) parts.push(text);
+      tok = tokenizeSegments(parts);
+      this.otpContextToks.set(c, tok);
+    }
+    return tok;
+  }
+
+  buttons(c: Element): Tokenized[] {
+    let list = this.buttonToks.get(c);
+    if (!list) {
+      list = [];
+      const nodes = c.querySelectorAll("button, input[type=submit], input[type=button], [role=button]");
+      const limit = Math.min(nodes.length, 8);
+      for (let k = 0; k < limit; k++) {
+        const b = nodes[k]!;
+        const text = b.localName === "input" ? (b as HTMLInputElement).value : (b.textContent ?? "").trim().slice(0, 40);
+        if (text) list.push(tokenizeSegments([text]));
+        const aria = b.getAttribute("aria-label");
+        if (aria) list.push(tokenizeSegments([aria]));
+      }
+      this.buttonToks.set(c, list);
+    }
+    return list;
+  }
 }
 
 function composedParent(el: Element): Element | null {
@@ -118,66 +201,83 @@ function chainOf(el: Element): Element[] {
   return out;
 }
 
-/** Levels up from each element to the first shared ancestor, or null if farther than `NEAR_LEVELS`. */
+/** True when `a` and `b` share a `<form>` or a composed ancestor within `NEAR_LEVELS`. */
 function near(a: Info, b: Info): boolean {
   if (a.el.form || b.el.form) return a.el.form === b.el.form;
-  const inB = new Map<Element, number>();
-  b.chain.forEach((x, i) => inB.set(x, i + 1));
-  for (let i = 0; i < a.chain.length && i < NEAR_LEVELS; i++) {
-    const j = inB.get(a.chain[i]!);
-    if (j !== undefined) return j <= NEAR_LEVELS;
+  const aLen = Math.min(a.chain.length, NEAR_LEVELS);
+  const bLen = Math.min(b.chain.length, NEAR_LEVELS);
+  for (let i = 0; i < aLen; i++) {
+    const anc = a.chain[i]!;
+    for (let j = 0; j < bLen; j++) {
+      if (b.chain[j] === anc) return true;
+    }
   }
   return false;
 }
 
-function inspect(el: HTMLInputElement, order: number, known: WeakSet<Element> | undefined): Info {
+/** Reads at most `maxChars` of visible text from `el` without serializing the entire subtree. */
+function limitedText(el: Element, maxChars = 300): string {
+  const doc = el.ownerDocument;
+  const showText = doc.defaultView?.NodeFilter?.SHOW_TEXT ?? 4;
+  const walker = doc.createTreeWalker(el, showText);
+  let out = "";
+  let node: Node | null;
+  while ((node = walker.nextNode()) !== null) {
+    const parentTag = node.parentElement?.localName;
+    if (parentTag === "script" || parentTag === "style") continue;
+    const chunk = node.nodeValue;
+    if (!chunk) continue;
+    const remaining = maxChars - out.length;
+    if (chunk.length >= remaining) {
+      out += chunk.slice(0, remaining);
+      break;
+    }
+    out += chunk;
+  }
+  return out;
+}
+
+/** Builds `Info` for a fillable, already-verified-visible input. */
+function inspectVisible(el: HTMLInputElement, order: number, known: WeakSet<Element> | undefined): Info {
   const type = (el.getAttribute("type") ?? "").trim().toLowerCase();
   const auto = (el.getAttribute("autocomplete") ?? "").toLowerCase().split(/\s+/).filter(Boolean);
-  // A "password" field that asks for a one-time code is a code field, not a password (step 6.7).
-  const isPassword = (type === "password" && !auto.includes("one-time-code")) || (known?.has(el) === true && (type === "text" || type === ""));
+  const nameIdTok = tokenizeSegments(describeParts(el, NAME_ID_ATTRS));
+  const ownExtraParts = describeParts(el, OWN_EXTRA_ATTRS);
+  for (const lp of labelParts(el)) ownExtraParts.push(lp);
+  const ownExtraTok = tokenizeSegments(ownExtraParts);
+  const descExtraTok = tokenizeSegments(describeParts(el, DESC_EXTRA_ATTRS));
+  const ownSegs = ownExtraTok.segments.length > 0 ? [...nameIdTok.segments, ...ownExtraTok.segments] : nameIdTok.segments;
+  const own = ownSegs === nameIdTok.segments ? nameIdTok : fromSegments(ownSegs);
+  const desc = descExtraTok.segments.length > 0 ? fromSegments([...ownSegs, ...descExtraTok.segments]) : own;
+
+  // A "password" field asking for a one-time code is a code field, not a login password (step 6.7, EXT-D09).
+  // Require `one-time-code` OR a strong OTP name without `NOT_OTP` so static PINs/access codes stay passwords.
+  const isPasswordOtp =
+    type === "password" &&
+    (auto.includes("one-time-code") || (hasTokenized(own, OTP_STRONG) && !hasTokenized(own, NOT_OTP)));
+  const isPassword =
+    (type === "password" && !isPasswordOtp) ||
+    (known?.has(el) === true && (type === "text" || type === ""));
   const isText = !isPassword && TEXT_TYPES.has(type);
-  const visible = isVisible(el);
   return {
     el,
     order,
+    type,
     chain: chainOf(el),
     isPassword,
+    isPasswordOtp,
     isText,
-    visible,
-    usable: visible && isUsable(el),
+    usable: isUsable(el),
     auto,
-    desc: `${describe(el)} ${labelText(el)}`,
+    desc,
+    own,
+    nameId: nameIdTok,
   };
 }
 
 function isNewPasswordField(i: Info): boolean {
   if (i.auto.includes("new-password")) return true;
-  const own = describe(i.el, ["name", "id", "placeholder", "aria-label", "formcontrolname"]) + " " + labelText(i.el);
-  return hasToken(own, NEW_PASSWORD);
-}
-
-/** The element whose attributes describe the block the field lives in. */
-function container(i: Info): Element | null {
-  if (i.el.form) return i.el.form;
-  for (const a of i.chain.slice(0, NEAR_LEVELS)) {
-    if (a.matches("form, [role=form], [role=search], dialog, section, main, fieldset")) return a;
-  }
-  return i.chain[1] ?? i.chain[0] ?? null; // the grandparent: the field's own "row" and its block
-}
-
-function containerText(c: Element | null): string {
-  if (!c) return "";
-  return `${describe(c, ["id", "class", "name", "action", "aria-label", "data-testid", "role"])}`;
-}
-
-function buttonsOf(c: Element | null): string[] {
-  if (!c) return [];
-  const out: string[] = [];
-  for (const b of Array.from(c.querySelectorAll("button, input[type=submit], input[type=button], [role=button]")).slice(0, 8)) {
-    out.push(b.localName === "input" ? (b as HTMLInputElement).value : (b.textContent ?? "").trim().slice(0, 40));
-    out.push(b.getAttribute("aria-label") ?? "");
-  }
-  return out;
+  return hasTokenized(i.own, NEW_PASSWORD);
 }
 
 /**
@@ -187,43 +287,57 @@ function buttonsOf(c: Element | null): string[] {
  */
 function namedUsername(i: Info): boolean {
   if (i.auto.includes("username")) return true;
-  const own = describe(i.el, ["name", "id"]);
-  return hasToken(own, USERNAME_STRONG) && !hasToken(own, OTHER_DATA);
+  return hasTokenized(i.nameId, USERNAME_STRONG) && !hasOtherData(i.nameId, i.type === "email");
 }
 
 /** Hard reasons why a text field is not a username: search, newsletter, OTP, other data. */
-function isDistractor(i: Info, c: Element | null, signup = false): boolean {
-  const type = (i.el.getAttribute("type") ?? "").toLowerCase();
-  if (type === "search") return true;
+function isDistractor(i: Info, cache: ScanCache, hasPassword = false): boolean {
+  const map = hasPassword ? cache.distractorWithPw : cache.distractorNoPw;
+  const cached = map.get(i);
+  if (cached !== undefined) return cached;
+  const res = computeDistractor(i, cache, hasPassword);
+  map.set(i, res);
+  return res;
+}
+
+function computeDistractor(i: Info, cache: ScanCache, hasPassword: boolean): boolean {
+  if (i.type === "search") return true;
   if (i.auto.some((a) => BAD_AUTOCOMPLETE.has(a) || a.startsWith("cc-"))) return true;
+  const c = cache.container(i);
   if (i.el.closest("[role=search]") || c?.matches("[role=search]")) return true;
-  if (hasToken(i.desc, SEARCH) || hasToken(i.desc, OTP) || hasToken(i.desc, NEWSLETTER)) return true;
-  if (hasToken(i.desc, OTHER_DATA) && !namedUsername(i)) return true;
+  if (hasTokenized(i.desc, SEARCH) || hasTokenized(i.desc, OTP)) return true;
+  if (!hasPassword && hasTokenized(i.desc, NEWSLETTER)) return true;
+  if (hasOtherData(i.desc, i.type === "email") && !namedUsername(i)) return true;
   const mode = (i.el.getAttribute("inputmode") ?? "").toLowerCase();
   const max = Number(i.el.getAttribute("maxlength") ?? "");
   if ((mode === "numeric" || i.el.getAttribute("pattern")?.startsWith("[0-9]")) && max > 0 && max <= 8) return true;
-  const ctx = containerText(c) + " " + containerText(i.chain[0] ?? null);
-  if (hasToken(ctx, SEARCH) || (!signup && hasToken(ctx, NEWSLETTER))) return true;
-  if (!signup) for (const b of buttonsOf(c)) if (hasToken(b, SUBSCRIBE_BUTTON)) return true;
+  const cTok = c ? cache.containerTok(c) : null;
+  const p = i.chain[0] ?? null;
+  const pTok = p && p !== c ? cache.containerTok(p) : null;
+  if ((cTok && hasTokenized(cTok, SEARCH)) || (pTok && hasTokenized(pTok, SEARCH))) return true;
+  if (!hasPassword && ((cTok && hasTokenized(cTok, NEWSLETTER)) || (pTok && hasTokenized(pTok, NEWSLETTER)))) return true;
+  if (!hasPassword && c) {
+    for (const b of cache.buttons(c)) if (hasTokenized(b, SUBSCRIBE_BUTTON)) return true;
+  }
   return false;
 }
 
 function usernameScore(i: Info): number {
   let s = 0;
   if (i.auto.includes("username")) s += 3;
-  if (hasToken(i.desc, USERNAME_STRONG)) s += 2;
-  else if (hasToken(i.desc, USERNAME_WEAK)) s += 1;
+  if (hasTokenized(i.desc, USERNAME_STRONG)) s += 2;
+  else if (hasTokenized(i.desc, USERNAME_WEAK)) s += 1;
   return s; // type=email alone proves nothing: newsletters and contact forms use it too
 }
 
 /** The best username candidate before `password` in the same form or block, or null. */
-function pickUsername(password: Info, texts: readonly Info[], claimed: ReadonlySet<HTMLInputElement>, signup = false): Info | null {
+function pickUsername(password: Info, texts: readonly Info[], claimed: ReadonlySet<HTMLInputElement>, cache: ScanCache): Info | null {
   let best: Info | null = null;
   let bestScore = -1;
   for (const t of texts) {
     if (t.order > password.order || claimed.has(t.el) || !near(t, password)) continue;
-    const c = container(t);
-    if (isDistractor(t, c, signup)) continue;
+    // A form/block that already has a visible password is not a newsletter, so skip newsletter/subscribe checks.
+    if (isDistractor(t, cache, true)) continue;
     const score = usernameScore(t);
     if (score > bestScore || (score === bestScore && best !== null && t.order > best.order)) {
       best = t;
@@ -235,12 +349,11 @@ function pickUsername(password: Info, texts: readonly Info[], claimed: ReadonlyS
 
 function isCurrentPasswordField(i: Info): boolean {
   if (i.auto.includes("current-password")) return true;
-  const own = describe(i.el, ["name", "id", "placeholder", "aria-label", "formcontrolname"]) + " " + labelText(i.el);
-  return hasToken(own, CURRENT_PASSWORD) && !hasToken(own, NEW_PASSWORD);
+  return hasTokenized(i.own, CURRENT_PASSWORD) && !hasTokenized(i.own, NEW_PASSWORD);
 }
 
 /** What a cluster of one to three usable password fields is, or null when it is none of the known shapes. */
-function passwordForm(members: readonly Info[], texts: readonly Info[], claimed: Set<HTMLInputElement>): PasswordForm | null {
+function passwordForm(members: readonly Info[], texts: readonly Info[], claimed: Set<HTMLInputElement>, cache: ScanCache): PasswordForm | null {
   const m = members.filter((i) => i.usable).sort((a, b) => a.order - b.order);
   const first = m[0];
   if (!first || m.length > 3) return null;
@@ -257,7 +370,7 @@ function passwordForm(members: readonly Info[], texts: readonly Info[], claimed:
       confirm = m[1]!;
     }
   }
-  const user = pickUsername(first, texts, claimed, true); // a "Sign up" button is what a registration has
+  const user = pickUsername(first, texts, claimed, cache);
   if (user) claimed.add(user.el);
   // A lone new password with no username around is a reset page: it changes a password already saved.
   const kind = current !== null || (m.length === 1 && user === null) ? "change" : "register";
@@ -277,88 +390,129 @@ const OTP_MAX_BOXES = 8;
 const OTP_MIN_SCORE = 2;
 const DIGITS_PLACEHOLDER = /^[0-9\u2022\u00b7*\s-]{4,10}$/;
 
-function ownText(i: Info): string {
-  return describe(i.el, ["name", "id", "placeholder", "aria-label", "formcontrolname"]) + " " + labelText(i.el);
-}
-
-function hasDigitHint(el: HTMLInputElement): boolean {
+function hasDigitHint(el: HTMLInputElement, type: string): boolean {
   const mode = (el.getAttribute("inputmode") ?? "").toLowerCase();
   const pattern = el.getAttribute("pattern") ?? "";
-  return mode === "numeric" || (el.getAttribute("type") ?? "").toLowerCase() === "number" || /^(\[0-9\]|\\d)/.test(pattern);
+  return mode === "numeric" || type === "number" || /^(\[0-9\]|\\d)/.test(pattern);
 }
 
 /** Could hold a code at all: usable, free, text-like (or a "password" asking for a one-time code), not SMS, phone, card... */
 function otpCandidate(i: Info, claimed: ReadonlySet<HTMLInputElement>): boolean {
   if (claimed.has(i.el) || !i.usable) return false;
-  const type = (i.el.getAttribute("type") ?? "").trim().toLowerCase();
-  if (type === "password") return i.auto.includes("one-time-code");
-  if (type !== "number" && !TEXT_TYPES.has(type)) return false;
+  if (i.type === "password") return i.isPasswordOtp;
+  if (i.type !== "number" && !TEXT_TYPES.has(i.type)) return false;
   const otherData = i.auto.some((a) => a !== "one-time-code" && (BAD_AUTOCOMPLETE.has(a) || a.startsWith("cc-") || a.startsWith("tel") || a === "email" || a === "username"));
   if (otherData || i.el.closest("[role=search]")) return false;
-  const own = ownText(i);
-  return !hasToken(own, NOT_OTP) && !hasToken(own, SEARCH) && !hasToken(own, NEWSLETTER);
+  return !hasTokenized(i.own, NOT_OTP) && !hasTokenized(i.own, SEARCH) && !hasTokenized(i.own, NEWSLETTER);
 }
 
-function otpScore(i: Info, c: Element | null): number {
+function otpScore(i: Info, cache: ScanCache): number {
   let score = 0;
   let named = false;
   if (i.auto.includes("one-time-code")) {
     score += 3;
     named = true;
   }
-  const own = ownText(i);
-  if (hasToken(own, OTP_STRONG)) {
+  if (hasTokenized(i.own, OTP_STRONG)) {
     score += 3;
     named = true;
   } else {
-    const weak = new Set(tokens(own).filter((t) => OTP_WEAK.has(t)));
-    if (weak.size > 0) {
-      score += Math.min(weak.size, 2);
+    let weakCount = 0;
+    for (const t of i.own.tokenSet) {
+      if (OTP_WEAK.has(t)) {
+        weakCount++;
+        if (weakCount >= 2) break;
+      }
+    }
+    if (weakCount > 0) {
+      score += weakCount;
       named = true;
     }
   }
-  if (hasDigitHint(i.el)) score += 1;
+  if (hasDigitHint(i.el, i.type)) score += 1;
   const max = i.el.maxLength;
   if (max >= OTP_MIN_BOXES && max <= OTP_MAX_BOXES) score += 1;
   if (DIGITS_PLACEHOLDER.test(i.el.getAttribute("placeholder") ?? "")) score += 1;
-  const around = c ? `${containerText(c)} ${(c.textContent ?? "").slice(0, 300)}` : "";
-  if (hasToken(around, OTP_CONTEXT)) {
+  const c = cache.container(i);
+  if (c && hasTokenized(cache.otpContextTok(c), OTP_CONTEXT)) {
     score += 1;
     named = true;
   }
   return named ? score : 0; // digits and a length alone do not make a code field
 }
 
+function isRelaxedOtpBox(i: Info): boolean {
+  const max = i.el.maxLength;
+  if (max === 1) return true;
+  if (max > 1 && max <= OTP_MAX_BOXES) return true;
+  if (max !== -1) return false;
+  return (
+    hasDigitHint(i.el, i.type) ||
+    i.auto.includes("one-time-code") ||
+    hasTokenized(i.own, OTP_STRONG) ||
+    hasExactToken(i.own, OTP_WEAK)
+  );
+}
+
 /** Rows of 6 to 8 one-digit boxes next to each other, and the single fields that look like a code field. */
-function findOtp(infos: readonly Info[], claimed: ReadonlySet<HTMLInputElement>): OtpGroup[] {
-  const groups: OtpGroup[] = [];
+function findOtp(infos: readonly Info[], claimed: ReadonlySet<HTMLInputElement>, cache: ScanCache): OtpGroup[] {
+  const groups: { order: number; group: OtpGroup }[] = [];
   const used = new Set<HTMLInputElement>();
+
+  // Pass 1: strict rows of 6..8 one-character boxes (`maxlength="1"`).
   let row: Info[] = [];
-  const flush = (): void => {
-    const hint = row.some((i) => i.auto.includes("one-time-code") || hasDigitHint(i.el) || hasToken(ownText(i), OTP_STRONG) || tokens(ownText(i)).some((t) => OTP_WEAK.has(t)));
+  const flushStrict = (): void => {
+    const hint = row.some((i) => i.auto.includes("one-time-code") || hasDigitHint(i.el, i.type) || hasTokenized(i.own, OTP_STRONG) || hasExactToken(i.own, OTP_WEAK));
     if (row.length >= OTP_MIN_BOXES && row.length <= OTP_MAX_BOXES && (row.length === OTP_MIN_BOXES || hint)) {
-      groups.push({ fields: row.map((i) => i.el), form: row[0]!.el.form });
+      groups.push({ order: row[0]!.order, group: { fields: row.map((i) => i.el), form: row[0]!.el.form } });
       for (const i of row) used.add(i.el);
     }
     row = [];
   };
   for (const i of infos) {
-    if (!i.visible) continue; // a hidden field between the boxes does not break the row
     const box = otpCandidate(i, claimed) && i.el.maxLength === 1;
     if (box && (row.length === 0 || near(row[0]!, i))) {
       row.push(i);
       continue;
     }
-    flush();
+    flushStrict();
     if (box) row = [i];
   }
-  flush();
+  flushStrict();
+
+  // Pass 2 (D15.1): multi-box OTP widgets without `maxlength="1"` (e.g. `maxlength="6"` on first box
+  // for paste support, or `type="number"` without `maxlength`), ONLY with an explicit OTP signal.
+  row = [];
+  const flushRelaxed = (): void => {
+    if (row.length >= OTP_MIN_BOXES && row.length <= OTP_MAX_BOXES) {
+      const c = cache.container(row[0]!);
+      const explicitSignal =
+        row.some((i) => i.auto.includes("one-time-code") || hasTokenized(i.own, OTP_STRONG)) ||
+        (c !== null && hasTokenized(cache.otpContextTok(c), OTP_CONTEXT));
+      if (explicitSignal) {
+        groups.push({ order: row[0]!.order, group: { fields: row.map((i) => i.el), form: row[0]!.el.form } });
+        for (const i of row) used.add(i.el);
+      }
+    }
+    row = [];
+  };
+  for (const i of infos) {
+    const box = !used.has(i.el) && otpCandidate(i, claimed) && isRelaxedOtpBox(i);
+    if (box && (row.length === 0 || near(row[0]!, i))) {
+      row.push(i);
+      continue;
+    }
+    flushRelaxed();
+    if (box) row = [i];
+  }
+  flushRelaxed();
+
+  // Pass 3: single-field OTP inputs.
   for (const i of infos) {
     if (used.has(i.el) || !otpCandidate(i, claimed)) continue;
-    if (otpScore(i, container(i)) >= OTP_MIN_SCORE) groups.push({ fields: [i.el], form: i.el.form });
+    if (otpScore(i, cache) >= OTP_MIN_SCORE) groups.push({ order: i.order, group: { fields: [i.el], form: i.el.form } });
   }
-  const at = (g: OtpGroup): number => infos.findIndex((i) => i.el === g.fields[0]);
-  return groups.sort((a, b) => at(a) - at(b));
+  return groups.sort((a, b) => a.order - b.order).map((g) => g.group);
 }
 
 export function classify(inputs: readonly HTMLInputElement[], opts: ClassifyOptions = {}): LoginGroup[] {
@@ -366,11 +520,22 @@ export function classify(inputs: readonly HTMLInputElement[], opts: ClassifyOpti
 }
 
 export function classifyAll(inputs: readonly HTMLInputElement[], opts: ClassifyOptions = {}): Classified {
-  const infos = inputs.map((el, n) => inspect(el, n, opts.knownPasswords));
-  const passwords = infos.filter((i) => i.isPassword && i.visible);
+  const infos: Info[] = [];
+  const invisible: HTMLInputElement[] = [];
+  for (let n = 0; n < inputs.length; n++) {
+    const el = inputs[n]!;
+    if (!isFillableInput(el)) continue;
+    if (!isVisible(el)) {
+      invisible.push(el);
+      continue;
+    }
+    infos.push(inspectVisible(el, n, opts.knownPasswords));
+  }
+
+  const cache = new ScanCache();
+  const passwords = infos.filter((i) => i.isPassword);
   const groups: LoginGroup[] = [];
   const forms: PasswordForm[] = [];
-  let otps: OtpGroup[] = [];
 
   // 1. Cluster the visible passwords: same form, or close together outside a form.
   const parent = passwords.map((_, n) => n);
@@ -383,7 +548,9 @@ export function classifyAll(inputs: readonly HTMLInputElement[], opts: ClassifyO
   const clusters = new Map<number, Info[]>();
   passwords.forEach((p, n) => {
     const r = find(n);
-    clusters.set(r, [...(clusters.get(r) ?? []), p]);
+    const list = clusters.get(r);
+    if (list) list.push(p);
+    else clusters.set(r, [p]);
   });
 
   const claimed = new Set<HTMLInputElement>();
@@ -393,14 +560,14 @@ export function classifyAll(inputs: readonly HTMLInputElement[], opts: ClassifyO
     const only = members.length === 1 ? members[0]! : null;
     if (!only || isNewPasswordField(only)) {
       // Registration or change of password: not a login, but reported (step 6.6).
-      const form = passwordForm(members, texts, claimed);
+      const form = passwordForm(members, texts, claimed, cache);
       if (form) forms.push(form);
       continue;
     }
     if (!only.usable) continue;
 
     // 2. The username: best text field before the password, in the same form or block.
-    const best = pickUsername(only, texts, claimed);
+    const best = pickUsername(only, texts, claimed, cache);
     if (best) claimed.add(best.el);
     groups.push({
       step: best ? "single" : "second",
@@ -411,26 +578,26 @@ export function classifyAll(inputs: readonly HTMLInputElement[], opts: ClassifyO
   }
 
   // 3. Code fields of a second factor (step 6.7), before the first-step test: a code is no username.
-  otps = findOtp(infos, claimed);
+  const otps = findOtp(infos, claimed, cache);
   const codes = new Set(otps.flatMap((g) => g.fields));
 
   // 4. First step of a two-step login: a lone text field, no password around, with login signals.
-  for (const t of texts) {
-    if (claimed.has(t.el) || codes.has(t.el)) continue;
+  const pathnameTok = opts.pathname ? tokenizeSegments([opts.pathname]) : null;
+  const candidateTexts = texts.filter((t) => !claimed.has(t.el) && !codes.has(t.el) && !isDistractor(t, cache, false));
+  for (const t of candidateTexts) {
+    if (claimed.has(t.el)) continue;
     if (passwords.some((p) => near(t, p))) continue; // belongs to a registration/change form
-    const c = container(t);
-    if (isDistractor(t, c)) continue;
     // More than one fillable text field in the block: a data form, not a lone identifier step.
-    const others = texts.filter((o) => o !== t && !claimed.has(o.el) && !codes.has(o.el) && near(o, t) && !isDistractor(o, container(o)));
-    if (others.length > 0) continue;
+    if (candidateTexts.some((o) => o !== t && !claimed.has(o.el) && near(o, t))) continue;
+    const c = cache.container(t);
     let score = usernameScore(t);
-    if (hasToken(containerText(c), LOGIN_CONTEXT)) score += 1;
-    if (buttonsOf(c).some((b) => tokens(b).some((w) => LOGIN_BUTTON.has(w)))) score += 1;
-    if (opts.pathname && hasToken(opts.pathname, LOGIN_CONTEXT)) score += 1;
+    if (c && hasTokenized(cache.containerTok(c), LOGIN_CONTEXT)) score += 1;
+    if (c && cache.buttons(c).some((b) => hasExactToken(b, LOGIN_BUTTON))) score += 1;
+    if (pathnameTok && hasTokenized(pathnameTok, LOGIN_CONTEXT)) score += 1;
     if (score < FIRST_STEP_MIN_SCORE) continue;
     claimed.add(t.el);
     groups.push({ step: "first", username: t.el, password: null, form: t.el.form });
   }
 
-  return { logins: groups, forms, otps };
+  return { logins: groups, forms, otps, invisible };
 }

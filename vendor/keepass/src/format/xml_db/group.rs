@@ -163,7 +163,7 @@ impl Group {
         let custom_data: Option<crate::format::xml_db::meta::CustomData> = if source.custom_data.is_empty() {
             None
         } else {
-            Some(source.custom_data.clone().into())
+            Some(crate::format::xml_db::meta::CustomData::from(&source.custom_data))
         };
 
         let (icon_id, custom_icon_uuid) = match source.icon {

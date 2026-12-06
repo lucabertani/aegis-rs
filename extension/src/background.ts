@@ -9,9 +9,10 @@ import { indexedDbStore, pairingStorage } from "./pairing-store.ts";
 import { keyStoreNever, NEVER_RECORD } from "./never.ts";
 import { Passkeys } from "./passkeys.ts";
 import { POPUP_CHANGED } from "./popup-protocol.ts";
-import { PopupService, fromExtensionPage, type PairingWatch } from "./popup-service.ts";
+import { PopupService, fromExtensionPage, type PairingError, type PairingWatch } from "./popup-service.ts";
 import { sessionOnce } from "./once.ts";
 import { sessionRemembered } from "./remembered.ts";
+import { RemoteError } from "./wire.ts";
 
 const PAIRING_NAMES = { firefox: "Firefox", chrome: "Chrome", edge: "Edge" } as const;
 
@@ -28,12 +29,18 @@ let appState: AppState = "error";
 
 /** The code of an association waiting for the user in the app (null when none): the popup shows it. */
 let pairingCode: string | null = null;
+/** Terminal outcome of the last pairing attempt, held until an explicit retry or popup close (EXT-B01). */
+let lastPairingError: PairingError | null = null;
 const pairingListeners = new Set<(code: string | null) => void>();
 const pairing: PairingWatch = {
   current: () => pairingCode,
   subscribe(listener) {
     pairingListeners.add(listener);
     return () => void pairingListeners.delete(listener);
+  },
+  lastError: () => lastPairingError,
+  clearError: () => {
+    lastPairingError = null;
   },
 };
 
@@ -43,41 +50,53 @@ function popupChanged(): void {
 }
 
 function connection(): Promise<Connection> {
-  current ??= Connection.open({
-    connect: () => chrome.runtime.connectNative(HOST_NAME) as unknown as NativePort,
-    storage: pairingStore,
-    browser: __AEGIS_BROWSER__,
-    extension: __AEGIS_VERSION__,
-    pairingName: PAIRING_NAMES[__AEGIS_BROWSER__],
-    // The pairing confirmation code, to compare with the app's approval window: the popup shows it.
-    onPairingCode: (code) => {
-      pairingCode = code;
-      for (const listener of [...pairingListeners]) listener(code);
-      if (code === null) popupChanged();
-    },
-    onEvent: (event) => {
-      console.log("[aegis] event", event.type);
-      gateway.onAppEvent(event);
-      popupChanged();
-    },
-    onClose: (reason) => {
-      console.log("[aegis] connection closed:", reason?.message);
-      current = null;
-      appState = "error";
-      popupChanged();
-    },
-  }).then(
-    (opened) => {
-      appState = appStateAfter(null);
-      return opened;
-    },
-    (e: unknown) => {
-      // The next call opens a new connection: an app started in the meantime is found then.
-      current = null;
-      appState = appStateAfter(e);
-      throw e;
-    },
-  );
+  if (!current) {
+    let hadPairingCode = false;
+    const pending = Connection.open({
+      connect: () => chrome.runtime.connectNative(HOST_NAME) as unknown as NativePort,
+      storage: pairingStore,
+      browser: __AEGIS_BROWSER__,
+      extension: __AEGIS_VERSION__,
+      pairingName: PAIRING_NAMES[__AEGIS_BROWSER__],
+      // The pairing confirmation code, to compare with the app's approval window: the popup shows it.
+      onPairingCode: (code) => {
+        if (code !== null) hadPairingCode = true;
+        pairingCode = code;
+        for (const listener of [...pairingListeners]) listener(code);
+      },
+      onEvent: (event) => {
+        console.log("[aegis] event", event.type);
+        gateway.onAppEvent(event);
+        popupChanged();
+      },
+      onClose: (reason) => {
+        console.log("[aegis] connection closed:", reason?.message);
+        if (current === pending) current = null;
+        appState = "error";
+        popupChanged();
+      },
+    }).then(
+      (opened) => {
+        appState = appStateAfter(null);
+        lastPairingError = null;
+        if (hadPairingCode) popupChanged();
+        return opened;
+      },
+      (e: unknown) => {
+        // The next call opens a new connection: an app started in the meantime is found then.
+        if (current === pending) current = null;
+        appState = appStateAfter(e);
+        if (e instanceof RemoteError && e.code === "denied") {
+          lastPairingError = "denied";
+        } else if (hadPairingCode && e instanceof Error && /timed out/.test(e.message)) {
+          lastPairingError = "timeout";
+        }
+        if (hadPairingCode) popupChanged();
+        throw e;
+      },
+    );
+    current = pending;
+  }
   return current;
 }
 
@@ -109,6 +128,7 @@ chrome.tabs.onRemoved.addListener((tabId) => passkeys.cancelTab(tabId));
 // A page finished loading: a proposal to save the credentials just submitted is drawn there (step 6.6).
 // `status` is delivered without the `tabs` permission (the URL is not, and is not used).
 chrome.tabs.onUpdated.addListener((tabId, changeInfo) => {
+  if (changeInfo.status === "loading") passkeys.cancelTab(tabId);
   if (changeInfo.status === "complete") gateway.tabLoaded(tabId);
 });
 

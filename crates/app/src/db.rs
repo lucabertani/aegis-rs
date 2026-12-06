@@ -4,9 +4,10 @@
 //! Everything here is a pure function of the vault and that view state; sending updates is the
 //! job of `App`.
 
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use aegis_core::search::{SearchIndex, SearchOptions};
 use aegis_core::vault::{
@@ -50,6 +51,16 @@ impl<'a> Ctx<'a> {
     }
 }
 
+/// Cached row order and unconstrained natural column widths for `(revision, group, query)`.
+struct ListCache {
+    revision: u64,
+    group: core::GroupId,
+    query: String,
+    order: ui::RowOrder,
+    /// Unconstrained natural widths (`columns::fit`) for `order`, computed lazily.
+    natural_widths: Option<ui::ColumnWidths>,
+}
+
 /// An unlocked database and the state of the main window over it.
 pub(crate) struct Db {
     pub file: VaultFile,
@@ -74,6 +85,11 @@ pub(crate) struct Db {
     /// The history version shown in the detail pane (index in the entry's history).
     pub viewing: Option<usize>,
     pub focus: ui::Pane,
+    /// Cached sorted tags across the vault, invalidated whenever `revision` changes.
+    known_tags: OnceLock<Arc<[String]>>,
+    /// Cached row order and natural column widths, invalidated when `revision`, `group` or
+    /// `query` changes.
+    list_cache: RefCell<Option<ListCache>>,
 }
 
 impl Db {
@@ -96,6 +112,8 @@ impl Db {
             selected: None,
             viewing: None,
             focus: ui::Pane::Entries,
+            known_tags: OnceLock::new(),
+            list_cache: RefCell::new(None),
         };
         // the index was just built: only the rows
         db.rebuild_rows(ctx);
@@ -125,6 +143,8 @@ impl Db {
             selected: view.selected,
             viewing: view.viewing,
             focus: view.focus,
+            known_tags: OnceLock::new(),
+            list_cache: RefCell::new(None),
         };
         db.rebuild_rows(ctx);
         db
@@ -165,6 +185,8 @@ impl Db {
     fn rebuild_rows(&mut self, ctx: &Ctx) {
         let vault = self.file.vault();
         self.revision += 1;
+        self.known_tags = OnceLock::new();
+        *self.list_cache.get_mut() = None;
         let paths = group_paths(vault);
         let mut rows = Vec::with_capacity(vault.entry_count());
         let mut positions = HashMap::with_capacity(vault.entry_count());
@@ -199,8 +221,39 @@ impl Db {
         (!self.searching()).then_some(self.group)
     }
 
+    /// All tags in the vault, sorted, cached for the current revision.
+    pub(crate) fn known_tags(&self) -> Arc<[String]> {
+        Arc::clone(
+            self.known_tags
+                .get_or_init(|| Arc::from(self.vault().all_tags())),
+        )
+    }
+
+    fn cache_matches(&self, cache: &ListCache) -> bool {
+        cache.revision == self.revision && cache.group == self.group && cache.query == self.query
+    }
+
     /// The rows shown, in order: the matches of the search, or the entries of the group.
+    /// Cached for `(revision, group, query)`.
     pub(crate) fn order(&self) -> ui::RowOrder {
+        let mut slot = self.list_cache.borrow_mut();
+        if let Some(cache) = slot.as_ref()
+            && self.cache_matches(cache)
+        {
+            return cache.order.clone();
+        }
+        let order = self.compute_order();
+        *slot = Some(ListCache {
+            revision: self.revision,
+            group: self.group,
+            query: self.query.clone(),
+            order: order.clone(),
+            natural_widths: None,
+        });
+        order
+    }
+
+    fn compute_order(&self) -> ui::RowOrder {
         let table = ui::Revision::new(self.revision);
         let indices: Vec<u32> = if self.searching() {
             let include_bin = self.vault().is_in_recycle_bin(self.group);
@@ -238,19 +291,45 @@ impl Db {
             .collect()
     }
 
-    /// The column widths for the rows of `order`, for the list as it is now: the user's where
-    /// there are any, the rest fitted to the rows and to the room `space`.
+    /// Unconstrained natural column widths for the current list, cached alongside `order`.
+    pub(crate) fn natural_column_widths(&self) -> ui::ColumnWidths {
+        let mut slot = self.list_cache.borrow_mut();
+        if !slot.as_ref().is_some_and(|c| self.cache_matches(c)) {
+            let order = self.compute_order();
+            *slot = Some(ListCache {
+                revision: self.revision,
+                group: self.group,
+                query: self.query.clone(),
+                order,
+                natural_widths: None,
+            });
+        }
+        let cache = slot.as_mut().expect("list cache was just populated");
+        if let Some(fitted) = cache.natural_widths {
+            return fitted;
+        }
+        let rows = ui::RowView {
+            table: self.table.clone(),
+            order: cache.order.clone(),
+        };
+        let fitted = columns::fit(&rows, self.searching());
+        cache.natural_widths = Some(fitted);
+        fitted
+    }
+
+    /// The column widths for the list as it is now: the user's where there are any, the rest
+    /// fitted to the rows (from cache) and to the room `space`.
     pub(crate) fn column_widths(
         &self,
-        order: &ui::RowOrder,
         user: UserColumns,
         space: Option<u16>,
     ) -> ui::ColumnWidths {
-        let rows = ui::RowView {
-            table: self.table.clone(),
-            order: order.clone(),
-        };
-        columns::widths(user, &rows, self.searching(), space)
+        let searching = self.searching();
+        if let Some(fixed) = columns::all_user(user, searching) {
+            return fixed;
+        }
+        let fitted = self.natural_column_widths();
+        columns::widths_from_fitted(user, fitted, searching, space)
     }
 
     pub(crate) fn entry_list(&self) -> ui::EntryList {
@@ -361,7 +440,7 @@ impl Db {
         space: Option<u16>,
     ) -> ui::MainWindow {
         let list = self.entry_list();
-        let columns = columns::widths(user_columns, &list.rows, self.searching(), space);
+        let columns = self.column_widths(user_columns, space);
         ui::MainWindow {
             header: self.header(ctx, read_only),
             groups: self.group_tree(),
@@ -392,6 +471,40 @@ pub(crate) fn file_stem(path: &Path) -> String {
         .or_else(|| path.file_name())
         .map(|name| name.to_string_lossy().into_owned())
         .unwrap_or_default()
+}
+
+/// The path of one group, root excluded ("Mail/Work"), or the root's own name when `id` is the
+/// root, has an empty path, or does not exist in `vault`. Walks only the group's ancestors
+/// (`O(depth)`).
+pub(crate) fn group_path_of(vault: &Vault, id: core::GroupId) -> String {
+    let mut parts: Vec<&str> = Vec::new();
+    let mut current = Some(id);
+    while let Some(gid) = current {
+        let Some(group) = vault.group(gid) else {
+            break;
+        };
+        match group.parent() {
+            None => break,
+            Some(parent) => {
+                parts.push(group.name());
+                current = Some(parent);
+            }
+        }
+    }
+    let mut out = String::new();
+    for name in parts.into_iter().rev() {
+        if out.is_empty() {
+            out.push_str(name);
+        } else {
+            out.push('/');
+            out.push_str(name);
+        }
+    }
+    if out.is_empty() {
+        vault.root().name().to_owned()
+    } else {
+        out
+    }
 }
 
 /// The path of every group, root excluded ("Mail/Work"; empty for the root).
@@ -616,5 +729,175 @@ fn version_detail(
         history,
         passkeys: Vec::new(),
         in_recycle_bin: entry.in_recycle_bin(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+
+    use aegis_core::vault::{
+        CreateOptions, Credentials, CryptoSettings, EntryFields, Kdf, Vault, VaultFile,
+    };
+
+    use super::*;
+
+    struct FixedClock;
+
+    impl Clock for FixedClock {
+        fn unix_seconds(&self) -> i64 {
+            1_700_000_000
+        }
+
+        fn monotonic_ms(&self) -> u64 {
+            0
+        }
+
+        fn utc_offset_seconds_at(&self, _unix_seconds: i64) -> i32 {
+            0
+        }
+    }
+
+    fn sample_db() -> (Db, core::GroupId, core::GroupId) {
+        let settings = CryptoSettings {
+            kdf: Kdf::AesKdf { rounds: 1 },
+            ..CryptoSettings::default()
+        };
+        let mut vault = Vault::create(
+            "Test",
+            Credentials::new().with_password("pw"),
+            &settings,
+            &CreateOptions::new().root_group_name("Root"),
+        )
+        .expect("create vault");
+        let root = vault.root().id();
+        let mail = vault.create_group(root, "Mail").expect("mail group");
+        let work = vault.create_group(mail, "Work").expect("work group");
+        let e1 = vault
+            .create_entry(
+                root,
+                &EntryFields::new()
+                    .title("Bank")
+                    .username("me")
+                    .url("https://bank.example"),
+            )
+            .expect("e1");
+        vault.set_tags(e1, &["finance", "bank"]).expect("tags");
+        vault
+            .create_entry(
+                work,
+                &EntryFields::new()
+                    .title("A much longer work mail entry title")
+                    .username("alice@corp.example")
+                    .url("https://mail.corp.example/inbox"),
+            )
+            .expect("e2");
+        let file = VaultFile::new(vault, Path::new("mem.kdbx"));
+        let memo = CredentialMemo {
+            password: None,
+            key_file: Option::<PathBuf>::None,
+        };
+        let clock = FixedClock;
+        let ctx = Ctx::new(Texts::new(ui::Language::English), &clock);
+        (Db::new(file, memo, &ctx), mail, work)
+    }
+
+    #[test]
+    fn group_path_of_matches_group_paths_for_every_group() {
+        let (db, mail, work) = sample_db();
+        let vault = db.vault();
+        let all = group_paths(vault);
+        for group in vault.groups() {
+            let expected = match all.get(&group.id()) {
+                Some(path) if !path.is_empty() => path.to_string(),
+                _ => vault.root().name().to_owned(),
+            };
+            assert_eq!(group_path_of(vault, group.id()), expected);
+        }
+        assert_eq!(group_path_of(vault, vault.root().id()), "Root");
+        assert_eq!(group_path_of(vault, mail), "Mail");
+        assert_eq!(group_path_of(vault, work), "Mail/Work");
+    }
+
+    #[test]
+    fn known_tags_cache_reuses_arc_and_invalidates_on_rebuild() {
+        let (mut db, _, _) = sample_db();
+        let first = db.known_tags();
+        let second = db.known_tags();
+        assert!(Arc::ptr_eq(&first, &second), "cached within same revision");
+        assert_eq!(&*first, &["bank".to_owned(), "finance".to_owned()]);
+
+        let root = db.vault().root().id();
+        let added = db
+            .vault_mut()
+            .create_entry(root, &EntryFields::new().title("Shop"))
+            .unwrap();
+        db.vault_mut().set_tags(added, &["shopping"]).unwrap();
+        let clock = FixedClock;
+        let ctx = Ctx::new(Texts::new(ui::Language::English), &clock);
+        db.rebuild(&ctx);
+        let after = db.known_tags();
+        assert!(!Arc::ptr_eq(&first, &after), "invalidated on revision bump");
+        assert_eq!(
+            &*after,
+            &[
+                "bank".to_owned(),
+                "finance".to_owned(),
+                "shopping".to_owned()
+            ]
+        );
+    }
+
+    #[test]
+    fn list_cache_reuses_order_and_widths_and_invalidates_on_revision_group_and_query() {
+        let (mut db, _, work) = sample_db();
+        // when all 3 columns are user-fixed, column_widths returns early without populating cache
+        let fixed = UserColumns {
+            title: Some(150),
+            username: Some(120),
+            url: Some(200),
+            group: None,
+        };
+        assert!(db.list_cache.borrow().is_none());
+        let shown = db.column_widths(fixed, Some(100));
+        assert_eq!((shown.title, shown.username, shown.third), (150, 120, 200));
+        assert!(
+            db.list_cache.borrow().is_none(),
+            "all-user widths must not compute row order or scan rows"
+        );
+
+        // repeated order() and column_widths() share the exact cached Arc<[u32]> and natural widths
+        let order1 = db.order();
+        let order2 = db.order();
+        assert!(Arc::ptr_eq(&order1.indices, &order2.indices));
+        let natural = db.column_widths(UserColumns::default(), None);
+        let narrow = db.column_widths(UserColumns::default(), Some(220));
+        assert!(narrow.title + narrow.username + narrow.third <= 220);
+        assert_eq!(
+            db.list_cache.borrow().as_ref().unwrap().natural_widths,
+            Some(natural)
+        );
+        assert!(Arc::ptr_eq(&order1.indices, &db.order().indices));
+
+        // changing group invalidates cache
+        db.group = work;
+        let work_order = db.order();
+        assert!(!Arc::ptr_eq(&order1.indices, &work_order.indices));
+        let work_widths = db.column_widths(UserColumns::default(), None);
+        assert!(work_widths.title > natural.title);
+
+        // changing query invalidates cache
+        db.query = "bank".to_owned();
+        let search_order = db.order();
+        assert!(!Arc::ptr_eq(&work_order.indices, &search_order.indices));
+        assert_eq!(search_order.indices.len(), 1);
+
+        // rebuilding (revision change) invalidates cache
+        let clock = FixedClock;
+        let ctx = Ctx::new(Texts::new(ui::Language::English), &clock);
+        db.rebuild(&ctx);
+        assert!(db.list_cache.borrow().is_none());
+        let after_rebuild = db.order();
+        assert_eq!(after_rebuild.table, ui::Revision::new(db.revision));
     }
 }

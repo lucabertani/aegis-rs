@@ -43,6 +43,8 @@ mod suffix;
 #[cfg(test)]
 mod tests;
 
+use std::borrow::Cow;
+
 use parse::{Host, Parsed, Scheme};
 
 use crate::vault::{EntryId, Vault};
@@ -78,37 +80,81 @@ pub enum Quality {
 
 /// A page URL, read once to be compared with many entry URLs.
 #[derive(Debug, Clone)]
-pub struct SiteUrl(Parsed);
+pub struct SiteUrl {
+    parsed: Parsed,
+    /// Byte offset into `parsed.host` (when `Host::Domain`) where the registrable domain starts;
+    /// cached once on parse so it is not recomputed for every vault entry.
+    registrable_offset: Option<usize>,
+}
 
 impl SiteUrl {
     /// Reads the URL of a web page. `None` when it is not an acceptable `http`/`https` URL (see
     /// the module documentation); such a page matches nothing.
     pub fn parse(page_url: &str) -> Option<Self> {
-        parse::parse(page_url, false).map(Self)
+        let parsed = parse::parse(page_url, false)?;
+        let registrable_offset = match &parsed.host {
+            Host::Domain(host) => {
+                suffix::registrable_domain(host).map(|domain| host.len() - domain.len())
+            }
+            Host::Ip(_) => None,
+        };
+        Some(Self {
+            parsed,
+            registrable_offset,
+        })
+    }
+
+    fn registrable_domain(&self) -> Option<&str> {
+        match (&self.parsed.host, self.registrable_offset) {
+            (Host::Domain(host), Some(offset)) => host.get(offset..),
+            _ => None,
+        }
     }
 
     /// How well `entry_url` matches this page, or `None` when it does not.
     pub fn match_entry_url(&self, entry_url: &str) -> Option<Quality> {
-        let entry = parse::parse(entry_url, true)?;
-        let page = &self.0;
-        if !scheme_and_port_match(&entry, page) {
+        let raw = parse::parse_raw(entry_url, true)?;
+        let page = &self.parsed;
+        if !scheme_and_port_match(raw.scheme, raw.port, page.scheme, page.port) {
             return None;
         }
-        match (&page.host, &entry.host) {
-            (Host::Ip(a), Host::Ip(b)) => (a == b).then(|| path_quality(page, &entry)),
-            (Host::Domain(a), Host::Domain(b)) => {
-                if a == b {
-                    Some(path_quality(page, &entry))
+        match &page.host {
+            Host::Ip(page_ip) => {
+                let entry_ip = parse::parse_ip_host(raw.host_text)?;
+                (page_ip == &entry_ip).then(|| path_quality(&page.path, raw.tail))
+            }
+            Host::Domain(page_host) => {
+                if raw.host_text.is_ascii() {
+                    let mut buf = [0u8; parse::MAX_HOST_LEN];
+                    let entry_host = parse::normalize_ascii_domain(raw.host_text, &mut buf)?;
+                    self.match_domain(page_host, entry_host, raw.tail)
                 } else {
-                    let (da, db) = (
-                        suffix::registrable_domain(a)?,
-                        suffix::registrable_domain(b)?,
-                    );
-                    (da == db).then_some(Quality::SameDomain)
+                    let Host::Domain(entry_host) = parse::parse_host(raw.host_text)? else {
+                        return None;
+                    };
+                    self.match_domain(page_host, &entry_host, raw.tail)
                 }
             }
-            _ => None,
         }
+    }
+
+    fn match_domain(&self, page_host: &str, entry_host: &str, entry_tail: &str) -> Option<Quality> {
+        if page_host == entry_host {
+            return Some(path_quality(&self.parsed.path, entry_tail));
+        }
+        let da = self.registrable_domain()?;
+        // Mathematically equivalent suffix pre-check: `registrable_domain(entry_host)` is always
+        // a label-aligned suffix of `entry_host`, so it can only equal `da` when `entry_host` is
+        // `da` or a subdomain `*.da`.
+        let suffix_matches = entry_host == da
+            || (entry_host.len() > da.len()
+                && entry_host.as_bytes()[entry_host.len() - da.len() - 1] == b'.'
+                && entry_host.ends_with(da));
+        if !suffix_matches {
+            return None;
+        }
+        let db = suffix::registrable_domain(entry_host)?;
+        (da == db).then_some(Quality::SameDomain)
     }
 
     /// The WebAuthn origin of the page (`scheme://host[:port]`, default port left out, the form
@@ -116,30 +162,30 @@ impl SiteUrl {
     /// (never a valid relying party ID), or plain `http` anywhere but `localhost` (not a secure
     /// context).
     pub fn webauthn_origin(&self) -> Option<String> {
-        let Host::Domain(host) = &self.0.host else {
+        let Host::Domain(host) = &self.parsed.host else {
             return None;
         };
-        let secure = match self.0.scheme {
+        let secure = match self.parsed.scheme {
             Scheme::Https => true,
             Scheme::Http => host == "localhost" || host.ends_with(".localhost"),
         };
         if !secure {
             return None;
         }
-        let scheme = match self.0.scheme {
+        let scheme = match self.parsed.scheme {
             Scheme::Https => "https",
             Scheme::Http => "http",
         };
-        Some(if self.0.port == self.0.scheme.default_port() {
+        Some(if self.parsed.port == self.parsed.scheme.default_port() {
             format!("{scheme}://{host}")
         } else {
-            format!("{scheme}://{host}:{}", self.0.port)
+            format!("{scheme}://{host}:{}", self.parsed.port)
         })
     }
 
     /// The relying party ID a page gets when it names none: its host (`None` for an IP address).
     pub fn default_rp_id(&self) -> Option<String> {
-        match &self.0.host {
+        match &self.parsed.host {
             Host::Domain(host) => Some(host.clone()),
             Host::Ip(_) => None,
         }
@@ -151,7 +197,7 @@ impl SiteUrl {
     /// canonical form: lowercase ASCII (Punycode for IDN), no trailing dot. A page whose host has
     /// no registrable domain (`localhost`, a public suffix) may only use its own host.
     pub fn allows_rp_id(&self, rp_id: &str) -> bool {
-        let Host::Domain(host) = &self.0.host else {
+        let Host::Domain(host) = &self.parsed.host else {
             return false;
         };
         if rp_id.is_empty() {
@@ -160,7 +206,7 @@ impl SiteUrl {
         if rp_id == host {
             return true;
         }
-        let Some(registrable) = suffix::registrable_domain(host) else {
+        let Some(registrable) = self.registrable_domain() else {
             return false;
         };
         host.strip_suffix(rp_id)
@@ -170,30 +216,49 @@ impl SiteUrl {
 
     /// The best quality over several entry URLs (one entry can have many), or `None`.
     pub fn best_match<'a>(&self, entry_urls: impl IntoIterator<Item = &'a str>) -> Option<Quality> {
-        entry_urls
-            .into_iter()
-            .filter_map(|url| self.match_entry_url(url))
-            .max()
+        let mut best = None;
+        for url in entry_urls {
+            if let Some(q) = self.match_entry_url(url) {
+                if q == Quality::SameHostAndPath {
+                    return Some(Quality::SameHostAndPath);
+                }
+                if best.is_none_or(|b| q > b) {
+                    best = Some(q);
+                }
+            }
+        }
+        best
     }
 }
 
 /// Same scheme and same port, or an `http` entry on its default port offered on an `https` page on
 /// its default port (never the reverse).
-fn scheme_and_port_match(entry: &Parsed, page: &Parsed) -> bool {
-    match (entry.scheme, page.scheme) {
+fn scheme_and_port_match(
+    entry_scheme: Scheme,
+    entry_port: u16,
+    page_scheme: Scheme,
+    page_port: u16,
+) -> bool {
+    match (entry_scheme, page_scheme) {
         (Scheme::Http, Scheme::Https) => {
-            entry.port == Scheme::Http.default_port() && page.port == Scheme::Https.default_port()
+            entry_port == Scheme::Http.default_port() && page_port == Scheme::Https.default_port()
         }
-        (a, b) => a == b && entry.port == page.port,
+        (a, b) => a == b && entry_port == page_port,
     }
 }
 
-fn path_quality(page: &Parsed, entry: &Parsed) -> Quality {
-    let wanted = entry.path.trim_end_matches('/');
+fn path_quality(page_path: &str, entry_tail: &str) -> Quality {
+    let path_end = entry_tail.find(['?', '#']).unwrap_or(entry_tail.len());
+    let raw_path = &entry_tail[..path_end];
+    let normalized: Cow<'_, str> = if raw_path.contains('\\') {
+        Cow::Owned(raw_path.replace('\\', "/"))
+    } else {
+        Cow::Borrowed(raw_path)
+    };
+    let wanted = normalized.trim_end_matches('/');
     let under = wanted.is_empty()
-        || page.path == wanted
-        || page
-            .path
+        || page_path == wanted
+        || page_path
             .strip_prefix(wanted)
             .is_some_and(|rest| rest.starts_with('/'));
     if under && !wanted.is_empty() {
@@ -230,15 +295,10 @@ impl Vault {
             return Vec::new();
         };
         let mut found: Vec<UrlMatch> = self
-            .entries()
-            .filter(|entry| !entry.in_recycle_bin())
+            .groups_excluding_recycle_bin()
+            .flat_map(|group| group.entries())
             .filter_map(|entry| {
-                let additional = entry
-                    .custom_fields()
-                    .filter(|field| field.is_additional_url())
-                    .filter_map(|field| entry.unprotected_field(field.name))
-                    .filter(|value| !value.is_empty());
-                let quality = site.best_match(std::iter::once(entry.url()).chain(additional))?;
+                let quality = site.best_match(entry.url_candidates())?;
                 Some(UrlMatch {
                     entry: entry.id(),
                     quality,

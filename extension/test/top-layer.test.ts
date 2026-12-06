@@ -36,7 +36,7 @@ test("the host is a manual popover, shown in the top layer once there are icons;
     "nothing else on the element the page can see",
   );
   assert.equal(p.host.parentNode, p.doc.documentElement);
-  assert.equal(p.controller.overlay.layer.onTop, true);
+  assert.equal(p.controller.overlay.layer!.onTop, true);
   assert.equal(top(tl), p.host);
   p.doc.querySelector("#login")!.remove();
   await until(() => !p.host.isConnected, "host removed with the last icon");
@@ -77,7 +77,7 @@ test("the overlay and the bar do not keep raising each other (their own toggles 
   const { p: next, tl } = await open("welcome.html", b);
   b.tabLoaded();
   await until(() => next.bar !== null, "the bar");
-  const barHost = next.roots[1]!.host;
+  const barHost = next.barRoot!.host;
   assert.equal(barHost.getAttribute("popover"), "manual");
   assert.equal(tl.order.includes(barHost), true, "the bar is in the top layer");
   assert.equal(tl.shows(barHost), 1, "shown once, no loop");
@@ -89,7 +89,7 @@ test("a modal dialog with the login: the host goes inside it, on top, and the me
   dialog.showModal();
   await until(() => p.host.parentNode === dialog, "host inside the dialog");
   assert.equal(top(tl), p.host, "above the dialog");
-  assert.equal(drawnForUser(p.host, p.controller.overlay.layer.modal), true);
+  assert.equal(drawnForUser(p.host, p.controller.overlay.layer!.modal), true);
   p.click(p.iconOf(p.field("#u")));
   await until(() => p.items.length === 2, "menu open");
   p.click(p.items[1]!);
@@ -288,7 +288,7 @@ test("the bar inside the page's open modal dialog: on top, and Save works", asyn
   dialog.showModal();
   b.tabLoaded();
   await until(() => next.bar !== null, "the bar");
-  const barHost = next.roots[1]!.host;
+  const barHost = next.barRoot!.host;
   assert.equal(barHost.parentNode, dialog);
   assert.equal(top(tl), barHost);
   next.click(next.barButton(/^Save$/));

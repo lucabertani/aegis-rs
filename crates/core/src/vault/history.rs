@@ -75,14 +75,27 @@ fn same_content(a: &kp::Entry, b: &kp::Entry) -> bool {
 }
 
 impl Vault {
-    /// Drops the oldest history versions of an entry that the database's limits do not allow.
+    /// Drops the oldest history versions of an entry that the database's limits do not allow,
+    /// then updates attachment and custom icon back-references if any version was removed.
     pub(super) fn trim_history(&mut self, id: kp::EntryId) {
+        if self.trim_history_only(id) > 0 {
+            self.db.remove_unused_attachments();
+            self.db.rebuild_custom_icon_refs();
+        }
+    }
+
+    /// Drops the oldest history versions of `id` that exceed the database's limits without
+    /// running database-wide attachment/icon cleanup. Returns how many versions were removed.
+    /// Callers that trim several entries in a batch must call
+    /// `remove_unused_attachments` and `rebuild_custom_icon_refs` once afterwards if any entry
+    /// had versions removed.
+    pub(super) fn trim_history_only(&mut self, id: kp::EntryId) -> usize {
         let (max_items, max_size) = history_limits(&self.db.meta);
         let Some(entry) = self.db.get_entry(id) else {
-            return;
+            return 0;
         };
         let Some(history) = entry.history.as_ref() else {
-            return;
+            return 0;
         };
         let versions = history.get_entries();
         let mut drop_count = max_items.map_or(0, |max| versions.len().saturating_sub(max));
@@ -100,14 +113,15 @@ impl Vault {
             }
         }
         if drop_count > 0 {
-            self.remove_versions(id, |index| index < drop_count);
+            self.remove_versions_only(id, |index| index < drop_count)
+        } else {
+            0
         }
     }
 
-    /// Removes the history versions of the entry for which `remove(index)` is true, then puts
-    /// the attachments and custom icons right (see `History::entries_mut`). Returns how many
-    /// were removed.
-    fn remove_versions(&mut self, id: kp::EntryId, remove: impl Fn(usize) -> bool) -> usize {
+    /// Removes the history versions of the entry for which `remove(index)` is true, without
+    /// running database-wide attachment/icon cleanup. Returns how many were removed.
+    fn remove_versions_only(&mut self, id: kp::EntryId, remove: impl Fn(usize) -> bool) -> usize {
         let Some(mut entry) = self.db.entry_mut(id) else {
             return 0;
         };
@@ -122,7 +136,14 @@ impl Vault {
             index += 1;
             keep
         });
-        let removed = before - versions.len();
+        before - versions.len()
+    }
+
+    /// Removes the history versions of the entry for which `remove(index)` is true, then puts
+    /// the attachments and custom icons right (see `History::entries_mut`). Returns how many
+    /// were removed.
+    fn remove_versions(&mut self, id: kp::EntryId, remove: impl Fn(usize) -> bool) -> usize {
+        let removed = self.remove_versions_only(id, remove);
         if removed > 0 {
             self.db.remove_unused_attachments();
             self.db.rebuild_custom_icon_refs();
@@ -174,7 +195,7 @@ impl Vault {
             tracked.times.last_access = Some(now);
         }
         drop(version);
-        self.trim_history(key);
+        self.trim_history_only(key);
         self.db.remove_unused_attachments();
         self.db.rebuild_custom_icon_refs();
         self.mark_modified();

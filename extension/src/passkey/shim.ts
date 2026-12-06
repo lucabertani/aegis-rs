@@ -10,7 +10,7 @@
 //   the page could learn from this script is more than what it passed in or asked for its own origin.
 // - The original functions and the intrinsics used are taken at install time, before any page script runs.
 
-import { fromBase64, toBase64, toBase64Url } from "../bytes.ts";
+import { fromBase64, toBase64 } from "../bytes.ts";
 import {
   LIMITS,
   REPLY_EVENT,
@@ -127,7 +127,12 @@ export function readCreate(options: unknown): Read<CreateOptions> | null {
   const pk = options.publicKey;
   const { rp, user } = pk;
   if (!isObject(rp) || !isObject(user)) return null;
-  if (rp.id !== undefined && (typeof rp.id !== "string" || !RP_ID.test(rp.id))) return null;
+  let rpId: string | undefined;
+  if (rp.id !== undefined) {
+    if (typeof rp.id !== "string") return null;
+    rpId = rp.id.toLowerCase();
+    if (!RP_ID.test(rpId)) return null;
+  }
   const rpName = textOf(rp.name);
   const userName = textOf(user.name);
   const userId = binary(user.id, LIMITS.userId);
@@ -154,7 +159,7 @@ export function readCreate(options: unknown): Read<CreateOptions> | null {
   // A large blob the site requires cannot be stored by Aegis.
   if (isObject(ext?.largeBlob) && (ext.largeBlob as Record<string, unknown>).support === "required") return null;
   const out: CreateOptions = { rpName, userId, userName, challenge, algorithms, exclude, userVerification: verificationOf(selection?.userVerification) };
-  if (rp.id !== undefined) out.rpId = rp.id as string;
+  if (rpId !== undefined) out.rpId = rpId;
   const timeout = timeoutOf(pk.timeout);
   if (timeout !== undefined) out.timeout = timeout;
   return { options: out, signal, credProps: ext?.credProps === true };
@@ -170,7 +175,12 @@ export function readGet(options: unknown): Read<GetOptions> | null {
   const signal = signalOf(options);
   if (signal === undefined || signal?.aborted) return null;
   const pk = options.publicKey;
-  if (pk.rpId !== undefined && (typeof pk.rpId !== "string" || !RP_ID.test(pk.rpId))) return null;
+  let rpId: string | undefined;
+  if (pk.rpId !== undefined) {
+    if (typeof pk.rpId !== "string") return null;
+    rpId = pk.rpId.toLowerCase();
+    if (!RP_ID.test(rpId)) return null;
+  }
   const challenge = binary(pk.challenge, LIMITS.challenge);
   if (challenge === null) return null;
   const allow = idsOf(pk.allowCredentials);
@@ -179,7 +189,7 @@ export function readGet(options: unknown): Read<GetOptions> | null {
   if (!hintsAllow(pk.hints)) return null;
   if (pk.extensions !== undefined && !isObject(pk.extensions)) return null;
   const out: GetOptions = { challenge, allow, userVerification: verificationOf(pk.userVerification) };
-  if (pk.rpId !== undefined) out.rpId = pk.rpId as string;
+  if (rpId !== undefined) out.rpId = rpId;
   const timeout = timeoutOf(pk.timeout);
   if (timeout !== undefined) out.timeout = timeout;
   return { options: out, signal, credProps: false };
@@ -205,13 +215,16 @@ export function installPasskeyShim(win: ShimWindow): boolean {
 
   // Taken now, before the page can replace them.
   const { apply } = Reflect;
-  const { create: newObject, defineProperty, freeze } = Object;
+  const { create: newObject, defineProperty, entries, freeze } = Object;
   const Custom = win.CustomEvent;
   const Exception = win.DOMException;
   const dispatch = win.dispatchEvent;
   const listen = win.addEventListener;
   const PromiseCtor = Promise;
   const stringify = JSON.stringify;
+  const strReplaceAll = String.prototype.replaceAll;
+  const strCharCodeAt = String.prototype.charCodeAt;
+  const strSlice = String.prototype.slice;
 
   interface Waiting {
     ack: boolean;
@@ -242,11 +255,25 @@ export function installPasskeyShim(win: ShimWindow): boolean {
     if (!b) throw exception("NotAllowedError");
     return b.buffer;
   };
-  const url64 = (b64: string) => toBase64Url(new Uint8Array(buffer(b64)));
+  const url64 = (b64: string): string => {
+    let end = b64.length;
+    while (end > 0 && apply(strCharCodeAt, b64, [end - 1]) === 61 /* '=' */) end--;
+    let s = end === b64.length ? b64 : apply(strSlice, b64, [0, end]);
+    s = apply(strReplaceAll, s, ["+", "-"]);
+    return apply(strReplaceAll, s, ["/", "_"]);
+  };
   const copy = (ab: ArrayBuffer) => () => ab.slice(0);
-  const hidden = (target: object, props: Record<string, unknown>) => {
-    for (const [key, value] of Object.entries(props)) defineProperty(target, key, { value, enumerable: false, writable: false, configurable: true });
-    return target;
+  // WebIDL attributes live as enumerable getters on the prototype chain (so `for...in` sees them while `Object.keys(cred)` stays `[]`).
+  const withProto = (base: object, props: Record<string, unknown>) => {
+    const layer = newObject(base);
+    for (const [key, value] of entries(props)) {
+      if (typeof value === "function") {
+        defineProperty(layer, key, { value, enumerable: true, writable: false, configurable: true });
+      } else {
+        defineProperty(layer, key, { get: () => value, enumerable: true, configurable: true });
+      }
+    }
+    return newObject(layer);
   };
 
   /** A `PublicKeyCredential` the page cannot tell from the browser's by its prototype chain or its members. */
@@ -262,7 +289,7 @@ export function installPasskeyShim(win: ShimWindow): boolean {
       const attestationObject = buffer(reply.attestationObject);
       const publicKey = buffer(reply.publicKey);
       const algorithm = reply.algorithm;
-      response = hidden(newObject(Attestation!.prototype), {
+      response = withProto(Attestation!.prototype, {
         clientDataJSON,
         attestationObject,
         getAuthenticatorData: copy(authenticatorData),
@@ -280,7 +307,7 @@ export function installPasskeyShim(win: ShimWindow): boolean {
       };
     } else {
       const userHandle = reply.userHandle === null ? null : buffer(reply.userHandle);
-      response = hidden(newObject(Assertion!.prototype), { clientDataJSON, authenticatorData, signature: buffer(reply.signature), userHandle });
+      response = withProto(Assertion!.prototype, { clientDataJSON, authenticatorData, signature: buffer(reply.signature), userHandle });
       responseJson = {
         clientDataJSON: url64(reply.clientDataJSON),
         authenticatorData: url64(reply.authenticatorData),
@@ -289,7 +316,7 @@ export function installPasskeyShim(win: ShimWindow): boolean {
       };
     }
     freeze(responseJson);
-    return hidden(newObject(Credential!.prototype), {
+    return withProto(Credential!.prototype, {
       id,
       rawId,
       type: "public-key",

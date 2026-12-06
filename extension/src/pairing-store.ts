@@ -73,8 +73,12 @@ export function pairingStorage(store: KeyStore, legacy: LegacyArea): PairingStor
       let stored: unknown;
       try {
         stored = await store.get();
-      } catch {
-        return readLegacy(); // IndexedDB out of reach: keep working with the old copy, migrate next time
+      } catch (e) {
+        // IndexedDB out of reach: keep working with the old copy if one exists, migrate next time.
+        // Without a legacy copy, propagate the error so transient IDB failures never look like "never paired".
+        const old = await readLegacy();
+        if (old) return old;
+        throw e;
       }
       const here = decode(stored);
       if (here) {
@@ -84,11 +88,7 @@ export function pairingStorage(store: KeyStore, legacy: LegacyArea): PairingStor
       const old = await readLegacy();
       if (!old) {
         // Another background may have just moved it (it removes the old copy after its write).
-        try {
-          return decode(await store.get());
-        } catch {
-          return null;
-        }
+        return decode(await store.get());
       }
       let kept: unknown;
       try {
@@ -113,11 +113,24 @@ export function pairingStorage(store: KeyStore, legacy: LegacyArea): PairingStor
   };
 }
 
-/** `store` for one record in the IndexedDB of the extension's origin. */
-export function indexedDbStore(factory: IDBFactory, record = PAIRING_KEY): KeyStore {
+interface DbHandle {
+  open(): Promise<IDBDatabase>;
+  reset(expected?: Promise<IDBDatabase>): void;
+}
+
+/** One shared IndexedDB opener per factory for database `DB_NAME` (shared between `pairingStore` and `never`). */
+const handles = new WeakMap<IDBFactory, DbHandle>();
+
+function handleFor(factory: IDBFactory): DbHandle {
+  let handle = handles.get(factory);
+  if (handle) return handle;
   let opening: Promise<IDBDatabase> | null = null;
+  const reset = (expected?: Promise<IDBDatabase>): void => {
+    if (expected === undefined || opening === expected) opening = null;
+  };
   const open = (): Promise<IDBDatabase> => {
-    opening ??= new Promise<IDBDatabase>((resolve, reject) => {
+    if (opening) return opening;
+    const attempt = new Promise<IDBDatabase>((resolve, reject) => {
       let request: IDBOpenDBRequest;
       try {
         request = factory.open(DB_NAME, DB_VERSION);
@@ -134,28 +147,46 @@ export function indexedDbStore(factory: IDBFactory, record = PAIRING_KEY): KeySt
         // A newer version elsewhere (a future update): let it go and open again on the next call.
         db.onversionchange = () => {
           db.close();
-          opening = null;
+          reset(attempt);
+        };
+        // Browser closed the connection unexpectedly: reopen on the next call.
+        db.onclose = () => {
+          reset(attempt);
         };
         resolve(db);
       };
       request.onerror = () => reject(request.error ?? new Error("indexedDB open failed"));
       request.onblocked = () => reject(new Error("indexedDB open blocked"));
     }).catch((e: unknown) => {
-      opening = null; // the next call tries again
+      reset(attempt); // the next call tries again
       throw e;
     });
-    return opening;
+    opening = attempt;
+    return attempt;
   };
+  handle = { open, reset };
+  handles.set(factory, handle);
+  return handle;
+}
+
+function isInvalidState(error: unknown): boolean {
+  return typeof error === "object" && error !== null && (error as { name?: unknown }).name === "InvalidStateError";
+}
+
+/** `store` for one record in the IndexedDB of the extension's origin. */
+export function indexedDbStore(factory: IDBFactory, record = PAIRING_KEY): KeyStore {
+  const handle = handleFor(factory);
   /** Runs `body` in one transaction; resolves with what it set once the transaction has committed. */
-  const run = async <T>(mode: IDBTransactionMode, body: (store: IDBObjectStore, done: (value: T) => void) => void): Promise<T> => {
-    const db = await open();
+  const runOnce = async <T>(mode: IDBTransactionMode, body: (store: IDBObjectStore, done: (value: T) => void) => void): Promise<T> => {
+    const current = handle.open();
+    const db = await current;
     return new Promise<T>((resolve, reject) => {
       let result: T | undefined;
       let tx: IDBTransaction;
       try {
         tx = mode === "readwrite" ? db.transaction(STORE, mode, { durability: "strict" }) : db.transaction(STORE, mode);
       } catch (e) {
-        opening = null;
+        handle.reset(current);
         reject(e);
         return;
       }
@@ -173,6 +204,15 @@ export function indexedDbStore(factory: IDBFactory, record = PAIRING_KEY): KeySt
         reject(e);
       }
     });
+  };
+  const run = async <T>(mode: IDBTransactionMode, body: (store: IDBObjectStore, done: (value: T) => void) => void): Promise<T> => {
+    try {
+      return await runOnce(mode, body);
+    } catch (e) {
+      if (!isInvalidState(e)) throw e;
+      handle.reset();
+      return runOnce(mode, body);
+    }
   };
   return {
     get: () =>

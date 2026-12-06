@@ -88,6 +88,7 @@ impl fmt::Debug for JobDone {
             },
             JobOutcome::Created { .. } => "Created",
             JobOutcome::Reloaded { .. } => "Reloaded",
+            JobOutcome::DiskChecked { .. } => "DiskChecked",
         };
         f.debug_tuple("JobDone").field(&what).finish()
     }
@@ -148,5 +149,10 @@ pub(crate) enum JobOutcome {
     Reloaded {
         ticket: u64,
         result: Result<Box<VaultFile>, Failure>,
+    },
+    /// A background full content check (`Check::Full`) triggered on window activation finished.
+    DiskChecked {
+        ticket: u64,
+        state: core::DiskState,
     },
 }

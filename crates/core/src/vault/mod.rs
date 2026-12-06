@@ -799,6 +799,13 @@ impl Vault {
         model::GroupWalk::new(&self.db, self.root_group())
     }
 
+    /// Every group outside the recycle bin, in tree order, skipping the recycle bin subtree at
+    /// traversal time rather than checking parents per entry.
+    pub(crate) fn groups_excluding_recycle_bin(&self) -> impl Iterator<Item = GroupView<'_>> + '_ {
+        let bin = self.db.recycle_bin().map(|bin| bin.id());
+        model::GroupWalk::new_excluding(&self.db, self.root_group(), bin)
+    }
+
     /// Every entry (current versions only), in tree order: the entries of each group of
     /// [`groups`](Self::groups), in file order. Includes the recycle bin's entries.
     pub fn entries(&self) -> impl Iterator<Item = EntryView<'_>> + '_ {

@@ -37,6 +37,7 @@ for (const browser of browsers) {
     format: "iife",
     target: "es2022",
     platform: "browser",
+    minify: true,
     legalComments: "none",
     define: { __AEGIS_BROWSER__: JSON.stringify(browser), __AEGIS_VERSION__: JSON.stringify(version) },
     logLevel: "warning",

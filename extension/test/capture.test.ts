@@ -593,7 +593,7 @@ test("the bar belongs to the extension: the page cannot find it, read it, or pre
   assert.equal(host.childNodes.length, 0);
   assert.equal(host.getAttributeNames().length, 0);
   assert.match(host.localName, /^x-[0-9a-f]{12}$/);
-  assert.notEqual(host.localName, next.host.localName, "its own random tag");
+  assert.equal(next.controller.overlay.host, null, "no overlay host on a page without login fields");
   assert.equal(next.doc.querySelector(".bar"), null);
   const view = [next.doc.documentElement.outerHTML, next.doc.documentElement.textContent ?? "", ...[...next.doc.querySelectorAll("*")].flatMap((e) => [e.textContent ?? "", ...e.getAttributeNames().map((n) => e.getAttribute(n) ?? "")])].join("\n");
   for (const secret of [/Save this login/, /carol@new\.test/, /pw-hidden/, /Not now/]) assert.doesNotMatch(view, secret);
@@ -788,3 +788,56 @@ test("the password is never written to storage.session: only the first-step entr
 function sender(tabId: number, url = URL_A): Sender {
   return { id: EXTENSION_ID, url, frameId: 0, tab: { id: tabId } };
 }
+
+test("EXT-D15.5: deeply nested SVG inside button (>5 levels) and CSS class names like close/reset/show/eye still trigger capture", async () => {
+  const b = new Browser();
+  const p = await b.open("spa-login.html");
+  const btn = p.doc.getElementById("go")!;
+  btn.className = "btn-close-modal reset-style show-loader eye-icon";
+  // Nest 7 levels deep inside the button (exceeding the old 5-level cap).
+  const path = p.doc.createElementNS("http://www.w3.org/2000/svg", "path");
+  let cur: Element = path;
+  for (let i = 0; i < 6; i++) {
+    const wrap = p.doc.createElement("span");
+    wrap.appendChild(cur);
+    cur = wrap;
+  }
+  btn.appendChild(cur);
+  p.type("#u", "nested@user.test");
+  p.type("#p", "nested-pass");
+  p.click(path);
+  await answered(p);
+  assert.equal(captures(p).length, 1);
+  assert.deepEqual(captures(p)[0], { kind: "aegis.capture", form: "login", username: "nested@user.test", password: "nested-pass" });
+});
+
+test("EXT-D15.8: Try again after a failed update shows Updated (not Saved), and #lastEntry resets on new proposals", async () => {
+  const b = new Browser();
+  await submitLogin(b, "alice@work.test", "updated-pw-1");
+  const next = await navigate(b);
+  await until(() => next.bar !== null, "update bar");
+  const origRespond = b.state.respond;
+  let failOnce = true;
+  b.state.respond = (req) => {
+    if (req.type === "update_password" && failOnce) {
+      failOnce = false;
+      return { type: "error", code: "internal" };
+    }
+    return origRespond(req);
+  };
+  next.click(next.barButton(/^Update password$/));
+  await until(() => /Could not save/.test(next.barText), "failed view");
+  next.click(next.barButton(/^Try again$/));
+  await until(() => /Password updated in Aegis/.test(next.barText), "shows Updated after Try again");
+  assert.doesNotMatch(next.barText, /Saved in Aegis/);
+
+  // New proposal in the same ProposalController (SPA flow): #lastEntry must be reset so a new save does not reuse entry A.
+  await b.gateway.handle({ kind: "aegis.capture", form: "login", username: "brandnew@user.test", password: "new-pw-2" }, sender(1));
+  next.proposals.onPush({ kind: "aegis.show-proposal" });
+  await until(() => /Save this login in Aegis/.test(next.barText), "new save proposal");
+  next.click(next.barButton(/^Save$/));
+  await until(() => b.state.stored.length === 2, "saved new login");
+  assert.equal(b.state.stored[1]!.type, "save_login");
+  const answer = next.sent.filter((m) => m.kind === "aegis.answer" && m.answer === "accept").at(-1) as { entry: string | null };
+  assert.equal(answer.entry, null, "#lastEntry was reset for the new proposal");
+});

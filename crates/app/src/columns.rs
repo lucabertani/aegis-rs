@@ -182,28 +182,26 @@ pub(crate) fn fit_column(
     fitted.min(room.max(ColumnWidths::MIN))
 }
 
-/// What the list shows: the user's widths where there are any, the fitted ones elsewhere, the
-/// fitted ones narrowed to the room `space` when it is known (D139/913).
-pub(crate) fn widths(
+/// Returns the user's widths directly when all three columns are fixed by the user (`None`
+/// otherwise), letting callers skip row-order and natural-width computation completely.
+pub(crate) fn all_user(user: UserColumns, searching: bool) -> Option<ColumnWidths> {
+    Some(ColumnWidths {
+        title: user.get(Column::Title, searching)?,
+        username: user.get(Column::Username, searching)?,
+        third: user.get(Column::Third, searching)?,
+    })
+}
+
+/// Combines the user's fixed widths with pre-computed unconstrained natural `fitted` widths and
+/// narrows the fitted ones to `space` when known (`O(1)`, zero allocations).
+pub(crate) fn widths_from_fitted(
     user: UserColumns,
-    rows: &RowView,
+    fitted: ColumnWidths,
     searching: bool,
     space: Option<u16>,
 ) -> ColumnWidths {
     let locked = user.locked(searching);
     let own = |column| user.get(column, searching);
-    if let (Some(title), Some(username), Some(third)) = (
-        own(Column::Title),
-        own(Column::Username),
-        own(Column::Third),
-    ) {
-        return ColumnWidths {
-            title,
-            username,
-            third,
-        };
-    }
-    let fitted = fit(rows, searching);
     let mixed = ColumnWidths {
         title: own(Column::Title).unwrap_or(fitted.title),
         username: own(Column::Username).unwrap_or(fitted.username),
@@ -213,6 +211,21 @@ pub(crate) fn widths(
         Some(space) => mixed.fitted_into(space, locked),
         None => mixed,
     }
+}
+
+/// What the list shows: the user's widths where there are any, the fitted ones elsewhere, the
+/// fitted ones narrowed to the room `space` when it is known (D139/913).
+#[cfg(test)]
+pub(crate) fn widths(
+    user: UserColumns,
+    rows: &RowView,
+    searching: bool,
+    space: Option<u16>,
+) -> ColumnWidths {
+    if let Some(fixed) = all_user(user, searching) {
+        return fixed;
+    }
+    widths_from_fitted(user, fit(rows, searching), searching, space)
 }
 
 #[cfg(test)]

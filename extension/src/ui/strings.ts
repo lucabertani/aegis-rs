@@ -25,8 +25,6 @@ export interface Strings {
   noUsername: string;
   /** Above a single login that was not filled at once (D108/610): the page's host, in Punycode. */
   fillOn: (host: string) => string;
-  /** The toolbar popup (step 6.5). */
-  popup: PopupStrings;
   /** The bar that proposes to save or update a login (step 6.6). */
   bar: BarStrings;
 }
@@ -63,41 +61,6 @@ export interface BarStrings {
   updated: string;
 }
 
-export interface PopupStrings {
-  title: string;
-  connecting: string;
-  retry: string;
-  pairingTitle: string;
-  pairingBody: string;
-  pairingCode: string;
-  deniedTitle: string;
-  deniedBody: string;
-  errorTitle: string;
-  errorBody: string;
-  unlock: string;
-  unlockWaiting: string;
-  unlockFailed: string;
-  loginsFor: (host: string) => string;
-  noLogins: string;
-  unsupportedPage: string;
-  noFields: string;
-  /** The chosen login has no TOTP, and the page asks for a code (step 6.7). */
-  noTotp: string;
-  lockedAgain: string;
-  fillFailed: string;
-  /** Accessible name of the list of logins. */
-  list: string;
-  /** The label next to a login with a TOTP (D104/548), and its longer description. */
-  twoFactor: string;
-  twoFactorHint: string;
-  /** The "Never for this site" list (step 8.2). */
-  neverTitle: string;
-  neverHint: string;
-  neverRemove: string;
-  neverRemoveFor: (site: string) => string;
-  neverList: string;
-}
-
 const EN: Strings = {
   icon: "Fill with Aegis",
   menu: "Aegis logins",
@@ -115,36 +78,6 @@ const EN: Strings = {
   alreadyFilled: "Field already filled: Aegis left it as it is.",
   noUsername: "(no username)",
   fillOn: (host) => `Fill on ${host}?`,
-  popup: {
-    title: "Aegis",
-    connecting: "Connecting to Aegis…",
-    retry: "Try again",
-    pairingTitle: "Approve this browser",
-    pairingBody: "In the Aegis app, check that the code is the same, then approve.",
-    pairingCode: "Code",
-    deniedTitle: "Browser not approved",
-    deniedBody: "The Aegis app refused this browser. Try again to ask once more.",
-    errorTitle: "Could not reach Aegis",
-    errorBody: "Check that the Aegis app is running and up to date, then try again.",
-    unlock: "Unlock in the app",
-    unlockWaiting: "Waiting for you to unlock in the Aegis app…",
-    unlockFailed: "Could not ask the app to unlock. Try again.",
-    loginsFor: (host) => `Logins for ${host}`,
-    noLogins: "No logins for this site.",
-    unsupportedPage: "Aegis does not fill this kind of page.",
-    noFields: "No login fields found on this page.",
-    noTotp: "This login has no verification code.",
-    lockedAgain: "The database was locked meanwhile. Unlock it in the app.",
-    fillFailed: "Could not fill the page. Reload it and try again.",
-    list: "Logins",
-    twoFactor: "2FA",
-    twoFactorHint: "Has a verification code (TOTP)",
-    neverTitle: "Never for this site",
-    neverHint: "Aegis does not offer to save logins on these sites.",
-    neverRemove: "Remove",
-    neverRemoveFor: (site) => `Remove ${site} from the list`,
-    neverList: "Sites without save offers",
-  },
   bar: {
     label: "Aegis",
     saveTitle: "Save this login in Aegis?",
@@ -190,36 +123,6 @@ const IT: Strings = {
   alreadyFilled: "Campo già compilato: Aegis l'ha lasciato com'è.",
   noUsername: "(senza nome utente)",
   fillOn: (host) => `Compilare su ${host}?`,
-  popup: {
-    title: "Aegis",
-    connecting: "Connessione ad Aegis…",
-    retry: "Riprova",
-    pairingTitle: "Approva questo browser",
-    pairingBody: "Nell'app Aegis controlla che il codice sia lo stesso, poi approva.",
-    pairingCode: "Codice",
-    deniedTitle: "Browser non approvato",
-    deniedBody: "L'app Aegis ha rifiutato questo browser. Riprova per chiedere di nuovo.",
-    errorTitle: "Impossibile contattare Aegis",
-    errorBody: "Controlla che l'app Aegis sia in esecuzione e aggiornata, poi riprova.",
-    unlock: "Sblocca nell'app",
-    unlockWaiting: "In attesa che tu sblocchi nell'app Aegis…",
-    unlockFailed: "Impossibile chiedere all'app di sbloccare. Riprova.",
-    loginsFor: (host) => `Accessi per ${host}`,
-    noLogins: "Nessun accesso per questo sito.",
-    unsupportedPage: "Aegis non compila questo tipo di pagina.",
-    noFields: "Nessun campo di accesso in questa pagina.",
-    noTotp: "Questo accesso non ha un codice di verifica.",
-    lockedAgain: "Nel frattempo il database è stato bloccato. Sbloccalo nell'app.",
-    fillFailed: "Impossibile compilare la pagina. Ricaricala e riprova.",
-    list: "Accessi",
-    twoFactor: "2FA",
-    twoFactorHint: "Ha un codice di verifica (TOTP)",
-    neverTitle: "Mai per questo sito",
-    neverHint: "Aegis non propone di salvare gli accessi su questi siti.",
-    neverRemove: "Togli",
-    neverRemoveFor: (site) => `Togli ${site} dall'elenco`,
-    neverList: "Siti senza proposte di salvataggio",
-  },
   bar: {
     label: "Aegis",
     saveTitle: "Salvare questo accesso in Aegis?",

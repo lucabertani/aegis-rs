@@ -113,10 +113,10 @@ function getRequest(url: string, o: GetOptions): PasskeyGetRequest {
   };
 }
 
-/** What is in flight for a tab: the page can give up on it. */
+/** What is in flight for a tab: the page can give up on it (even while `connect()` is still running). */
 interface InFlight {
   controller: AbortController;
-  link: Link;
+  link: Link | null;
 }
 
 export class Passkeys {
@@ -137,7 +137,7 @@ export class Passkeys {
     if (!flight) return;
     this.#inflight.delete(tabId);
     flight.controller.abort();
-    flight.link.close?.();
+    flight.link?.close?.();
   }
 
   /** Answers `aegis.passkey` from a content script; null when the message is not ours. */
@@ -155,19 +155,28 @@ export class Passkeys {
     const { url, frameId, tab } = sender;
     // Only the top frame of a tab (D94/403); prerendered pages have another frame id until they are shown (S14).
     if (frameId !== 0 || typeof tab?.id !== "number" || !isServedUrl(url)) return FALLBACK;
+    const challenge = fromBase64(ask.options.challenge);
+    if (!challenge) return FALLBACK;
+    const request = ask.op === "create" ? createRequest(url, ask.options) : getRequest(url, ask.options);
+    // Cancel any existing inflight request for this tab and register a placeholder before awaiting `connect()`.
+    this.cancelTab(tab.id);
+    const controller = new AbortController();
+    const flight: InFlight = { controller, link: null };
+    this.#inflight.set(tab.id, flight);
     let link: Link;
     try {
       link = await this.#options.connect();
     } catch {
+      if (this.#inflight.get(tab.id) === flight) this.#inflight.delete(tab.id);
+      if (controller.signal.aborted) return NOT_ALLOWED;
       // The app is off (`app_unavailable`) or cannot be reached: the browser's authenticator.
       return FALLBACK;
     }
-    const challenge = fromBase64(ask.options.challenge);
-    if (!challenge) return FALLBACK;
-    const request = ask.op === "create" ? createRequest(url, ask.options) : getRequest(url, ask.options);
-    const controller = new AbortController();
-    const flight: InFlight = { controller, link };
-    this.#inflight.set(tab.id, flight);
+    if (controller.signal.aborted || this.#inflight.get(tab.id) !== flight) {
+      if (this.#inflight.get(tab.id) === flight) this.#inflight.delete(tab.id);
+      return NOT_ALLOWED;
+    }
+    flight.link = link;
     let response: Response;
     try {
       response = await link.request(request, { timeoutMs: requestTimeout(ask.options.timeout), signal: controller.signal });

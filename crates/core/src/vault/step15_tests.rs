@@ -1631,3 +1631,33 @@ fn database_custom_data_is_set_read_removed_and_kept_by_a_round_trip() {
     assert!(vault.set_custom_data("", Some("v")).is_err());
     assert!(vault.set_custom_data("K", Some("\u{1}")).is_err());
 }
+
+#[test]
+fn custom_data_base64_looking_strings_survive_verified_save() {
+    let dir = TestDir::new("custom-data-b64");
+    let path = dir.0.join("db.kdbx");
+    let vault = new_vault();
+    let mut file = VaultFile::new(vault, &path);
+    let cases = [
+        ("K_TRUE", "true"),
+        ("K_AUTO", "auto"),
+        ("K_NONE", "none"),
+        ("K_DARK", "dark"),
+        ("K_TEST", "test"),
+        ("K_NUM", "1234"),
+        ("K_EMPTY", ""),
+        ("K_B64", "AQIDBAU="),
+    ];
+    for (k, v) in cases {
+        assert!(file.vault_mut().set_custom_data(k, Some(v)).unwrap());
+    }
+    let options = SaveOptions::default();
+    assert!(options.verify);
+    file.save(options)
+        .expect("verified save must succeed for base64-shaped custom data strings");
+
+    let reopened = VaultFile::open(&path, password(PW)).unwrap();
+    for (k, v) in cases {
+        assert_eq!(reopened.vault().metadata().custom_data(k), Some(v), "key {k}");
+    }
+}

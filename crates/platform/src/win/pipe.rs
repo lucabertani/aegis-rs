@@ -22,7 +22,7 @@ use std::thread::{self, JoinHandle};
 
 use windows::Win32::Foundation::{
     CloseHandle, ERROR_ACCESS_DENIED, ERROR_IO_PENDING, ERROR_PIPE_CONNECTED, HANDLE, HLOCAL,
-    INVALID_HANDLE_VALUE, LocalFree, WAIT_OBJECT_0, WAIT_TIMEOUT,
+    INVALID_HANDLE_VALUE, LocalFree, WAIT_OBJECT_0,
 };
 use windows::Win32::Security::Authorization::{
     ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
@@ -152,12 +152,34 @@ impl Drop for Descriptor {
     }
 }
 
+/// A Win32 kernel handle owned by this module, closed once on drop.
+struct OwnedHandle(HANDLE);
+
+impl OwnedHandle {
+    fn raw(&self) -> HANDLE {
+        self.0
+    }
+
+    fn take(&mut self) -> HANDLE {
+        std::mem::replace(&mut self.0, INVALID_HANDLE_VALUE)
+    }
+}
+
+impl Drop for OwnedHandle {
+    fn drop(&mut self) {
+        if !self.0.is_invalid() {
+            close(self.0);
+            self.0 = INVALID_HANDLE_VALUE;
+        }
+    }
+}
+
 /// Creates one instance of the pipe, for overlapped I/O.
 fn create_instance(
     name: &[u16],
     first: bool,
     security: &Descriptor,
-) -> Result<HANDLE, PlatformError> {
+) -> Result<OwnedHandle, PlatformError> {
     let attributes = security.attributes();
     let mut open_mode = PIPE_ACCESS_DUPLEX | FILE_FLAG_OVERLAPPED;
     if first {
@@ -187,12 +209,13 @@ fn create_instance(
             },
         );
     }
-    Ok(pipe)
+    Ok(OwnedHandle(pipe))
 }
 
-fn new_event(manual: bool) -> Result<HANDLE, PlatformError> {
+fn new_event(manual: bool) -> Result<OwnedHandle, PlatformError> {
     // SAFETY: no attributes, no name.
     unsafe { CreateEventW(None, manual, false, PCWSTR::null()) }
+        .map(OwnedHandle)
         .map_err(|e| PlatformError::failed(format!("an event: {e}")))
 }
 
@@ -245,26 +268,21 @@ impl Request {
 /// A client.
 struct Connection {
     id: ConnectionId,
-    pipe: HANDLE,
-    event: HANDLE,
+    pipe: OwnedHandle,
+    event: OwnedHandle,
     read: Request,
     buffer: Zeroizing<Vec<u8>>,
 }
 
 impl Connection {
-    fn new(id: ConnectionId, pipe: HANDLE) -> Result<Self, PlatformError> {
-        let event = match new_event(true) {
-            Ok(event) => event,
-            Err(error) => {
-                close(pipe);
-                return Err(error);
-            }
-        };
+    fn new(id: ConnectionId, pipe: OwnedHandle) -> Result<Self, PlatformError> {
+        let event = new_event(true)?;
+        let read = Request::new(event.raw());
         Ok(Self {
             id,
             pipe,
             event,
-            read: Request::new(event),
+            read,
             buffer: Zeroizing::new(vec![0u8; BUFFER]),
         })
     }
@@ -273,10 +291,10 @@ impl Connection {
     fn start_read(&mut self) -> bool {
         self.read.reset();
         // SAFETY: the buffer and the overlapped structure are boxed/heap data owned by `self`
-        // and stay alive until the operation ends (`cancel_and_wait` before they are freed).
+        // and stay alive until the operation ends (`cancel_and_wait` in `Drop` before they are freed).
         let started = unsafe {
             ReadFile(
-                self.pipe,
+                self.pipe.raw(),
                 Some(&mut self.buffer[..]),
                 None,
                 Some(&mut *self.read.overlapped),
@@ -302,45 +320,50 @@ impl Connection {
         let mut transferred = 0u32;
         // SAFETY: the read was started on this pipe with this structure and its event is
         // signaled: the result is ready.
-        unsafe { GetOverlappedResult(self.pipe, &*self.read.overlapped, &mut transferred, false) }
-            .ok()?;
+        unsafe {
+            GetOverlappedResult(
+                self.pipe.raw(),
+                &*self.read.overlapped,
+                &mut transferred,
+                false,
+            )
+        }
+        .ok()?;
         (transferred > 0).then_some(transferred as usize)
     }
+}
 
-    fn shut(mut self) {
-        self.read.cancel_and_wait(self.pipe);
-        // SAFETY: a connected pipe instance of ours; the pending read is finished.
-        unsafe {
-            let _ = DisconnectNamedPipe(self.pipe);
+impl Drop for Connection {
+    fn drop(&mut self) {
+        if !self.pipe.raw().is_invalid() {
+            // Must cancel and wait before `self.read`, `self.buffer`, `self.pipe` and `self.event`
+            // are dropped so the kernel cannot touch freed memory.
+            self.read.cancel_and_wait(self.pipe.raw());
+            // SAFETY: a connected pipe instance of ours; the pending read is finished.
+            unsafe {
+                let _ = DisconnectNamedPipe(self.pipe.raw());
+            }
         }
-        close(self.pipe);
-        close(self.event);
-        self.buffer.zeroize();
     }
 }
 
 /// The pipe instance that waits for the next client.
 struct Listener {
-    pipe: HANDLE,
-    event: HANDLE,
+    pipe: OwnedHandle,
+    event: OwnedHandle,
     accept: Request,
     /// The client had connected before `ConnectNamedPipe` was called.
     connected: bool,
 }
 
 impl Listener {
-    fn start(pipe: HANDLE) -> Result<Self, PlatformError> {
-        let event = match new_event(true) {
-            Ok(event) => event,
-            Err(error) => {
-                close(pipe);
-                return Err(error);
-            }
-        };
+    fn start(pipe: OwnedHandle) -> Result<Self, PlatformError> {
+        let event = new_event(true)?;
+        let accept = Request::new(event.raw());
         let mut listener = Self {
             pipe,
             event,
-            accept: Request::new(event),
+            accept,
             connected: false,
         };
         listener.listen()?;
@@ -350,8 +373,8 @@ impl Listener {
     fn listen(&mut self) -> Result<(), PlatformError> {
         self.accept.reset();
         // SAFETY: the pipe is ours, the overlapped structure is boxed and lives as long as the
-        // listener (`shut` cancels and waits).
-        match unsafe { ConnectNamedPipe(self.pipe, Some(&mut *self.accept.overlapped)) } {
+        // listener (`Drop` cancels and waits before freeing).
+        match unsafe { ConnectNamedPipe(self.pipe.raw(), Some(&mut *self.accept.overlapped)) } {
             Ok(()) => {
                 self.accept.pending = true;
                 Ok(())
@@ -363,7 +386,7 @@ impl Listener {
             Err(e) if e.code() == ERROR_PIPE_CONNECTED.to_hresult() => {
                 self.connected = true;
                 // SAFETY: our event.
-                let _ = unsafe { SetEvent(self.event) };
+                let _ = unsafe { SetEvent(self.event.raw()) };
                 Ok(())
             }
             Err(e) => Err(PlatformError::failed(format!("waiting for a client: {e}"))),
@@ -378,14 +401,32 @@ impl Listener {
         self.accept.pending = false;
         let mut transferred = 0u32;
         // SAFETY: the operation was started on this pipe and its event is signaled.
-        unsafe { GetOverlappedResult(self.pipe, &*self.accept.overlapped, &mut transferred, false) }
-            .is_ok()
+        unsafe {
+            GetOverlappedResult(
+                self.pipe.raw(),
+                &*self.accept.overlapped,
+                &mut transferred,
+                false,
+            )
+        }
+        .is_ok()
     }
 
-    fn shut(mut self) {
-        self.accept.cancel_and_wait(self.pipe);
-        close(self.pipe);
-        close(self.event);
+    /// Transfers ownership of the connected pipe handle after `accepted()` returned true; the
+    /// listener's own event is closed when `self` drops.
+    fn take_pipe(mut self) -> OwnedHandle {
+        self.accept.pending = false;
+        OwnedHandle(self.pipe.take())
+    }
+}
+
+impl Drop for Listener {
+    fn drop(&mut self) {
+        if !self.pipe.raw().is_invalid() {
+            // Cancel any in-flight `ConnectNamedPipe` and wait before `self.accept`, `self.pipe`
+            // and `self.event` drop.
+            self.accept.cancel_and_wait(self.pipe.raw());
+        }
     }
 }
 
@@ -401,11 +442,19 @@ struct Server {
     security: Descriptor,
     handler: BrowserLinkHandler,
     commands: Receiver<Command>,
-    wake: HANDLE,
-    write_event: HANDLE,
+    wake: OwnedHandle,
+    write_event: OwnedHandle,
     listener: Option<Listener>,
     connections: Vec<Connection>,
     next_id: ConnectionId,
+}
+
+impl Drop for Server {
+    fn drop(&mut self) {
+        // Drop connections and listener (cancelling overlapped I/O) before `write_event` and `wake`.
+        self.connections.clear();
+        self.listener = None;
+    }
 }
 
 impl Server {
@@ -416,10 +465,10 @@ impl Server {
                     .and_then(Listener::start)
                     .ok();
             }
-            let mut waits = vec![self.wake];
-            waits.extend(self.listener.iter().map(|l| l.event));
+            let mut waits = vec![self.wake.raw()];
+            waits.extend(self.listener.iter().map(|l| l.event.raw()));
             let listener_slots = waits.len() - 1;
-            waits.extend(self.connections.iter().map(|c| c.event));
+            waits.extend(self.connections.iter().map(|c| c.event.raw()));
             // SAFETY: every handle is an event of ours that stays valid during the wait.
             let signaled = unsafe { WaitForMultipleObjects(&waits, false, INFINITE) };
             let index = signaled.0.wrapping_sub(WAIT_OBJECT_0.0) as usize;
@@ -436,7 +485,6 @@ impl Server {
                 self.read(index - 1 - listener_slots);
             }
         }
-        self.shut();
     }
 
     /// Executes what the app asked. True to stop.
@@ -470,20 +518,16 @@ impl Server {
             return;
         };
         if !listener.accepted() {
-            // the wait failed: start over with a fresh instance
-            listener.shut();
+            // the wait failed: start over with a fresh instance (`Drop` cleans up `listener`)
             return;
         }
-        let pipe = listener.pipe;
-        // the pipe now belongs to the connection; the listener's event is no longer needed
-        close(listener.event);
-        listener.accept.pending = false;
+        // the pipe now belongs to the connection; the listener's event is closed when `listener` drops
+        let pipe = listener.take_pipe();
         if self.connections.len() >= MAX_CONNECTIONS {
-            // SAFETY: the instance is ours; it is closed right after.
+            // SAFETY: the instance is ours; it is closed on drop right after.
             unsafe {
-                let _ = DisconnectNamedPipe(pipe);
+                let _ = DisconnectNamedPipe(pipe.raw());
             }
-            close(pipe);
             return;
         }
         let Ok(mut connection) = Connection::new(self.next_id, pipe) else {
@@ -494,8 +538,6 @@ impl Server {
         if connection.start_read() {
             self.connections.push(connection);
             (self.handler)(BrowserLinkEvent::Connected(id));
-        } else {
-            connection.shut();
         }
     }
 
@@ -521,12 +563,12 @@ impl Server {
 
     /// Writes all of `bytes`, waiting for the client at most [`WRITE_TIMEOUT_MS`] per piece.
     fn write(&mut self, position: usize, bytes: &[u8]) -> bool {
-        let pipe = self.connections[position].pipe;
+        let pipe = self.connections[position].pipe.raw();
         let mut done = 0usize;
         while done < bytes.len() {
-            let mut request = Request::new(self.write_event);
+            let mut request = Request::new(self.write_event.raw());
             // SAFETY: our event.
-            let _ = unsafe { ResetEvent(self.write_event) };
+            let _ = unsafe { ResetEvent(self.write_event.raw()) };
             // SAFETY: `bytes` and the overlapped structure outlive the operation: below we wait
             // for it, or cancel it and wait for the cancellation, before returning.
             let started = unsafe {
@@ -543,8 +585,8 @@ impl Server {
                 Err(_) => return false,
             }
             // SAFETY: our event, valid during the wait.
-            let waited = unsafe { WaitForSingleObject(self.write_event, WRITE_TIMEOUT_MS) };
-            if waited == WAIT_TIMEOUT {
+            let waited = unsafe { WaitForSingleObject(self.write_event.raw(), WRITE_TIMEOUT_MS) };
+            if waited != WAIT_OBJECT_0 {
                 request.cancel_and_wait(pipe);
                 return false;
             }
@@ -565,21 +607,10 @@ impl Server {
     fn drop_connection(&mut self, position: usize, tell_app: bool) {
         let connection = self.connections.remove(position);
         let id = connection.id;
-        connection.shut();
+        drop(connection);
         if tell_app {
             (self.handler)(BrowserLinkEvent::Closed(id));
         }
-    }
-
-    fn shut(mut self) {
-        for connection in self.connections.drain(..) {
-            connection.shut();
-        }
-        if let Some(listener) = self.listener.take() {
-            listener.shut();
-        }
-        close(self.write_event);
-        close(self.wake);
     }
 }
 
@@ -604,13 +635,15 @@ impl WindowsBrowserLink {
         let sid = current_user_sid()?;
         let security = Descriptor::only_user(&sid)?;
         let name = wide(pipe_name);
-        let first = create_instance(&name, true, &security)?;
-        let listener = Listener::start(first)?;
+        // Create the events before starting an overlapped accept on the pipe instance;
+        // every handle is RAII-owned so any error path cancels pending I/O and closes cleanly.
         let wake = new_event(false)?;
         let write_event = new_event(true)?;
+        let first = create_instance(&name, true, &security)?;
+        let listener = Listener::start(first)?;
         let (sender, commands) = mpsc::channel();
-        // the handles travel to the thread as integers
-        let parts = (raw(wake), raw(write_event));
+        // the wake handle travels back as an integer while ownership moves to the I/O thread
+        let wake_raw = raw(wake.raw());
         let server = Server {
             name,
             security,
@@ -637,7 +670,7 @@ impl WindowsBrowserLink {
             .map_err(|e| PlatformError::failed(format!("the pipe thread could not start: {e}")))?;
         Ok(Self {
             commands: sender,
-            wake: parts.0,
+            wake: wake_raw,
             thread: Some(thread),
         })
     }

@@ -13,12 +13,42 @@
 //! computes the exact output length first, so the output buffer is never reallocated (a
 //! reallocation would leave an unwiped copy behind).
 
+use std::collections::HashSet;
+use std::hash::{Hash, Hasher};
 use std::mem;
 
 use zeroize::{Zeroize, Zeroizing};
 
+/// Owned JSON object key stored in the duplicate-check `HashSet` and wiped on drop.
+#[derive(Eq)]
+struct WipedKey(String);
+
+impl PartialEq for WipedKey {
+    fn eq(&self, other: &Self) -> bool {
+        self.0 == other.0
+    }
+}
+
+impl Hash for WipedKey {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.0.hash(state);
+    }
+}
+
+impl Drop for WipedKey {
+    fn drop(&mut self) {
+        self.0.zeroize();
+    }
+}
+
 /// Deepest nesting accepted (the top-level object counts as one).
 pub const MAX_DEPTH: usize = 8;
+
+/// Most keys accepted in a single JSON object (protocol messages carry at most ~15).
+pub const MAX_OBJECT_KEYS: usize = 256;
+
+/// Switch from linear duplicate checks to a `HashSet` above this key count.
+const HASH_SET_THRESHOLD: usize = 16;
 
 /// Largest integer accepted, `2^53 - 1`.
 pub const MAX_SAFE_INTEGER: u64 = (1 << 53) - 1;
@@ -65,6 +95,8 @@ pub enum ParseError {
     TooDeep,
     /// The same key twice in an object.
     DuplicateKey,
+    /// More than [`MAX_OBJECT_KEYS`] keys in a single object.
+    TooManyKeys,
     /// The top level is not an object.
     NotAnObject,
 }
@@ -342,32 +374,51 @@ impl Parser<'_> {
         self.pos += 1; // '{'
         // On error the fields read so far are dropped inside a Value, so they are wiped too.
         let mut guard = Value::Object(Vec::new());
+        let mut seen: Option<HashSet<WipedKey>> = None;
         self.skip_ws();
         if self.peek() == Some(b'}') {
             self.pos += 1;
             return Ok(guard);
         }
         loop {
+            let Value::Object(slot) = &guard else {
+                unreachable!()
+            };
+            if slot.len() >= MAX_OBJECT_KEYS {
+                return Err(ParseError::TooManyKeys);
+            }
             self.skip_ws();
             if self.peek() != Some(b'"') {
                 return Err(ParseError::Syntax);
             }
-            let key = self.string()?;
+            // Wrapped in `Zeroizing` so every early-return path (missing `:`, value parse error,
+            // duplicate key) wipes the decoded key before freeing it.
+            let mut key = Zeroizing::new(self.string()?);
             self.skip_ws();
             if self.next() != Some(b':') {
-                let mut key = key;
-                key.zeroize();
                 return Err(ParseError::Syntax);
             }
-            let value = self.value(depth + 1);
+            let value = self.value(depth + 1)?;
             let Value::Object(slot) = &mut guard else {
                 unreachable!()
             };
-            let duplicate = slot.iter().any(|(k, _)| *k == key);
-            slot.push((key, value?));
+            let duplicate = if let Some(set) = seen.as_mut() {
+                !set.insert(WipedKey(key.as_str().to_owned()))
+            } else if slot.len() >= HASH_SET_THRESHOLD {
+                let mut set = HashSet::with_capacity(slot.len() + 1);
+                for (existing, _) in slot.iter() {
+                    set.insert(WipedKey(existing.clone()));
+                }
+                let is_dup = !set.insert(WipedKey(key.as_str().to_owned()));
+                seen = Some(set);
+                is_dup
+            } else {
+                slot.iter().any(|(k, _)| k.as_str() == key.as_str())
+            };
             if duplicate {
                 return Err(ParseError::DuplicateKey);
             }
+            slot.push((mem::take(&mut *key), value));
             self.skip_ws();
             match self.next() {
                 Some(b',') => continue,

@@ -34,9 +34,10 @@ use aegis_core::vault::{Check, DiskState, Error, VaultFile};
 use aegis_ui_api::{NoticeKind, StateUpdate};
 
 use crate::App;
-use crate::db::Ctx;
+use crate::db::{Ctx, Db};
 use crate::errors::failure_msg;
 use crate::event::{CredentialMemo, Event, Failure, JobDone, JobOutcome};
+use crate::park::ParkRefused;
 use crate::text::Msg;
 
 /// Milliseconds between two polls of the file while a database is unlocked (question 160).
@@ -51,7 +52,7 @@ pub(crate) const EDITOR_OPEN_WAITS: bool = true;
 /// content hash is private, so this is size and modification time (plus the state): two
 /// different changes that keep both would count as one (the save still refuses to overwrite).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Stamp {
+pub(crate) enum Stamp {
     File {
         len: u64,
         modified: Option<SystemTime>,
@@ -60,7 +61,7 @@ enum Stamp {
     Unreadable(io::ErrorKind),
 }
 
-fn stamp_of(path: &Path) -> Stamp {
+pub(crate) fn stamp_of(path: &Path) -> Stamp {
     match std::fs::metadata(path) {
         Ok(meta) => Stamp::File {
             len: meta.len(),
@@ -109,6 +110,9 @@ pub(crate) struct DiskWatch {
     reported: Option<Observed>,
     /// A question is due but the window is in the tray: ask when it is shown again.
     deferred: bool,
+    /// Ticket of an in-flight background `Check::Full` confirmation; cleared on lock, save,
+    /// reload, park, or a newer check so stale results are ignored.
+    pub full_check_ticket: Option<u64>,
 }
 
 impl DiskWatch {
@@ -131,15 +135,22 @@ enum Local {
 
 impl App {
     /// The poll while the database is parked in the tray (step 4.8): the bytes kept are compared
-    /// with the file, quickly. Unchanged: nothing (and an old observation is forgotten, as for an
-    /// open database). Otherwise, unless exactly this state was already reported (a file that
-    /// stays missing does not reopen the database at every poll), the database is opened again
-    /// and the ordinary check of an open database decides (read again when nothing is local).
-    pub(crate) fn poll_parked(&mut self) {
+    /// with the file, quickly.
+    ///
+    /// - `Unchanged`: nothing (and an old observation is forgotten).
+    /// - `Missing` / `Unreadable`: reported once without unparking (the vault stays parked and
+    ///   low-memory in the tray).
+    /// - `Changed`: reloads directly from disk in the background without decrypting or indexing
+    ///   the old parked vault, then parks the reloaded file again.
+    pub(crate) fn poll_parked(&mut self, check: Check) {
+        if self.watch.reload.is_some() {
+            return;
+        }
         let Some(parked) = self.parked.as_mut() else {
             return;
         };
-        let state = parked.disk_state(Check::Quick);
+        let state = parked.disk_state(check);
+        let path = parked.path().to_path_buf();
         if state == DiskState::Unchanged {
             self.watch.asked = None;
             self.watch.reported = None;
@@ -148,12 +159,16 @@ impl App {
         }
         let observed = Observed {
             state,
-            stamp: stamp_of(parked.path()),
+            stamp: stamp_of(&path),
         };
         if self.watch.reported == Some(observed) {
             return;
         }
-        self.unpark();
+        match state {
+            DiskState::Missing | DiskState::Unreadable(_) => self.report_disk_state(observed, false),
+            DiskState::Changed => self.start_reload_parked(),
+            DiskState::Unchanged => {}
+        }
     }
 
     /// Starts watching the database that was just opened.
@@ -201,7 +216,7 @@ impl App {
         }
         self.watch.next_poll_at = Some(now_ms + POLL_INTERVAL_MS);
         if self.parked.is_some() {
-            self.poll_parked();
+            self.poll_parked(Check::Quick);
             return;
         }
         // a save is queued or being retried: the save looks at the file itself and asks if it
@@ -218,7 +233,10 @@ impl App {
         if self.watch.reload.is_some() {
             return;
         }
-        let user = origin == Origin::User;
+        // a save is queued or being retried: the save checks the file itself and asks if needed
+        if self.save.requested || self.save.retry_at.is_some() {
+            return;
+        }
         let check = if origin == Origin::Poll {
             Check::Quick
         } else {
@@ -229,10 +247,77 @@ impl App {
         };
         let state = db.file.disk_state(check);
         let path = db.file.path().to_path_buf();
+        self.handle_disk_state(state, &path, origin, check);
+    }
+
+    /// Check triggered by `WindowActivated` (D79/262): runs a synchronous `Check::Quick` first;
+    /// if a change is detected, handles it immediately; if unchanged, confirms with an
+    /// asynchronous `Check::Full` on a background thread so the runner is never blocked hashing a
+    /// large database on Alt-Tab, while still catching same-size / same-mtime edits.
+    pub(crate) fn check_disk_on_activate(&mut self) {
+        if self.watch.reload.is_some() || self.save.requested || self.save.retry_at.is_some() {
+            return;
+        }
+        let Some(db) = self.db.as_mut() else {
+            return;
+        };
+        let expected_hash = db.file.baseline_sha256();
+        let state = db.file.disk_state(Check::Quick);
+        let path = db.file.path().to_path_buf();
+        if state != DiskState::Unchanged {
+            self.watch.full_check_ticket = None;
+            self.handle_disk_state(state, &path, Origin::Hint, Check::Quick);
+            return;
+        }
+        if let Some(expected_hash) = expected_hash {
+            let ticket = self.token();
+            self.watch.full_check_ticket = Some(ticket);
+            self.services.spawner.spawn(Box::new(move || {
+                let state = VaultFile::check_hash_on_disk(&path, expected_hash);
+                Event::JobDone(JobDone(JobOutcome::DiskChecked { ticket, state }))
+            }));
+            return;
+        }
+        let Some(db) = self.db.as_mut() else {
+            return;
+        };
+        let state = db.file.disk_state(Check::Full);
+        self.handle_disk_state(state, &path, Origin::Hint, Check::Full);
+    }
+
+    /// Result of an asynchronous `Check::Full` confirmation spawned by
+    /// [`check_disk_on_activate`](Self::check_disk_on_activate).
+    pub(crate) fn finish_disk_check(&mut self, ticket: u64, state: DiskState) {
+        if self.watch.full_check_ticket != Some(ticket) {
+            return;
+        }
+        self.watch.full_check_ticket = None;
+        if self.watch.reload.is_some() || self.save.requested || self.save.retry_at.is_some() {
+            return;
+        }
+        let Some(path) = self.db.as_ref().map(|db| db.file.path().to_path_buf()) else {
+            return;
+        };
+        self.handle_disk_state(state, &path, Origin::Hint, Check::Full);
+    }
+
+    fn handle_disk_state(
+        &mut self,
+        state: DiskState,
+        path: &Path,
+        origin: Origin,
+        check: Check,
+    ) {
+        let user = origin == Origin::User;
         if state == DiskState::Unchanged {
             self.watch.asked = None;
             self.watch.reported = None;
             self.watch.deferred = false;
+            if let ParkRefused::FileChanged(refused_stamp) = self.park_refused
+                && (check == Check::Full || stamp_of(path) != refused_stamp)
+            {
+                self.park_refused = ParkRefused::None;
+            }
             if user {
                 self.notify(NoticeKind::Info, Msg::FileUnchanged);
             }
@@ -240,7 +325,7 @@ impl App {
         }
         let observed = Observed {
             state,
-            stamp: stamp_of(&path),
+            stamp: stamp_of(path),
         };
         let mut local = self.local_state();
         if user && local == Local::EditorOpen {
@@ -330,6 +415,7 @@ impl App {
         if self.db.is_none() {
             return;
         }
+        self.watch.full_check_ticket = None;
         let ticket = self.token();
         let Some(db) = self.db.as_ref() else {
             return;
@@ -371,24 +457,116 @@ impl App {
         }));
     }
 
+    /// Reads the changed file again in the background while the database stays parked in the
+    /// tray, without decrypting or indexing the old parked vault.
+    fn start_reload_parked(&mut self) {
+        if self.watch.reload.is_some() {
+            return;
+        }
+        let Some(parked) = self.parked.as_ref() else {
+            return;
+        };
+        let path = parked.path().to_path_buf();
+        let file_key_only = parked.file_key_only();
+        let key_file = parked.view().key_file.clone();
+        let Some((parked_key, password)) = self.unprotect_parked_secrets() else {
+            self.lock_keeping(false);
+            self.show_unlock_error(Msg::TrayReopenFailed);
+            return;
+        };
+        self.watch.full_check_ticket = None;
+        let ticket = self.token();
+        if file_key_only {
+            let Some(key) = parked_key.file_key() else {
+                return;
+            };
+            drop(parked_key);
+            drop(password);
+            self.watch.reload = Some(Reload {
+                ticket,
+                forced: false,
+            });
+            self.services.spawner.spawn(Box::new(move || {
+                let result = VaultFile::open_with_file_key(&path, key)
+                    .map(Box::new)
+                    .map_err(Failure::Core);
+                Event::JobDone(JobDone(JobOutcome::Reloaded { ticket, result }))
+            }));
+            return;
+        }
+        drop(parked_key);
+        let memo = CredentialMemo { password, key_file };
+        self.watch.reload = Some(Reload {
+            ticket,
+            forced: false,
+        });
+        self.services.spawner.spawn(Box::new(move || {
+            let result = memo
+                .credentials()
+                .map_err(Failure::KeyFile)
+                .and_then(|credentials| VaultFile::open(&path, credentials).map_err(Failure::Core))
+                .map(Box::new);
+            Event::JobDone(JobDone(JobOutcome::Reloaded { ticket, result }))
+        }));
+    }
+
     /// The background reload finished.
     pub(crate) fn finish_reload(&mut self, ticket: u64, result: Result<Box<VaultFile>, Failure>) {
         let Some(reload) = self.watch.reload.take_if(|r| r.ticket == ticket) else {
             // locked or replaced meanwhile: the result is dropped (and wiped)
             return;
         };
-        let Some(db) = self.db.as_ref() else {
+        if let Some(db) = self.db.as_ref() {
+            let path = db.file.path().to_path_buf();
+            let from_custody = db.file.vault().is_file_key_only();
+            let file = match result {
+                Ok(file) => *file,
+                Err(Failure::Core(Error::InvalidCredentials)) => {
+                    // the master key was changed elsewhere (or, for a vault opened from key
+                    // custody, the file was saved by another program): what is in memory opens
+                    // nothing any more, and neither does the kept key
+                    // nothing kept for Windows Hello: the key in memory is the one that failed
+                    self.lock_keeping(false);
+                    self.forget_custody();
+                    self.show_unlock_error(if from_custody {
+                        Msg::CustodyReloadNeedsPassword
+                    } else {
+                        Msg::WrongCredentials
+                    });
+                    return;
+                }
+                Err(failure) => {
+                    // anything else (half-written file, key file moved, I/O): nothing is lost, the
+                    // database stays as it is, and the same file is not tried again
+                    self.watch.reported = Some(Observed {
+                        state: DiskState::Changed,
+                        stamp: stamp_of(&path),
+                    });
+                    let msg = Msg::ReloadFailed(Box::new(failure_msg(&failure)));
+                    self.notify(NoticeKind::Warning, msg);
+                    return;
+                }
+            };
+            if !reload.forced && self.local_state() != Local::Clean {
+                // something was edited while the file was being read: keep it, ask instead
+                drop(file);
+                self.check_disk(Origin::Hint);
+                return;
+            }
+            self.apply_reloaded(file, reload.forced);
+            // read again with the real credentials: the file has a new key (another program saved
+            // it); a vault read with its file key keeps the one already kept
+            self.store_custody();
+            return;
+        }
+        let Some(parked) = self.parked.as_ref() else {
             return;
         };
-        let path = db.file.path().to_path_buf();
+        let path = parked.path().to_path_buf();
+        let from_custody = parked.file_key_only();
         let file = match result {
             Ok(file) => *file,
             Err(Failure::Core(Error::InvalidCredentials)) => {
-                // the master key was changed elsewhere (or, for a vault opened from key custody,
-                // the file was saved by another program): what is in memory opens nothing any
-                // more, and neither does the kept key
-                let from_custody = db.file.vault().is_file_key_only();
-                // nothing kept for Windows Hello: the key in memory is the one that failed
                 self.lock_keeping(false);
                 self.forget_custody();
                 self.show_unlock_error(if from_custody {
@@ -399,8 +577,6 @@ impl App {
                 return;
             }
             Err(failure) => {
-                // anything else (half-written file, key file moved, I/O): nothing is lost, the
-                // database stays as it is, and the same file is not tried again
                 self.watch.reported = Some(Observed {
                     state: DiskState::Changed,
                     stamp: stamp_of(&path),
@@ -410,16 +586,7 @@ impl App {
                 return;
             }
         };
-        if !reload.forced && self.local_state() != Local::Clean {
-            // something was edited while the file was being read: keep it, ask instead
-            drop(file);
-            self.check_disk(Origin::Hint);
-            return;
-        }
-        self.apply_reloaded(file, reload.forced);
-        // read again with the real credentials: the file has a new key (another program saved
-        // it); a vault read with its file key keeps the one already kept
-        self.store_custody();
+        self.apply_reloaded_parked(file);
     }
 
     fn apply_reloaded(&mut self, mut file: VaultFile, forced: bool) {
@@ -435,6 +602,8 @@ impl App {
         self.watch.asked = None;
         self.watch.reported = None;
         self.watch.deferred = false;
+        self.watch.full_check_ticket = None;
+        self.park_refused = ParkRefused::None;
         // dialogs about the old file's state no longer mean anything
         self.dialogs
             .retain(|d| d.kind != aegis_ui_api::DialogKind::FileChangedOnDisk);
@@ -458,6 +627,59 @@ impl App {
             // in the tray the GUI has at most the popup: only what it can show
             let notice = self.notice_view();
             self.push_global(StateUpdate::Notice(notice));
+        }
+    }
+
+    /// Replaces the parked database with a freshly reloaded `file` directly, without decrypting
+    /// the old parked vault or building `SearchIndex` / `RowTable`.
+    fn apply_reloaded_parked(&mut self, mut file: VaultFile) {
+        let Some(old) = self.parked.take() else {
+            return;
+        };
+        let _ = file
+            .vault_mut()
+            .set_recycle_bin_name(self.texts.recycle_bin_name());
+        self.read_only = crate::save::is_read_only(file.path());
+        self.hide_secrets();
+        self.save = crate::save::SaveQueue::keep_counts(&self.save);
+        self.watch.asked = None;
+        self.watch.reported = None;
+        self.watch.deferred = false;
+        self.watch.full_check_ticket = None;
+        self.park_refused = ParkRefused::None;
+        self.dialogs
+            .retain(|d| d.kind != aegis_ui_api::DialogKind::FileChangedOnDisk);
+        let password = if old.file_key_only() {
+            None
+        } else {
+            self.unprotect_secrets_of(&old).and_then(|(_, pw)| pw)
+        };
+        let mut view = old.view().clone();
+        view.viewing = None;
+        drop(old);
+        self.store_custody_for(&file, view.custody_blocked);
+        self.set_notice(NoticeKind::Success, Msg::ReloadedExternal);
+        if self.gui_built {
+            let notice = self.notice_view();
+            self.push_global(StateUpdate::Notice(notice));
+        }
+        match self.park_vault_file(&file, password.as_ref(), view.clone()) {
+            Ok(parked) => {
+                drop(file);
+                self.parked = Some(parked);
+                self.services.memory.release_unused();
+            }
+            Err(refused) => {
+                // the file changed again during reload or memory protection refused: keep the
+                // reloaded model in memory as a safe fallback
+                let memo = CredentialMemo {
+                    password,
+                    key_file: view.key_file.clone(),
+                };
+                let ctx = Ctx::new(self.texts, &*self.services.clock);
+                self.db = Some(Db::restore(file, memo, view, &ctx));
+                self.park_refused = refused;
+            }
         }
     }
 }

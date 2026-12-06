@@ -30,11 +30,28 @@ for (const [what, apply] of [
   });
 }
 
-test("the guard: a filter that keeps the overlay visible (grayscale, invert) does not count", async () => {
+test("the guard: a filter that keeps the overlay visible (grayscale, invert, Dark Reader, mild blur) does not count", async () => {
   const b = new Browser();
   const p = await b.open("classic-form.html");
-  p.doc.documentElement.style.filter = "grayscale(1) invert(0.9) opacity(1)";
-  assert.equal(drawnForUser(p.host), true);
+  for (const ok of [
+    "grayscale(1) invert(0.9) opacity(1)",
+    "invert(100%) hue-rotate(180deg) brightness(95%) contrast(90%)",
+    "blur(2px)",
+    "blur(5px)",
+    "url(#dark-reader-filter)",
+  ]) {
+    p.doc.documentElement.style.filter = ok;
+    assert.equal(drawnForUser(p.host), true, ok);
+  }
+});
+
+test("EXT-D15.7: obscuring filters (brightness(0), contrast(0), blur(>5px)) make the overlay not drawn", async () => {
+  const b = new Browser();
+  const p = await b.open("classic-form.html");
+  for (const bad of ["brightness(0)", "brightness(0%)", "brightness(0.01)", "contrast(0)", "contrast(0%)", "blur(6px)", "blur(12px)", "blur(1rem)"]) {
+    p.doc.documentElement.style.filter = bad;
+    assert.equal(drawnForUser(p.host), false, bad);
+  }
 });
 
 test("an invisible icon does nothing when clicked: no menu, no request, nothing filled", async () => {
@@ -51,6 +68,7 @@ test("an invisible icon does nothing when clicked: no menu, no request, nothing 
 
   // Visible again: the same click works (one login fills at once).
   p.doc.documentElement.style.opacity = "";
+  await until(() => p.icons.length === 2, "icons visible again");
   p.click(p.iconOf(p.field("#u")));
   await until(() => p.field("#p").value !== "", "filled");
 });

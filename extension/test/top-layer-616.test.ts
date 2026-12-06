@@ -43,12 +43,12 @@ function pingPong(p: Page, host: HTMLElement): { pp: PopoverEl; rounds: () => nu
 
 test("700: after the ping-pong the host is covered; the click is refused and raises the host; the next one acts", async () => {
   const { p, tl } = await open();
-  assert.equal(p.controller.overlay.layer.covered, false);
+  assert.equal(p.controller.overlay.layer!.covered, false);
   const pp = pingPong(p, p.host);
   assert.ok(pp.rounds() >= 1 && pp.rounds() <= 10, `rounds ${pp.rounds()}`);
   assert.equal(top(tl), pp.pp, "the page's popover above");
   assert.equal(p.host.matches(":popover-open"), true, "the host is still open: drawnForUser alone would let it act");
-  assert.equal(p.controller.overlay.layer.covered, true);
+  assert.equal(p.controller.overlay.layer!.covered, true);
   pp.stop(); // the page does not answer any more
   const shows = tl.shows(p.host);
   p.click(p.iconOf(p.field("#u")));
@@ -57,7 +57,7 @@ test("700: after the ping-pong the host is covered; the click is refused and rai
   assert.equal(logins(p), 0, "nothing asked of the background");
   assert.equal(tl.shows(p.host), shows + 1, "raised once");
   assert.equal(top(tl), p.host, "back on top");
-  assert.equal(p.controller.overlay.layer.covered, false);
+  assert.equal(p.controller.overlay.layer!.covered, false);
   p.click(p.iconOf(p.field("#u")));
   await until(() => p.items.length === 2, "the next click opens the menu");
 });
@@ -72,14 +72,14 @@ test("700: a page that keeps answering: every click refused, one raise and one a
     assert.equal(tl.shows(p.host), shows + 1, "one raise for the refused click");
     assert.equal(pp.rounds(), rounds + 1, "the page answered once, then the limit denied our raise");
     assert.equal(top(tl), pp.pp);
-    assert.equal(p.controller.overlay.layer.covered, true);
+    assert.equal(p.controller.overlay.layer!.covered, true);
   }
   // A second later the window has moved on: one refused click gives at most another RESHOW_MAX rounds.
   await sleep(1050);
   const rounds = pp.rounds();
   p.click(p.iconOf(p.field("#u")));
   assert.ok(pp.rounds() - rounds >= 1 && pp.rounds() - rounds <= 11, `rounds after the window ${pp.rounds() - rounds}`);
-  assert.equal(p.controller.overlay.layer.covered, true);
+  assert.equal(p.controller.overlay.layer!.covered, true);
   await sleep(50);
   assert.equal(p.menu, null);
   assert.equal(logins(p), 0);
@@ -90,7 +90,7 @@ test("700: Enter in the open menu is refused while covered, raises the host, and
   p.click(p.iconOf(p.field("#u")));
   await until(() => p.items.length === 2, "menu open");
   const pp = pingPong(p, p.host);
-  assert.equal(p.controller.overlay.layer.covered, true);
+  assert.equal(p.controller.overlay.layer!.covered, true);
   pp.stop();
   p.key(p.field("#u"), "Enter");
   await sleep(50);
@@ -109,7 +109,7 @@ test("700: an untrusted click while covered neither acts nor raises", async () =
   p.trusted = false;
   p.click(p.iconOf(p.field("#u")));
   assert.equal(tl.shows(p.host), shows);
-  assert.equal(p.controller.overlay.layer.covered, true);
+  assert.equal(p.controller.overlay.layer!.covered, true);
   p.trusted = true;
 });
 
@@ -117,12 +117,12 @@ test("700: a raise allowed again later (the window moved on) ends the covered st
   const { p, tl } = await open();
   const pp = pingPong(p, p.host);
   pp.stop();
-  assert.equal(p.controller.overlay.layer.covered, true);
+  assert.equal(p.controller.overlay.layer!.covered, true);
   await sleep(1050);
   pp.pp.hidePopover();
   pp.pp.showPopover(); // the page opens its popover again: within the limit, the host goes above it
   assert.equal(top(tl), p.host);
-  assert.equal(p.controller.overlay.layer.covered, false);
+  assert.equal(p.controller.overlay.layer!.covered, false);
   p.click(p.iconOf(p.field("#u")));
   await until(() => p.items.length === 2, "the first click acts");
 });
@@ -131,9 +131,9 @@ test("700: the host leaving the page (no fields) forgets the covered state", asy
   const { p } = await open();
   const pp = pingPong(p, p.host);
   pp.stop();
-  assert.equal(p.controller.overlay.layer.covered, true);
+  assert.equal(p.controller.overlay.layer!.covered, true);
   p.controller.overlay.setFields([]);
-  assert.equal(p.controller.overlay.layer.covered, false);
+  assert.equal(p.controller.overlay.layer!.covered, false);
 });
 
 test("700/665: the save bar: Save refused while covered, the bar raised, the next click saves", async () => {
@@ -146,7 +146,7 @@ test("700/665: the save bar: Save refused while covered, the bar raised, the nex
   const { p: next, tl } = await open("welcome.html", b);
   b.tabLoaded();
   await until(() => next.bar !== null, "the bar");
-  const barHost = next.roots[1]!.host as HTMLElement;
+  const barHost = next.barRoot!.host as HTMLElement;
   const pp = pingPong(next, barHost);
   assert.equal(top(tl), pp.pp, "the page's popover above the bar");
   next.click(next.barButton(/^Save$/));

@@ -4,4 +4,6 @@
 import type { PasskeyAsk, PasskeyCancel } from "./passkey/channel.ts";
 import { Relay } from "./passkey/relay.ts";
 
-new Relay({ win: window, send: (message: PasskeyAsk | PasskeyCancel) => chrome.runtime.sendMessage(message) }).start();
+if (window.isSecureContext) {
+  new Relay({ win: window, send: (message: PasskeyAsk | PasskeyCancel) => chrome.runtime.sendMessage(message) }).start();
+}

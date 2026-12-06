@@ -205,7 +205,6 @@ impl Vault {
                 let _ = tracked.set_icon_custom(id);
             }
         })?;
-        self.db.rebuild_custom_icon_refs();
         Ok(true)
     }
 
@@ -239,7 +238,6 @@ impl Vault {
             }
         }
         self.touch_group(key, Times::now());
-        self.db.rebuild_custom_icon_refs();
         self.mark_modified();
         Ok(true)
     }

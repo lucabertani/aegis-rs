@@ -149,7 +149,7 @@ test("666: the bar is shown again at once too, and its buttons do nothing while 
   const { p: next, tl } = await open("welcome.html", b);
   b.tabLoaded();
   await until(() => next.bar !== null, "the bar");
-  const barHost = next.roots[1]!.host as HTMLElement & { hidePopover(): void };
+  const barHost = next.barRoot!.host as HTMLElement & { hidePopover(): void };
   barHost.hidePopover();
   assert.equal(barHost.matches(":popover-open"), true, "shown again");
   tl.cancel = isOurs;
@@ -181,9 +181,9 @@ test("663: a login in a modal dialog inside a shadow root: the host goes inside 
   const dialog = shadowDialog(p);
   const u = shadowField(p, "#u");
   dialog.showModal();
-  await until(() => p.host.parentNode === dialog, "host inside the shadow dialog");
+  await until(() => p.controller.overlay.host?.parentNode === dialog, "host inside the shadow dialog");
   assert.equal(top(tl), p.host);
-  assert.equal(p.controller.overlay.layer.modal, dialog);
+  assert.equal(p.controller.overlay.layer!.modal, dialog);
   assert.equal(drawnForUser(p.host, dialog), true);
   p.click(iconFor(p, u));
   await until(() => p.items.length === 2, "menu open");
@@ -199,14 +199,14 @@ test("663: the shadow dialog is already open when the overlay starts: the host s
     component(win);
     win.document.querySelector("#comp")!.shadowRoot!.querySelector("dialog")!.showModal();
   });
-  await until(() => p.host.parentNode === shadowDialog(p), "inside");
+  await until(() => p.controller.overlay.host?.parentNode === shadowDialog(p), "inside");
   assert.equal(top(tl), p.host);
 });
 
 test("663: a light-DOM login slotted into a shadow dialog: the host goes inside the dialog", async () => {
   const { p } = await open("classic-form.html", new Browser(), (win) => component(win, { slotted: true }));
   shadowDialog(p).showModal();
-  await until(() => p.host.parentNode === shadowDialog(p), "inside");
+  await until(() => p.controller.overlay.host?.parentNode === shadowDialog(p), "inside");
   assert.deepEqual(shown(p), [true, true]);
 });
 
@@ -214,7 +214,7 @@ test("663: the guard walks through the shadow root: a see-through component arou
   const { p } = await open("classic-form.html", new Browser(), (win) => component(win));
   const dialog = shadowDialog(p);
   dialog.showModal();
-  await until(() => p.host.parentNode === dialog, "inside");
+  await until(() => p.controller.overlay.host?.parentNode === dialog, "inside");
   const comp = p.doc.querySelector("#comp") as HTMLElement;
   comp.style.opacity = "0";
   assert.equal(drawnForUser(p.host, dialog), false, "the shadow host is an ancestor");
@@ -222,6 +222,7 @@ test("663: the guard walks through the shadow root: a see-through component arou
   await sleep(50);
   assert.equal(p.menu, null);
   comp.style.opacity = "";
+  await until(() => p.icons.length >= 2, "icons back once opaque");
   p.click(iconFor(p, shadowField(p, "#u")));
   await until(() => p.items.length === 2, "menu open once opaque");
 });
@@ -270,7 +271,7 @@ test("664: with a modal dialog open only the icons of its fields are drawn; all 
   assert.deepEqual(shown(p), [true, true], "the dialog's fields are not shown yet: only the page's");
   dialog.showModal();
   await until(() => p.controller.overlay.iconStates.length === 4, "the dialog's fields detected");
-  await until(() => p.host.parentNode === dialog, "inside");
+  await until(() => p.controller.overlay.host?.parentNode === dialog, "inside");
   const states = p.controller.overlay.iconStates;
   for (const s of states) assert.equal(s.shown, within(s.field, dialog), (s.field as HTMLInputElement).id);
   assert.deepEqual(
@@ -310,7 +311,7 @@ test("664: a modal dialog in a shadow root: only its fields keep their icons", a
   await until(() => p.controller.overlay.iconStates.length >= 2, "fields");
   const dialog = shadowDialog(p);
   dialog.showModal();
-  await until(() => p.host.parentNode === dialog, "inside");
+  await until(() => p.controller.overlay.host?.parentNode === dialog, "inside");
   await until(() => p.controller.overlay.iconStates.length === 4, "4 fields");
   const states = p.controller.overlay.iconStates;
   assert.deepEqual(

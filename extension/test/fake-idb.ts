@@ -25,6 +25,7 @@ export class FakeIdb {
   failWrites = false;
   failReads = false;
   opens = 0;
+  lastDb: FakeDatabase | null = null;
   #queue: Promise<void> = Promise.resolve();
 
   /** Runs transactions one at a time, like readwrite transactions on the same store. */
@@ -43,6 +44,7 @@ export class FakeIdb {
       }
       if (!this.data.has(name)) this.data.set(name, new Map());
       const db = new FakeDatabase(this, name);
+      this.lastDb = db;
       request.result = db;
       if ((this.versions.get(name) ?? 0) < version) {
         this.versions.set(name, version);
@@ -63,10 +65,11 @@ export class FakeIdb {
   }
 }
 
-class FakeDatabase {
+export class FakeDatabase {
   readonly #idb: FakeIdb;
   readonly #name: string;
   onversionchange: Handler = null;
+  onclose: Handler = null;
   closed = false;
 
   constructor(idb: FakeIdb, name: string) {
@@ -87,7 +90,18 @@ class FakeDatabase {
     this.closed = true;
   }
 
+  /** Simulates the browser abruptly closing the IDB handle (optionally firing `onclose`). */
+  simulateBrowserClose(fireEvent = true): void {
+    this.closed = true;
+    if (fireEvent) this.onclose?.call(this, {});
+  }
+
   transaction(name: string, mode: string): FakeTransaction {
+    if (this.closed) {
+      const err = new Error("The database connection is closing.");
+      err.name = "InvalidStateError";
+      throw err;
+    }
     const store = this.#idb.data.get(this.#name)?.get(name);
     if (!store) throw new Error("NotFoundError");
     return new FakeTransaction(this.#idb, store, mode);

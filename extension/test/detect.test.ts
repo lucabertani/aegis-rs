@@ -261,3 +261,399 @@ test("AD FS sign-in: a surname in the username's placeholder does not hide the u
   assert.deepEqual(names(d.groups()[0]!), { step: "single", user: "UserName", pass: "Password" });
   d.stop();
 });
+
+function fromHtml(html: string, url = "https://example.test/page"): { dom: JSDOM; doc: Document; win: JSDOM["window"] } {
+  const dom = new JSDOM(html, { url });
+  return { dom, doc: dom.window.document, win: dom.window };
+}
+
+test("EXT-D01: watchedAncestors ignores unrelated class/style and childList noise while still detecting CSS modals", async () => {
+  // 1. Page with a visible search input + non-fillable inputs: attribute noise on body/progress causes 0 rescans.
+  const noisy = fromHtml(`<!doctype html><html><body>
+    <input type="search" name="q">
+    <input type="checkbox" name="c"><input type="hidden" name="h">
+    <div id="progress" style="width: 10%"></div>
+    <div id="feed"></div>
+  </body></html>`);
+  const dNoisy = detect(noisy.doc);
+  let scans = 0;
+  const realNoisy = dNoisy.scanNow.bind(dNoisy);
+  dNoisy.scanNow = () => (scans++, realNoisy());
+  const progress = noisy.doc.getElementById("progress")!;
+  for (let i = 0; i < 30; i++) {
+    noisy.doc.body.className = "tick-" + i;
+    progress.setAttribute("style", `width: ${i}%`);
+  }
+  // Unrelated iframe insertion when descendFrames=false is also ignored.
+  const frame = noisy.doc.createElement("iframe");
+  noisy.doc.getElementById("feed")!.appendChild(frame);
+  frame.remove();
+  await sleep(60);
+  assert.equal(scans, 0, "unrelated attribute/iframe mutations should not trigger scans");
+  dNoisy.stop();
+
+  // 2. Page with an active login form: unrelated childList additions/removals cause 0 rescans.
+  const active = fromHtml(`<!doctype html><html><body>
+    <form><input name="username"><input type="password" name="password"><button>Sign in</button></form>
+    <div id="toasts"></div>
+  </body></html>`);
+  const dActive = detect(active.doc);
+  assert.equal(dActive.groups().length, 1);
+  let activeScans = 0;
+  const realActive = dActive.scanNow.bind(dActive);
+  dActive.scanNow = () => (activeScans++, realActive());
+  const toast = active.doc.createElement("div");
+  toast.textContent = "Saved";
+  active.doc.getElementById("toasts")!.appendChild(toast);
+  toast.remove();
+  active.doc.body.className = "theme-dark";
+  await sleep(60);
+  assert.equal(activeScans, 0, "unrelated DOM mutations with active login should not force rescan");
+  dActive.stop();
+
+  // 3. Global selector `body.login-open .modal` reveals a hidden password modal via body class change.
+  const modalPage = fromHtml(`<!doctype html><html><head>
+    <style>body:not(.login-open) .modal { display: none; }</style>
+  </head><body>
+    <div class="modal"><input name="email" type="email"><input name="password" type="password"></div>
+  </body></html>`);
+  const dModal = detect(modalPage.doc);
+  assert.equal(dModal.groups().length, 0);
+  modalPage.doc.body.classList.add("login-open");
+  await until(() => dModal.groups().length === 1, "global body selector modal revealed");
+  assert.deepEqual(dModal.groups().map(names), [{ step: "single", user: "email", pass: "password" }]);
+  dModal.stop();
+
+  // 4. Repeated non-shadow custom elements (e.g. Web Components) do not rescan on every insertion.
+  const wc = fromHtml(`<!doctype html><html><body><div id="list"></div></body></html>`);
+  const dWc = detect(wc.doc);
+  let wcScans = 0;
+  const realWc = dWc.scanNow.bind(dWc);
+  dWc.scanNow = () => (wcScans++, realWc());
+  const list = wc.doc.getElementById("list")!;
+  list.appendChild(wc.doc.createElement("yt-icon"));
+  await sleep(50);
+  assert.equal(wcScans, 1, "first unseen custom element scans once");
+  for (let i = 0; i < 20; i++) list.appendChild(wc.doc.createElement("yt-icon"));
+  await sleep(60);
+  assert.equal(wcScans, 1, "subsequent insertions of same light custom element do not rescan");
+  dWc.stop();
+});
+
+test("EXT-D02: load capture listener is only registered for descendFrames and filters to iframe/frame", async () => {
+  // descendFrames=false (default): even iframe load events do not trigger scans.
+  const p1 = fromHtml(`<!doctype html><html><body><img id="pic"><iframe id="fr"></iframe></body></html>`);
+  const d1 = detect(p1.doc);
+  let scans1 = 0;
+  const real1 = d1.scanNow.bind(d1);
+  d1.scanNow = () => (scans1++, real1());
+  p1.doc.getElementById("pic")!.dispatchEvent(new p1.win.Event("load"));
+  p1.doc.getElementById("fr")!.dispatchEvent(new p1.win.Event("load"));
+  await sleep(60);
+  assert.equal(scans1, 0);
+  d1.stop();
+
+  // descendFrames=true: img load is ignored, iframe load schedules a scan.
+  const p2 = fromHtml(`<!doctype html><html><body><img id="pic"><iframe id="fr"></iframe></body></html>`);
+  const d2 = detect(p2.doc, { descendFrames: true });
+  let scans2 = 0;
+  const real2 = d2.scanNow.bind(d2);
+  d2.scanNow = () => (scans2++, real2());
+  p2.doc.getElementById("pic")!.dispatchEvent(new p2.win.Event("load"));
+  await sleep(50);
+  assert.equal(scans2, 0, "img load must not trigger scan");
+  p2.doc.getElementById("fr")!.dispatchEvent(new p2.win.Event("load"));
+  await until(() => scans2 === 1, "iframe load triggers scan");
+  assert.equal(scans2, 1);
+  d2.stop();
+});
+
+test("EXT-D04: email address, nome utente, paired login buttons, and segmented matching", async () => {
+  // 1. Email address label & camelCase emailAddress are accepted, while postal address & standalone nome are blocked.
+  const p1 = fromHtml(`<!doctype html><html><body>
+    <form id="f1">
+      <label for="e1">Email address</label>
+      <input id="e1" type="email" name="email">
+      <input type="password" name="pw1">
+    </form>
+    <form id="f2">
+      <input type="text" name="emailAddress" placeholder="Email Address">
+      <input type="password" name="pw2">
+    </form>
+    <form id="f3">
+      <label for="u3">Nome utente</label>
+      <input id="u3" type="text" name="email">
+      <input type="password" name="pw3">
+    </form>
+    <form id="f4">
+      <label for="addr">Street address</label>
+      <input id="addr" type="text" name="address">
+      <label for="fn">Nome</label>
+      <input id="fn" type="text" name="nome">
+      <input type="password" name="pw4">
+    </form>
+  </body></html>`);
+  const d1 = detect(p1.doc);
+  assert.deepEqual(d1.groups().map(names), [
+    { step: "single", user: "email", pass: "pw1" },
+    { step: "single", user: "emailAddress", pass: "pw2" },
+    { step: "single", user: "email", pass: "pw3" },
+    { step: "second", user: null, pass: "pw4" },
+  ]);
+  d1.stop();
+
+  // 2. Login form with secondary Register/Sign up button or signup class keeps its username when paired with a password.
+  const p2 = fromHtml(`<!doctype html><html><body>
+    <div class="signup-modal">
+      <form>
+        <input type="email" name="email" placeholder="Email address">
+        <input type="password" name="password">
+        <button type="submit">Sign in</button>
+        <button type="button">Register</button>
+      </form>
+    </div>
+  </body></html>`);
+  const d2 = detect(p2.doc);
+  assert.deepEqual(d2.groups().map(names), [{ step: "single", user: "email", pass: "password" }]);
+  d2.stop();
+
+  // 3. Cross-attribute concatenation must not fuse unrelated tokens (e.g. class="field-first" + placeholder="name-input" -> "firstname").
+  const p3 = fromHtml(`<!doctype html><html><body>
+    <form>
+      <input type="text" name="email" class="field-first" placeholder="name-input">
+      <input type="password" name="pass">
+    </form>
+  </body></html>`);
+  const d3 = detect(p3.doc);
+  assert.deepEqual(d3.groups().map(names), [{ step: "single", user: "email", pass: "pass" }]);
+  d3.stop();
+});
+
+test("EXT-D05: skips non-input tags, ignores non-fillable types for maxInputs, and switches fast-path <-> shadow walk", async () => {
+  // 1. Huge SVG + >300 hidden/checkbox inputs before the login form must not truncate the form.
+  const svgPaths = "<path d='M0 0'/>".repeat(500);
+  const nonFillable = '<input type="hidden" name="h"><input type="checkbox" name="c">'.repeat(200);
+  const p1 = fromHtml(`<!doctype html><html><body>
+    <svg>${svgPaths}</svg>
+    ${nonFillable}
+    <form><input name="username"><input type="password" name="password"></form>
+  </body></html>`);
+  const d1 = detect(p1.doc, { maxElements: 600, maxInputs: 300 });
+  assert.deepEqual(d1.groups().map(names), [{ step: "single", user: "username", pass: "password" }]);
+  d1.stop();
+
+  // 2. Shadow-free page enables fast-path, then detects a shadow root attached asynchronously when focused.
+  const p2 = fromHtml(`<!doctype html><html><body><div id="host"></div></body></html>`);
+  const d2 = detect(p2.doc);
+  assert.equal(d2.groups().length, 0);
+  // Second scan uses fast-path and works for light DOM too.
+  const host = p2.doc.getElementById("host")!;
+  const shadow = host.attachShadow({ mode: "open" });
+  shadow.innerHTML = '<form><input id="su" name="username"><input id="sp" type="password" name="password"></form>';
+  // Focus event bubbles out of shadow root with composedPath()[0] pointing to the shadow input.
+  shadow.getElementById("su")!.dispatchEvent(new p2.win.FocusEvent("focusin", { bubbles: true, composed: true }));
+  await until(() => d2.groups().length === 1, "shadow form detected via composedPath onFocus");
+  assert.deepEqual(d2.groups().map(names), [{ step: "single", user: "username", pass: "password" }]);
+  d2.stop();
+});
+
+test("EXT-D09: type=password OTP detection uses OTP_STRONG without NOT_OTP, keeping static PINs as passwords", async () => {
+  const p = fromHtml(`<!doctype html><html><body>
+    <form id="f-totp">
+      <input type="password" name="totp" maxlength="6" inputmode="numeric">
+    </form>
+    <form id="f-pin">
+      <input type="password" name="pin" maxlength="6" inputmode="numeric">
+    </form>
+    <form id="f-access">
+      <input type="password" name="access_code" maxlength="6">
+    </form>
+  </body></html>`);
+  const d = detect(p.doc);
+  assert.equal(d.otpGroups().length, 1);
+  assert.equal(d.otpGroups()[0]!.fields[0]!.getAttribute("name"), "totp");
+  assert.deepEqual(d.groups().map(names), [
+    { step: "second", user: null, pass: "pin" },
+    { step: "second", user: null, pass: "access_code" },
+  ]);
+  d.stop();
+});
+
+test("EXT-D11: slow scan back-off is not overridden by maxWaitMs and is capped at 3000ms", async () => {
+  const p = fromHtml(`<!doctype html><html><body><div id="root"></div></body></html>`);
+  let ticks: number[] = [];
+  let lastTick = 1000;
+  Object.defineProperty(p.win, "performance", {
+    value: {
+      now: () => {
+        if (ticks.length > 0) lastTick = ticks.shift()!;
+        return lastTick;
+      },
+    },
+    configurable: true,
+  });
+
+  const delays: number[] = [];
+  const origSetTimeout = globalThis.setTimeout;
+  const flush = () => new Promise<void>((r) => origSetTimeout(r, 10));
+  globalThis.setTimeout = ((fn: (...args: unknown[]) => void, ms?: number, ...args: unknown[]) => {
+    delays.push(Number(ms ?? 0));
+    const t = origSetTimeout(fn, 60000, ...args);
+    t.unref?.();
+    return t;
+  }) as typeof setTimeout;
+  const active: FieldDetector[] = [];
+  try {
+    // Scan takes 300ms (1000 -> 1300), schedule at 1300 -> spacing = 1200ms > maxWaitMs (100ms) -> wait must be 1200ms.
+    ticks = [1000, 1300, 1300];
+    const d1 = new FieldDetector(p.doc, { debounceMs: 50, maxWaitMs: 100 });
+    active.push(d1);
+    d1.start();
+    const input1 = p.doc.createElement("input");
+    input1.name = "username";
+    p.doc.getElementById("root")!.appendChild(input1);
+    await flush();
+    assert.equal(delays.length, 1);
+    assert.equal(delays[0], 1200, "4x spacing must not be clamped by maxWaitMs");
+    d1.stop();
+
+    // Scan takes 5000ms (2000 -> 7000), schedule at 7000 -> 4x spacing (20000ms) must be capped at 3000ms.
+    delays.length = 0;
+    ticks = [2000, 7000, 7000];
+    const d2 = new FieldDetector(p.doc, { debounceMs: 50, maxWaitMs: 100 });
+    active.push(d2);
+    d2.start();
+    const input2 = p.doc.createElement("input");
+    input2.name = "email";
+    p.doc.getElementById("root")!.appendChild(input2);
+    await flush();
+    assert.equal(delays.length, 1);
+    assert.equal(delays[0], 3000, "spacing must be capped at 3000ms");
+    d2.stop();
+  } finally {
+    for (const d of active) d.stop();
+    globalThis.setTimeout = origSetTimeout;
+  }
+});
+
+test("EXT-D15.1: multi-box OTP without maxlength=1 requires explicit OTP signal (no false positives)", async () => {
+  // 1. First box maxlength=6 (paste-friendly), remaining boxes maxlength=1, with autocomplete=one-time-code.
+  const pasteBoxes = fromHtml(`<!doctype html><html><body>
+    <form>
+      <input type="text" maxlength="6" autocomplete="one-time-code">
+      <input type="text" maxlength="1"><input type="text" maxlength="1">
+      <input type="text" maxlength="1"><input type="text" maxlength="1"><input type="text" maxlength="1">
+    </form>
+  </body></html>`);
+  const d1 = detect(pasteBoxes.doc);
+  assert.equal(d1.otpGroups().length, 1);
+  assert.equal(d1.otpGroups()[0]!.fields.length, 6);
+  d1.stop();
+
+  // 2. Six type=number inputs (no maxlength) inside an authenticator verification form.
+  const numberBoxes = fromHtml(`<!doctype html><html><body>
+    <form>
+      <h1>Two-factor authenticator verification</h1>
+      <input type="number"><input type="number"><input type="number">
+      <input type="number"><input type="number"><input type="number">
+    </form>
+  </body></html>`);
+  const d2 = detect(numberBoxes.doc);
+  assert.equal(d2.otpGroups().length, 1);
+  assert.equal(d2.otpGroups()[0]!.fields.length, 6);
+  d2.stop();
+
+  // 3. Six type=number inputs in a normal form without any OTP signal must NOT false-positive.
+  const normalNumbers = fromHtml(`<!doctype html><html><body>
+    <form>
+      <h1>Order quantities</h1>
+      <input type="number"><input type="number"><input type="number">
+      <input type="number"><input type="number"><input type="number">
+    </form>
+  </body></html>`);
+  const d3 = detect(normalNumbers.doc);
+  assert.equal(d3.otpGroups().length, 0);
+  d3.stop();
+
+  // 4. Confirm D15.2 is NOT implemented: lone confirm-password stays a PasswordForm (D98/493).
+  const confirmOnly = fromHtml(`<!doctype html><html><body>
+    <form><label for="cp">Confirm password</label><input id="cp" type="password" name="confirm_password"></form>
+  </body></html>`);
+  const d4 = detect(confirmOnly.doc);
+  assert.equal(d4.groups().length, 0);
+  assert.equal(d4.forms().length, 1);
+  d4.stop();
+});
+
+test("EXT-D15.3: 0x0 and clip honeypot passwords are ignored without breaking jsdom or single-axis transitions", async () => {
+  // 1. 0x0 and clip: rect(0,0,0,0) and clip-path: inset(50%) honeypot passwords do not turn login into registration.
+  const p1 = fromHtml(`<!doctype html><html><body>
+    <form>
+      <input type="password" name="hp1" style="width: 0; height: 0">
+      <input type="password" name="hp2" style="position: absolute; clip: rect(0, 0, 0, 0)">
+      <input type="password" name="hp3" style="clip-path: inset(50%)">
+      <input type="text" name="username">
+      <input type="password" name="password">
+    </form>
+  </body></html>`);
+  const d1 = detect(p1.doc);
+  assert.deepEqual(d1.groups().map(names), [{ step: "single", user: "username", pass: "password" }]);
+  assert.equal(d1.forms().length, 0);
+  d1.stop();
+
+  // 2. Single-axis height: 0 with non-zero width (CSS slide transition) is not misclassified as 0x0 honeypot.
+  const p2 = fromHtml(`<!doctype html><html><body>
+    <form>
+      <input type="text" name="username" style="width: 200px; height: 0">
+      <input type="password" name="password" style="width: 200px; height: 0">
+    </form>
+  </body></html>`);
+  const d2 = detect(p2.doc);
+  assert.deepEqual(d2.groups().map(names), [{ step: "single", user: "username", pass: "password" }]);
+  d2.stop();
+
+  // 3. Active layout (documentElement rect > 0): element with 0x0 bounding rect is hidden.
+  const p3 = fromHtml(`<!doctype html><html><body>
+    <form>
+      <input id="hp" type="password" name="hp">
+      <input id="u" type="text" name="username">
+      <input id="p" type="password" name="password">
+    </form>
+  </body></html>`);
+  const rect = (width: number, height: number) => ({ width, height, top: 0, left: 0, right: width, bottom: height, x: 0, y: 0, toJSON: () => ({}) } as DOMRect);
+  p3.doc.documentElement.getBoundingClientRect = () => rect(1024, 768);
+  p3.doc.getElementById("hp")!.getBoundingClientRect = () => rect(0, 0);
+  p3.doc.getElementById("u")!.getBoundingClientRect = () => rect(200, 30);
+  p3.doc.getElementById("p")!.getBoundingClientRect = () => rect(200, 30);
+  const d3 = detect(p3.doc);
+  assert.deepEqual(d3.groups().map(names), [{ step: "single", user: "username", pass: "password" }]);
+  d3.stop();
+});
+
+test("EXT-D15.4: onFocus skips already-scanned unrelated inputs and stop() clears tracked maps", async () => {
+  const p = fromHtml(`<!doctype html><html><body>
+    <input id="q" type="search" name="q">
+    <input id="cb" type="checkbox" name="remember">
+    <form><input id="u" name="username"><input id="pw" type="password" name="password"></form>
+    <form><input id="otp" name="totp" autocomplete="one-time-code" maxlength="6"></form>
+  </body></html>`);
+  const d = detect(p.doc);
+  assert.equal(d.groups().length, 1);
+  assert.equal(d.otpGroups().length, 1);
+  assert.ok(d.infoFor(p.doc.getElementById("u")!) !== null);
+  assert.ok(d.otpFor(p.doc.getElementById("otp")!) !== null);
+
+  let scans = 0;
+  const real = d.scanNow.bind(d);
+  d.scanNow = () => (scans++, real());
+  p.doc.getElementById("q")!.dispatchEvent(new p.win.FocusEvent("focusin", { bubbles: true, composed: true }));
+  p.doc.getElementById("cb")!.dispatchEvent(new p.win.FocusEvent("focusin", { bubbles: true, composed: true }));
+  await sleep(60);
+  assert.equal(scans, 0, "focusing already-scanned search/checkbox inputs must not rescan");
+
+  d.stop();
+  assert.equal(d.infoFor(p.doc.getElementById("u")!), null);
+  assert.equal(d.otpFor(p.doc.getElementById("otp")!), null);
+  assert.equal(d.groups().length, 0);
+  assert.equal(d.otpGroups().length, 0);
+});

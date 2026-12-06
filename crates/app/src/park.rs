@@ -65,7 +65,21 @@ use crate::watch::Origin;
 /// How long the model stays in memory after a browser request served while parked (D96/433).
 pub(crate) const BROWSER_HOLD_MS: u64 = 30_000;
 
+/// Why [`App::park_if_idle`] refused to park the open database, remembered so subsequent idle
+/// ticks do not re-read and SHA-256 the `.kdbx` file in a loop.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) enum ParkRefused {
+    #[default]
+    None,
+    /// `VaultFile::park` refused because the file on disk did not match the handle's baseline;
+    /// carries the file's [`Stamp`](crate::watch::Stamp) at the time of refusal.
+    FileChanged(crate::watch::Stamp),
+    /// Another refusal (memory protection failed, credentials required, file not written yet).
+    Other,
+}
+
 /// The parts of the open database's state that are not the vault and are not secret.
+#[derive(Clone)]
 pub(crate) struct DbView {
     pub key_file: Option<PathBuf>,
     pub custody_flags: Option<KeyFlags>,
@@ -91,6 +105,8 @@ pub(crate) struct Parked {
     /// What the master key is made of, for the key kept for Windows Hello at a lock; `None` when
     /// it cannot be told (a vault opened from a kept key without its flags): nothing is kept then.
     hello_flags: Option<KeyFlags>,
+    /// True when the parked vault held only a file key (custody / Windows Hello), not credentials.
+    file_key_only: bool,
 }
 
 impl Parked {
@@ -107,6 +123,16 @@ impl Parked {
     /// The file on disk compared with the bytes kept.
     pub(crate) fn disk_state(&mut self, check: core::Check) -> core::DiskState {
         self.file.disk_state(check)
+    }
+
+    /// True when the parked vault was opened from a file key only.
+    pub(crate) fn file_key_only(&self) -> bool {
+        self.file_key_only
+    }
+
+    /// The non-secret view state preserved across parking.
+    pub(crate) fn view(&self) -> &DbView {
+        &self.view
     }
 }
 
@@ -176,6 +202,12 @@ impl App {
         self.parked.as_ref().map(Parked::file_len)
     }
 
+    /// How many times parking the open database has been attempted, for the tests and
+    /// measurements.
+    pub fn park_attempts(&self) -> u32 {
+        self.park_attempts
+    }
+
     /// True while the app is in the tray with a database open in memory: no main surface, no
     /// window, no popup (the situation in which the model is parked or, failing that, trimmed).
     fn tray_with_db(&self) -> bool {
@@ -220,7 +252,7 @@ impl App {
     }
 
     /// Parks the open database when nothing needs it (see the module documentation). Called at
-    /// the end of every input; cheap when there is nothing to do.
+    /// most once per runner turn (from [`App::pump`]); cheap when there is nothing to do.
     pub(crate) fn park_if_idle(&mut self) {
         if let Some(until) = self.park_hold_until {
             // the model kept after a browser request (D96/433)
@@ -231,6 +263,10 @@ impl App {
         }
         if !self.tray_with_db() {
             self.tray_trimmed = false;
+            self.park_refused = ParkRefused::None;
+            return;
+        }
+        if self.park_refused != ParkRefused::None {
             return;
         }
         if !self.parkable() {
@@ -245,22 +281,35 @@ impl App {
         let Some(db) = self.db.as_ref() else {
             return;
         };
+        self.park_attempts += 1;
         let (file, key) = match db.file.park() {
             Ok(parts) => parts,
-            // the file changed on disk: the poll handles it (2.7) and the next input parks
-            Err(ParkRefusal::FileChanged(_)) => return,
-            Err(_) => return,
+            // the file changed on disk: remember the refusal so subsequent idle ticks do not
+            // re-read and SHA-256 the whole file in a loop; cleared on save, reload, or disk
+            // state returning to matching
+            Err(ParkRefusal::FileChanged(_)) => {
+                self.park_refused =
+                    ParkRefused::FileChanged(crate::watch::stamp_of(db.file.path()));
+                return;
+            }
+            Err(_) => {
+                self.park_refused = ParkRefused::Other;
+                return;
+            }
         };
         let Some((mut protected, len)) = encode_secrets(&key, db.memo.password.as_ref()) else {
+            self.park_refused = ParkRefused::Other;
             return;
         };
         drop(key);
         if self.services.memory.protect(&mut protected).is_err() {
-            // the platform wiped the buffer; the model stays
+            // the platform wiped the buffer; the model stays, and we do not retry every tick
+            self.park_refused = ParkRefused::Other;
             return;
         }
         let vault = db.file.vault();
-        let hello_flags = if vault.is_file_key_only() {
+        let file_key_only = vault.is_file_key_only();
+        let hello_flags = if file_key_only {
             db.custody_flags
         } else {
             Some(KeyFlags {
@@ -274,15 +323,92 @@ impl App {
         };
         // the vault, its credentials, the index and the table go (wiped as on a lock)
         drop(db);
+        self.watch.full_check_ticket = None;
         self.parked = Some(Parked {
             file,
             protected,
             len,
             view,
             hello_flags,
+            file_key_only,
         });
         // option A of D94/370: what the model and the GUI left goes out of the working set
         self.services.memory.release_unused();
+    }
+
+    /// Parks a freshly loaded [`VaultFile`] directly without building a `SearchIndex` or
+    /// `RowTable` (used when reloading a database that is already parked in the tray).
+    pub(crate) fn park_vault_file(
+        &mut self,
+        vault_file: &core::VaultFile,
+        password: Option<&SecretText>,
+        view: DbView,
+    ) -> Result<Parked, ParkRefused> {
+        let (file, key) = match vault_file.park() {
+            Ok(parts) => parts,
+            Err(ParkRefusal::FileChanged(_)) => {
+                return Err(ParkRefused::FileChanged(crate::watch::stamp_of(
+                    vault_file.path(),
+                )));
+            }
+            Err(_) => return Err(ParkRefused::Other),
+        };
+        let Some((mut protected, len)) = encode_secrets(&key, password) else {
+            return Err(ParkRefused::Other);
+        };
+        drop(key);
+        if self.services.memory.protect(&mut protected).is_err() {
+            return Err(ParkRefused::Other);
+        }
+        let vault = vault_file.vault();
+        let file_key_only = vault.is_file_key_only();
+        let hello_flags = if file_key_only {
+            view.custody_flags
+        } else {
+            Some(KeyFlags {
+                has_password: vault.has_password(),
+                has_key_file: vault.has_key_file(),
+            })
+        };
+        Ok(Parked {
+            file,
+            protected,
+            len,
+            view,
+            hello_flags,
+            file_key_only,
+        })
+    }
+
+    /// Unprotects a copy of `self.parked`'s secret buffer without unparking the database.
+    pub(crate) fn unprotect_parked_secrets(&mut self) -> Option<(ParkedKey, Option<SecretText>)> {
+        let parked = self.parked.as_ref()?;
+        let copy = parked.protected.to_vec();
+        let len = parked.len;
+        self.unprotect_secrets_copy(copy, len)
+    }
+
+    /// Unprotects a copy of `parked`'s secret buffer.
+    pub(crate) fn unprotect_secrets_of(
+        &mut self,
+        parked: &Parked,
+    ) -> Option<(ParkedKey, Option<SecretText>)> {
+        let copy = parked.protected.to_vec();
+        let len = parked.len;
+        self.unprotect_secrets_copy(copy, len)
+    }
+
+    fn unprotect_secrets_copy(
+        &mut self,
+        bytes: Vec<u8>,
+        len: usize,
+    ) -> Option<(ParkedKey, Option<SecretText>)> {
+        let mut copy = Zeroizing::new(bytes);
+        if self.services.memory.unprotect(&mut copy).is_ok() && len <= copy.len() {
+            decode_secrets(&copy[..len])
+        } else {
+            None
+        }
     }
 
     /// Opens the parked database again (nothing to do when it is not parked). See the module

@@ -165,14 +165,61 @@ async function imports(entry: string): Promise<Map<string, string>> {
   return seen;
 }
 
-test("the content script's bundle has no way to the key: no pairing store, no storage.local, no IndexedDB", async () => {
+test("the content script's bundle has no way to the key: no pairing store, no storage.local, no IndexedDB, and no popup strings", async () => {
   const files = await imports("content.ts");
   assert.ok(files.size > 3, "the import graph was followed");
   for (const [file, text] of files) {
     const code = text.replace(/\/\/.*$/gm, "").replace(/\/\*[\s\S]*?\*\//g, "");
-    assert.doesNotMatch(code, /pairing-store|storage\.local|indexedDB/, file);
+    assert.doesNotMatch(code, /pairing-store|storage\.local|indexedDB|popup-strings/, file);
   }
   // And the only reference to storage.local left in the extension is the migration's legacy area.
   const background = await readFile(join(src, "background.ts"), "utf8");
   assert.match(background, /pairingStorage\(indexedDbStore\(indexedDB\), chrome\.storage\.local\)/);
+});
+
+test("EXT-B02: transient IDB error without a legacy copy propagates instead of returning null or overwriting pairing", async () => {
+  const { idb, storage, inDb } = setup();
+  const s = storage();
+  await s.save({ id: ID, key: KEY });
+  assert.deepEqual(inDb(), stored(ID, KEY));
+
+  // Transient read failure on an already-migrated browser (no legacy copy in storage.local).
+  idb.failReads = true;
+  await assert.rejects(s.load(), /request failed/);
+
+  // Connection.open must fail rather than treating the error as "never paired" and overwriting the stored pairing.
+  let asked = 0;
+  const app = new FakeApp({ approve: () => (asked++, true) });
+  await assert.rejects(
+    Connection.open({ connect: () => app, storage: s, browser: "firefox", extension: "0.1.0", pairingName: "Firefox", handshakeTimeoutMs: 1000 }),
+  );
+  assert.equal(asked, 0, "never started a fresh association on transient IDB error");
+  assert.deepEqual(inDb(), stored(ID, KEY), "existing pairing preserved");
+
+  // Once the transient failure passes, the stored pairing loads again cleanly.
+  idb.failReads = false;
+  assert.deepEqual(await s.load(), { id: ID, key: KEY });
+});
+
+test("EXT-B02: db.onclose and InvalidStateError recover transparently on a fresh handle, and stores share one opener", async () => {
+  const idb = new FakeIdb();
+  const factory = idb.asFactory();
+  const pairingKeyStore = indexedDbStore(factory, PAIRING_KEY);
+  const neverKeyStore = indexedDbStore(factory, "never-sites");
+
+  await pairingKeyStore.put(stored(ID, KEY));
+  await neverKeyStore.put(["example.test"]);
+  assert.equal(idb.opens, 1, "pairingStore and never share a single IndexedDB opener");
+
+  // Browser fires onclose: cached handle resets and next call reopens cleanly.
+  idb.lastDb!.simulateBrowserClose(true);
+  assert.deepEqual(await pairingKeyStore.get(), stored(ID, KEY));
+  assert.equal(idb.opens, 2, "reopened after onclose");
+
+  // Handle closed WITHOUT firing onclose yet: db.transaction throws InvalidStateError and retries once transparently.
+  idb.lastDb!.simulateBrowserClose(false);
+  assert.deepEqual(await pairingKeyStore.get(), stored(ID, KEY));
+  assert.equal(idb.opens, 3, "retried once after InvalidStateError");
+  assert.deepEqual(await neverKeyStore.get(), ["example.test"]);
+  assert.equal(idb.opens, 3, "shared reopened handle reused by never store too");
 });

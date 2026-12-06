@@ -2,4 +2,4 @@
 
 import { installPasskeyShim, type ShimWindow } from "./passkey/shim.ts";
 
-installPasskeyShim(window as unknown as ShimWindow);
+if (window.isSecureContext) installPasskeyShim(window as unknown as ShimWindow);

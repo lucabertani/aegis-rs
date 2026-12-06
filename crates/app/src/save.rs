@@ -140,6 +140,8 @@ impl App {
                 self.save.successes += 1;
                 self.save.retries = 0;
                 self.save.retry_at = None;
+                self.watch.full_check_ticket = None;
+                self.park_refused = crate::park::ParkRefused::None;
                 // a save with the real credentials changes the file key (D75/241); before a
                 // lock or quit that may follow, while the vault is still here
                 self.store_custody();

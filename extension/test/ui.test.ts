@@ -16,7 +16,7 @@ test("icons sit on the login fields and not on the distractors", async () => {
 
   const search = await b.open("distractors-search-newsletter.html");
   assert.equal(search.icons.length, 0);
-  assert.equal(search.host.isConnected, false, "no host element at all without login fields");
+  assert.equal(search.controller.overlay.host, null, "no host element at all without login fields");
 
   const mixed = await b.open("distractors-passwords.html");
   const groups = mixed.detector.groups();

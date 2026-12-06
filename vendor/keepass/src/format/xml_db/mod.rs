@@ -162,26 +162,60 @@ pub enum ParseXmlError {
 }
 
 #[cfg(feature = "save_kdbx4")]
+fn estimate_entry_xml_bytes(entry: &crate::db::Entry) -> usize {
+    let mut bytes = 512usize;
+    for (k, v) in &entry.fields {
+        let val_len = v.get().len();
+        let encoded_len = if v.is_protected() {
+            (val_len / 3).saturating_mul(4).saturating_add(4)
+        } else {
+            val_len
+        };
+        bytes = bytes.saturating_add(k.len().saturating_add(encoded_len).saturating_add(64));
+    }
+    bytes = bytes.saturating_add(entry.attachments.len().saturating_mul(64));
+    bytes
+}
+
+#[cfg(feature = "save_kdbx4")]
+fn estimate_xml_capacity(db: &crate::db::Database) -> usize {
+    let mut bytes = 4096usize;
+    for icon in db.custom_icons.values() {
+        bytes = bytes.saturating_add((icon.data.len() / 3).saturating_mul(4).saturating_add(160));
+    }
+    bytes = bytes.saturating_add(db.groups.len().saturating_mul(400));
+    for entry in db.entries.values() {
+        bytes = bytes.saturating_add(estimate_entry_xml_bytes(entry));
+        if let Some(history) = &entry.history {
+            for version in &history.entries {
+                bytes = bytes.saturating_add(estimate_entry_xml_bytes(version));
+            }
+        }
+    }
+    bytes.saturating_add(bytes / 4).max(64 * 1024)
+}
+
+#[cfg(feature = "save_kdbx4")]
 #[allow(clippy::type_complexity)]
-pub fn to_xml(
-    db: &crate::db::Database,
+pub fn to_xml<'a>(
+    db: &'a crate::db::Database,
     inner_encryptor: &mut dyn Cipher,
-) -> Result<(zeroize::Zeroizing<Vec<u8>>, Vec<crate::db::Value<Vec<u8>>>), DatabaseSaveError> {
+) -> Result<(zeroize::Zeroizing<Vec<u8>>, Vec<&'a crate::db::Value<Vec<u8>>>), DatabaseSaveError> {
     // The file refers to attachments by their position in the inner header,
     // so the IDs must run 0..n; removing an attachment leaves a gap.
     let renumbered;
-    let db = if db.has_dense_attachment_ids() {
+    let xml_db = if db.has_dense_attachment_ids() {
         db
     } else {
         renumbered = db.with_dense_attachment_ids();
         &renumbered
     };
-    let kdbx = KeePassFile::db_to_xml(db, inner_encryptor)?;
+    let kdbx = KeePassFile::db_to_xml(xml_db, inner_encryptor)?;
 
-    // Aegis: serialized into a buffer that is zeroized on drop and never reallocates without
-    // clearing the old block (upstream: `to_string_with_root(..).as_bytes().to_vec()`), then the
-    // preserved unknown elements are put back in place of their placeholders.
-    let mut out = crate::secure::SecretString::with_capacity(64 * 1024);
+    // Aegis: serialized into a pre-sized buffer that is zeroized on drop and never reallocates
+    // without clearing the old block, then the preserved unknown elements are put back in place
+    // of their placeholders.
+    let mut out = crate::secure::SecretString::with_capacity(estimate_xml_capacity(xml_db));
     kdbx.serialize(quick_xml::se::Serializer::with_root(&mut out, Some("KeePassFile"))?)?;
     drop(kdbx);
     let out = unknown::inject(out).map_err(|e| {
@@ -190,10 +224,12 @@ pub fn to_xml(
     let mut out = out.0;
     let xml = zeroize::Zeroizing::new(std::mem::take(&mut *out).into_bytes());
 
-    let mut attachments: Vec<(usize, Value<Vec<u8>>)> = db
+    // Sorting `db.attachments` by original id produces the exact dense 0..n order used by
+    // `with_dense_attachment_ids()` without cloning any attachment buffers.
+    let mut attachments: Vec<(usize, &'a Value<Vec<u8>>)> = db
         .attachments
         .iter()
-        .map(|(id, attachment)| (id.id(), attachment.data.clone()))
+        .map(|(id, attachment)| (id.id(), &attachment.data))
         .collect();
 
     attachments.sort_by_key(|(id, _)| *id);
@@ -300,9 +336,9 @@ impl KeePassFile {
 
         let group = Group::db_to_xml(db.root(), inner_cipher)?;
 
-        let mut meta: Meta = db.meta.clone().into();
+        let mut meta: Meta = Meta::from(&db.meta);
         meta.custom_icons.get_or_insert_default().icons =
-            db.custom_icons.values().cloned().map(Icon::from).collect();
+            db.custom_icons.values().map(Icon::from).collect();
 
         let deleted_objects = if db.deleted_objects.is_empty() {
             None

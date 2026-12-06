@@ -14,7 +14,7 @@ pub struct Times {
     pub last_modification_time: Option<Timestamp>,
     #[serde(default, with = "cs_opt_string", skip_serializing_if = "Option::is_none")]
     pub last_access_time: Option<Timestamp>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_expiry_time")]
     pub expiry_time: Timestamp,
 
     #[serde(default, with = "cs_opt_bool", skip_serializing_if = "Option::is_none")]
@@ -52,6 +52,16 @@ impl From<crate::db::Times> for Times {
             usage_count: t.usage_count,
         }
     }
+}
+
+/// Deserializes `<ExpiryTime>`, treating an empty element (`<ExpiryTime/>`) as the default
+/// timestamp (consistent with `cs_opt_string` on the other timestamp fields) while still
+/// rejecting malformed non-empty timestamps with a typed error.
+fn deserialize_expiry_time<'de, D>(deserializer: D) -> Result<Timestamp, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    Ok(cs_opt_string::deserialize(deserializer)?.unwrap_or_default())
 }
 
 #[allow(clippy::unwrap_used)]
@@ -98,5 +108,15 @@ mod tests {
             times.location_changed.unwrap().time,
             chrono::NaiveDateTime::parse_from_str("2023-10-08T12:34:56", "%Y-%m-%dT%H:%M:%S").unwrap()
         );
+    }
+
+    #[test]
+    fn test_empty_and_malformed_expiry_time_never_panic() {
+        let empty = "<Times><ExpiryTime/></Times>";
+        let times: Times = quick_xml::de::from_str(empty).unwrap();
+        assert_eq!(times.expiry_time.time, Timestamp::default().time);
+
+        let truncated = "<Times><ExpiryTime>AA==</ExpiryTime></Times>";
+        assert!(quick_xml::de::from_str::<Times>(truncated).is_err());
     }
 }

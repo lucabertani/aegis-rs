@@ -1,6 +1,16 @@
 // Textual signals on form fields: tokenisation of attributes and the vocabularies
 // used by the classifier. Pure functions, no DOM mutation.
 
+export interface TokenSegment {
+  readonly tokens: readonly string[];
+  readonly joined: string;
+}
+
+export interface Tokenized {
+  readonly segments: readonly TokenSegment[];
+  readonly tokenSet: ReadonlySet<string>;
+}
+
 /** Splits an identifier or a phrase into lowercase tokens (camelCase, `_`, `-`, spaces). */
 export function tokens(text: string): string[] {
   return text
@@ -8,6 +18,89 @@ export function tokens(text: string): string[] {
     .toLowerCase()
     .split(/[^a-z0-9À-ɏ]+/)
     .filter((t) => t.length > 0);
+}
+
+/** Tokenizes a list of separate identifying segments (never fusing across segment boundaries). */
+export function tokenizeSegments(parts: readonly string[]): Tokenized {
+  const segments: TokenSegment[] = [];
+  const tokenSet = new Set<string>();
+  for (const part of parts) {
+    if (!part) continue;
+    const ts = tokens(part);
+    if (ts.length === 0) continue;
+    for (const t of ts) tokenSet.add(t);
+    segments.push({ tokens: ts, joined: ts.join("") });
+  }
+  return { segments, tokenSet };
+}
+
+/** Builds a `Tokenized` view from already-tokenized segments without re-running regexes. */
+export function fromSegments(segments: readonly TokenSegment[]): Tokenized {
+  const tokenSet = new Set<string>();
+  for (const seg of segments) {
+    for (const t of seg.tokens) tokenSet.add(t);
+  }
+  return { segments, tokenSet };
+}
+
+/** True when any token (or any single segment's concatenation) is in `words`. */
+export function hasTokenized(tok: Tokenized, words: ReadonlySet<string>): boolean {
+  if (tok.tokenSet.size === 0) return false;
+  if (tok.tokenSet.size <= words.size) {
+    for (const t of tok.tokenSet) if (words.has(t)) return true;
+  } else {
+    for (const w of words) if (tok.tokenSet.has(w)) return true;
+  }
+  for (const seg of tok.segments) {
+    if (seg.joined.length < 6) continue;
+    for (const w of words) if (w.length >= 6 && seg.joined.includes(w)) return true;
+  }
+  return false;
+}
+
+/** True when any exact token is in `words` (no substring/joined matching). */
+export function hasExactToken(tok: Tokenized, words: ReadonlySet<string>): boolean {
+  if (tok.tokenSet.size === 0) return false;
+  if (tok.tokenSet.size <= words.size) {
+    for (const t of tok.tokenSet) if (words.has(t)) return true;
+  } else {
+    for (const w of words) if (tok.tokenSet.has(w)) return true;
+  }
+  return false;
+}
+
+/**
+ * True when `tok` matches non-login personal/data words (`OTHER_DATA`).
+ * - Ignores `"address"` only when the field is explicitly an email field (`type="email"` or
+ *   `"email"` / `"mail"` / `"emailaddress"` signal present), keeping postal addresses blocked.
+ * - Handles `"nome utente"` (`nomeutente`) before standalone `"nome"` so Italian username
+ *   labels are not mistaken for a first-name field.
+ */
+export function hasOtherData(tok: Tokenized, isEmailType = false): boolean {
+  if (tok.segments.length === 0) return false;
+  const isEmail =
+    isEmailType ||
+    tok.tokenSet.has("email") ||
+    tok.tokenSet.has("mail") ||
+    tok.tokenSet.has("emailaddress") ||
+    tok.segments.some((s) => s.joined.includes("emailaddress"));
+  for (const seg of tok.segments) {
+    const ts = seg.tokens;
+    for (let i = 0; i < ts.length; i++) {
+      const t = ts[i]!;
+      if (t === "address" && isEmail) continue;
+      if (t === "nome" && ts[i + 1] === "utente") continue;
+      if (OTHER_DATA.has(t)) return true;
+    }
+    if (seg.joined.length >= 6) {
+      for (const w of OTHER_DATA) {
+        if (w.length < 6) continue;
+        if (w === "address" && isEmail) continue;
+        if (seg.joined.includes(w)) return true;
+      }
+    }
+  }
+  return false;
 }
 
 /** True when any token (or the concatenation of all tokens) is in `words`. */
@@ -72,27 +165,59 @@ export const FIELD_ATTRS = [
   "name", "id", "placeholder", "aria-label", "class", "data-testid", "data-test", "formcontrolname",
 ];
 
+/** Individual attribute values of an element as separate segments (`class` split per class token; never the field value). */
+export function describeParts(el: Element, attrs: readonly string[] = FIELD_ATTRS): string[] {
+  const out: string[] = [];
+  for (const a of attrs) {
+    const v = el.getAttribute(a);
+    if (!v) continue;
+    if (a === "class") {
+      for (const cls of v.split(/\s+/)) if (cls) out.push(cls);
+    } else {
+      out.push(v);
+    }
+  }
+  return out;
+}
+
 /** Attribute values of an element joined in one string (never the field value). */
 export function describe(el: Element, attrs: readonly string[] = FIELD_ATTRS): string {
   return attrs.map((a) => el.getAttribute(a) ?? "").join(" ");
 }
 
-/** Text of the labels tied to the input (`for`, wrapping label, `aria-labelledby`). */
-export function labelText(el: HTMLInputElement): string {
+/** Texts of the labels tied to the input (`for`, wrapping label, `aria-labelledby`) as separate segments. */
+export function labelParts(el: HTMLInputElement): string[] {
   const out: string[] = [];
+  let len = 0;
+  const push = (text: string | null | undefined): void => {
+    if (!text || len >= 200) return;
+    const trimmed = text.trim();
+    if (!trimmed) return;
+    const remaining = 200 - len;
+    const chunk = trimmed.length > remaining ? trimmed.slice(0, remaining) : trimmed;
+    out.push(chunk);
+    len += chunk.length;
+  };
   try {
     const labels = el.labels;
-    if (labels) for (const l of Array.from(labels)) out.push(l.textContent ?? "");
+    if (labels) for (const l of Array.from(labels)) push(l.textContent);
   } catch {
     // Some environments do not implement `labels`.
   }
   const by = el.getAttribute("aria-labelledby");
-  if (by) {
+  if (by && len < 200) {
     const root = el.getRootNode() as Document | ShadowRoot;
     for (const id of by.split(/\s+/)) {
+      if (!id) continue;
       const target = root.getElementById?.(id);
-      if (target) out.push(target.textContent ?? "");
+      if (target) push(target.textContent);
+      if (len >= 200) break;
     }
   }
-  return out.join(" ").slice(0, 200);
+  return out;
+}
+
+/** Text of the labels tied to the input (`for`, wrapping label, `aria-labelledby`). */
+export function labelText(el: HTMLInputElement): string {
+  return labelParts(el).join(" ").slice(0, 200);
 }

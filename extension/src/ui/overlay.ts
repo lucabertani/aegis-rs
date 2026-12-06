@@ -67,7 +67,7 @@ const ICON_GAP = 4;
 const CSS = `
 :host { all: initial !important; position: fixed !important; top: 0 !important; left: 0 !important; width: 0 !important; height: 0 !important; overflow: visible !important; z-index: 2147483647 !important; pointer-events: none !important; display: block !important; }
 * { box-sizing: border-box; }
-.icon { position: fixed; width: ${ICON_SIZE}px; height: ${ICON_SIZE}px; display: flex; align-items: center; justify-content: center; border-radius: 4px; cursor: pointer; pointer-events: auto; color: #1d4ed8; opacity: .85; }
+.icon { position: fixed; top: 0; left: 0; width: ${ICON_SIZE}px; height: ${ICON_SIZE}px; display: flex; align-items: center; justify-content: center; border-radius: 4px; cursor: pointer; pointer-events: auto; color: #1d4ed8; opacity: .85; }
 .icon:hover, .icon.open { opacity: 1; background: rgba(29, 78, 216, .12); }
 .icon svg { width: 16px; height: 16px; display: block; }
 .menu { position: fixed; min-width: 220px; max-width: 360px; max-height: 280px; overflow-y: auto; pointer-events: auto; background: #ffffff; color: #1f2933; border: 1px solid #c3ccd6; border-radius: 8px; box-shadow: 0 6px 22px rgba(15, 23, 42, .25); padding: 4px; font: 13px/1.35 system-ui, -apple-system, "Segoe UI", sans-serif; text-align: start; }
@@ -102,15 +102,16 @@ export class Overlay {
   readonly #strings: Strings;
   readonly #handlers: OverlayHandlers;
   readonly #trusted: (event: Event) => boolean;
-  readonly #host: HTMLElement;
-  readonly #root: ShadowRoot;
-  readonly #layer: HostLayer;
+  #host: HTMLElement | null = null;
+  #root: ShadowRoot | null = null;
+  #layer: HostLayer | null = null;
   readonly #icons = new Map<Element, HTMLElement>();
   #menu: HTMLElement | null = null;
   #menuField: Element | null = null;
   #items: HTMLElement[] = [];
   #active = -1;
   #placing = false;
+  #listening = false;
   #destroyed = false;
 
   constructor(doc: Document, options: OverlayOptions) {
@@ -121,35 +122,52 @@ export class Overlay {
     this.#strings = options.strings;
     this.#handlers = options.handlers;
     this.#trusted = options.isTrusted ?? ((e) => e.isTrusted);
-    this.#host = doc.createElement(randomTag(this.#win));
-    this.#root = this.#host.attachShadow({ mode: "closed" });
-    this.#layer = new HostLayer(doc, this.#host, () => this.#onModal());
-    this.#applyStyles();
-    // Position follows the page: scrolling anywhere (capture) and resizing.
-    const o = { capture: true, passive: true } as const;
-    this.#win.addEventListener("scroll", this.#schedulePlace, o);
-    this.#win.addEventListener("resize", this.#schedulePlace, o);
   }
 
-  #applyStyles(): void {
+  #ensureUi(): { host: HTMLElement; root: ShadowRoot; layer: HostLayer } {
+    if (!this.#host || !this.#root || !this.#layer) {
+      this.#host = this.#doc.createElement(randomTag(this.#win));
+      this.#root = this.#host.attachShadow({ mode: "closed" });
+      this.#layer = new HostLayer(this.#doc, this.#host, () => this.#onModal());
+      this.#applyStyles(this.#root);
+    }
+    return { host: this.#host, root: this.#root, layer: this.#layer };
+  }
+
+  #syncListeners(): void {
+    const active = !this.#destroyed && (this.#icons.size > 0 || this.#menu !== null);
+    if (active === this.#listening) return;
+    this.#listening = active;
+    if (active) {
+      // Position follows the page: scrolling anywhere (capture) and resizing.
+      const o = { capture: true, passive: true } as const;
+      this.#win.addEventListener("scroll", this.#schedulePlace, o);
+      this.#win.addEventListener("resize", this.#schedulePlace, o);
+    } else {
+      this.#win.removeEventListener("scroll", this.#schedulePlace, true);
+      this.#win.removeEventListener("resize", this.#schedulePlace, true);
+    }
+  }
+
+  #applyStyles(root: ShadowRoot): void {
     try {
       // A constructed stylesheet is not subject to the page's content security policy.
       const sheet = new this.#win.CSSStyleSheet();
       sheet.replaceSync(CSS);
-      this.#root.adoptedStyleSheets = [sheet];
+      root.adoptedStyleSheets = [sheet];
       return;
     } catch {
       // Not supported here: an inline <style> in the shadow root.
     }
     const style = this.#doc.createElement("style");
     style.textContent = CSS;
-    this.#root.appendChild(style);
+    root.appendChild(style);
   }
 
   #ensureAttached(): void {
     // Under <html> or in the page's open modal dialog, and in the top layer; also when the page moved it
     // inside an element of its own (which could make it see-through).
-    this.#layer.attach();
+    this.#layer?.attach();
   }
 
   /**
@@ -157,17 +175,17 @@ export class Overlay {
    * page is above it in the top layer (step 6.16); otherwise it is put back (or raised) and the event does nothing.
    */
   #acts(e: Event): boolean {
-    if (!this.#trusted(e)) return false;
+    if (!this.#trusted(e) || !this.#host || !this.#layer) return false;
     return mayAct(this.#host, this.#layer);
   }
 
-  /** Where the host is and whether it is in the top layer (tests, checks). */
-  get layer(): HostLayer {
+  /** Where the host is and whether it is in the top layer (tests, checks). Null until fields or a menu are shown. */
+  get layer(): HostLayer | null {
     return this.#layer;
   }
 
-  /** The element that holds everything (tests and the page see only this, childless). */
-  get host(): HTMLElement {
+  /** The element that holds everything (tests and the page see only this, childless). Null until fields or a menu are shown. */
+  get host(): HTMLElement | null {
     return this.#host;
   }
 
@@ -189,16 +207,19 @@ export class Overlay {
         this.#icons.delete(field);
       }
     }
-    for (const field of wanted) if (!this.#icons.has(field)) this.#icons.set(field, this.#makeIcon(field));
     if (this.#menuField && !wanted.has(this.#menuField)) this.closeMenu();
-    if (this.#icons.size === 0) {
-      this.#layer.detach();
+    if (wanted.size === 0) {
+      this.#layer?.detach();
+      this.#syncListeners();
       return;
     }
-    this.#layer.anchor([...wanted]);
+    const { root, layer } = this.#ensureUi();
+    for (const field of wanted) if (!this.#icons.has(field)) this.#icons.set(field, this.#makeIcon(field, root));
+    layer.anchor([...wanted]);
     this.#ensureAttached();
     this.#filter();
     this.#place();
+    this.#syncListeners();
   }
 
   /** The page's open modal dialog changed (the host has already moved): icons filtered again, and placed. */
@@ -210,7 +231,7 @@ export class Overlay {
 
   /** Whether the icon of `field` is drawn: with a modal dialog open, only for the fields inside it (D112/664). */
   #shows(field: Element): boolean {
-    const scope = this.#layer.scope; // the open modal dialog, or the page's fullscreen element (step 6.17)
+    const scope = this.#layer?.scope ?? null; // the open modal dialog, or the page's fullscreen element (step 6.17)
     return scope === null || within(field, scope);
   }
 
@@ -225,7 +246,7 @@ export class Overlay {
     return [...this.#icons].map(([field, icon]) => ({ field, shown: icon.style.display !== "none" }));
   }
 
-  #makeIcon(field: Element): HTMLElement {
+  #makeIcon(field: Element, root: ShadowRoot): HTMLElement {
     const icon = this.#doc.createElement("div");
     icon.className = "icon";
     icon.setAttribute("role", "button");
@@ -239,7 +260,7 @@ export class Overlay {
       e.stopPropagation();
       this.#handlers.onIcon(field);
     });
-    this.#root.appendChild(icon);
+    root.appendChild(icon);
     return icon;
   }
 
@@ -261,6 +282,7 @@ export class Overlay {
   /** Shows (or updates) the menu under `field`. */
   showMenu(field: Element, view: MenuView): void {
     if (this.#destroyed) return;
+    const { root } = this.#ensureUi();
     const reopened = this.#menu === null;
     this.#menu?.remove();
     this.#items = [];
@@ -273,12 +295,13 @@ export class Overlay {
     this.#fill(menu, view);
     this.#menu = menu;
     this.#menuField = field;
-    this.#root.appendChild(menu);
+    root.appendChild(menu);
     for (const [f, icon] of this.#icons) icon.classList.toggle("open", f === field);
     this.#ensureAttached();
     this.#active = this.#items.length > 0 ? 0 : -1;
     this.#markActive();
     this.#place();
+    this.#syncListeners();
     if (reopened) {
       this.#doc.addEventListener("keydown", this.#onKey, true);
       this.#doc.addEventListener("pointerdown", this.#onOutside, true);
@@ -375,6 +398,8 @@ export class Overlay {
     for (const icon of this.#icons.values()) icon.classList.remove("open");
     this.#doc.removeEventListener("keydown", this.#onKey, true);
     this.#doc.removeEventListener("pointerdown", this.#onOutside, true);
+    if (this.#icons.size === 0) this.#layer?.detach();
+    this.#syncListeners();
   }
 
   #markActive(): void {
@@ -438,7 +463,7 @@ export class Overlay {
   /** A press anywhere outside the overlay closes the menu. */
   readonly #onOutside = (e: Event): void => {
     if (!this.#trusted(e)) return;
-    if (e.composedPath().includes(this.#host)) return;
+    if (this.#host && e.composedPath().includes(this.#host)) return;
     this.#dismiss();
   };
 
@@ -448,7 +473,7 @@ export class Overlay {
   }
 
   readonly #schedulePlace = (): void => {
-    if (this.#placing || this.#destroyed) return;
+    if (this.#placing || this.#destroyed || (this.#icons.size === 0 && !this.#menu)) return;
     this.#placing = true;
     const run = () => {
       this.#placing = false;
@@ -458,24 +483,58 @@ export class Overlay {
     else this.#win.setTimeout(run, 16);
   };
 
-  /** Puts the icons inside the right edge of their fields and the menu under its field. */
+  /** Puts the icons inside the right edge of their fields (or outside narrow boxes) and the menu under its field. */
   #place(): void {
-    if (this.#destroyed) return;
+    if (this.#destroyed || (this.#icons.size === 0 && !this.#menu)) return;
+    // Read phase: gather all layout metrics before any DOM writes to avoid layout thrashing.
+    const vw = this.#win.innerWidth;
+    const vh = this.#win.innerHeight;
+    const placements: { icon: HTMLElement; rect: DOMRect }[] = [];
     for (const [field, icon] of this.#icons) {
-      const r = field.getBoundingClientRect();
-      icon.style.left = `${Math.round(r.right - ICON_SIZE - ICON_GAP)}px`;
-      icon.style.top = `${Math.round(r.top + (r.height - ICON_SIZE) / 2)}px`;
+      if (icon.style.display === "none") continue;
+      placements.push({ icon, rect: field.getBoundingClientRect() });
     }
-    if (this.#menu && this.#menuField) {
-      const r = this.#menuField.getBoundingClientRect();
-      const menu = this.#menu;
-      menu.style.minWidth = `${Math.max(220, Math.min(360, Math.round(r.width)))}px`;
-      menu.style.left = `${Math.max(0, Math.round(r.left))}px`;
+    const menu = this.#menu;
+    const menuField = this.#menuField;
+    const menuFieldRect = menu && menuField ? menuField.getBoundingClientRect() : null;
+    const menuWidth = menu ? menu.offsetWidth : 0;
+    const menuHeight = menu ? menu.offsetHeight : 0;
+
+    // Write phase: apply all style updates without interleaved layout reads.
+    for (const { icon, rect: r } of placements) {
+      let x: number;
+      let y: number;
+      if (r.width > 0 && r.width < 60) {
+        // Narrow field (e.g. single-digit OTP box): place icon externally adjacent so it does not cover the digit.
+        const leftOutside = r.left - ICON_SIZE - ICON_GAP;
+        if (leftOutside >= 0) {
+          x = Math.round(leftOutside);
+          y = Math.round(r.top + (r.height - ICON_SIZE) / 2);
+        } else if (r.top - ICON_SIZE - ICON_GAP >= 0) {
+          x = Math.round(Math.max(0, r.left));
+          y = Math.round(r.top - ICON_SIZE - ICON_GAP);
+        } else {
+          x = Math.round(r.right + ICON_GAP);
+          y = Math.round(r.top + (r.height - ICON_SIZE) / 2);
+        }
+      } else {
+        x = Math.round(r.right - ICON_SIZE - ICON_GAP);
+        y = Math.round(r.top + (r.height - ICON_SIZE) / 2);
+      }
+      icon.style.transform = `translate3d(${x}px, ${y}px, 0)`;
+    }
+    if (menu && menuFieldRect) {
+      const r = menuFieldRect;
+      const minW = Math.max(220, Math.min(360, Math.round(r.width)));
+      menu.style.minWidth = `${minW}px`;
+      const effectiveW = Math.max(minW, menuWidth);
+      const maxLeft = vw > 0 ? Math.max(0, vw - effectiveW - ICON_GAP) : Math.round(r.left);
+      const left = Math.max(0, Math.min(Math.round(r.left), maxLeft));
+      menu.style.left = `${left}px`;
       const below = Math.round(r.bottom + ICON_GAP);
-      const height = menu.offsetHeight;
-      const roomBelow = this.#win.innerHeight - below;
-      const above = Math.round(r.top - ICON_GAP - height);
-      menu.style.top = `${height > roomBelow && above >= 0 ? above : below}px`;
+      const roomBelow = vh - below;
+      const above = Math.round(r.top - ICON_GAP - menuHeight);
+      menu.style.top = `${menuHeight > roomBelow && above >= 0 ? above : below}px`;
     }
   }
 
@@ -483,9 +542,8 @@ export class Overlay {
     if (this.#destroyed) return;
     this.closeMenu();
     this.#destroyed = true;
-    this.#win.removeEventListener("scroll", this.#schedulePlace, true);
-    this.#win.removeEventListener("resize", this.#schedulePlace, true);
+    this.#syncListeners();
     this.#icons.clear();
-    this.#layer.detach();
+    this.#layer?.detach();
   }
 }

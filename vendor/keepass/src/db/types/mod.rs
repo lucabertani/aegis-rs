@@ -316,6 +316,109 @@ impl Database {
         }
     }
 
+    /// Aegis: recomputes the back-references of a batch of attachments in a single pass over all
+    /// remaining entries and removes any attachment in `ids` that is no longer referenced.
+    /// Equivalent to calling [Database::refresh_attachment_refs] for each id in `ids`, without
+    /// scanning the database once per attachment.
+    pub(crate) fn refresh_attachment_refs_batch(&mut self, ids: &HashSet<AttachmentId>) {
+        if ids.is_empty() {
+            return;
+        }
+        for id in ids {
+            if let Some(attachment) = self.attachments.get_mut(id) {
+                attachment.entries.clear();
+            }
+        }
+        for entry in self.entries.values() {
+            for (index, used) in attachment_uses(entry) {
+                if ids.contains(&used) {
+                    if let Some(attachment) = self.attachments.get_mut(&used) {
+                        attachment.entries.insert((entry.id, index));
+                    }
+                }
+            }
+        }
+        for id in ids {
+            if self
+                .attachments
+                .get(id)
+                .is_some_and(|attachment| attachment.entries.is_empty())
+            {
+                self.attachments.remove(id);
+            }
+        }
+    }
+
+    /// Aegis: bulk-removes `removed_entries` and `removed_groups` from the database in O(N),
+    /// clearing custom icon back-references, `last_top_visible_entry`, stale `meta` group UUIDs,
+    /// and refreshing only the attachments those entries referenced in a single pass.
+    pub(crate) fn remove_entries_and_groups_bulk(
+        &mut self,
+        removed_entries: &[EntryId],
+        removed_groups: &[GroupId],
+    ) {
+        let mut touched_attachments: HashSet<AttachmentId> = HashSet::new();
+        let mut removed_entry_set: HashSet<EntryId> = HashSet::with_capacity(removed_entries.len());
+
+        for &entry_id in removed_entries {
+            if let Some(entry) = self.entries.remove(&entry_id) {
+                removed_entry_set.insert(entry_id);
+                if let Some(Icon::Custom(icon_id)) = entry.icon {
+                    if let Some(icon) = self.custom_icons.get_mut(&icon_id) {
+                        icon.entries.remove(&(entry_id, None));
+                    }
+                }
+                touched_attachments.extend(entry.attachments.values().copied());
+                if let Some(history) = &entry.history {
+                    for (idx, version) in history.entries.iter().enumerate() {
+                        if let Some(Icon::Custom(icon_id)) = version.icon {
+                            if let Some(icon) = self.custom_icons.get_mut(&icon_id) {
+                                icon.entries.remove(&(entry_id, Some(idx)));
+                            }
+                        }
+                        touched_attachments.extend(version.attachments.values().copied());
+                    }
+                }
+            }
+        }
+
+        for &group_id in removed_groups {
+            if let Some(group) = self.groups.remove(&group_id) {
+                if let Some(Icon::Custom(icon_id)) = group.icon {
+                    if let Some(icon) = self.custom_icons.get_mut(&icon_id) {
+                        icon.groups.remove(&group_id);
+                    }
+                }
+            }
+            let uuid = group_id.uuid();
+            if self.meta.recyclebin_uuid == Some(uuid) {
+                self.meta.recyclebin_uuid = None;
+            }
+            if self.meta.entry_templates_group == Some(uuid) {
+                self.meta.entry_templates_group = None;
+            }
+            if self.meta.last_selected_group == Some(uuid) {
+                self.meta.last_selected_group = None;
+            }
+            if self.meta.last_top_visible_group == Some(uuid) {
+                self.meta.last_top_visible_group = None;
+            }
+        }
+
+        if !removed_entry_set.is_empty() {
+            for group in self.groups.values_mut() {
+                if group
+                    .last_top_visible_entry
+                    .is_some_and(|eid| removed_entry_set.contains(&eid))
+                {
+                    group.last_top_visible_entry = None;
+                }
+            }
+        }
+
+        self.refresh_attachment_refs_batch(&touched_attachments);
+    }
+
     /// Aegis: rebuilds every custom icon's back-references (the entries, history versions
     /// included, and groups that use it) from the entries and groups as they are now. The
     /// custom icon counterpart of the attachment recount in

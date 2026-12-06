@@ -428,6 +428,7 @@ impl App {
                 result,
             } => self.finish_key_open(ticket, flags, origin, result),
             JobOutcome::Reloaded { ticket, result } => self.finish_reload(ticket, result),
+            JobOutcome::DiskChecked { ticket, state } => self.finish_disk_check(ticket, state),
             JobOutcome::Created {
                 ticket,
                 memo,
@@ -479,6 +480,7 @@ impl App {
         self.draft = None;
         self.reveals.clear();
         self.clear_notice_on_state_change();
+        self.park_refused = crate::park::ParkRefused::None;
         self.start_watching();
         // unlocking restarts the count of the inactivity lock
         self.note_activity();

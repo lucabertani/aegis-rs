@@ -222,7 +222,7 @@ impl Entry {
         let custom_data: Option<CustomData> = if db.custom_data.is_empty() {
             None
         } else {
-            Some(db.custom_data.clone().into())
+            Some(CustomData::from(&db.custom_data))
         };
 
         Ok(Entry {

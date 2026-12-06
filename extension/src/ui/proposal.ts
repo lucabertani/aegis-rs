@@ -49,6 +49,8 @@ export class ProposalController {
   #lastEntry: string | null = null;
   /** The group chosen for a new login (step 6.20), kept for "Try again". */
   #lastGroup: string | null = null;
+  /** Whether the current proposal is an update (kept across "failed" → "Try again"). */
+  #isUpdate = false;
   /** Bumped by every `show`: an answer for an older one is dropped. */
   #token = 0;
 
@@ -126,7 +128,9 @@ export class ProposalController {
       return;
     }
     this.#host = reply.view.host;
-    if (reply.view.kind === "save") this.#lastGroup = null;
+    this.#lastEntry = null;
+    this.#lastGroup = null;
+    this.#isUpdate = reply.view.kind === "update";
     this.#bar.show(toBarView(reply.view));
   }
 
@@ -152,7 +156,7 @@ export class ProposalController {
     const host = this.#host;
     switch (reply.state) {
       case "saved":
-        this.#bar.show({ kind: "saved", host, updated: this.#bar.view?.kind === "update" }, this.#options.savedMs ?? 2500);
+        this.#bar.show({ kind: "saved", host, updated: this.#isUpdate }, this.#options.savedMs ?? 2500);
         break;
       case "done":
         // Unlock asked: the app shows its own request; `unlocked` brings the proposal back.

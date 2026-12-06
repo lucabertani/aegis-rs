@@ -9,7 +9,7 @@ use super::punycode;
 
 /// Longest URL (in bytes) that is looked at; longer ones are rejected.
 pub(super) const MAX_URL_LEN: usize = 8192;
-const MAX_HOST_LEN: usize = 253;
+pub(super) const MAX_HOST_LEN: usize = 253;
 const MAX_LABEL_LEN: usize = 63;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -44,16 +44,33 @@ pub(super) struct Parsed {
     pub path: String,
 }
 
-/// Parses `input`. With `allow_schemeless`, `example.com/x` is read as an `https` URL (how users
-/// write the URL of an entry); without it a scheme is required.
-pub(super) fn parse(input: &str, allow_schemeless: bool) -> Option<Parsed> {
+/// Unallocated parts of a URL after validating length, characters, scheme and port.
+pub(super) struct RawUrl<'a> {
+    pub scheme: Scheme,
+    pub host_text: &'a str,
+    /// Effective port (the scheme's default when none is written).
+    pub port: u16,
+    /// Tail starting at the path/query/fragment delimiter (or empty).
+    pub tail: &'a str,
+}
+
+/// Parses `input` into borrowed slices and validates scheme and port without allocating.
+/// With `allow_schemeless`, `example.com/x` is read as an `https` URL.
+pub(super) fn parse_raw(input: &str, allow_schemeless: bool) -> Option<RawUrl<'_>> {
     if input.len() > MAX_URL_LEN {
         return None;
     }
     let input = input.trim_matches(|c: char| c == ' ' || c == '\t');
     // control characters and any other whitespace anywhere: reject rather than guess what a
     // browser would strip
-    if input.is_empty() || input.chars().any(|c| c.is_control() || c.is_whitespace()) {
+    if input.is_empty() {
+        return None;
+    }
+    if input.is_ascii() {
+        if input.bytes().any(|b| b <= 0x20 || b == 0x7f) {
+            return None;
+        }
+    } else if input.chars().any(|c| c.is_control() || c.is_whitespace()) {
         return None;
     }
     let (scheme, rest) = match input.split_once("://") {
@@ -82,7 +99,6 @@ pub(super) fn parse(input: &str, allow_schemeless: bool) -> Option<Parsed> {
     // everything up to the LAST '@' is user information (`https://example.com@evil.com/`)
     let host_port = authority.rsplit_once('@').map_or(authority, |(_, hp)| hp);
     let (host_text, port_text) = split_host_port(host_port)?;
-    let host = parse_host(host_text)?;
     let port = match port_text {
         None | Some("") => scheme.default_port(),
         Some(text) => {
@@ -95,12 +111,25 @@ pub(super) fn parse(input: &str, allow_schemeless: bool) -> Option<Parsed> {
             }
         }
     };
-    let path_end = tail.find(['?', '#']).unwrap_or(tail.len());
-    let path = tail[..path_end].replace('\\', "/");
-    Some(Parsed {
+    Some(RawUrl {
         scheme,
-        host,
+        host_text,
         port,
+        tail,
+    })
+}
+
+/// Parses `input`. With `allow_schemeless`, `example.com/x` is read as an `https` URL (how users
+/// write the URL of an entry); without it a scheme is required.
+pub(super) fn parse(input: &str, allow_schemeless: bool) -> Option<Parsed> {
+    let raw = parse_raw(input, allow_schemeless)?;
+    let host = parse_host(raw.host_text)?;
+    let path_end = raw.tail.find(['?', '#']).unwrap_or(raw.tail.len());
+    let path = raw.tail[..path_end].replace('\\', "/");
+    Some(Parsed {
+        scheme: raw.scheme,
+        host,
+        port: raw.port,
         path,
     })
 }
@@ -140,7 +169,63 @@ fn split_host_port(host_port: &str) -> Option<(&str, Option<&str>)> {
     }
 }
 
-fn parse_host(text: &str) -> Option<Host> {
+/// Parses an IP address literal (strict dotted-quad IPv4, with optional single trailing dot, or
+/// bracketed IPv6) without allocating.
+pub(super) fn parse_ip_host(text: &str) -> Option<IpAddr> {
+    if let Some(inner) = text.strip_prefix('[') {
+        let inner = inner.strip_suffix(']')?;
+        return Ipv6Addr::from_str(inner).ok().map(IpAddr::V6);
+    }
+    let text = text.strip_suffix('.').unwrap_or(text);
+    Ipv4Addr::from_str(text).ok().map(IpAddr::V4)
+}
+
+/// Normalizes an ASCII domain `text` into `buf` without heap allocation, returning the lowercase
+/// slice if it is a valid non-IP domain name. Returns `None` if invalid, non-ASCII, bracketed
+/// IPv6, or IPv4-like (all-digit or `0x`-prefixed final label).
+pub(super) fn normalize_ascii_domain<'a>(
+    text: &str,
+    buf: &'a mut [u8; MAX_HOST_LEN],
+) -> Option<&'a str> {
+    if text.starts_with('[') || !text.is_ascii() {
+        return None;
+    }
+    let text = text.strip_suffix('.').unwrap_or(text);
+    if text.is_empty() || text.len() > MAX_HOST_LEN {
+        return None;
+    }
+    let bytes = text.as_bytes();
+    let mut label_start = 0usize;
+    let mut last_label_start = 0usize;
+    for (i, &b) in bytes.iter().enumerate() {
+        if b == b'.' {
+            let label_len = i - label_start;
+            if label_len == 0 || label_len > MAX_LABEL_LEN {
+                return None;
+            }
+            buf[i] = b'.';
+            label_start = i + 1;
+            last_label_start = label_start;
+        } else {
+            let lower = b.to_ascii_lowercase();
+            if !valid_ascii_byte(lower) {
+                return None;
+            }
+            buf[i] = lower;
+        }
+    }
+    let last_len = bytes.len() - label_start;
+    if last_len == 0 || last_len > MAX_LABEL_LEN {
+        return None;
+    }
+    let last = &buf[last_label_start..bytes.len()];
+    if last.iter().all(u8::is_ascii_digit) || last.starts_with(b"0x") {
+        return None;
+    }
+    std::str::from_utf8(&buf[..bytes.len()]).ok()
+}
+
+pub(super) fn parse_host(text: &str) -> Option<Host> {
     if let Some(inner) = text.strip_prefix('[') {
         let inner = inner.strip_suffix(']')?;
         // zone identifiers (`%eth0`) and anything but a plain address are refused
@@ -157,7 +242,7 @@ fn parse_host(text: &str) -> Option<Host> {
         if i > 0 {
             ascii.push('.');
         }
-        ascii.push_str(&ascii_label(label)?);
+        push_ascii_label(label, &mut ascii)?;
     }
     if ascii.len() > MAX_HOST_LEN {
         return None;
@@ -174,13 +259,24 @@ fn parse_host(text: &str) -> Option<Host> {
     Some(Host::Domain(ascii))
 }
 
-/// One label as lowercase ASCII (Punycode for non-ASCII), or `None` if it is not acceptable.
-fn ascii_label(label: &str) -> Option<String> {
+/// Appends one label as lowercase ASCII (Punycode for non-ASCII) directly into `out` without
+/// allocating a `String` per label, or returns `None` if it is not acceptable.
+fn push_ascii_label(label: &str, out: &mut String) -> Option<()> {
     if label.is_empty() {
         return None;
     }
-    let out = if label.is_ascii() {
-        label.to_ascii_lowercase()
+    if label.is_ascii() {
+        if label.len() > MAX_LABEL_LEN {
+            return None;
+        }
+        for b in label.bytes() {
+            let lower = b.to_ascii_lowercase();
+            if !valid_ascii_byte(lower) {
+                return None;
+            }
+            out.push(lower as char);
+        }
+        Some(())
     } else {
         // No Unicode normalisation or mapping beyond lowercase: two spellings that merely look
         // alike stay different, which is the safe direction.
@@ -188,12 +284,18 @@ fn ascii_label(label: &str) -> Option<String> {
         if chars.iter().any(|c| c.is_ascii() && !valid_ascii(*c)) {
             return None;
         }
-        format!("xn--{}", punycode::encode(&chars)?)
-    };
-    if out.len() > MAX_LABEL_LEN || !out.chars().all(valid_ascii) {
-        return None;
+        let encoded = punycode::encode(&chars)?;
+        if 4 + encoded.len() > MAX_LABEL_LEN || !encoded.bytes().all(valid_ascii_byte) {
+            return None;
+        }
+        out.push_str("xn--");
+        out.push_str(&encoded);
+        Some(())
     }
-    Some(out)
+}
+
+fn valid_ascii_byte(b: u8) -> bool {
+    b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-' || b == b'_'
 }
 
 fn valid_ascii(c: char) -> bool {

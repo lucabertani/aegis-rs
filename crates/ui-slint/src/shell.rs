@@ -227,41 +227,176 @@ struct Inner {
     key_rejected: Cell<bool>,
 }
 
+/// Maximum side length (in pixels) accepted when decoding a custom icon PNG for the UI cache.
+/// Stored PNG bytes in the vault are never modified (D87/298); oversized icons fall back to the
+/// placeholder glyph instead of allocating tens of megabytes of RGBA pixels.
+const MAX_ICON_SIDE: u32 = 2048;
+/// Maximum pixel count (`width * height`) accepted when decoding a custom icon PNG.
+const MAX_ICON_PIXELS: u64 = 2_000_000;
+/// Standard 8-byte PNG signature.
+const PNG_SIGNATURE: [u8; 8] = [0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
+
+/// Reads `(width, height)` from a PNG's leading `IHDR` chunk (first 24 bytes).
+fn png_dimensions(data: &[u8]) -> Option<(u32, u32)> {
+    if data.len() < 24 || data[..8] != PNG_SIGNATURE {
+        return None;
+    }
+    let chunk_len = u32::from_be_bytes([data[8], data[9], data[10], data[11]]);
+    if chunk_len != 13 || &data[12..16] != b"IHDR" {
+        return None;
+    }
+    let width = u32::from_be_bytes([data[16], data[17], data[18], data[19]]);
+    let height = u32::from_be_bytes([data[20], data[21], data[22], data[23]]);
+    Some((width, height))
+}
+
+/// True when `data` is a PNG whose `IHDR` dimensions fit within the UI decode safety cap.
+fn png_dimensions_allowed(data: &[u8]) -> bool {
+    let Some((width, height)) = png_dimensions(data) else {
+        return false;
+    };
+    if width == 0 || height == 0 || width > MAX_ICON_SIDE || height > MAX_ICON_SIDE {
+        return false;
+    }
+    u64::from(width) * u64::from(height) <= MAX_ICON_PIXELS
+}
+
+fn decode_png_capped(png: &[u8]) -> Option<slint::Image> {
+    if !png_dimensions_allowed(png) {
+        return None;
+    }
+    slint::Image::load_from_data(png, Some("png")).ok()
+}
+
 /// The custom icons of the open database. A PNG is decoded the first time something draws it and
-/// kept until the table changes (a rebuilt window starts with none).
+/// kept until the table changes or all windows are released to the tray (UI-01).
 #[derive(Default)]
 struct Images {
     table: IconTable,
+    /// Maps each [`CustomIconId`] to its index in `table.icons` for `O(1)` lookup (UI-02).
+    index: HashMap<CustomIconId, usize>,
     decoded: HashMap<CustomIconId, Option<slint::Image>>,
 }
 
 impl Images {
     /// Takes a new table; `true` when it is not the one it had.
     fn set_table(&mut self, table: IconTable) -> bool {
-        if self.table == table {
+        if Arc::ptr_eq(&self.table.icons, &table.icons) || self.table == table {
             return false;
+        }
+        self.index.clear();
+        self.index.reserve(table.icons.len());
+        for (position, icon) in table.icons.iter().enumerate() {
+            self.index.entry(icon.id).or_insert(position);
         }
         self.table = table;
         self.decoded.clear();
         true
     }
 
+    /// Frees the raw PNG table, lookup index and all decoded RGBA bitmaps (tray mode, UI-01).
+    fn clear(&mut self) {
+        self.table = IconTable::default();
+        self.index.clear();
+        self.index.shrink_to_fit();
+        self.decoded.clear();
+        self.decoded.shrink_to_fit();
+    }
+
+    fn len(&self) -> usize {
+        self.table.icons.len()
+    }
+
     /// The image of a custom icon; an empty image (the markup then draws the glyph) when the table
-    /// has none or the PNG cannot be decoded.
+    /// has none, the PNG exceeds the dimension cap, or the PNG cannot be decoded.
     fn image(&mut self, id: CustomIconId) -> slint::Image {
-        let table = &self.table;
-        self.decoded
-            .entry(id)
-            .or_insert_with(|| {
-                let icon = table.get(id)?;
-                slint::Image::load_from_data(&icon.png, Some("png")).ok()
-            })
-            .clone()
-            .unwrap_or_default()
+        if let Some(cached) = self.decoded.get(&id) {
+            return cached.clone().unwrap_or_default();
+        }
+        let decoded = self
+            .index
+            .get(&id)
+            .and_then(|&position| self.table.icons.get(position))
+            .and_then(|icon| decode_png_capped(&icon.png));
+        self.decoded.insert(id, decoded.clone());
+        decoded.unwrap_or_default()
+    }
+
+    /// The image of the custom icon at `position` in the table, decoded on demand.
+    fn image_at(&mut self, position: usize) -> Option<slint::Image> {
+        let id = self.table.icons.get(position)?.id;
+        Some(self.image(id))
     }
 
     fn of(&mut self, id: Option<CustomIconId>) -> slint::Image {
         id.map(|id| self.image(id)).unwrap_or_default()
+    }
+}
+
+/// Lazy model for the editor's custom icon picker: exposes no rows while the picker is closed and
+/// decodes each custom PNG on demand only when Slint requests a row (UI-02).
+struct CustomImagesModel {
+    images: Rc<RefCell<Images>>,
+    picker_open: Cell<bool>,
+    notify: ModelNotify,
+    #[cfg(test)]
+    resets: Cell<usize>,
+}
+
+impl CustomImagesModel {
+    fn new(images: Rc<RefCell<Images>>) -> Self {
+        Self {
+            images,
+            picker_open: Cell::new(false),
+            notify: ModelNotify::default(),
+            #[cfg(test)]
+            resets: Cell::new(0),
+        }
+    }
+
+    fn notify_reset(&self) {
+        #[cfg(test)]
+        self.resets.set(self.resets.get() + 1);
+        self.notify.reset();
+    }
+
+    fn set_picker_open(&self, open: bool) {
+        if self.picker_open.replace(open) != open {
+            self.notify_reset();
+        }
+    }
+
+    /// Notifies the picker when the icon table changed while it is open.
+    fn refresh(&self) {
+        if self.picker_open.get() {
+            self.notify_reset();
+        }
+    }
+}
+
+impl Model for CustomImagesModel {
+    type Data = slint::Image;
+
+    fn row_count(&self) -> usize {
+        if !self.picker_open.get() {
+            return 0;
+        }
+        self.images.borrow().len()
+    }
+
+    fn row_data(&self, row: usize) -> Option<slint::Image> {
+        if !self.picker_open.get() {
+            return None;
+        }
+        self.images.borrow_mut().image_at(row)
+    }
+
+    fn model_tracker(&self) -> &dyn ModelTracker {
+        &self.notify
+    }
+
+    fn as_any(&self) -> &dyn Any {
+        self
     }
 }
 
@@ -289,7 +424,7 @@ struct WindowState {
     other_urls: Rc<VecModel<EditorUrlData>>,
     versions: Rc<VecModel<EditorVersionData>>,
     tags: Rc<VecModel<SharedString>>,
-    custom_images: Rc<VecModel<slint::Image>>,
+    custom_images: Rc<CustomImagesModel>,
     /// Counts the times the unlock screen is asked to take the keyboard.
     focus_token: Cell<i32>,
 }
@@ -333,12 +468,12 @@ impl SlintFrontend {
         }
     }
 
-    fn sync(&mut self, outcome: Outcome) {
+    fn sync(&mut self, outcome: Outcome) -> bool {
         let Some(view) = outcome.view else {
             self.destroy_window();
-            return;
+            return false;
         };
-        match self.window.as_mut() {
+        let icons_changed = match self.window.as_mut() {
             None => self.build_window(view),
             Some(window) => {
                 if window.shown != view {
@@ -347,9 +482,9 @@ impl SlintFrontend {
                     window.shown = view;
                 }
                 let core = self.inner.core.borrow();
-                sync_parts(window, &self.inner, &core, outcome.dirty, false);
+                sync_parts(window, &self.inner, &core, outcome.dirty, false)
             }
-        }
+        };
         if outcome.clear_secrets
             && let Some(window) = &self.window
         {
@@ -362,12 +497,13 @@ impl SlintFrontend {
         {
             raise(&window.ui);
         }
+        icons_changed
     }
 
-    fn build_window(&mut self, view: View) {
+    fn build_window(&mut self, view: View) -> bool {
         let Ok(ui) = WindowUi::new() else {
             // nothing to draw into; the next snapshot tries again
-            return;
+            return false;
         };
         ui.global::<Skin>().set_icon_font(icons::icon_font().into());
         show_in(&ui, &view);
@@ -380,7 +516,7 @@ impl SlintFrontend {
         let other_urls = Rc::new(VecModel::<EditorUrlData>::default());
         let versions = Rc::new(VecModel::<EditorVersionData>::default());
         let tags = Rc::new(VecModel::<SharedString>::default());
-        let custom_images = Rc::new(VecModel::<slint::Image>::default());
+        let custom_images = Rc::new(CustomImagesModel::new(Rc::clone(&self.inner.images)));
         {
             let es = ui.global::<EditorState>();
             es.set_fields(ModelRc::from(Rc::clone(&fields) as Rc<dyn Model<Data = _>>));
@@ -425,14 +561,15 @@ impl SlintFrontend {
             tags,
             custom_images,
         };
-        {
+        let icons_changed = {
             let core = self.inner.core.borrow();
-            sync_parts(&state, &self.inner, &core, Dirty::all(), true);
+            let icons_changed = sync_parts(&state, &self.inner, &core, Dirty::all(), true);
             if let Some(main) = core.state().and_then(|s| s.main.as_deref()) {
                 state.ui.set_last_pane(nav::pane_code(main.focus));
             }
-        }
-        connect(&state.ui, &self.inner);
+            icons_changed
+        };
+        connect(&state.ui, &self.inner, &state.custom_images);
         {
             let actions = Arc::clone(&self.inner.actions);
             let surface = Rc::clone(&surface);
@@ -444,7 +581,7 @@ impl SlintFrontend {
         }
         watch_window_events(&state.ui, &self.inner.actions);
         if state.ui.show().is_err() {
-            return;
+            return icons_changed;
         }
         // the keyboard goes where the app last knew it (after the window is shown: before, there
         // is no focus to move)
@@ -473,6 +610,7 @@ impl SlintFrontend {
         }
         finish_native_window(&state.ui, self.icon.clone(), Arc::clone(&self.shared));
         self.window = Some(state);
+        icons_changed
     }
 
     /// Hides and drops the window: Slint then frees the window adapter, the native window and the
@@ -481,6 +619,15 @@ impl SlintFrontend {
         self.shared.window.store(0, Ordering::Release);
         if let Some(window) = self.window.take() {
             let _ = window.ui.hide();
+        }
+        self.release_images_if_idle();
+    }
+
+    /// Frees the custom icon cache once no window, popup or passkey prompt is alive (tray mode,
+    /// V2 / UI-01). When any window is later built, `Images::set_table` repopulates it cleanly.
+    fn release_images_if_idle(&self) {
+        if self.window.is_none() && self.popup.is_none() && self.passkey.is_none() {
+            self.inner.images.borrow_mut().clear();
         }
     }
 }
@@ -492,9 +639,10 @@ impl Frontend for SlintFrontend {
         let popup_change = crate::quick::PopupChange::of(&update);
         let passkey_change = crate::passkey::PromptChange::of(&update);
         let outcome = self.inner.core.borrow_mut().apply(update);
-        self.sync(outcome);
-        self.sync_popup(popup_change);
+        let icons_changed = self.sync(outcome);
+        self.sync_popup(popup_change, icons_changed);
         self.sync_passkey(passkey_change);
+        self.release_images_if_idle();
     }
 }
 
@@ -682,6 +830,8 @@ struct EntryModel {
     notify: ModelNotify,
     /// The custom icons the rows draw.
     images: Rc<RefCell<Images>>,
+    #[cfg(test)]
+    resets: Cell<usize>,
 }
 
 impl EntryModel {
@@ -690,18 +840,47 @@ impl EntryModel {
             rows: RefCell::new((None, false)),
             notify: ModelNotify::default(),
             images,
+            #[cfg(test)]
+            resets: Cell::new(0),
         }
+    }
+
+    fn notify_reset(&self) {
+        #[cfg(test)]
+        self.resets.set(self.resets.get() + 1);
+        self.notify.reset();
     }
 
     /// The rows are drawn again (the custom icons changed).
     fn redraw(&self) {
-        self.notify.reset();
+        self.notify_reset();
     }
 
     /// Shows these rows (`searching`: a search lists the whole database).
-    fn replace(&self, rows: Option<RowView>, searching: bool) {
-        *self.rows.borrow_mut() = (rows, searching);
-        self.notify.reset();
+    ///
+    /// Returns `true` when the displayed rows changed and listeners were notified; returns `false`
+    /// without resetting when `(searching, table.revision, table.rows, order.table, order.indices)`
+    /// are unchanged (UI-03), so visible row widgets are kept intact while moving the selection.
+    fn replace(&self, rows: Option<RowView>, searching: bool) -> bool {
+        let mut current = self.rows.borrow_mut();
+        let unchanged = current.1 == searching
+            && match (&current.0, &rows) {
+                (None, None) => true,
+                (Some(prev), Some(next)) => {
+                    prev.table.revision == next.table.revision
+                        && Arc::ptr_eq(&prev.table.rows, &next.table.rows)
+                        && prev.order.table == next.order.table
+                        && Arc::ptr_eq(&prev.order.indices, &next.order.indices)
+                }
+                _ => false,
+            };
+        if unchanged {
+            return false;
+        }
+        *current = (rows, searching);
+        drop(current);
+        self.notify_reset();
+        true
     }
 
     /// The position of `entry` in the rows, if it is shown.
@@ -857,15 +1036,17 @@ fn tone_code(tone: Tone) -> i32 {
     }
 }
 
-/// Copies the parts of the state that changed into the window.
-fn sync_parts(window: &WindowState, inner: &Inner, core: &Core, dirty: Dirty, fresh: bool) {
+/// Copies the parts of the state that changed into the window. Returns `true` when the custom icon
+/// table changed.
+fn sync_parts(window: &WindowState, inner: &Inner, core: &Core, dirty: Dirty, fresh: bool) -> bool {
     let ui = &window.ui;
     let Some(state) = core.state() else {
-        return;
+        return false;
     };
     // the custom icons first: the parts below draw them
-    if dirty.icons && inner.images.borrow_mut().set_table(state.icons.clone()) {
-        window.entries.redraw();
+    let icons_changed = dirty.icons && inner.images.borrow_mut().set_table(state.icons.clone());
+    if icons_changed {
+        window.custom_images.refresh();
     }
     if dirty.labels {
         ui.set_t(labels(&state.catalog));
@@ -902,7 +1083,7 @@ fn sync_parts(window: &WindowState, inner: &Inner, core: &Core, dirty: Dirty, fr
         if dirty.dialog {
             sync_dialog(ui, state);
         }
-        return;
+        return icons_changed;
     };
     ui.set_main_face(true);
     if face_changed && !fresh {
@@ -939,9 +1120,10 @@ fn sync_parts(window: &WindowState, inner: &Inner, core: &Core, dirty: Dirty, fr
         let selected = views::selected_group_position(main).and_then(|p| i32::try_from(p).ok());
         ui.set_selected_group(selected.unwrap_or(-1));
     }
+    let mut entries_reset = false;
     if dirty.list {
         let searching = main.selected_group.is_none();
-        window
+        entries_reset = window
             .entries
             .replace(Some(main.list.rows.clone()), searching);
         ui.set_searching(searching);
@@ -953,6 +1135,9 @@ fn sync_parts(window: &WindowState, inner: &Inner, core: &Core, dirty: Dirty, fr
                 .set(window.entries_token.get().wrapping_add(1));
             ui.set_entries_token(window.entries_token.get());
         }
+    }
+    if icons_changed && !entries_reset {
+        window.entries.redraw();
     }
     if dirty.columns {
         ui.set_col_title(f32::from(main.columns.title));
@@ -1037,6 +1222,7 @@ fn sync_parts(window: &WindowState, inner: &Inner, core: &Core, dirty: Dirty, fr
     if dirty.dialog {
         sync_dialog(ui, state);
     }
+    icons_changed
 }
 
 /// Puts `rows` in a model, row by row: a row that is the same is left alone, so that the boxes of
@@ -1218,15 +1404,10 @@ fn sync_editor(window: &WindowState, inner: &Inner, core: &Core, state: &Snapsho
         es.set_icon_glyph(view.icon.glyph.to_string().into());
         es.set_icon_image(images.of(view.icon.custom));
         es.set_icon_current(view.icon.current);
-        if fresh || dirty.icons {
-            let pictures = state
-                .icons
-                .icons
-                .iter()
-                .map(|icon| images.image(icon.id))
-                .collect::<Vec<_>>();
-            window.custom_images.set_vec(pictures);
-        }
+    }
+    if fresh {
+        es.set_picker_open(false);
+        window.custom_images.set_picker_open(false);
     }
     // custom fields
     {
@@ -1413,7 +1594,8 @@ fn close_editor(window: &WindowState, inner: &Inner) {
     window.other_urls.set_vec(Vec::new());
     window.versions.set_vec(Vec::new());
     window.tags.set_vec(Vec::new());
-    window.custom_images.set_vec(Vec::new());
+    es.set_picker_open(false);
+    window.custom_images.set_picker_open(false);
     inner.field_ids.borrow_mut().clear();
     inner.attachment_ids.borrow_mut().clear();
     inner.url_ids.borrow_mut().clear();
@@ -1666,9 +1848,9 @@ fn ask_name(inner: &Inner, ui: &WindowUi, what: NameFor, title: TextKey, current
 }
 
 /// Connects what the user does in the window to `nav` and the app.
-fn connect(ui: &WindowUi, inner: &Rc<Inner>) {
+fn connect(ui: &WindowUi, inner: &Rc<Inner>, custom_images: &Rc<CustomImagesModel>) {
     connect_unlock(ui, inner);
-    connect_editor(ui, inner);
+    connect_editor(ui, inner, custom_images);
     dbwindow::connect(ui, inner);
     settings_window::connect(ui, inner);
     {
@@ -1862,8 +2044,12 @@ fn editor_event(inner: &Inner, event: EditorEvent<'_>) {
 }
 
 /// Connects the editor to the app.
-fn connect_editor(ui: &WindowUi, inner: &Rc<Inner>) {
+fn connect_editor(ui: &WindowUi, inner: &Rc<Inner>, custom_images: &Rc<CustomImagesModel>) {
     let es = ui.global::<EditorState>();
+    {
+        let custom_images = Rc::clone(custom_images);
+        es.on_picker_toggled(move |open| custom_images.set_picker_open(open));
+    }
     {
         let inner = Rc::clone(inner);
         es.on_key(move |text, ctrl, shift, alt| {
@@ -2461,4 +2647,319 @@ pub(crate) fn watch_window_events(ui: &WindowUi, actions: &Arc<dyn ActionSink>) 
         }
         EventResult::Propagate
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use aegis_ui_api::{CustomIcon, EntryRow, Revision, RowOrder, RowTable, RowText};
+
+    use super::*;
+
+    struct NoopActions;
+
+    impl ActionSink for NoopActions {
+        fn send(&self, _action: Action) {}
+    }
+
+    fn crc32(bytes: &[u8]) -> u32 {
+        let mut crc = 0xffff_ffffu32;
+        for byte in bytes {
+            crc ^= u32::from(*byte);
+            for _ in 0..8 {
+                crc = if crc & 1 == 1 {
+                    (crc >> 1) ^ 0xedb8_8320
+                } else {
+                    crc >> 1
+                };
+            }
+        }
+        !crc
+    }
+
+    fn adler32(bytes: &[u8]) -> u32 {
+        let (mut a, mut b) = (1u32, 0u32);
+        for byte in bytes {
+            a = (a + u32::from(*byte)) % 65_521;
+            b = (b + a) % 65_521;
+        }
+        (b << 16) | a
+    }
+
+    fn png_chunk(out: &mut Vec<u8>, kind: &[u8; 4], data: &[u8]) {
+        out.extend(u32::try_from(data.len()).expect("small").to_be_bytes());
+        let mut body = Vec::with_capacity(4 + data.len());
+        body.extend_from_slice(kind);
+        body.extend_from_slice(data);
+        out.extend_from_slice(&body);
+        out.extend(crc32(&body).to_be_bytes());
+    }
+
+    /// Minimal valid `width` × `height` RGBA PNG using an uncompressed zlib block.
+    fn solid_png(width: u32, height: u32, rgba: [u8; 4]) -> Vec<u8> {
+        let mut row = vec![0u8];
+        for _ in 0..width {
+            row.extend_from_slice(&rgba);
+        }
+        let mut raw = Vec::with_capacity(row.len() * height as usize);
+        for _ in 0..height {
+            raw.extend_from_slice(&row);
+        }
+        let mut zlib = vec![0x78, 0x01];
+        let blocks: Vec<&[u8]> = raw.chunks(65_535).collect();
+        for (at, block) in blocks.iter().enumerate() {
+            zlib.push(u8::from(at + 1 == blocks.len()));
+            let len = u16::try_from(block.len()).expect("block");
+            zlib.extend(len.to_le_bytes());
+            zlib.extend((!len).to_le_bytes());
+            zlib.extend_from_slice(block);
+        }
+        zlib.extend(adler32(&raw).to_be_bytes());
+        let mut ihdr = Vec::with_capacity(13);
+        ihdr.extend(width.to_be_bytes());
+        ihdr.extend(height.to_be_bytes());
+        ihdr.extend([8, 6, 0, 0, 0]);
+        let mut png = PNG_SIGNATURE.to_vec();
+        png_chunk(&mut png, b"IHDR", &ihdr);
+        png_chunk(&mut png, b"IDAT", &zlib);
+        png_chunk(&mut png, b"IEND", &[]);
+        png
+    }
+
+    /// Builds just the PNG signature + `IHDR` header for arbitrary `(width, height)`.
+    fn png_header_only(width: u32, height: u32) -> Vec<u8> {
+        let mut ihdr = Vec::with_capacity(13);
+        ihdr.extend(width.to_be_bytes());
+        ihdr.extend(height.to_be_bytes());
+        ihdr.extend([8, 6, 0, 0, 0]);
+        let mut png = PNG_SIGNATURE.to_vec();
+        png_chunk(&mut png, b"IHDR", &ihdr);
+        png
+    }
+
+    fn custom_icon(n: u8, png: Vec<u8>) -> CustomIcon {
+        CustomIcon {
+            id: CustomIconId::from_bytes([n; 16]),
+            png: Arc::from(png),
+        }
+    }
+
+    fn entry_row(n: u8) -> EntryRow {
+        EntryRow {
+            id: EntryId::from_bytes([n; 16]),
+            text: RowText::new(&format!("Entry {n}"), "user", "https://example.test"),
+            group_path: Arc::from("Vault"),
+            icon: None,
+            expired: false,
+            has_totp: false,
+            has_attachments: false,
+            in_recycle_bin: false,
+        }
+    }
+
+    fn row_view(revision: u64, count: u8, indices: &[u32]) -> RowView {
+        let rev = Revision::new(revision);
+        RowView {
+            table: RowTable {
+                revision: rev,
+                rows: (0..count).map(entry_row).collect(),
+            },
+            order: RowOrder {
+                table: rev,
+                indices: Arc::from(indices),
+            },
+        }
+    }
+
+    #[test]
+    fn images_index_lookup_and_tray_clear() {
+        let icon1 = custom_icon(1, solid_png(4, 4, [255, 0, 0, 255]));
+        let icon2 = custom_icon(2, solid_png(6, 4, [0, 255, 0, 255]));
+        let id1 = icon1.id;
+        let id2 = icon2.id;
+        let missing = CustomIconId::from_bytes([99; 16]);
+        let table = IconTable {
+            icons: Arc::from([icon1, icon2]),
+        };
+
+        let mut images = Images::default();
+        assert!(images.set_table(table.clone()));
+        assert_eq!(images.len(), 2);
+        assert_eq!(images.index.get(&id1), Some(&0));
+        assert_eq!(images.index.get(&id2), Some(&1));
+        assert!(images.decoded.is_empty());
+
+        // Setting the exact same table again is a no-op and preserves decoded images.
+        let img2 = images.image(id2);
+        assert_eq!((img2.size().width, img2.size().height), (6, 4));
+        assert_eq!(images.decoded.len(), 1);
+        assert!(!images.set_table(table.clone()));
+        assert_eq!(images.decoded.len(), 1);
+
+        // Missing icon caches `None` and returns an empty image.
+        let empty = images.image(missing);
+        assert_eq!((empty.size().width, empty.size().height), (0, 0));
+        assert_eq!(images.decoded.get(&missing), Some(&None));
+
+        // UI-01: going to tray clears table, index and decoded bitmaps and shrinks capacity.
+        let mut frontend = SlintFrontend::new(Arc::new(NoopActions), Shared::new(), None);
+        {
+            let mut slot = frontend.inner.images.borrow_mut();
+            assert!(slot.set_table(table.clone()));
+            let _ = slot.image(id1);
+            assert_eq!(slot.len(), 2);
+            assert_eq!(slot.decoded.len(), 1);
+        }
+        frontend.apply(UiUpdate::Release);
+        {
+            let slot = frontend.inner.images.borrow();
+            assert_eq!(slot.len(), 0);
+            assert!(slot.index.is_empty());
+            assert_eq!(slot.index.capacity(), 0);
+            assert!(slot.decoded.is_empty());
+            assert_eq!(slot.decoded.capacity(), 0);
+        }
+
+        // Repopulating after returning from tray works cleanly.
+        {
+            let mut slot = frontend.inner.images.borrow_mut();
+            assert!(slot.set_table(table));
+            let restored = slot.image(id1);
+            assert_eq!((restored.size().width, restored.size().height), (4, 4));
+        }
+    }
+
+    #[test]
+    fn custom_images_model_is_lazy_and_empty_when_picker_closed() {
+        let icon1 = custom_icon(1, solid_png(4, 4, [10, 20, 30, 255]));
+        let icon2 = custom_icon(2, solid_png(8, 8, [40, 50, 60, 255]));
+        let icon3 = custom_icon(3, solid_png(2, 2, [70, 80, 90, 255]));
+        let id2 = icon2.id;
+        let table = IconTable {
+            icons: Arc::from([icon1, icon2, icon3]),
+        };
+
+        let images = Rc::new(RefCell::new(Images::default()));
+        images.borrow_mut().set_table(table);
+        let model = CustomImagesModel::new(Rc::clone(&images));
+
+        // While picker is closed: model reports 0 rows and never decodes any PNG.
+        assert_eq!(model.row_count(), 0);
+        assert!(model.row_data(0).is_none());
+        assert!(images.borrow().decoded.is_empty());
+        model.refresh();
+        assert_eq!(model.resets.get(), 0);
+
+        // Opening the picker exposes the row count without eagerly decoding any PNG.
+        model.set_picker_open(true);
+        assert_eq!(model.resets.get(), 1);
+        assert_eq!(model.row_count(), 3);
+        assert!(images.borrow().decoded.is_empty());
+
+        // Querying row 1 decodes ONLY row 1.
+        let img = model.row_data(1).expect("row 1");
+        assert_eq!((img.size().width, img.size().height), (8, 8));
+        assert_eq!(images.borrow().decoded.len(), 1);
+        assert!(images.borrow().decoded.contains_key(&id2));
+
+        // Refresh while open notifies listeners; closing hides rows again.
+        model.refresh();
+        assert_eq!(model.resets.get(), 2);
+        model.set_picker_open(false);
+        assert_eq!(model.resets.get(), 3);
+        assert_eq!(model.row_count(), 0);
+        assert!(model.row_data(1).is_none());
+    }
+
+    #[test]
+    fn png_dimension_cap_rejects_oversized_headers_without_mutating_bytes() {
+        let normal = solid_png(16, 16, [1, 2, 3, 255]);
+        let huge = png_header_only(4096, 4096);
+        let too_wide = png_header_only(2049, 16);
+        let too_tall = png_header_only(16, 2049);
+        let over_pixels = png_header_only(2048, 2048);
+        let zero_dim = png_header_only(0, 32);
+        let max_square_ok = png_header_only(1024, 1024);
+        let max_rect_ok = png_header_only(2048, 976);
+
+        assert_eq!(png_dimensions(&normal), Some((16, 16)));
+        assert!(png_dimensions_allowed(&normal));
+        assert!(png_dimensions_allowed(&max_square_ok));
+        assert!(png_dimensions_allowed(&max_rect_ok));
+
+        assert_eq!(png_dimensions(&huge), Some((4096, 4096)));
+        assert!(!png_dimensions_allowed(&huge));
+        assert!(!png_dimensions_allowed(&too_wide));
+        assert!(!png_dimensions_allowed(&too_tall));
+        assert!(!png_dimensions_allowed(&over_pixels));
+        assert!(!png_dimensions_allowed(&zero_dim));
+        assert!(!png_dimensions_allowed(b"not a png at all"));
+        assert!(!png_dimensions_allowed(&huge[..16]));
+
+        let normal_icon = custom_icon(1, normal);
+        let huge_icon = custom_icon(2, huge.clone());
+        let normal_id = normal_icon.id;
+        let huge_id = huge_icon.id;
+
+        let mut images = Images::default();
+        images.set_table(IconTable {
+            icons: Arc::from([normal_icon, huge_icon]),
+        });
+
+        let ok = images.image(normal_id);
+        assert_eq!((ok.size().width, ok.size().height), (16, 16));
+
+        // 4096x4096 is rejected before Slint's decoder runs and cached as `None`.
+        let rejected = images.image(huge_id);
+        assert_eq!((rejected.size().width, rejected.size().height), (0, 0));
+        assert_eq!(images.decoded.get(&huge_id), Some(&None));
+        // D87/298: stored PNG bytes remain untouched.
+        assert_eq!(&*images.table.icons[1].png, huge.as_slice());
+    }
+
+    #[test]
+    fn entry_model_replace_skips_reset_when_unchanged() {
+        let images = Rc::new(RefCell::new(Images::default()));
+        let model = EntryModel::new(images);
+
+        // Initial state is (None, false): replacing with the same does not reset.
+        assert!(!model.replace(None, false));
+        assert_eq!(model.resets.get(), 0);
+
+        let view = row_view(1, 3, &[0, 1, 2]);
+        assert!(model.replace(Some(view.clone()), false));
+        assert_eq!(model.resets.get(), 1);
+
+        // Identical (searching, table.revision, table.rows Arc, order.indices Arc): no reset.
+        assert!(!model.replace(Some(view.clone()), false));
+        assert_eq!(model.resets.get(), 1);
+
+        // Changing `searching` triggers a reset.
+        assert!(model.replace(Some(view.clone()), true));
+        assert_eq!(model.resets.get(), 2);
+        assert!(!model.replace(Some(view.clone()), true));
+        assert_eq!(model.resets.get(), 2);
+
+        // A new `order.indices` Arc triggers a reset.
+        let mut new_order = view.clone();
+        new_order.order.indices = Arc::from([0u32, 1, 2]);
+        assert!(model.replace(Some(new_order.clone()), true));
+        assert_eq!(model.resets.get(), 3);
+
+        // A new `table.revision` (even reusing the `indices` Arc) triggers a reset.
+        let mut new_rev = new_order.clone();
+        new_rev.table.revision = Revision::new(2);
+        new_rev.order.table = Revision::new(2);
+        assert!(model.replace(Some(new_rev.clone()), true));
+        assert_eq!(model.resets.get(), 4);
+
+        // A distinct `table.rows` Arc with the same revision also triggers a reset.
+        let mut new_table_arc = new_rev.clone();
+        new_table_arc.table.rows = (0..3).map(entry_row).collect();
+        assert!(model.replace(Some(new_table_arc), true));
+        assert_eq!(model.resets.get(), 5);
+
+        // Clearing to None triggers a reset.
+        assert!(model.replace(None, true));
+        assert_eq!(model.resets.get(), 6);
+    }
 }

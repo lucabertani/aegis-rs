@@ -75,10 +75,14 @@ pub(super) struct Fingerprint {
 
 impl Fingerprint {
     pub(super) fn new(stat: Stat, data: &[u8]) -> Self {
+        Self::from_hash(stat, Sha256::digest(data).into())
+    }
+
+    pub(super) fn from_hash(stat: Stat, sha256: [u8; 32]) -> Self {
         Self {
             len: stat.len,
             modified: stat.modified,
-            sha256: Sha256::digest(data).into(),
+            sha256,
         }
     }
 }
@@ -239,6 +243,44 @@ impl VaultFile {
     /// that the next quick check is cheap again.
     pub fn disk_state(&mut self, check: Check) -> DiskState {
         disk_state(&StdFs, &self.path, self.baseline.as_mut(), check)
+    }
+
+    /// SHA-256 digest of the file as this handle last read or wrote it (`None` before the first
+    /// save on a handle created with [`VaultFile::new`]).
+    pub fn baseline_sha256(&self) -> Option<[u8; 32]> {
+        self.baseline.as_ref().map(|fp| fp.sha256)
+    }
+
+    /// Streams the file at `path` and compares its SHA-256 digest against `expected_sha256`,
+    /// returning the corresponding [`DiskState`]. Useful for confirming [`Check::Full`] on a
+    /// background thread without blocking the caller or allocating the whole file in RAM.
+    pub fn check_hash_on_disk(path: &Path, expected_sha256: [u8; 32]) -> DiskState {
+        let meta = match std::fs::metadata(path) {
+            Ok(meta) => meta,
+            Err(err) => return state_of_error(&err),
+        };
+        if !meta.is_file() {
+            return DiskState::Changed;
+        }
+        let mut file = match std::fs::File::open(path) {
+            Ok(file) => file,
+            Err(err) => return state_of_error(&err),
+        };
+        let mut hasher = Sha256::new();
+        let mut buf = [0u8; 16 * 1024];
+        loop {
+            match std::io::Read::read(&mut file, &mut buf) {
+                Ok(0) => break,
+                Ok(n) => hasher.update(&buf[..n]),
+                Err(err) => return state_of_error(&err),
+            }
+        }
+        let hash: [u8; 32] = hasher.finalize().into();
+        if hash == expected_sha256 {
+            DiskState::Unchanged
+        } else {
+            DiskState::Changed
+        }
     }
 
     /// Saves the vault to its file atomically: the file on disk is either the old one or the
@@ -448,9 +490,10 @@ fn ensure_unchanged(
     fs: &dyn Fs,
     target: &Path,
     baseline: Option<&mut Fingerprint>,
+    check: Check,
 ) -> Result<(), Error> {
     let expected_missing = baseline.is_none();
-    match disk_state(fs, target, baseline, Check::Full) {
+    match disk_state(fs, target, baseline, check) {
         DiskState::Unchanged => Ok(()),
         DiskState::Missing if expected_missing => Ok(()),
         state => Err(Error::ChangedOnDisk(state)),
@@ -472,9 +515,10 @@ fn write_file(
     let target = resolve_link(fs, path).map_err(Error::Write)?;
     let target = target.as_path();
     let check = !options.overwrite_external_changes;
-    // fail fast, before the key derivation
+    // fail fast before the key derivation using a metadata check; the full SHA-256 check runs
+    // once right before commit so we do not read and hash the target file twice on every save
     if check {
-        ensure_unchanged(fs, target, baseline.as_deref_mut())?;
+        ensure_unchanged(fs, target, baseline.as_deref_mut(), Check::Quick)?;
     }
     if matches!(fs.stat(target), Ok(stat) if stat.readonly) {
         return Err(Error::Replace(io::Error::new(
@@ -495,18 +539,21 @@ fn write_file(
             "the temporary file does not read back as written",
         )));
     }
+    // compute the new fingerprint hash and free `data` before verification decrypts `back`
+    let sha256: [u8; 32] = Sha256::digest(&data).into();
+    drop(data);
     if options.verify {
         vault.verify_written_with(&back, Some(&key))?;
     }
     drop(back);
     let stat = temp.stat().map_err(Error::Write)?;
 
-    // narrow the window for a change made while encrypting and verifying
+    // narrow the window for a change made while encrypting and verifying (full SHA-256 check)
     if check {
-        ensure_unchanged(fs, target, baseline)?;
+        ensure_unchanged(fs, target, baseline, Check::Full)?;
     }
     temp.commit(target).map_err(Error::Replace)?;
-    Ok((Fingerprint::new(stat, &data), key))
+    Ok((Fingerprint::from_hash(stat, sha256), key))
 }
 
 #[cfg(test)]

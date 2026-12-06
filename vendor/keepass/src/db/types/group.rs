@@ -494,7 +494,7 @@ impl GroupMut<'_> {
         if let Some(Icon::Custom(custom_icon_id)) = self.icon {
             // if this group had a custom icon, remove this group from the icon's reference list
             if let Some(mut custom_icon) = self.database.custom_icon_mut(custom_icon_id) {
-                custom_icon.groups.retain(|&group_id| group_id != id);
+                custom_icon.groups.remove(&id);
             }
         }
 
@@ -600,11 +600,7 @@ impl GroupMut<'_> {
     }
 
     /// Deletes this group and all its child groups and entries from the database.
-    pub fn remove(mut self) {
-        // Remove this group's back-reference from its custom icon (if any) before
-        // the group is erased from db.groups, so the back-ref set stays consistent.
-        self.set_icon_none();
-
+    pub fn remove(self) {
         // Remove from parent
         if let Some(parent_id) = self.parent {
             if let Some(mut parent) = self.database.group_mut(parent_id) {
@@ -612,41 +608,38 @@ impl GroupMut<'_> {
             }
         }
 
-        // Delete entries
-        let entry_ids: Vec<EntryId> = self.entries.iter().cloned().collect();
-        for entry_id in entry_ids {
-            if let Some(entry) = self.database.entry_mut(entry_id) {
-                entry.remove();
+        // Collect all descendant groups and entries iteratively so cleanup runs once in O(N)
+        // instead of scanning all groups and attachments per removed entry.
+        let mut pending = vec![self.id];
+        let mut removed_groups = Vec::new();
+        let mut removed_entries = Vec::new();
+        while let Some(gid) = pending.pop() {
+            removed_groups.push(gid);
+            if let Some(group) = self.database.groups.get(&gid) {
+                removed_entries.extend(group.entries.iter().copied());
+                pending.extend(group.groups.iter().copied());
             }
         }
 
-        // Recursively delete child groups
-        let child_group_ids: Vec<GroupId> = self.groups.iter().cloned().collect();
-        for child_id in child_group_ids {
-            if let Some(child_group) = self.database.group_mut(child_id) {
-                child_group.remove();
+        self.database
+            .remove_entries_and_groups_bulk(&removed_entries, &removed_groups);
+    }
+
+    /// Aegis: deletes all entries and child groups inside this group in one O(N) pass, keeping
+    /// this group itself intact (used when emptying the recycle bin).
+    pub fn clear_contents(&mut self) {
+        let mut removed_entries: Vec<EntryId> = self.entries.drain(..).collect();
+        let mut pending: Vec<GroupId> = self.groups.drain(..).collect();
+        let mut removed_groups = Vec::new();
+        while let Some(gid) = pending.pop() {
+            removed_groups.push(gid);
+            if let Some(group) = self.database.groups.get(&gid) {
+                removed_entries.extend(group.entries.iter().copied());
+                pending.extend(group.groups.iter().copied());
             }
         }
-
-        // Finally, remove this group from the database
-        self.database.groups.remove(&self.id);
-
-        // Clear any Meta UUID fields that referenced this group, so they don't
-        // silently hold stale UUIDs that would be round-tripped back to disk.
-        let uuid = self.id.0;
-        let meta = &mut self.database.meta;
-        if meta.recyclebin_uuid == Some(uuid) {
-            meta.recyclebin_uuid = None;
-        }
-        if meta.entry_templates_group == Some(uuid) {
-            meta.entry_templates_group = None;
-        }
-        if meta.last_selected_group == Some(uuid) {
-            meta.last_selected_group = None;
-        }
-        if meta.last_top_visible_group == Some(uuid) {
-            meta.last_top_visible_group = None;
-        }
+        self.database
+            .remove_entries_and_groups_bulk(&removed_entries, &removed_groups);
     }
 
     /// Convert this mutable group reference into a history-tracking variant that will record

@@ -9,7 +9,7 @@ use crate::crypto::{
 };
 use crate::encoding::{base64_decode, base64_encode, hex_decode_array, hex_encode};
 use crate::frame::{FrameDecoder, FrameError, read_frame, write_frame};
-use crate::json::{MAX_DEPTH, ParseError, Value};
+use crate::json::{MAX_DEPTH, MAX_OBJECT_KEYS, ParseError, Value};
 use crate::message::{
     EntryId, Event, GroupId, GroupInfo, Inbound, Login, MAX_FIELD_LEN, MAX_URL_LEN, MatchQuality,
     Request, Response, Secret,
@@ -152,6 +152,45 @@ fn json_depth_limit() {
         Value::parse(nested(100_000).as_bytes()),
         Err(ParseError::TooDeep)
     );
+}
+
+#[test]
+fn json_object_key_limit_and_duplicate_check() {
+    let make_obj = |count: usize, duplicate_last: bool| {
+        let mut s = String::from("{");
+        for i in 0..count {
+            if i > 0 {
+                s.push(',');
+            }
+            let key_idx = if duplicate_last && i + 1 == count { 0 } else { i };
+            s.push_str(&format!(r#""k{key_idx}":{i}"#));
+        }
+        s.push('}');
+        s
+    };
+
+    // Exactly MAX_OBJECT_KEYS distinct keys succeed (exercises the HashSet path).
+    let max_ok = make_obj(MAX_OBJECT_KEYS, false);
+    let parsed = Value::parse(max_ok.as_bytes()).unwrap();
+    assert_eq!(
+        parsed.get(&format!("k{}", MAX_OBJECT_KEYS - 1)).and_then(Value::as_u64),
+        Some((MAX_OBJECT_KEYS - 1) as u64)
+    );
+
+    // Duplicate detected via HashSet path (> 16 keys).
+    let dup = make_obj(40, true);
+    assert_eq!(Value::parse(dup.as_bytes()), Err(ParseError::DuplicateKey));
+
+    // One key past the limit is rejected cleanly with TooManyKeys.
+    let too_many = make_obj(MAX_OBJECT_KEYS + 1, false);
+    assert_eq!(
+        Value::parse(too_many.as_bytes()),
+        Err(ParseError::TooManyKeys)
+    );
+
+    // Huge adversarial object (100k keys) fails fast instead of O(N^2).
+    let huge = make_obj(10_000, false);
+    assert_eq!(Value::parse(huge.as_bytes()), Err(ParseError::TooManyKeys));
 }
 
 // ---------------------------------------------------------------- frame

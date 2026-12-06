@@ -140,6 +140,59 @@ test("the association refused in the app: its own state and a button to ask agai
   assert.ok(popup.button(/Try again/));
 });
 
+test("EXT-B01: denying pairing renders denied without triggering an infinite re-pairing loop; Try again retries", async () => {
+  let decision = false;
+  let approveCalls = 0;
+  let resolveGate: ((ok: boolean) => void) | null = null;
+  const b = new Browser({
+    approve: () => {
+      approveCalls++;
+      return new Promise<boolean>((resolve) => {
+        resolveGate = resolve;
+        if (decision) resolve(true);
+      });
+    },
+  });
+  await b.open("classic-form.html");
+  const popup = await b.openPopup();
+  assert.equal(popup.state, "pairing");
+  assert.equal(b.state.connects, 1);
+
+  // User clicks Deny in the desktop app.
+  await until(() => resolveGate !== null, "app received pairing request");
+  assert.equal(approveCalls, 1);
+  resolveGate!(false);
+  await until(() => popup.state === "denied", "denied state rendered");
+  assert.match(popup.text, /Browser not approved/);
+  await sleep(150);
+  assert.equal(b.state.connects, 1, "no automatic reconnect / infinite re-pairing loop after deny");
+  assert.equal(approveCalls, 1, "no second pairing prompt opened after deny");
+  assert.equal(popup.state, "denied");
+
+  // Explicit click on Try again clears the error and initiates a new pairing attempt.
+  decision = true;
+  popup.button(/Try again/).click();
+  await until(() => popup.state === "logins", "connected after explicit Try again");
+  assert.equal(approveCalls, 2, "exactly one new pairing attempt after explicit Try again");
+});
+
+test("EXT-B01: pairing timeout renders error without looping, and popup close clears stored error", async () => {
+  const b = new Browser({ approve: () => new Promise(() => undefined), approvalTimeoutMs: 60 });
+  await b.open("classic-form.html");
+  const popup = await b.openPopup();
+  assert.equal(popup.state, "pairing");
+  assert.equal(b.state.connects, 1);
+  await until(() => popup.state === "error", "error state after pairing timeout");
+  await sleep(120);
+  assert.equal(b.state.connects, 1, "no automatic reconnect loop after pairing timeout");
+
+  // Closing the popup clears lastPairingError so the next open retries.
+  await b.popup.handle({ kind: "aegis.popup.close" }, { id: EXTENSION_ID, url: POPUP_URL });
+  const reopened = await b.openPopup();
+  assert.equal(reopened.state, "pairing");
+  assert.equal(b.state.connects, 2);
+});
+
 test("a connection error: its own state with a button to try again", async () => {
   const b = paired();
   await b.open("classic-form.html");

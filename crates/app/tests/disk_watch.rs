@@ -140,9 +140,91 @@ fn the_window_coming_back_to_the_front_checks_the_file_at_once() {
 fn the_window_coming_back_to_the_front_is_silent_when_the_file_is_as_it_was() {
     let (h, _) = open_standard();
     h.ui.window_activated();
+    assert_eq!(
+        h.spawner.pending(),
+        1,
+        "background Check::Full confirmation runs off the runner thread"
+    );
+    h.run_jobs();
     assert_eq!(h.spawner.pending(), 0);
     assert_eq!(dialog_count(&h), 0);
     assert!(h.ui.notice().is_none(), "no notice when nothing changed");
+}
+
+#[test]
+fn window_activated_detects_same_size_same_mtime_change_in_background() {
+    let (h, path) = open_standard();
+    delete(&h, "Bank");
+    let orig_meta = std::fs::metadata(&path).unwrap();
+    let orig_mtime = orig_meta.modified().unwrap();
+    let mut bytes = std::fs::read(&path).unwrap();
+    let last = bytes.len() - 1;
+    bytes[last] ^= 0xFF;
+    std::fs::write(&path, &bytes).unwrap();
+    std::fs::File::options()
+        .write(true)
+        .open(&path)
+        .unwrap()
+        .set_modified(orig_mtime)
+        .unwrap();
+
+    // quick poll does not see a same-size, same-mtime edit
+    h.advance(POLL);
+    assert_eq!(dialog_count(&h), 0);
+    assert_eq!(h.spawner.pending(), 0);
+
+    // WindowActivated runs quick check synchronously, then spawns background Check::Full
+    h.ui.window_activated();
+    assert_eq!(dialog_count(&h), 0, "not blocked synchronously");
+    assert_eq!(h.spawner.pending(), 1, "background full check spawned");
+    h.run_jobs();
+    let dialog = h
+        .ui
+        .top_dialog()
+        .expect("background full check detected same-size/same-mtime change");
+    assert_eq!(dialog.kind, DialogKind::FileChangedOnDisk);
+}
+
+#[test]
+fn window_activated_background_check_ignores_stale_results_after_lock_and_save() {
+    // 1. stale result after lock is dropped
+    let (h, path) = open_standard();
+    h.ui.window_activated();
+    assert_eq!(h.spawner.pending(), 1);
+    external_entry(&path, "External");
+    h.send(Action::App(AppAction::Lock));
+    assert_eq!(h.ui.lifecycle(), Some(Lifecycle::Locked));
+    h.run_jobs();
+    assert_eq!(h.ui.lifecycle(), Some(Lifecycle::Locked));
+    assert_eq!(dialog_count(&h), 0);
+    assert!(h.ui.notice().is_none());
+
+    // 2. stale result after our own save is dropped (even though the file hash changed)
+    let (h, _) = open_standard();
+    delete(&h, "Bank");
+    h.ui.window_activated();
+    assert_eq!(h.spawner.pending(), 1);
+    h.send(Action::App(AppAction::Save));
+    assert!(!unsaved(&h));
+    // run the stale Check::Full job queued before our save
+    h.run_jobs();
+    assert_eq!(dialog_count(&h), 0, "stale check must not open a dialog");
+    assert_eq!(h.spawner.pending(), 0, "stale check must not trigger reload");
+}
+
+#[test]
+fn disk_checks_are_skipped_while_a_save_is_pending() {
+    let (h, path) = open_standard();
+    delete(&h, "Bank");
+    external_entry(&path, "External");
+    // request a save directly on the app without pumping yet, then trigger checks
+    h.app(|app| {
+        app.handle(Action::App(AppAction::Save));
+        app.handle(Action::App(AppAction::WindowActivated));
+        app.handle_event(Event::FileMaybeChanged);
+    });
+    assert_eq!(dialog_count(&h), 0, "skipped while save is pending");
+    assert_eq!(h.spawner.pending(), 0, "no background check while save is pending");
 }
 
 #[test]

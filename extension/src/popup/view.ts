@@ -5,6 +5,7 @@
 import type { FillReply } from "../bridge.ts";
 import { parseNeverReply, parseSnapshot, parseUnlockReply, type PopupRequest, type Snapshot } from "../popup-protocol.ts";
 import { parseFillReply } from "../bridge.ts";
+import { popupStringsFor, type PopupStrings } from "../ui/popup-strings.ts";
 import { stringsFor, type Strings } from "../ui/strings.ts";
 
 export interface PopupBridge {
@@ -22,7 +23,7 @@ export interface PopupOptions {
 export class PopupView {
   readonly #doc: Document;
   readonly #options: PopupOptions;
-  readonly #s: Strings["popup"];
+  readonly #s: PopupStrings;
   readonly #strings: Strings;
   readonly #body: HTMLElement;
   readonly #note: HTMLElement;
@@ -34,7 +35,7 @@ export class PopupView {
     this.#doc = doc;
     this.#options = options;
     this.#strings = stringsFor(options.language);
-    this.#s = this.#strings.popup;
+    this.#s = popupStringsFor(options.language);
     doc.documentElement.lang = /^it(\b|-|_)/i.test(options.language ?? "") ? "it" : "en";
     doc.title = this.#s.title;
     const main = doc.createElement("main");
@@ -55,10 +56,11 @@ export class PopupView {
   }
 
   /** Asks the background for the state and draws it. Safe to call again (the app's events do). */
-  async refresh(): Promise<void> {
+  async refresh(retry = false): Promise<void> {
     const token = ++this.#token;
     if (this.#shown === "") this.#draw("loading", (box) => box.append(this.#p(this.#s.connecting)));
-    const snapshot = parseSnapshot(await this.#send({ kind: "aegis.popup.snapshot" }));
+    const request = (retry ? { kind: "aegis.popup.snapshot", retry: true } : { kind: "aegis.popup.snapshot" }) as PopupRequest;
+    const snapshot = parseSnapshot(await this.#send(request));
     if (token !== this.#token) return;
     this.#render(snapshot);
     this.#drawNever(snapshot.never);
@@ -125,7 +127,7 @@ export class PopupView {
   }
 
   #retry(): HTMLElement {
-    return this.#button(this.#s.retry, () => void this.refresh(), "primary");
+    return this.#button(this.#s.retry, () => void this.refresh(true), "primary");
   }
 
   #render(snapshot: Snapshot): void {

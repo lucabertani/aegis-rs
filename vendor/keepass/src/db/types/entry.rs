@@ -589,9 +589,7 @@ impl EntryMut<'_> {
         if let Some(Icon::Custom(custom_icon_id)) = self.icon {
             // if this entry had a custom icon, remove this entry from the icon's reference list
             if let Some(mut custom_icon) = self.database.custom_icon_mut(custom_icon_id) {
-                custom_icon.entries.retain(|&(entry_id, entry_history_index)| {
-                    !(entry_id == id && entry_history_index == history_index)
-                });
+                custom_icon.entries.remove(&(id, history_index));
             }
         }
 
@@ -729,8 +727,13 @@ impl EntryMut<'_> {
         // entries and drop it only if none is left. Upstream removed it as soon as its
         // back-reference set was empty, and that set was not filled when the file was read, so
         // deleting one of two entries sharing an attachment lost it for the other one too.
-        for attachment_id in attachment_ids {
-            self.database.refresh_attachment_refs(attachment_id);
+        if attachment_ids.len() == 1 {
+            if let Some(&attachment_id) = attachment_ids.first() {
+                self.database.refresh_attachment_refs(attachment_id);
+            }
+        } else if !attachment_ids.is_empty() {
+            let batch: HashSet<AttachmentId> = attachment_ids.into_iter().collect();
+            self.database.refresh_attachment_refs_batch(&batch);
         }
 
         // Remove from parent group
@@ -742,12 +745,9 @@ impl EntryMut<'_> {
 
         // Clear any group's last_top_visible_entry that pointed to this entry.
         // This field is a UI hint and should not hold a dangling EntryId.
-        let group_ids: Vec<GroupId> = self.database.groups.keys().copied().collect();
-        for group_id in group_ids {
-            if let Some(group) = self.database.groups.get_mut(&group_id) {
-                if group.last_top_visible_entry == Some(id) {
-                    group.last_top_visible_entry = None;
-                }
+        for group in self.database.groups.values_mut() {
+            if group.last_top_visible_entry == Some(id) {
+                group.last_top_visible_entry = None;
             }
         }
     }

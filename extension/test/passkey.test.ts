@@ -321,7 +321,7 @@ test("requests Aegis does not take go to the browser untouched, without contacti
     ["hints without client-device (get)", "get", getOptions({}, { hints: ["hybrid"] })],
     ["only RS256", "create", createOptions({}, { pubKeyCredParams: [{ type: "public-key", alg: -257 }] })],
     ["no public-key parameter", "create", createOptions({}, { pubKeyCredParams: [{ type: "other", alg: -7 }] })],
-    ["an rp id the app would not read (uppercase)", "create", createOptions({}, { rp: { id: "Example.test", name: "E" } })],
+    ["an rp id with an empty label", "create", createOptions({}, { rp: { id: "example..test", name: "E" } })],
     ["an rp id with a trailing dot", "get", getOptions({}, { rpId: "example.test." })],
     ["a challenge longer than 1024 bytes", "get", getOptions({}, { challenge: new Uint8Array(1025) })],
     ["an empty challenge", "create", createOptions({}, { challenge: new Uint8Array(0) })],
@@ -568,7 +568,7 @@ test("hostile: malformed requests reaching the background are not sent to the ap
   const bad: unknown[] = [
     { ...good, challenge: "not base64!" },
     { ...good, challenge: toBase64(new Uint8Array(1025)) },
-    { ...good, rpId: "EXAMPLE.test" },
+    { ...good, rpId: "example..test" },
     { ...good, rpId: "a".repeat(254) },
     { ...good, allow: Array.from({ length: 65 }, () => toBase64(CRED)) },
     { ...good, allow: [toBase64(new Uint8Array(1024))] },
@@ -640,4 +640,85 @@ test("replies from the background are read strictly", () => {
     state: "error",
     name: "NotAllowedError",
   });
+});
+
+test("EXT-B07: shimmed credential supports for...in enumeration while keeping Object.keys(cred) empty", async () => {
+  const w = await world();
+  const p = page(w);
+  const created = await creds(p).create(createOptions());
+  assert.deepEqual(Object.keys(created), []);
+  assert.deepEqual(Object.keys(created.response), []);
+  const credKeys: string[] = [];
+  for (const k in created) credKeys.push(k);
+  for (const expected of ["id", "rawId", "type", "response", "authenticatorAttachment", "getClientExtensionResults", "toJSON"]) {
+    assert.ok(credKeys.includes(expected), `for...in on created credential includes ${expected}`);
+  }
+  const attKeys: string[] = [];
+  for (const k in created.response) attKeys.push(k);
+  for (const expected of ["clientDataJSON", "attestationObject", "getAuthenticatorData", "getPublicKey", "getPublicKeyAlgorithm", "getTransports"]) {
+    assert.ok(attKeys.includes(expected), `for...in on attestation response includes ${expected}`);
+  }
+
+  const asserted = await creds(p).get(getOptions());
+  assert.deepEqual(Object.keys(asserted), []);
+  assert.deepEqual(Object.keys(asserted.response), []);
+  const assertKeys: string[] = [];
+  for (const k in asserted.response) assertKeys.push(k);
+  for (const expected of ["clientDataJSON", "authenticatorData", "signature", "userHandle"]) {
+    assert.ok(assertKeys.includes(expected), `for...in on assertion response includes ${expected}`);
+  }
+});
+
+test("EXT-B07: uppercase rpId is normalized to lowercase in create and get", async () => {
+  const w = await world();
+  const p = page(w);
+  const c = await creds(p).create(createOptions({}, { rp: { id: "Example.Test", name: "Example" } }));
+  assert.equal(c.type, "public-key");
+  assert.equal((w.requests[0] as { rp_id?: string }).rp_id, "example.test");
+
+  const g = await creds(p).get(getOptions({}, { rpId: "EXAMPLE.TEST" }));
+  assert.equal(g.type, "public-key");
+  assert.equal((w.requests[1] as { rp_id?: string }).rp_id, "example.test");
+});
+
+test("EXT-B07: cancelTab during connect() aborts before sending any request to the desktop app", async () => {
+  let resolveConnect!: (link: Link) => void;
+  let sentRequests = 0;
+  let closes = 0;
+  const link: Link = {
+    close: () => closes++,
+    request: async () => {
+      sentRequests++;
+      return { type: "error", code: "not_allowed" };
+    },
+  };
+  const passkeys = new Passkeys({
+    extensionId: EXT,
+    connect: () => new Promise<Link>((r) => (resolveConnect = r)),
+  });
+  const ask = { kind: "aegis.passkey", op: "get", options: { challenge: toBase64(CHALLENGE), allow: [], userVerification: "preferred" } };
+  const pending = passkeys.handle(ask, top());
+  await sleep(5);
+  // Tab navigates or closes while connect() is still in flight.
+  passkeys.cancelTab(1);
+  resolveConnect(link);
+  assert.deepEqual(await pending, { state: "error", name: "NotAllowedError" });
+  assert.equal(sentRequests, 0, "request was never sent to the desktop app after cancelTab during connect()");
+  assert.equal(closes, 0);
+});
+
+test("EXT-D08: Relay does nothing in an insecure context", async () => {
+  const w = await world();
+  const p = page(w, { secure: false, url: "http://example.test/" });
+  const replies: string[] = [];
+  p.win.addEventListener(REPLY_EVENT, (e) => replies.push((e as CustomEvent).detail));
+  const detail = JSON.stringify({
+    id: 1,
+    op: "get",
+    options: { challenge: toBase64(CHALLENGE), allow: [], userVerification: "preferred" },
+  });
+  p.win.dispatchEvent(new p.win.CustomEvent(REQUEST_EVENT, { detail }));
+  await sleep(20);
+  assert.deepEqual(replies, [], "relay ignored events on insecure context");
+  assert.equal(p.sent.length, 0);
 });

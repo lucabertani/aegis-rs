@@ -9,7 +9,7 @@
 //! The password is **not loaded** into the draft (D58/139): the editor shows it masked,
 //! typing replaces the whole value, and "show" fetches it on request.
 
-use std::sync::Arc;
+use std::cell::RefCell;
 
 use aegis_core::pwgen;
 use aegis_core::totp::{Algorithm, Encoder, TotpConfig};
@@ -19,9 +19,9 @@ use aegis_platform::PickRequest;
 use aegis_ui_api::{
     AttachmentId, AttachmentRow, Bounds, ChoiceRole, CivilDateTime, DialogKind, EditorAction,
     EditorField, EditorPart, EditorTarget, EntryEditor, FieldError, FieldId, GeneratorAction,
-    GeneratorOptions, GeneratorPanel, IconRef, NoticeKind, RevealTarget, SecretState, SecretText,
-    StateUpdate, Strength, StrengthLevel, Surface, TextKey, TotpAlgorithm, TotpEditor, TotpParams,
-    TotpStatus, UrlId, UrlRow, VersionId,
+    GeneratorOptions, GeneratorPanel, HistoryRow, IconRef, Language, NoticeKind, RevealTarget,
+    SecretState, SecretText, StateUpdate, Strength, StrengthLevel, Surface, TextKey, TotpAlgorithm,
+    TotpEditor, TotpParams, TotpStatus, UrlId, UrlRow, VersionId,
 };
 use zeroize::Zeroizing;
 
@@ -29,7 +29,7 @@ use crate::App;
 use crate::convert::{
     civil_from_timestamp, core_icon_ref, entry_id, group_id, icon_ref, timestamp_from_civil,
 };
-use crate::db::{Ctx, group_paths, history_rows};
+use crate::db::{Ctx, group_path_of, history_rows};
 use crate::dialogs::{Label, Pending};
 use crate::errors::{edit_msg, edit_part, totp_error_msg, totp_msg};
 use crate::services::Clock;
@@ -117,6 +117,14 @@ struct Content {
     attachments: Vec<String>,
 }
 
+/// Formatted history rows cached on [`Draft`], invalidated when the vault revision or language
+/// changes (or when the draft's history is explicitly invalidated).
+struct HistoryCache {
+    revision: u64,
+    language: Language,
+    rows: Vec<HistoryRow>,
+}
+
 /// The entry editor's draft.
 pub(crate) struct Draft {
     entry: Option<core::EntryId>,
@@ -141,6 +149,7 @@ pub(crate) struct Draft {
     errors: Vec<(EditorPart, Msg)>,
     next_id: u64,
     original: Option<Content>,
+    history_cache: RefCell<Option<HistoryCache>>,
 }
 
 impl Draft {
@@ -174,6 +183,56 @@ impl Draft {
         }
     }
 
+    /// True when the non-secret fields still equal `original`, comparing by reference with zero
+    /// heap allocations.
+    fn matches_original(&self) -> bool {
+        let Some(orig) = self.original.as_ref() else {
+            return false;
+        };
+        if self.title != orig.title
+            || self.username != orig.username
+            || self.url != orig.url
+            || self.notes != orig.notes
+            || self.tags != orig.tags
+            || self.expiry != orig.expiry
+            || self.icon != orig.icon
+        {
+            return false;
+        }
+        let other_urls_same = self
+            .other_urls
+            .iter()
+            .map(|u| u.value.trim())
+            .filter(|v| !v.is_empty())
+            .eq(orig.other_urls.iter().map(String::as_str));
+        if !other_urls_same {
+            return false;
+        }
+        let fields_same = self.fields.len() == orig.fields.len()
+            && self
+                .fields
+                .iter()
+                .zip(&orig.fields)
+                .all(|(f, (name, protected, value))| {
+                    f.name == *name
+                        && f.protected == *protected
+                        && match (&f.value, value) {
+                            (FieldValue::Plain(v), Some(orig_v)) => v == orig_v,
+                            (FieldValue::Secret { .. }, None) => true,
+                            _ => false,
+                        }
+                });
+        if !fields_same {
+            return false;
+        }
+        self.attachments.len() == orig.attachments.len()
+            && self
+                .attachments
+                .iter()
+                .zip(&orig.attachments)
+                .all(|(a, name)| a.name == *name)
+    }
+
     /// True when the draft differs from what was loaded.
     pub(crate) fn is_dirty(&self) -> bool {
         matches!(self.password, PasswordDraft::Set(_))
@@ -191,7 +250,11 @@ impl Draft {
             || !self.removed_fields.is_empty()
             || !self.removed_urls.is_empty()
             || !self.removed_attachments.is_empty()
-            || self.original.as_ref() != Some(&self.content())
+            || !self.matches_original()
+    }
+
+    fn invalidate_history(&mut self) {
+        *self.history_cache.get_mut() = None;
     }
 
     fn token(&mut self) -> u64 {
@@ -228,6 +291,7 @@ impl Draft {
             errors: Vec::new(),
             next_id: 1,
             original: None,
+            history_cache: RefCell::new(None),
         };
         draft.original = Some(draft.content());
         draft
@@ -433,17 +497,33 @@ impl App {
     pub(crate) fn editor_view(&self, draft: &Draft) -> Option<EntryEditor> {
         let db = self.db.as_ref()?;
         let vault = db.vault();
-        let ctx = Ctx::new(self.texts, &*self.services.clock);
-        let paths = group_paths(vault);
-        let group_path = match paths.get(&draft.group) {
-            Some(path) if !path.is_empty() => path.to_string(),
-            _ => vault.root().name().to_owned(),
+        let group_path = group_path_of(vault, draft.group);
+        let history = match draft.entry {
+            None => Vec::new(),
+            Some(id) => {
+                let language = self.settings.values.language;
+                let mut cache = draft.history_cache.borrow_mut();
+                let hit = cache
+                    .as_ref()
+                    .is_some_and(|c| c.revision == db.revision && c.language == language);
+                if !hit {
+                    let ctx = Ctx::new(self.texts, &*self.services.clock);
+                    let rows = vault
+                        .entry(id)
+                        .map(|entry| history_rows(&entry, &ctx))
+                        .unwrap_or_default();
+                    *cache = Some(HistoryCache {
+                        revision: db.revision,
+                        language,
+                        rows,
+                    });
+                }
+                cache
+                    .as_ref()
+                    .map(|c| c.rows.clone())
+                    .unwrap_or_default()
+            }
         };
-        let history = draft
-            .entry
-            .and_then(|id| vault.entry(id))
-            .map(|entry| history_rows(&entry, &ctx))
-            .unwrap_or_default();
         let password_strength = match &draft.password {
             PasswordDraft::Set(secret) if !secret.is_empty() => {
                 Some(strength_of_text(secret.as_str()))
@@ -492,7 +572,7 @@ impl App {
             },
             password_strength,
             tags: draft.tags.clone(),
-            known_tags: Arc::from(vault.all_tags()),
+            known_tags: db.known_tags(),
             expiry: draft.expiry,
             icon: draft.icon,
             fields: draft
@@ -1690,6 +1770,7 @@ impl App {
         match apply(db.vault_mut(), draft, clock) {
             Ok(id) => Some(id),
             Err((part, msg)) => {
+                draft.invalidate_history();
                 draft.error(part, msg);
                 None
             }
@@ -2020,4 +2101,75 @@ fn apply_attachments(
         }
     }
     Ok(changes)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use aegis_core::vault::{CreateOptions, Credentials, CryptoSettings, Kdf};
+
+    #[test]
+    fn draft_is_dirty_compares_by_reference_and_matches_content_equality() {
+        let settings = CryptoSettings {
+            kdf: Kdf::AesKdf { rounds: 1 },
+            ..CryptoSettings::default()
+        };
+        let vault = Vault::create(
+            "Test",
+            Credentials::new().with_password("pw"),
+            &settings,
+            &CreateOptions::default(),
+        )
+        .unwrap();
+        let root = vault.root().id();
+        let mut draft = Draft::fresh(root, "user");
+        assert!(!draft.is_dirty());
+
+        // title change & revert
+        draft.title = "Bank".into();
+        assert!(draft.is_dirty());
+        draft.title.clear();
+        assert!(!draft.is_dirty());
+
+        // whitespace-only other URL counts as empty (matches content() filtering)
+        let uid = draft.token();
+        draft.other_urls.push(DraftUrl {
+            id: uid,
+            orig: None,
+            value: "   ".into(),
+        });
+        assert!(!draft.is_dirty());
+        draft.other_urls[0].value = " https://a.example ".into();
+        assert!(draft.is_dirty());
+        draft.other_urls[0].value.clear();
+        assert!(!draft.is_dirty());
+
+        // custom fields: plain & secret
+        let fid = draft.token();
+        draft.fields.push(DraftField {
+            id: fid,
+            orig: Some("Note".into()),
+            name: "Note".into(),
+            protected: false,
+            value: FieldValue::Plain("v1".into()),
+        });
+        draft.original = Some(draft.content());
+        assert!(!draft.is_dirty());
+        draft.fields[0].value = FieldValue::Plain("v2".into());
+        assert!(draft.is_dirty());
+        draft.fields[0].value = FieldValue::Plain("v1".into());
+        assert!(!draft.is_dirty());
+
+        // password set marks dirty
+        draft.password = PasswordDraft::Set(SecretText::copy_of("new-secret"));
+        assert!(draft.is_dirty());
+        draft.password = PasswordDraft::Unchanged;
+        assert!(!draft.is_dirty());
+
+        // tags change & revert
+        draft.tags.push("work".into());
+        assert!(draft.is_dirty());
+        draft.tags.clear();
+        assert!(!draft.is_dirty());
+    }
 }

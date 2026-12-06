@@ -721,3 +721,38 @@ fn the_name_of_a_new_additional_url_is_the_first_free_one() {
     );
     assert_eq!(free_additional_url_name(["KP2A_URL_1"]), "KP2A_URL");
 }
+
+#[test]
+fn suffix_precheck_and_fast_paths_preserve_edge_cases() {
+    // label boundary on suffix precheck: `notexample.com` ends with `example.com` without a dot
+    no("https://login.example.com", "https://notexample.com");
+    no("https://example.com", "https://sub.notexample.com");
+    // invalid punycode subdomain under a matching registrable domain still fails PSL validation
+    no("https://login.example.com", "https://xn--.example.com");
+    no("https://xn--.example.com", "https://login.example.com");
+    // trailing dot on IPv4 and uppercase IPv6
+    yes("https://192.168.1.1/", "https://192.168.1.1.");
+    no("https://192.168.1.1/", "https://192.168.1.1..");
+    yes("https://[2001:db8::1]/a/b", "https://[2001:DB8::1]/a");
+    // backslash in entry path still normalizes to `/`
+    assert_eq!(
+        q("https://example.com/a/b", "https://example.com\\a"),
+        Some(Quality::SameHostAndPath)
+    );
+    // nested subgroup inside recycle bin is also skipped by group-level traversal
+    let mut v = vault(&[("keep", "https://example.com", &[])]);
+    let root = v.root().id();
+    let folder = v.create_group(root, "Sub").unwrap();
+    let nested = v.create_group(folder, "Deep").unwrap();
+    let _ = v
+        .create_entry(
+            nested,
+            &crate::vault::EntryFields::new()
+                .title("deep-gone")
+                .url("https://example.com/deep"),
+        )
+        .unwrap();
+    v.delete_group(folder).unwrap();
+    let found = v.find_entries_for_url("https://example.com/deep");
+    assert_eq!(titles(&v, &found), ["keep"]);
+}

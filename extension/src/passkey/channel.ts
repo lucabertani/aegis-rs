@@ -124,19 +124,23 @@ function timeout(x: unknown): x is number | undefined {
   return x === undefined || (typeof x === "number" && Number.isFinite(x) && x >= 0);
 }
 
-function rpId(x: unknown): x is string | undefined {
-  return x === undefined || (typeof x === "string" && RP_ID.test(x));
+function normalizeRpId(x: unknown): string | undefined | null {
+  if (x === undefined) return undefined;
+  if (typeof x !== "string") return null;
+  const lower = x.toLowerCase();
+  return RP_ID.test(lower) ? lower : null;
 }
 
 /** Strict reading of the options of a `create`: anything unexpected gives null. Unknown fields are dropped. */
 export function parseCreateOptions(o: unknown): CreateOptions | null {
   if (!isRecord(o)) return null;
   const { rpId: id, rpName, userId, userName, challenge, algorithms, exclude, userVerification, timeout: t } = o;
-  if (!rpId(id) || !text(rpName) || !b64(userId, LIMITS.userId) || !text(userName) || !b64(challenge, LIMITS.challenge)) return null;
+  const normalizedId = normalizeRpId(id);
+  if (normalizedId === null || !text(rpName) || !b64(userId, LIMITS.userId) || !text(userName) || !b64(challenge, LIMITS.challenge)) return null;
   if (!Array.isArray(algorithms) || algorithms.length > LIMITS.algorithms || !algorithms.every((a) => Number.isSafeInteger(a))) return null;
   if (!idList(exclude) || !verification(userVerification) || !timeout(t)) return null;
   const out: CreateOptions = { rpName, userId, userName, challenge, algorithms: [...(algorithms as number[])], exclude: [...exclude], userVerification };
-  if (id !== undefined) out.rpId = id;
+  if (normalizedId !== undefined) out.rpId = normalizedId;
   if (t !== undefined) out.timeout = t;
   return out;
 }
@@ -144,9 +148,10 @@ export function parseCreateOptions(o: unknown): CreateOptions | null {
 export function parseGetOptions(o: unknown): GetOptions | null {
   if (!isRecord(o)) return null;
   const { rpId: id, challenge, allow, userVerification, timeout: t } = o;
-  if (!rpId(id) || !b64(challenge, LIMITS.challenge) || !idList(allow) || !verification(userVerification) || !timeout(t)) return null;
+  const normalizedId = normalizeRpId(id);
+  if (normalizedId === null || !b64(challenge, LIMITS.challenge) || !idList(allow) || !verification(userVerification) || !timeout(t)) return null;
   const out: GetOptions = { challenge, allow: [...allow], userVerification };
-  if (id !== undefined) out.rpId = id;
+  if (normalizedId !== undefined) out.rpId = normalizedId;
   if (t !== undefined) out.timeout = t;
   return out;
 }
