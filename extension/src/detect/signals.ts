@@ -103,6 +103,52 @@ export function hasOtherData(tok: Tokenized, isEmailType = false): boolean {
   return false;
 }
 
+/** Nouns after "codice" that make it the name of an identifier, not of a one-time code: "Codice utente", "codice cliente". */
+export const USER_CODE_NOUNS: ReadonlySet<string> = new Set([
+  "utente", "cliente", "titolare", "adesione", "identificativo", "contratto", "user", "customer", "client",
+]);
+const USER_CODE_LINKS: ReadonlySet<string> = new Set(["di", "del", "dell", "della", "d"]);
+const CODE_WORDS: ReadonlySet<string> = new Set(["codice", "code"]);
+const FUSED_USER_CODE = new RegExp(
+  `^(?:(?:codice|code)(?:${[...USER_CODE_LINKS].join("|")})?(${[...USER_CODE_NOUNS].join("|")})|(${[...USER_CODE_NOUNS].join("|")})code)$`,
+);
+
+/**
+ * `tok` without the word "codice" / "code" where it names an identifier ("Codice utente o nickname", "codice del
+ * titolare", "user code", `codiceCliente`, `codiceutente`), so that only a code of a second factor counts as one.
+ * The noun stays ("utente" is still a username word). Returns `tok` itself when there is nothing to drop.
+ */
+export function withoutUserCodes(tok: Tokenized): Tokenized {
+  let changed = false;
+  const segments: TokenSegment[] = [];
+  for (const seg of tok.segments) {
+    const ts = seg.tokens;
+    const out: string[] = [];
+    for (let i = 0; i < ts.length; i++) {
+      const t = ts[i]!;
+      if (CODE_WORDS.has(t)) {
+        let j = i + 1;
+        while (j < ts.length && USER_CODE_LINKS.has(ts[j]!)) j++;
+        const after = j < ts.length && USER_CODE_NOUNS.has(ts[j]!);
+        const before = t === "code" && i > 0 && USER_CODE_NOUNS.has(ts[i - 1]!);
+        if (after || before) {
+          changed = true;
+          continue;
+        }
+      }
+      const fused = FUSED_USER_CODE.exec(t);
+      if (fused) {
+        changed = true;
+        out.push((fused[1] ?? fused[2])!);
+        continue;
+      }
+      out.push(t);
+    }
+    if (out.length > 0) segments.push(out.length === ts.length && !changed ? seg : { tokens: out, joined: out.join("") });
+  }
+  return changed ? fromSegments(segments) : tok;
+}
+
 /**
  * True when `tok` matches a non-TOTP word (`NOT_OTP`).
  * When `allowPin` is true (the field explicitly identifies as an OTP via `OTP_STRONG` or

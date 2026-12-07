@@ -1,0 +1,34 @@
+<!doctype html>
+<!-- RelaxBanking sign-in (www.relaxbanking.it/v3/relaxbanking/), its form as the page's React (MUI) code leaves it:
+     no name attributes, the username has autocomplete=username and the label "Codice utente o nickname", whose
+     "codice" must not make it a one-time-code field. Icons and styles left out. -->
+<html><head><title>RelaxBanking</title></head><body>
+<form novalidate="">
+  <div class="MuiStack-root css-b476yu">
+    <div class="MuiFormControl-root MuiFormControl-fullWidth css-1omtvt1">
+      <div class="MuiStack-root css-1xklmny"><div class="MuiStack-root css-5ax1kt">
+        <label class="MuiFormLabel-root MuiFormLabel-colorPrimary Mui-required css-1cbihcb" id="codUser_rb_label" for="codUser"><span class="MuiTypography-root MuiTypography-bccFieldLabel css-1iqthe4">Codice utente o nickname</span><span aria-hidden="true" class="MuiFormLabel-asterisk css-1iq2m18"> *</span></label>
+      </div></div>
+      <div aria-invalid="false" required="" class="MuiInputBase-root MuiOutlinedInput-root MuiInputBase-colorPrimary MuiInputBase-fullWidth MuiInputBase-formControl MuiInputBase-adornedEnd css-1dqe400">
+        <input aria-invalid="false" aria-describedby="codUser_rb_helper_text" autocomplete="username" id="codUser" required="" type="text" maxlength="15" autocapitalize="none" class="MuiInputBase-input MuiOutlinedInput-input MuiInputBase-inputAdornedEnd css-10s21av" value="">
+        <button class="MuiButtonBase-root MuiIconButton-root MuiIconButton-sizeMedium outlined-input-end-adornment iconButtonGreenSvg css-1f4e9an" tabindex="0" type="button" aria-label="Cancella testo"></button>
+        <fieldset aria-hidden="true" class="MuiOutlinedInput-notchedOutline css-1s0l3el"><legend class="css-ihdtdm"><span class="notranslate">​</span></legend></fieldset>
+      </div>
+    </div>
+    <div class="MuiFormControl-root MuiFormControl-fullWidth css-1omtvt1">
+      <div class="MuiStack-root css-1xklmny"><div class="MuiStack-root css-5ax1kt">
+        <label class="MuiFormLabel-root MuiFormLabel-colorPrimary Mui-required css-1cbihcb" id="password_rb_label" for="password"><span class="MuiTypography-root MuiTypography-bccFieldLabel css-1iqthe4">Password</span><span aria-hidden="true" class="MuiFormLabel-asterisk css-1iq2m18"> *</span></label>
+      </div></div>
+      <div aria-invalid="false" required="" class="MuiInputBase-root MuiOutlinedInput-root MuiInputBase-colorPrimary MuiInputBase-fullWidth MuiInputBase-formControl MuiInputBase-adornedEnd css-1dqe400">
+        <input aria-invalid="false" aria-describedby="password_rb_helper_text" autocomplete="off" id="password" required="" type="password" maxlength="15" class="MuiInputBase-input MuiOutlinedInput-input MuiInputBase-inputAdornedEnd css-10s21av" value="">
+        <button class="MuiButtonBase-root MuiIconButton-root MuiIconButton-sizeMedium outlined-input-end-adornment iconButtonGreenSvg css-1f4e9an" tabindex="0" type="button" aria-label="Cancella testo"></button>
+        <fieldset aria-hidden="true" class="MuiOutlinedInput-notchedOutline css-1s0l3el"><legend class="css-ihdtdm"><span class="notranslate">​</span></legend></fieldset>
+      </div>
+    </div>
+    <div class="MuiStack-root css-kp9d9l">
+      <button class="MuiButtonBase-root MuiButton-root MuiButton-contained css-dv10vp" tabindex="0" type="submit">Accedi</button>
+      <button class="MuiButtonBase-root MuiButton-root MuiButton-text css-bqrq5x" tabindex="0" type="button">Recupera le credenziali</button>
+    </div>
+  </div>
+</form>
+</body></html>

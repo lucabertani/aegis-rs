@@ -34,6 +34,7 @@ import {
   hasTokenized,
   labelParts,
   tokenizeSegments,
+  withoutUserCodes,
   type Tokenized,
 } from "./signals.ts";
 import { isUsable, isVisible } from "./visibility.ts";
@@ -118,6 +119,9 @@ interface Info {
   desc: Tokenized;
   own: Tokenized;
   nameId: Tokenized;
+  /** `desc` and `own` without "codice" where it names an identifier ("Codice utente"): for the code-field checks. */
+  codeDesc: Tokenized;
+  codeOwn: Tokenized;
 }
 
 class ScanCache {
@@ -275,6 +279,8 @@ function inspectVisible(el: HTMLInputElement, order: number, known: WeakSet<Elem
     desc,
     own,
     nameId: nameIdTok,
+    codeDesc: withoutUserCodes(desc),
+    codeOwn: withoutUserCodes(own),
   };
 }
 
@@ -293,6 +299,15 @@ function namedUsername(i: Info): boolean {
   return hasTokenized(i.nameId, USERNAME_STRONG) && !hasOtherData(i.nameId, i.type === "email");
 }
 
+/**
+ * The page's own code calls the field a username and its `name` / `id` names no code: a one-time-code word
+ * in its label or placeholder does not make it a code field, as on RelaxBanking, whose username field
+ * (`autocomplete=username`) is labelled "Codice utente o nickname".
+ */
+function namedLogin(i: Info): boolean {
+  return namedUsername(i) && !hasTokenized(withoutUserCodes(i.nameId), OTP);
+}
+
 /** Hard reasons why a text field is not a username: search, newsletter, OTP, other data. */
 function isDistractor(i: Info, cache: ScanCache, hasPassword = false): boolean {
   const map = hasPassword ? cache.distractorWithPw : cache.distractorNoPw;
@@ -308,7 +323,8 @@ function computeDistractor(i: Info, cache: ScanCache, hasPassword: boolean): boo
   if (i.auto.some((a) => BAD_AUTOCOMPLETE.has(a) || a.startsWith("cc-"))) return true;
   const c = cache.container(i);
   if (i.el.closest("[role=search]") || c?.matches("[role=search]")) return true;
-  if (hasTokenized(i.desc, SEARCH) || hasTokenized(i.desc, OTP)) return true;
+  if (hasTokenized(i.desc, SEARCH)) return true;
+  if (hasTokenized(i.codeDesc, OTP) && !namedLogin(i)) return true;
   if (!hasPassword && hasTokenized(i.desc, NEWSLETTER)) return true;
   if (hasOtherData(i.desc, i.type === "email") && !namedUsername(i)) return true;
   const mode = (i.el.getAttribute("inputmode") ?? "").toLowerCase();
@@ -422,7 +438,7 @@ function otpScore(i: Info, cache: ScanCache): number {
     named = true;
   } else {
     let weakCount = 0;
-    for (const t of i.own.tokenSet) {
+    for (const t of i.codeOwn.tokenSet) {
       if (OTP_WEAK.has(t)) {
         weakCount++;
         if (weakCount >= 2) break;
@@ -467,7 +483,7 @@ function findOtp(infos: readonly Info[], claimed: ReadonlySet<HTMLInputElement>,
   // Pass 1: strict rows of 6..8 one-character boxes (`maxlength="1"`).
   let row: Info[] = [];
   const flushStrict = (): void => {
-    const hint = row.some((i) => i.auto.includes("one-time-code") || hasDigitHint(i.el, i.type) || hasTokenized(i.own, OTP_STRONG) || hasExactToken(i.own, OTP_WEAK));
+    const hint = row.some((i) => i.auto.includes("one-time-code") || hasDigitHint(i.el, i.type) || hasTokenized(i.own, OTP_STRONG) || hasExactToken(i.codeOwn, OTP_WEAK));
     if (row.length >= OTP_MIN_BOXES && row.length <= OTP_MAX_BOXES && (row.length === OTP_MIN_BOXES || hint)) {
       groups.push({ order: row[0]!.order, group: { fields: row.map((i) => i.el), form: row[0]!.el.form } });
       for (const i of row) used.add(i.el);

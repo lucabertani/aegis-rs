@@ -262,6 +262,39 @@ test("AD FS sign-in: a surname in the username's placeholder does not hide the u
   d.stop();
 });
 
+test("RelaxBanking sign-in: \"Codice utente o nickname\" is the username, not a code field", async () => {
+  const { doc } = await open("relaxbanking-login.html");
+  const d = detect(doc);
+  assert.equal(d.groups().length, 1);
+  const g = d.groups()[0]!;
+  assert.equal(g.step, "single");
+  assert.equal(g.username?.id, "codUser");
+  assert.equal(g.password?.id, "password");
+  d.stop();
+});
+
+test("\"codice\" naming an identifier does not hide a username; a real code field stays a code field", () => {
+  const cases: [string, string | null][] = [
+    // Label with "codice" + an identifier noun, no autocomplete: still the username.
+    [`<label for="u">Codice cliente</label><input id="u" type="text">`, "u"],
+    [`<input name="codiceTitolare" type="text" placeholder="Codice del titolare">`, "codiceTitolare"],
+    [`<input name="codiceutente" type="text">`, "codiceutente"],
+    [`<input name="userCode" type="text" placeholder="User code">`, "userCode"],
+    // The page says username, the label only says "codice": the page wins.
+    [`<label for="u">Codice personale</label><input id="u" type="text" autocomplete="username">`, "u"],
+    // A one-time code in the name or id stays a code, whatever the label says.
+    [`<label for="o">Codice utente</label><input id="o" name="otp" type="text" autocomplete="username">`, null],
+    [`<label for="o">Codice di verifica</label><input id="o" type="text">`, null],
+  ];
+  for (const [field, user] of cases) {
+    const { doc } = fromHtml(`<!doctype html><form>${field}<input type="password" name="pw"><button>Accedi</button></form>`);
+    const d = detect(doc);
+    const g = d.groups()[0]!;
+    assert.equal(g.username ? g.username.getAttribute("id") ?? g.username.getAttribute("name") : null, user, field);
+    d.stop();
+  }
+});
+
 function fromHtml(html: string, url = "https://example.test/page"): { dom: JSDOM; doc: Document; win: JSDOM["window"] } {
   const dom = new JSDOM(html, { url });
   return { dom, doc: dom.window.document, win: dom.window };

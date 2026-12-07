@@ -46,4 +46,7 @@ test("manifest: Chrome and Edge carry the same public key (fixed id, D105/551); 
   assert.equal(firefox.browser_specific_settings.gecko.id, "aegis@aegis.local");
   // Firefox's data consent: the extension sends nothing anywhere but the local app.
   assert.deepEqual(firefox.browser_specific_settings.gecko.data_collection_permissions, { required: ["none"] });
+  // The data consent key exists from Firefox 140 (Android 142): an older minimum makes AMO warn at every upload.
+  assert.equal(firefox.browser_specific_settings.gecko.strict_min_version, "140.0");
+  assert.equal(firefox.browser_specific_settings.gecko_android.strict_min_version, "142.0");
 });
