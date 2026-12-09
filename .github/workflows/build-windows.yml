@@ -1,9 +1,7 @@
 name: Build Windows
 
+# Started only by hand (Actions > Build Windows > Run workflow), never by a push or a PR.
 on:
-  push:
-    branches: [master]
-  pull_request:
   workflow_dispatch:
     inputs:
       release:
