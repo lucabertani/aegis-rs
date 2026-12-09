@@ -74,6 +74,8 @@ pub(crate) struct Dirty {
     pub selection: bool,
     /// The widths of the entry list columns.
     pub columns: bool,
+    /// The width of the groups pane (D144).
+    pub groups_width: bool,
     /// The detail pane (including what is revealed in it).
     pub detail: bool,
     /// The dialog.
@@ -109,6 +111,7 @@ impl Dirty {
             list: true,
             selection: true,
             columns: true,
+            groups_width: true,
             detail: true,
             dialog: true,
             notice: true,
@@ -199,6 +202,10 @@ impl Dirty {
             },
             StateUpdate::Columns(_) => Self {
                 columns: true,
+                ..Self::default()
+            },
+            StateUpdate::GroupsWidth(_) => Self {
+                groups_width: true,
                 ..Self::default()
             },
             StateUpdate::SelectedEntry(_) => Self {
@@ -525,6 +532,7 @@ mod tests {
             detail: None,
             focus: Pane::Entries,
             columns: Default::default(),
+            groups_width: 200,
         })
     }
 

@@ -661,6 +661,16 @@ pub(crate) fn set_columns(state: &Snapshot, widths: [i32; 3]) -> Vec<Effect> {
     }))]
 }
 
+/// The user dragged the border of the groups pane (`Some`, pixels) or double-clicked it
+/// (`None`: back to the default width, D144).
+pub(crate) fn set_groups_width(state: &Snapshot, width: Option<i32>) -> Vec<Effect> {
+    if state.main.is_none() || !state.dialogs.is_empty() || covered(state) {
+        return Vec::new();
+    }
+    let width = width.map(|w| u16::try_from(w.max(0)).unwrap_or(u16::MAX));
+    vec![main_action(MainAction::SetGroupsWidth(width))]
+}
+
 /// A double click on the border after column 0, 1 or 2: fit that column to its content.
 pub(crate) fn fit_column(state: &Snapshot, column: i32) -> Vec<Effect> {
     if state.main.is_none() || !state.dialogs.is_empty() || covered(state) {

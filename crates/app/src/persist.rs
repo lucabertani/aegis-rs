@@ -17,6 +17,7 @@
 //! | `theme` | `dark` or `light` |
 //! | `language` | `it` or `en`; written only once the user has chosen a language |
 //! | `last_database`, `last_key_file` | a path in double quotes, see [`quote`] |
+//! | `groups_width` | width in pixels of the groups pane, from 140 to 1200 (D144); written only once the user has dragged its border, absent: 200; a double click on the border removes it |
 //! | `column_title`, `column_username`, `column_third`, `column_group` | width in pixels of a column of the entry list, from 40 to 1200 (`column_third` is the URL column, `column_group` the third column while a search shows the group, D139/915); written only once the user has dragged a column border (D136), absent: the app fits the column to the content; "Automatic widths" removes them |
 //!
 //! A path is written between double quotes with `\\`, `\"`, `\n`, `\r`, `\t` and `\u{hex}` as the
@@ -48,7 +49,7 @@
 //! with Windows Hello is wanted: the key it uses is never on disk (see the `hello` module).
 
 use aegis_ui_api::{
-    ColumnWidths, Key, KeyChord, Language, Modifiers, NoticeKind, SettingChange, Theme,
+    ColumnWidths, Key, KeyChord, Language, MainWindow, Modifiers, NoticeKind, SettingChange, Theme,
 };
 
 use crate::App;
@@ -83,6 +84,8 @@ pub(crate) struct Loaded {
     pub custody_warning_due: bool,
     /// The widths of the entry list columns the user chose (D136), when there are any.
     pub columns: UserColumns,
+    /// The width of the groups pane the user chose (D144), when there is one.
+    pub groups_width: Option<u16>,
     /// Lines with keys this version does not know, as found.
     pub extra: Vec<(String, String)>,
     /// The format version found (at least 1).
@@ -105,6 +108,7 @@ impl Loaded {
             last_key_file: None,
             custody_warning_due: false,
             columns: UserColumns::default(),
+            groups_width: None,
             extra: Vec::new(),
             version: FORMAT_VERSION,
             damaged: false,
@@ -136,6 +140,8 @@ pub(crate) struct Persist {
     /// The column widths the user chose (D136); one not set is fitted to the content and not
     /// written.
     pub columns: UserColumns,
+    /// The width of the groups pane the user chose (D144); written only when set.
+    pub groups_width: Option<u16>,
     extra: Vec<(String, String)>,
     version: u32,
     /// The file must be written at the next pump.
@@ -153,6 +159,7 @@ impl Persist {
             last_key_file: loaded.last_key_file.clone(),
             custody_warning_due: loaded.custody_warning_due,
             columns: loaded.columns,
+            groups_width: loaded.groups_width,
             extra: loaded.extra.clone(),
             version: loaded.version,
             dirty: false,
@@ -275,6 +282,18 @@ fn read_entry(loaded: &mut Loaded, key: &str, value: &str) -> bool {
             }
             true
         }
+        "groups_width" => {
+            let Some(width) = number(value)
+                .and_then(|n| u16::try_from(n).ok())
+                .filter(|w| {
+                    (MainWindow::GROUPS_WIDTH_MIN..=MainWindow::GROUPS_WIDTH_MAX).contains(w)
+                })
+            else {
+                return false;
+            };
+            loaded.groups_width = Some(width);
+            true
+        }
         "last_database" => {
             loaded.last_database = unquote(value);
             loaded.last_database.is_some()
@@ -385,6 +404,9 @@ pub(crate) fn render(settings: &Settings, state: &Persist) -> String {
         if let Some(width) = width {
             line(key, &width.to_string());
         }
+    }
+    if let Some(width) = state.groups_width {
+        line("groups_width", &width.to_string());
     }
     if let Some(path) = &state.last_database {
         line("last_database", &quote(path));
@@ -592,6 +614,17 @@ impl App {
             return false;
         }
         self.persist.columns = columns;
+        self.persist.dirty = true;
+        true
+    }
+
+    /// Replaces the groups pane width the user chose (D144), `None` for the default: it is kept
+    /// and written. Returns whether it changed.
+    pub(crate) fn set_user_groups_width(&mut self, width: Option<u16>) -> bool {
+        if self.persist.groups_width == width {
+            return false;
+        }
+        self.persist.groups_width = width;
         self.persist.dirty = true;
         true
     }

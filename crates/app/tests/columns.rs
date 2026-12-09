@@ -6,7 +6,7 @@
 mod common;
 
 use aegis_app::AppConfig;
-use aegis_ui_api::{Action, Column, ColumnWidths, GroupId, MainAction};
+use aegis_ui_api::{Action, Column, ColumnWidths, GroupId, MainAction, MainWindow};
 use common::{FakeLocale, FakeSettingsStore, Harness, standard_db};
 
 fn open_standard(store: &FakeSettingsStore) -> Harness {
@@ -376,4 +376,50 @@ fn repeated_column_space_updates_are_stable_and_reflect_cache_invalidation() {
         sent_before,
         "all-user widths early-return on SetColumnSpace"
     );
+}
+
+// D144: the width of the groups pane.
+
+fn groups_width(h: &Harness) -> u16 {
+    h.snapshot().main.expect("main").groups_width
+}
+
+#[test]
+fn the_groups_pane_width_is_kept_clamped_and_forgotten_by_a_double_click() {
+    let store = FakeSettingsStore::default();
+    let h = open_standard(&store);
+    assert_eq!(groups_width(&h), MainWindow::GROUPS_WIDTH_DEFAULT);
+    assert!(store.value("groups_width").is_none(), "nothing is saved");
+    h.send(Action::Main(MainAction::SetGroupsWidth(Some(260))));
+    assert_eq!(groups_width(&h), 260);
+    assert_eq!(store.value("groups_width").as_deref(), Some("260"));
+    h.send(Action::Main(MainAction::SetGroupsWidth(Some(10))));
+    assert_eq!(groups_width(&h), MainWindow::GROUPS_WIDTH_MIN);
+    h.send(Action::Main(MainAction::SetGroupsWidth(Some(u16::MAX))));
+    assert_eq!(groups_width(&h), MainWindow::GROUPS_WIDTH_MAX);
+    h.send(Action::Main(MainAction::SetGroupsWidth(Some(333))));
+    // the next start reads it again
+    let again = open_standard(&store);
+    assert_eq!(groups_width(&again), 333);
+    again.send(Action::Main(MainAction::SetGroupsWidth(None)));
+    assert_eq!(groups_width(&again), MainWindow::GROUPS_WIDTH_DEFAULT);
+    assert!(store.value("groups_width").is_none(), "the key is removed");
+}
+
+#[test]
+fn a_groups_width_out_of_bounds_in_the_file_is_ignored() {
+    for text in [
+        "groups_width = 139\n",
+        "groups_width = 1201\n",
+        "groups_width = x\n",
+    ] {
+        let h = open_standard(&FakeSettingsStore::with_text(text));
+        assert_eq!(
+            groups_width(&h),
+            MainWindow::GROUPS_WIDTH_DEFAULT,
+            "{text:?}"
+        );
+    }
+    let h = open_standard(&FakeSettingsStore::with_text("groups_width = 140\n"));
+    assert_eq!(groups_width(&h), 140);
 }

@@ -222,6 +222,7 @@ impl Shared {
             detail: None,
             focus: Pane::Entries,
             columns: Default::default(),
+            groups_width: 200,
         };
         self.gui.send(UiUpdate::Batch(vec![
             StateUpdate::Lifecycle(Lifecycle::Unlocked),

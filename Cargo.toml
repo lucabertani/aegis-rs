@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-exclude = ["spikes"]
+exclude = ["spikes", "vendor/i-slint-renderer-software"]
 members = [
     "crates/core",
     "crates/ipc",
@@ -35,3 +35,8 @@ codegen-units = 1
 panic = "abort"
 strip = true
 debug = false
+
+# Slint's software renderer with the contrast correction of the text (D144); see
+# vendor/i-slint-renderer-software/VENDORED.md.
+[patch.crates-io]
+i-slint-renderer-software = { path = "vendor/i-slint-renderer-software" }

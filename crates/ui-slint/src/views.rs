@@ -794,6 +794,7 @@ mod tests {
             detail: None,
             focus: Pane::Entries,
             columns: Default::default(),
+            groups_width: 200,
         }
     }
 

@@ -161,6 +161,10 @@ impl Snapshot {
                 Some(main) => main.columns = columns,
                 None => return false,
             },
+            StateUpdate::GroupsWidth(width) => match self.main.as_deref_mut() {
+                Some(main) => main.groups_width = width,
+                None => return false,
+            },
             StateUpdate::SelectedEntry(selected) => match self.main.as_deref_mut() {
                 Some(main) => main.list.selected = selected,
                 None => return false,
@@ -241,6 +245,8 @@ pub enum StateUpdate {
     },
     /// The column widths of the entry list changed.
     Columns(ColumnWidths),
+    /// The width of the groups pane changed (D144).
+    GroupsWidth(u16),
     /// Selection changed.
     SelectedEntry(Option<EntryId>),
     /// Detail pane changed.

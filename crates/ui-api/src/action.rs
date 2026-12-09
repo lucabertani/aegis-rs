@@ -227,6 +227,10 @@ pub enum MainAction {
     /// Go back to automatic widths: the widths the user chose are forgotten, also in the
     /// settings file (D139/916).
     AutomaticColumns,
+    /// The user dragged the border of the groups pane (D144): this is the width in pixels now;
+    /// the app keeps it within the limits and saves it. `None` (a double click on the border)
+    /// goes back to the default width and forgets the saved one.
+    SetGroupsWidth(Option<u16>),
 }
 
 /// Entry editor. Every change goes to the app's draft.

@@ -26,6 +26,19 @@ pub struct MainWindow {
     pub focus: Pane,
     /// Widths of the entry list columns (D136). The same for the header and every row.
     pub columns: ColumnWidths,
+    /// Width in pixels of the groups pane (D144): the user's, or [`MainWindow::GROUPS_WIDTH_DEFAULT`].
+    /// The GUI shows at most half of its window, whatever this says.
+    pub groups_width: u16,
+}
+
+impl MainWindow {
+    /// Narrowest width the user can give the groups pane (D144).
+    pub const GROUPS_WIDTH_MIN: u16 = 140;
+    /// Width of the groups pane until the user changes it (D144).
+    pub const GROUPS_WIDTH_DEFAULT: u16 = 200;
+    /// Widest width the app accepts for the groups pane (D144); the GUI also keeps it within
+    /// half of its window.
+    pub const GROUPS_WIDTH_MAX: u16 = 1200;
 }
 
 /// A column of the entry list.

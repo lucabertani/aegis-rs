@@ -571,6 +571,7 @@ impl Demo {
             detail: self.detail(),
             focus: Pane::Entries,
             columns: self.widths(),
+            groups_width: 200,
         }));
         snapshot.dialogs = self.dialogs.clone();
         snapshot.notice = notice;
@@ -735,6 +736,11 @@ impl FakeApp {
             MainAction::SetColumnSpace(space) => {
                 demo.space = Some(space);
                 self.state(StateUpdate::Columns(demo.widths()));
+            }
+            MainAction::SetGroupsWidth(width) => {
+                self.state(StateUpdate::GroupsWidth(
+                    width.map_or(200, |w| w.clamp(140, 1200)),
+                ));
             }
             MainAction::AutomaticColumns => {
                 demo.columns = None;

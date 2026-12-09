@@ -812,6 +812,7 @@ impl Demo {
             detail: self.detail(),
             focus: Pane::Entries,
             columns: Default::default(),
+            groups_width: 200,
         }));
         if editor {
             snapshot.editor = self.editor();

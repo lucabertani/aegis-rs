@@ -169,6 +169,7 @@ fn state_with(entries: u8, selected_entry: Option<u8>, selected_group: Option<u8
         detail: selected_entry.map(detail),
         focus: Pane::Entries,
         columns: Default::default(),
+        groups_width: 200,
     }));
     snapshot
 }
@@ -428,6 +429,30 @@ fn dragging_a_header_border_sends_the_widths_and_a_double_click_a_fit() {
     state.editor = Some(Box::new(crate::editor::tests::editor()));
     assert!(set_columns(&state, [100, 100, 100]).is_empty());
     assert!(fit_column(&state, 0).is_empty());
+}
+
+#[test]
+fn dragging_the_groups_border_sends_the_width_and_a_double_click_the_default() {
+    let mut state = state_with(3, Some(1), Some(1));
+    assert_eq!(
+        only_main(&set_groups_width(&state, Some(260))),
+        MainAction::SetGroupsWidth(Some(260))
+    );
+    // a width that cannot be one is brought to zero or the top, and the app clamps it (D144)
+    assert_eq!(
+        only_main(&set_groups_width(&state, Some(-5))),
+        MainAction::SetGroupsWidth(Some(0))
+    );
+    assert_eq!(
+        only_main(&set_groups_width(&state, Some(70_000))),
+        MainAction::SetGroupsWidth(Some(u16::MAX))
+    );
+    assert_eq!(
+        only_main(&set_groups_width(&state, None)),
+        MainAction::SetGroupsWidth(None)
+    );
+    state.editor = Some(Box::new(crate::editor::tests::editor()));
+    assert!(set_groups_width(&state, Some(200)).is_empty());
 }
 
 #[test]

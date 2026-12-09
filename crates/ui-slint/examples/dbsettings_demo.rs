@@ -273,6 +273,7 @@ impl Demo {
             detail: None,
             focus: Pane::Entries,
             columns: Default::default(),
+            groups_width: 200,
         }));
         snapshot.database_settings = self.draft.clone().map(Box::new);
         snapshot

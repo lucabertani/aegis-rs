@@ -15,6 +15,7 @@ import { TextField } from "fields.slint";
 import { NoticeBar, Badge, Tone } from "feedback.slint";
 import { ChoiceDialog } from "dialogs.slint";
 import { GroupsPane, EntriesPane, DetailPane } from "panes.slint";
+import { ColumnGrip } from "lists.slint";
 import { UnlockScreen, NewDatabaseScreen } from "unlock.slint";
 import { EditorScreen, EditorState } from "editor.slint";
 import { DbSettingsScreen, DbSettingsState, DbLabels } from "dbsettings.slint";
@@ -133,6 +134,12 @@ export component MainWindow inherits ThemedWindow {
     // the user changed the widths of the columns (in pixels), or asked to fit column 0, 1 or 2
     callback columns-changed(int, int, int);
     callback column-fit(int);
+    // the width of the groups pane (D144): the app decides it, the user drags the border (the
+    // width follows at once); released with the new width in pixels, or a double click to go
+    // back to the default
+    in-out property <length> groups-width: 200px;
+    callback groups-width-changed(int);
+    callback groups-width-reset();
     // the room of the three columns in pixels, and the menu choice "Automatic widths" (D139)
     callback column-space(int);
     callback automatic-widths();
@@ -485,9 +492,10 @@ export component MainWindow inherits ThemedWindow {
 
             HorizontalLayout {
                 vertical-stretch: 1;
-                spacing: Skin.space-m;
+                spacing: 0px;
                 groups-pane := GroupsPane {
-                    width: 200px;
+                    // never under 140 px, never over half of the window, even when it shrinks
+                    width: max(140px, min(root.groups-width, root.width / 2));
                     t: root.t;
                     can: root.can;
                     rows: root.groups;
@@ -507,6 +515,19 @@ export component MainWindow inherits ThemedWindow {
                     focus-gained => {
                         root.last-pane = 1;
                         root.pane-focused(1);
+                    }
+                }
+                ColumnGrip {
+                    column-width <=> root.groups-width;
+                    min-column-width: 140px;
+                    max-column-width: max(140px, root.width / 2);
+                    rest-color: transparent;
+                    released => {
+                        root.groups-width-changed(root.groups-width / 1px);
+                    }
+                    fit => {
+                        root.groups-width = 200px;
+                        root.groups-width-reset();
                     }
                 }
                 entries-pane := EntriesPane {

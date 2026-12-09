@@ -77,6 +77,7 @@ fn main_window(rows: RowView) -> MainWindow {
         detail: None,
         focus: Pane::Entries,
         columns: Default::default(),
+        groups_width: 200,
     }
 }
 

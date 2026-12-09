@@ -410,6 +410,7 @@ impl App {
                         self.read_only,
                         self.persist.columns,
                         self.column_space,
+                        self.persist.groups_width,
                     )));
                     snapshot.editor = self
                         .draft

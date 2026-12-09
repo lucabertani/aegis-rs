@@ -1212,6 +1212,9 @@ fn sync_parts(window: &WindowState, inner: &Inner, core: &Core, dirty: Dirty, fr
     if icons_changed && !entries_reset {
         window.entries.redraw();
     }
+    if dirty.groups_width {
+        ui.set_groups_width(f32::from(main.groups_width));
+    }
     if dirty.columns {
         ui.set_col_title(f32::from(main.columns.title));
         ui.set_col_username(f32::from(main.columns.username));
@@ -1972,6 +1975,26 @@ fn connect(ui: &WindowUi, inner: &Rc<Inner>, custom_images: &Rc<CustomImagesMode
                 let effects = nav_state(&inner, |state| {
                     nav::set_columns(state, [title, username, third])
                 });
+                run_effects(&inner, &ui, effects);
+            }
+        });
+    }
+    {
+        let inner = Rc::clone(inner);
+        let weak = ui.as_weak();
+        ui.on_groups_width_changed(move |width| {
+            if let Some(ui) = weak.upgrade() {
+                let effects = nav_state(&inner, |state| nav::set_groups_width(state, Some(width)));
+                run_effects(&inner, &ui, effects);
+            }
+        });
+    }
+    {
+        let inner = Rc::clone(inner);
+        let weak = ui.as_weak();
+        ui.on_groups_width_reset(move || {
+            if let Some(ui) = weak.upgrade() {
+                let effects = nav_state(&inner, |state| nav::set_groups_width(state, None));
                 run_effects(&inner, &ui, effects);
             }
         });

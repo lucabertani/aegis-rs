@@ -4,8 +4,8 @@
 use aegis_core::vault::{self as core, Deletion, Vault};
 use aegis_platform::PickRequest;
 use aegis_ui_api::{
-    ChoiceRole, Column, ColumnWidths, DialogKind, EntryId, GroupId, MainAction, NoticeKind, Pane,
-    StateUpdate, Surface, TextKey, VersionId,
+    ChoiceRole, Column, ColumnWidths, DialogKind, EntryId, GroupId, MainAction, MainWindow,
+    NoticeKind, Pane, StateUpdate, Surface, TextKey, VersionId,
 };
 
 use crate::App;
@@ -96,6 +96,7 @@ impl App {
             MainAction::FitColumn(column) => self.fit_column(column),
             MainAction::SetColumnSpace(_) => {}
             MainAction::AutomaticColumns => self.automatic_columns(),
+            MainAction::SetGroupsWidth(width) => self.set_groups_width(width),
         }
     }
 
@@ -238,6 +239,20 @@ impl App {
         // the widths are pushed even when the settings did not change: the GUI may have moved
         // a border to a width the app wants back
         self.push(Surface::Main, StateUpdate::Columns(widths));
+    }
+
+    /// The user dragged the border of the groups pane (D144), or double-clicked it (`None`): the
+    /// width is kept within the limits and saved; the default is not written.
+    fn set_groups_width(&mut self, width: Option<u16>) {
+        let width =
+            width.map(|w| w.clamp(MainWindow::GROUPS_WIDTH_MIN, MainWindow::GROUPS_WIDTH_MAX));
+        self.set_user_groups_width(width);
+        // pushed even when nothing changed: the GUI may have moved the border to a width the
+        // app wants back
+        self.push(
+            Surface::Main,
+            StateUpdate::GroupsWidth(width.unwrap_or(MainWindow::GROUPS_WIDTH_DEFAULT)),
+        );
     }
 
     /// The user double-clicked a border of the list header: that column is fitted to all the

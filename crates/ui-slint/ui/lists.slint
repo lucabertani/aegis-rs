@@ -171,6 +171,8 @@ export component ColumnGrip inherits Rectangle {
     in-out property <length> column-width;
     in property <length> min-column-width: 40px;
     in property <length> max-column-width: 1200px;
+    // the colour of the line at rest (the border between two panes has none, D144)
+    in property <brush> rest-color: Skin.border;
     callback released();
     callback fit();
     // the right button was released over the grip, at this x in the grip's parent
@@ -182,13 +184,17 @@ export component ColumnGrip inherits Rectangle {
     Rectangle {
         x: (root.width - self.width) / 2;
         width: ta.has-hover || ta.pressed ? 2px : Skin.border-width;
-        background: ta.has-hover || ta.pressed ? Skin.accent : Skin.border;
+        background: ta.has-hover || ta.pressed ? Skin.accent : root.rest-color;
     }
     ta := TouchArea {
         mouse-cursor: MouseCursor.col-resize;
         pointer-event(event) => {
             if event.button == PointerEventButton.left {
                 if event.kind == PointerEventKind.down {
+                    // a width outside the limits (a saved one wider than the room the column
+                    // has now) is first brought to what is shown, so the line does not jump
+                    root.column-width = max(root.min-column-width,
+                        min(root.max-column-width, root.column-width));
                     root.width-at-press = root.column-width;
                 } else if event.kind == PointerEventKind.up && root.column-width != root.width-at-press {
                     root.released();

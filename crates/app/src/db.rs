@@ -434,6 +434,7 @@ impl Db {
         read_only: bool,
         user_columns: UserColumns,
         space: Option<u16>,
+        groups_width: Option<u16>,
     ) -> ui::MainWindow {
         let list = self.entry_list();
         let columns = self.column_widths(user_columns, space);
@@ -446,6 +447,7 @@ impl Db {
             detail: self.detail(ctx).map(Box::new),
             focus: self.focus,
             columns,
+            groups_width: groups_width.unwrap_or(ui::MainWindow::GROUPS_WIDTH_DEFAULT),
         }
     }
 
