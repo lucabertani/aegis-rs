@@ -15,7 +15,7 @@ import { TextField } from "fields.slint";
 import { NoticeBar, Badge, Tone } from "feedback.slint";
 import { ChoiceDialog } from "dialogs.slint";
 import { GroupsPane, EntriesPane, DetailPane } from "panes.slint";
-import { ColumnGrip } from "lists.slint";
+import { ColumnGrip, DragBridge } from "lists.slint";
 import { UnlockScreen, NewDatabaseScreen } from "unlock.slint";
 import { EditorScreen, EditorState } from "editor.slint";
 import { DbSettingsScreen, DbSettingsState, DbLabels } from "dbsettings.slint";
@@ -37,7 +37,7 @@ export {
     UnlockLabels, CryptoLabels, CryptoData, IntRange, CryptoLimitsData, EditorLabels,
     EditorFieldData, EditorAttachmentData, EditorVersionData, EditorState, DbSettingsState,
     DbLabels, SettingsState, SettingsLabels, AboutLabels, QuickPopup, QuickLabels, QuickHintData,
-    PasskeyPromptWindow,
+    PasskeyPromptWindow, DragBridge,
 }
 
 export component MainWindow inherits ThemedWindow {
@@ -112,6 +112,8 @@ export component MainWindow inherits ThemedWindow {
     in property <[DialogChoiceData]> dialog-choices;
     in property <int> dialog-default: -1;
     in property <int> dialog-cancel: -1;
+    // the first rows of the dialog are a list to pick from; 0: buttons only
+    in property <int> dialog-list: 0;
     // the box that asks for a name (new group, rename)
     in-out property <bool> prompt-open: false;
     in property <string> prompt-title;
@@ -149,6 +151,7 @@ export component MainWindow inherits ThemedWindow {
     callback search-edited(string);
     callback pane-focused(int);
     callback dialog-chosen(int);
+    callback dialog-list-move(string, int) -> int;
     callback prompt-answered(string);
     callback unlock-path-edited(string);
     callback unlock-key-file-edited(string);
@@ -691,6 +694,10 @@ export component MainWindow inherits ThemedWindow {
         choices: root.dialog-choices;
         default-index: root.dialog-default;
         cancel-index: root.dialog-cancel;
+        list-count: root.dialog-list;
+        list-move(direction, current) => {
+            return root.dialog-list-move(direction, current);
+        }
         chosen(index) => {
             root.dialog-chosen(index);
         }

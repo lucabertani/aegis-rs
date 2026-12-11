@@ -556,6 +556,7 @@ impl Demo {
                 id: eid(i),
                 text: RowText::new(&e.title, &e.username, &e.url),
                 group_path: GROUPS[e.group].0.into(),
+                group: aegis_ui_api::GroupId::from_bytes([0; 16]),
                 icon: e.icon,
                 expired: e.expiry.is_some_and(|d| d.year < 2027),
                 has_totp: false,

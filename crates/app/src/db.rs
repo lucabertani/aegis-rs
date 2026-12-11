@@ -535,6 +535,7 @@ fn row_of(
     ui::EntryRow {
         id: convert::entry_id(entry.id()),
         text: ui::RowText::new(entry.title(), entry.username(), entry.url()),
+        group: convert::group_id(entry.group()),
         group_path: paths
             .get(&entry.group())
             .cloned()

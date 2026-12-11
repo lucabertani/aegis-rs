@@ -161,6 +161,7 @@ export component GroupsPane inherits Rectangle {
                         width: parent.width;
                         height: parent.height;
                         for row[index] in root.rows: TreeRow {
+                            position: index;
                             text: row.name;
                             count: row.count;
                             depth: row.depth;
@@ -389,6 +390,7 @@ export component EntriesPane inherits Rectangle {
                         for row[index] in root.rows: lr := ListRow {
                             selected: index == root.selected;
                             list-focused: scope.has-focus;
+                            drag-key: row.drag-key;
                             glyph: row.glyph;
                             image: row.image;
                             clicked => {

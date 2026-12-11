@@ -41,10 +41,9 @@ impl App {
             MainAction::EditEntry(entry) => self.open_editor_existing(core_entry_id(entry)),
             MainAction::DeleteEntry(entry) => self.delete_entry(core_entry_id(entry)),
             MainAction::RestoreEntry(entry) => self.restore_entry(core_entry_id(entry)),
+            MainAction::ChooseEntryGroup(entry) => self.choose_entry_group(core_entry_id(entry)),
             MainAction::MoveEntry { entry, group } => {
-                let result =
-                    self.vault_edit(|v| v.move_entry(core_entry_id(entry), core_group_id(group)));
-                self.finish_edit(result);
+                self.move_entry(core_entry_id(entry), core_group_id(group));
             }
             MainAction::NewGroup { parent, name } => self.new_group(parent, &name),
             MainAction::RenameGroup { group, name } => {
@@ -430,6 +429,79 @@ impl App {
         let detail = db.detail(&ctx).map(Box::new);
         self.conceal_detail_reveals();
         self.push(Surface::Main, StateUpdate::Detail(detail));
+    }
+
+    /// The groups `entry` can move to, as (id, readable path): every group but the recycle bin,
+    /// what is inside it and the entry's own group. Empty for an entry in the recycle bin (it is
+    /// restored, not moved).
+    pub(crate) fn move_targets(
+        db: &Db,
+        id: core::EntryId,
+    ) -> Vec<crate::browser_group::GroupChoice> {
+        let vault = db.vault();
+        let Some(entry) = vault.entry(id) else {
+            return Vec::new();
+        };
+        if entry.in_recycle_bin() {
+            return Vec::new();
+        }
+        let own = entry.group();
+        crate::browser_group::choices(vault, &db.root_label())
+            .into_iter()
+            .filter(|choice| choice.id != own)
+            .collect()
+    }
+
+    /// Asks where to move an entry: a list of the groups it can go to.
+    fn choose_entry_group(&mut self, id: core::EntryId) {
+        let Some(db) = self.db.as_ref() else {
+            return;
+        };
+        let targets = Self::move_targets(db, id);
+        let Some(title) = db.vault().entry(id).map(|e| e.title().to_owned()) else {
+            return;
+        };
+        if targets.is_empty() {
+            self.notify(NoticeKind::Info, Msg::NoGroupToMoveTo);
+            return;
+        }
+        let mut choices: Vec<_> = targets
+            .into_iter()
+            .map(|t| {
+                (
+                    Label::Text(t.label),
+                    ChoiceRole::Neutral,
+                    Pending::MoveEntry(id, t.id),
+                )
+            })
+            .collect();
+        choices.push((
+            Label::Key(TextKey::Cancel),
+            ChoiceRole::Cancel,
+            Pending::Nothing,
+        ));
+        let cancel = choices.len() - 1;
+        self.open_dialog(
+            DialogKind::GroupPicker,
+            Msg::MoveEntryTitle,
+            Msg::MoveEntryText(title),
+            None,
+            choices,
+            Some(0),
+            Some(cancel),
+        );
+    }
+
+    /// Moves an entry to a group (an ordinary unsaved change); the view stays where it was.
+    /// Outside a search the entry leaves the list, so it is no longer selected and the detail
+    /// pane empties (D146/952); search results still list it, and it stays selected there.
+    pub(crate) fn move_entry(&mut self, entry: core::EntryId, group: core::GroupId) {
+        let result = self.vault_edit(|v| v.move_entry(entry, group));
+        let searching = self.db.as_ref().is_some_and(|db| db.searching());
+        if result.is_ok() && !searching {
+            self.deselect_entry(entry);
+        }
+        self.finish_edit(result);
     }
 
     fn delete_entry(&mut self, id: core::EntryId) {

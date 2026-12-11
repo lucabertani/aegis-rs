@@ -163,6 +163,10 @@ pub enum MainAction {
     DeleteEntry(EntryId),
     /// Restore an entry from the recycle bin.
     RestoreEntry(EntryId),
+    /// Ask where to move an entry: the app opens a [`DialogKind::GroupPicker`] dialog whose
+    /// choices are the groups it can go to (never the recycle bin, what is inside it, or the
+    /// entry's own group), then moves the entry as [`MainAction::MoveEntry`] does.
+    ChooseEntryGroup(EntryId),
     /// Move an entry to another group.
     MoveEntry {
         /// The entry.

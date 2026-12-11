@@ -128,6 +128,7 @@ text_keys! {
     MainEditEntry = "main.edit_entry",
     MainDeleteEntry = "main.delete_entry",
     MainMoveEntry = "main.move_entry",
+    MainMoveEntryTo = "main.move_entry_to",
     MainNewGroup = "main.new_group",
     MainRenameGroup = "main.rename_group",
     MainDeleteGroup = "main.delete_group",

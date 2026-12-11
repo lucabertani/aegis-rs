@@ -379,6 +379,7 @@ impl Demo {
                 id: eid(i),
                 text: RowText::new(&e.title, &e.username, &e.url),
                 group_path: self.path_of(e.group).into(),
+                group: gid(e.group),
                 icon: Some(IconRef::Standard(match i % 4 {
                     0 => 0,
                     1 => 1,

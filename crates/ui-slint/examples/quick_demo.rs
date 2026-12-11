@@ -103,6 +103,7 @@ impl Demo {
                         SITES[i % SITES.len()].to_lowercase()
                     ),
                 ),
+                group: aegis_ui_api::GroupId::from_bytes([0; 16]),
                 group_path: GROUPS[i % GROUPS.len()].into(),
                 icon: Some(IconRef::Standard(u8::try_from(i % 60).unwrap_or(0))),
                 expired: i % 37 == 5,

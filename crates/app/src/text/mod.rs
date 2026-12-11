@@ -491,6 +491,12 @@ pub enum Msg {
     UnknownTime,
     /// A message of the browser link (step 5.2).
     Browser(BrowserMsg),
+    /// Title of the "move to" group picker.
+    MoveEntryTitle,
+    /// Choose the group an entry goes to (its title).
+    MoveEntryText(String),
+    /// The entry has no other group to go to.
+    NoGroupToMoveTo,
 }
 
 /// How the file on disk differs from the one that was read.
@@ -1089,7 +1095,7 @@ mod tests {
     }
 
     /// Number of variants of [`Msg`]; [`position`] numbers them from 0.
-    const VARIANTS: usize = 172;
+    const VARIANTS: usize = 175;
 
     /// The number of each variant. No wildcard: a new variant does not compile until it is
     /// numbered here, and [`every_message_has_a_sample`] then checks that it has a sample.
@@ -1268,6 +1274,9 @@ mod tests {
             RemoveMasterKeyFileText => 169,
             RemoveOtherUrlTitle => 170,
             RemoveOtherUrlText(_) => 171,
+            MoveEntryTitle => 172,
+            MoveEntryText(_) => 173,
+            NoGroupToMoveTo => 174,
         }
     }
 
@@ -1430,6 +1439,9 @@ mod tests {
             Msg::PasskeyRemoved,
             Msg::DeleteToBinTitle,
             Msg::DeleteEntryToBinText(text()),
+            Msg::MoveEntryTitle,
+            Msg::MoveEntryText(text()),
+            Msg::NoGroupToMoveTo,
             Msg::DeleteGroupToBinText(text(), 3),
             Msg::RemoveFieldTitle,
             Msg::RemoveFieldText(text()),

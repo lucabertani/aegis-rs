@@ -33,6 +33,7 @@ fn row(n: u8, title: &str) -> EntryRow {
         id: EntryId::from_bytes([n; 16]),
         text: RowText::new(title, "", ""),
         group_path: "".into(),
+        group: aegis_ui_api::GroupId::from_bytes([0; 16]),
         icon: None,
         expired: false,
         has_totp: false,

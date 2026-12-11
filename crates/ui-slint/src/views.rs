@@ -131,6 +131,8 @@ pub(crate) struct EntryRowView {
     pub expired: bool,
     /// The entry is in the recycle bin.
     pub in_bin: bool,
+    /// What a mouse drag of the row carries; empty: the row cannot be dragged (D145).
+    pub drag_key: String,
 }
 
 /// The row of an entry; `searching` is true while a search lists the whole database.
@@ -147,6 +149,7 @@ pub(crate) fn entry_row_view(row: &EntryRow, searching: bool) -> EntryRowView {
         custom: custom_of(row.icon),
         expired: row.expired,
         in_bin: row.in_recycle_bin,
+        drag_key: crate::nav::drag_key(row),
     }
 }
 
@@ -444,7 +447,9 @@ pub(crate) fn notice_tone(kind: NoticeKind) -> Tone {
 /// compile until the GUI says what it looks like.
 pub(crate) fn dialog_tone(kind: &DialogKind) -> Tone {
     match kind {
-        DialogKind::Info | DialogKind::BrowserAssociation { .. } => Tone::Info,
+        DialogKind::Info | DialogKind::BrowserAssociation { .. } | DialogKind::GroupPicker => {
+            Tone::Info
+        }
         DialogKind::Confirm
         | DialogKind::FileChangedOnDisk
         | DialogKind::UnsavedChanges
@@ -483,6 +488,9 @@ pub(crate) struct DialogView {
     pub default_index: i32,
     /// The button Escape means; -1: Escape does nothing.
     pub cancel_index: i32,
+    /// How many of the first choices are rows of a list to pick from (the group picker, whose
+    /// last choice is the cancel button); 0: all are buttons.
+    pub list_count: i32,
 }
 
 fn index_of(dialog: &Dialog, choice: Option<aegis_ui_api::ChoiceId>) -> i32 {
@@ -509,6 +517,11 @@ pub(crate) fn dialog_view(dialog: &Dialog) -> DialogView {
             .collect(),
         default_index: index_of(dialog, dialog.default_choice),
         cancel_index: index_of(dialog, dialog.cancel_choice),
+        list_count: if dialog.kind == DialogKind::GroupPicker {
+            i32::try_from(dialog.choices.len().saturating_sub(1)).unwrap_or(i32::MAX)
+        } else {
+            0
+        },
     }
 }
 
@@ -564,6 +577,7 @@ pub(crate) enum EntryMenuIcon {
     Restore,
     Delete,
     Add,
+    Folder,
 }
 
 /// One row of the entry list's right-click context menu (or a separator).
@@ -611,6 +625,14 @@ impl EntryMenuItemView {
     }
 }
 
+/// Whether the database has any group an entry could be moved to: more than the bare root. The
+/// tree shows only the expanded part, so this cannot tell that the one other group is the entry's
+/// own; the app says so when the user asks (it never opens an empty list).
+pub(crate) fn has_move_target(main: &MainWindow) -> bool {
+    let nodes = &main.groups.nodes;
+    nodes.len() > 1 || nodes.first().is_some_and(|root| root.has_children)
+}
+
 /// Builds the right-click context menu for `row` in the entry list.
 ///
 /// Availability of username, URL, TOTP and recycle-bin actions comes straight from `row` (no
@@ -633,6 +655,7 @@ pub(crate) fn entry_menu_items(
     let has_totp = row.has_totp;
     let in_bin = row.in_recycle_bin;
     let can_new = commands(main).new_entry;
+    let can_move = has_move_target(main);
     let enter_key = catalog.get(TextKey::MainKeyEnter);
     let del_key = catalog.get(TextKey::MainKeyDelete);
 
@@ -689,6 +712,16 @@ pub(crate) fn entry_menu_items(
         false,
         Command::EditEntry,
     ));
+    if !in_bin {
+        items.push(EntryMenuItemView::action(
+            EntryMenuIcon::Folder,
+            catalog.get(TextKey::MainMoveEntryTo),
+            "",
+            can_move,
+            false,
+            Command::MoveEntry,
+        ));
+    }
     if in_bin {
         items.push(EntryMenuItemView::action(
             EntryMenuIcon::Restore,
@@ -916,6 +949,7 @@ mod tests {
             id: EntryId::from_bytes([1; 16]),
             text: aegis_ui_api::RowText::new("Mail", "me", "https://mail.example"),
             group_path: "Work/Mail".into(),
+            group: aegis_ui_api::GroupId::from_bytes([0; 16]),
             icon: Some(IconRef::Standard(19)),
             expired: true,
             has_totp: false,
@@ -1142,6 +1176,35 @@ mod tests {
     }
 
     #[test]
+    fn a_group_picker_is_a_list_whose_last_choice_is_the_cancel_button() {
+        let mut d = dialog(DialogKind::GroupPicker);
+        d.choices = vec![
+            DialogChoice {
+                id: ChoiceId::new(1),
+                label: "Mail".into(),
+                role: ChoiceRole::Neutral,
+            },
+            DialogChoice {
+                id: ChoiceId::new(2),
+                label: "Mail/Work".into(),
+                role: ChoiceRole::Neutral,
+            },
+            DialogChoice {
+                id: ChoiceId::new(3),
+                label: "Cancel".into(),
+                role: ChoiceRole::Cancel,
+            },
+        ];
+        d.default_choice = Some(ChoiceId::new(1));
+        d.cancel_choice = Some(ChoiceId::new(3));
+        let view = dialog_view(&d);
+        assert_eq!(view.list_count, 2);
+        assert_eq!(view.default_index, 0);
+        assert_eq!(view.cancel_index, 2);
+        assert_eq!(dialog_view(&dialog(DialogKind::Confirm)).list_count, 0);
+    }
+
+    #[test]
     fn a_dialog_may_have_no_default_and_no_way_out() {
         let mut d = dialog(DialogKind::Error);
         d.default_choice = None;
@@ -1165,6 +1228,7 @@ mod tests {
             (DialogKind::Error, Tone::Error),
             (DialogKind::FileChangedOnDisk, Tone::Warning),
             (DialogKind::UnsavedChanges, Tone::Warning),
+            (DialogKind::GroupPicker, Tone::Info),
             (DialogKind::ReadOnlyFile, Tone::Warning),
             (
                 DialogKind::BrowserAssociation {
@@ -1301,6 +1365,7 @@ mod tests {
             id: EntryId::from_bytes([1; 16]),
             text: aegis_ui_api::RowText::default(),
             group_path: "".into(),
+            group: aegis_ui_api::GroupId::from_bytes([0; 16]),
             icon: Some(IconRef::Custom(id)),
             expired: false,
             has_totp: false,
@@ -1335,11 +1400,14 @@ mod tests {
     fn entry_menu_reflects_username_password_url_totp_recycle_bin_and_language() {
         use crate::nav::Command;
 
-        let mut main = main_with(vec![node(1, 0, "Root")], Some(1));
+        let mut root = node(1, 0, "Root");
+        root.has_children = true;
+        let mut main = main_with(vec![root], Some(1));
         let full = EntryRow {
             id: EntryId::from_bytes([1; 16]),
             text: aegis_ui_api::RowText::new("Bank", "alice", "https://bank.example"),
             group_path: "".into(),
+            group: aegis_ui_api::GroupId::from_bytes([0; 16]),
             icon: None,
             expired: false,
             has_totp: true,
@@ -1362,6 +1430,7 @@ mod tests {
                 Command::CopyTotp,
                 Command::OpenUrl,
                 Command::EditEntry,
+                Command::MoveEntry,
                 Command::DeleteEntry,
                 Command::NewEntry,
                 Command::AutomaticWidths,
@@ -1395,6 +1464,7 @@ mod tests {
             id: EntryId::from_bytes([2; 16]),
             text: aegis_ui_api::RowText::new("Note", "", ""),
             group_path: "Bin".into(),
+            group: aegis_ui_api::GroupId::from_bytes([0; 16]),
             icon: None,
             expired: false,
             has_totp: false,
@@ -1419,5 +1489,21 @@ mod tests {
             "shown in bin"
         );
         assert_eq!(enabled_of(Command::NewEntry), None, "omitted in bin");
+        assert_eq!(
+            enabled_of(Command::MoveEntry),
+            None,
+            "restored, not moved, in bin"
+        );
+
+        // a database that is only its root has nowhere to move to: the item is there, disabled
+        main.groups.nodes = Arc::from(vec![node(1, 0, "Root")]);
+        assert!(!has_move_target(&main));
+        let lone = entry_menu_items(&main, &en, &full);
+        let move_item = lone
+            .iter()
+            .find(|i| i.command == Command::MoveEntry)
+            .unwrap();
+        assert!(!move_item.enabled);
+        assert_eq!(move_item.label, "<main.move_entry_to>");
     }
 }

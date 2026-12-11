@@ -28,7 +28,18 @@ import { Icon, IconName } from "icon.slint";
 // One 28 px row. The children are the columns, laid out left to right after the optional icon.
 // Their colour comes from `text-color` (primary) and `secondary-color`, which change when the
 // row is selected.
+// The bridge between drag and drop in the markup and the Rust side (D145): the payload of a drag is
+// built, and a drop is judged and carried out, in Rust (`nav.rs`). `position` is the position of the
+// group in the tree.
+export global DragBridge {
+    pure callback to-transfer(string) -> data-transfer;
+    pure callback accepts(data-transfer, int) -> bool;
+    callback dropped(data-transfer, int);
+}
+
 export component ListRow inherits Rectangle {
+    // the payload a mouse drag of the row carries; empty: the row cannot be dragged
+    in property <string> drag-key;
     in property <bool> selected: false;
     in property <bool> enabled: true;
     // the list that holds this row has the keyboard focus
@@ -66,17 +77,24 @@ export component ListRow inherits Rectangle {
         }
         @children
     }
-    ta := TouchArea {
-        enabled: root.enabled;
-        clicked => {
-            root.clicked();
-        }
-        double-clicked => {
-            root.double-clicked();
-        }
-        pointer-event(event) => {
-            if event.button == PointerEventButton.right && event.kind == PointerEventKind.up {
-                root.context-menu(self.mouse-x, self.mouse-y);
+    // a drag starts only after the pointer has moved past a small threshold: clicks, double
+    // clicks and the right button reach the TouchArea as before
+    DragArea {
+        enabled: root.enabled && root.drag-key != "";
+        allow-move: true;
+        data: DragBridge.to-transfer(root.drag-key);
+        ta := TouchArea {
+            enabled: root.enabled;
+            clicked => {
+                root.clicked();
+            }
+            double-clicked => {
+                root.double-clicked();
+            }
+            pointer-event(event) => {
+                if event.button == PointerEventButton.right && event.kind == PointerEventKind.up {
+                    root.context-menu(self.mouse-x, self.mouse-y);
+                }
             }
         }
     }
@@ -96,14 +114,30 @@ export component TreeRow inherits Rectangle {
     in property <IconName> icon: IconName.folder;
     in property <string> glyph;
     in property <image> image;
+    // the position of the row in the tree, what a drop reports to Rust
+    in property <int> position: -1;
     callback clicked;
     callback double-clicked;
     callback toggled;
 
     height: Skin.row-height;
-    background: root.selected ? Skin.selection-bg : ta.has-hover ? Skin.hover : transparent;
-    border-width: (root.selected && root.list-focused) ? Skin.border-width : 0px;
-    border-color: Skin.selection-text;
+    background: root.selected ? Skin.selection-bg
+        : (ta.has-hover || drop-zone.has-drag) ? Skin.hover : transparent;
+    // an entry being dragged over a group that takes it: the row is framed
+    border-width: ((root.selected && root.list-focused) || drop-zone.has-drag) ? Skin.border-width : 0px;
+    border-color: drop-zone.has-drag ? Skin.focus-ring : Skin.selection-text;
+
+    // Rust says whether the group takes the entry (not the recycle bin, nothing inside it, not
+    // the group the entry is already in); a refused drag shows no highlight
+    drop-zone := DropArea {
+        can-drop(event) => {
+            DragBridge.accepts(event.data, root.position) ? DragAction.move : DragAction.none
+        }
+        dropped(event) => {
+            DragBridge.dropped(event.data, root.position);
+            DragAction.move
+        }
+    }
 
     ta := TouchArea {
         clicked => {

@@ -39,7 +39,7 @@
 
 use aegis_ui_api::{
     Action, AppAction, ChoiceId, Column, ColumnWidths, Credential, Delivery, DialogId, EntryId,
-    GroupId, MainAction, MainWindow, Pane, RevealTarget, Snapshot, TotpOwner, TotpStatus,
+    EntryRow, GroupId, MainAction, MainWindow, Pane, RevealTarget, Snapshot, TotpOwner, TotpStatus,
 };
 use slint::platform::Key as SlintKey;
 
@@ -420,6 +420,8 @@ pub(crate) enum Command {
     RestoreGroup,
     DeleteEntry,
     RestoreEntry,
+    /// Ask where to move the entry (the "Move to…" item of its menu).
+    MoveEntry,
     CopyUsername,
     CopyPassword,
     CopyUrl,
@@ -567,6 +569,12 @@ fn command_in(main: &MainWindow, command: Command) -> Vec<Effect> {
         Command::DeleteEntry => match detail {
             Some(detail) => main_action(MainAction::DeleteEntry(detail.id)),
             None => return Vec::new(),
+        },
+        Command::MoveEntry => match detail {
+            Some(detail) if !detail.in_recycle_bin => {
+                main_action(MainAction::ChooseEntryGroup(detail.id))
+            }
+            _ => return Vec::new(),
         },
         Command::RestoreEntry => match detail {
             Some(detail) if available.restore_entry => {
@@ -755,6 +763,19 @@ pub(crate) fn entry_menu_command(
         Command::OpenUrl => main_action(MainAction::OpenUrl(target)),
         Command::EditEntry => main_action(MainAction::EditEntry(target)),
         Command::DeleteEntry => main_action(MainAction::DeleteEntry(target)),
+        Command::MoveEntry => {
+            // an entry in the recycle bin is restored, not moved
+            let in_bin = main
+                .list
+                .rows
+                .position_of(target)
+                .and_then(|pos| main.list.rows.row(pos))
+                .is_some_and(|row| row.in_recycle_bin);
+            if in_bin {
+                return Vec::new();
+            }
+            main_action(MainAction::ChooseEntryGroup(target))
+        }
         Command::RestoreEntry => {
             let in_bin = main
                 .list
@@ -817,6 +838,33 @@ pub(crate) fn menu_move(items: &[views::EntryMenuItemView], current: i32, direct
     found.and_then(|i| i32::try_from(i).ok()).unwrap_or(-1)
 }
 
+/// Rows a Page Up or Page Down key jumps in the list of a dialog.
+const LIST_PAGE: i32 = 8;
+
+/// Moves the highlight inside the list of a dialog (the group picker) that has `count` rows:
+/// "down", "up", "home", "end", "page-down" or "page-up". It stops at the ends (no wrap, unlike
+/// a menu). `current` out of range counts as the first row; no rows gives 0.
+pub(crate) fn list_move(count: i32, current: i32, direction: &str) -> i32 {
+    if count <= 0 {
+        return 0;
+    }
+    let last = count - 1;
+    let current = if (0..count).contains(&current) {
+        current
+    } else {
+        0
+    };
+    match direction {
+        "down" => (current + 1).min(last),
+        "up" => (current - 1).max(0),
+        "page-down" => (current + LIST_PAGE).min(last),
+        "page-up" => (current - LIST_PAGE).max(0),
+        "home" => 0,
+        "end" => last,
+        _ => current,
+    }
+}
+
 /// A click on the group tree row at `position`.
 pub(crate) fn click_group(state: &Snapshot, position: usize) -> Vec<Effect> {
     let Some(main) = state.main.as_deref() else {
@@ -831,6 +879,64 @@ pub(crate) fn click_group(state: &Snapshot, position: usize) -> Vec<Effect> {
         }
         _ => Vec::new(),
     }
+}
+
+/// The start of the payload of an entry drag; a text from anywhere else is not accepted.
+const DRAG_PREFIX: &str = "aegis-entry:";
+
+/// What a mouse drag of an entry list row carries: the entry, as text. Empty: the row cannot
+/// be dragged. An entry in the recycle bin is restored with its own command, not dragged.
+pub(crate) fn drag_key(row: &EntryRow) -> String {
+    if row.in_recycle_bin {
+        return String::new();
+    }
+    let mut key = String::from(DRAG_PREFIX);
+    for byte in row.id.as_bytes() {
+        key.push_str(&format!("{byte:02x}"));
+    }
+    key
+}
+
+/// The entry a drag payload names; `None` for any other text.
+fn dragged_entry(payload: &str) -> Option<EntryId> {
+    let hex = payload.strip_prefix(DRAG_PREFIX)?;
+    if hex.len() != 32 || !hex.is_ascii() {
+        return None;
+    }
+    let mut bytes = [0u8; 16];
+    for (at, byte) in bytes.iter_mut().enumerate() {
+        *byte = u8::from_str_radix(&hex[at * 2..at * 2 + 2], 16).ok()?;
+    }
+    Some(EntryId::from_bytes(bytes))
+}
+
+/// The entry of a drag and the group a drop at tree row `position` would move it to, when the
+/// drop is allowed: the group is not the recycle bin nor inside it, and it is not the group the
+/// entry is in (the entry's own, which during a search is not the selected group).
+fn drop_move(state: &Snapshot, payload: &str, position: usize) -> Option<(EntryId, GroupId)> {
+    let main = state.main.as_deref()?;
+    if !state.dialogs.is_empty() || covered(state) {
+        return None;
+    }
+    let entry = dragged_entry(payload)?;
+    let row = main.list.rows.row(main.list.rows.position_of(entry)?)?;
+    let node = main.groups.nodes.get(position)?;
+    let allowed =
+        !row.in_recycle_bin && !node.is_recycle_bin && !node.in_recycle_bin && node.id != row.group;
+    allowed.then_some((entry, node.id))
+}
+
+/// Whether the group at tree row `position` takes the dragged entry (shows the highlight).
+pub(crate) fn can_drop(state: &Snapshot, payload: &str, position: usize) -> bool {
+    drop_move(state, payload, position).is_some()
+}
+
+/// The entry dragged by `payload` is dropped on the group at tree row `position`. The selected
+/// group does not change: the entry leaves the list with the refresh that follows the edit.
+pub(crate) fn drop_entry(state: &Snapshot, payload: &str, position: usize) -> Vec<Effect> {
+    drop_move(state, payload, position)
+        .map(|(entry, group)| vec![main_action(MainAction::MoveEntry { entry, group })])
+        .unwrap_or_default()
 }
 
 /// A click on the arrow of the group tree row at `position`.

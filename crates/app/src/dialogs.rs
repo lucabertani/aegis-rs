@@ -14,6 +14,8 @@ use crate::text::{Leaving, Msg, Texts};
 pub(crate) enum Pending {
     /// Nothing: the dialog is only closed.
     Nothing,
+    /// Move an entry to a group the user picked.
+    MoveEntry(core::EntryId, core::GroupId),
     /// Move an entry to the recycle bin (step 4.17: asked too).
     DeleteEntryToBin(core::EntryId),
     /// Move a group to the recycle bin (step 4.17: asked too).
@@ -78,6 +80,8 @@ pub(crate) enum Pending {
 pub(crate) enum Label {
     Key(ui::TextKey),
     Msg(Msg),
+    /// A text that is not translated (the path of a group).
+    Text(String),
 }
 
 /// One button.
@@ -115,6 +119,7 @@ impl DialogSpec {
                 label: match &choice.label {
                     Label::Key(key) => texts.label(*key).to_owned(),
                     Label::Msg(msg) => texts.msg(msg),
+                    Label::Text(text) => text.clone(),
                 },
                 role: choice.role,
             })

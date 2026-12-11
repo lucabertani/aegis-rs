@@ -15,6 +15,7 @@ import { Button, ButtonKind } from "button.slint";
 import { TextField } from "fields.slint";
 import { Separator } from "text.slint";
 import { DialogChoiceData } from "data.slint";
+import { ListRow } from "lists.slint";
 
 export component ChoiceDialog inherits Rectangle {
     in property <string> title;
@@ -32,6 +33,12 @@ export component ChoiceDialog inherits Rectangle {
     in property <bool> has-input: false;
     in property <string> input-placeholder;
     in-out property <string> input-text;
+    // a list to pick from (the group of "Move to…"): the first `list-count` choices are rows of
+    // a list, drawn instead of buttons; the keyboard moves `focused` along the rows, Enter picks
+    // it, Escape means the cancel button. 0: the choices are all buttons.
+    in property <int> list-count: 0;
+    // the row reached by key ("down", "up", "home", "end", "page-down", "page-up") from `current`
+    callback list-move(string, int) -> int;
     // a button was pressed (its position)
     callback chosen(int);
 
@@ -39,7 +46,10 @@ export component ChoiceDialog inherits Rectangle {
     in-out property <int> focused: 0;
 
     function reset-focus() {
-        if root.has-input {
+        if root.list-count > 0 {
+            root.focused = root.default-index >= 0 ? root.default-index : 0;
+            scope.focus();
+        } else if root.has-input {
             root.focused = -1;
             input.focus();
             input.select-all();
@@ -78,6 +88,23 @@ export component ChoiceDialog inherits Rectangle {
                 if root.cancel-index >= 0 {
                     root.chosen(root.cancel-index);
                 }
+                return accept;
+            }
+            if root.list-count > 0 {
+                if event.text == Key.Return {
+                    root.chosen(root.focused);
+                    return accept;
+                }
+                let direction = event.text == Key.DownArrow ? "down"
+                    : event.text == Key.UpArrow ? "up"
+                    : event.text == Key.Home ? "home"
+                    : event.text == Key.End ? "end"
+                    : event.text == Key.PageDown ? "page-down"
+                    : event.text == Key.PageUp ? "page-up" : "";
+                if direction != "" {
+                    root.focused = root.list-move(direction, root.focused);
+                }
+                // Tab has nowhere to go: the list and Escape are all there is
                 return accept;
             }
             if event.text == Key.Backtab || (event.text == Key.Tab && event.modifiers.shift) {
@@ -175,18 +202,71 @@ export component ChoiceDialog inherits Rectangle {
                         }
                     }
                 }
+                if root.list-count > 0: Rectangle {
+                    height: min(root.list-count, 8) * Skin.row-height + 2 * Skin.border-width;
+                    border-width: Skin.border-width;
+                    border-color: Skin.border-strong;
+                    clip: true;
+                    // keeps the row that has the keyboard in view
+                    property <int> focus-row: root.focused;
+                    changed focus-row => {
+                        let top = self.focus-row * Skin.row-height;
+                        if top + list-flick.content-y < 0px {
+                            list-flick.content-y = -top;
+                        } else if top + Skin.row-height + list-flick.content-y > list-flick.height {
+                            list-flick.content-y = list-flick.height - top - Skin.row-height;
+                        }
+                    }
+                    list-flick := Flickable {
+                        x: Skin.border-width;
+                        y: Skin.border-width;
+                        width: parent.width - 2 * Skin.border-width;
+                        height: parent.height - 2 * Skin.border-width;
+                        content-height: root.list-count * Skin.row-height;
+                        for choice[index] in root.choices: ListRow {
+                            visible: index < root.list-count;
+                            y: index * Skin.row-height;
+                            width: list-flick.width;
+                            selected: root.focused == index;
+                            list-focused: true;
+                            clicked => {
+                                root.chosen(index);
+                            }
+                            Text {
+                                horizontal-stretch: 1;
+                                text: choice.label;
+                                color: parent.text-color;
+                                font-size: Skin.font-size;
+                                overflow: elide;
+                                vertical-alignment: center;
+                            }
+                        }
+                    }
+                }
                 Separator { }
                 HorizontalLayout {
                     spacing: Skin.space-m;
                     alignment: end;
-                    for choice[index] in root.choices: Button {
-                        text: choice.label;
-                        kind: choice.role == 0 ? ButtonKind.primary
-                            : choice.role == 2 ? ButtonKind.danger : ButtonKind.normal;
+                    if root.list-count == 0: HorizontalLayout {
+                        spacing: Skin.space-m;
+                        alignment: end;
+                        for choice[index] in root.choices: Button {
+                            text: choice.label;
+                            kind: choice.role == 0 ? ButtonKind.primary
+                                : choice.role == 2 ? ButtonKind.danger : ButtonKind.normal;
+                            focusable: false;
+                            ring: root.focused == index;
+                            clicked => {
+                                root.chosen(index);
+                            }
+                        }
+                    }
+                    // a list: the choices after its rows (the cancel button) are the buttons
+                    if root.list-count > 0 && root.choices.length > root.list-count: Button {
+                        text: root.choices[root.list-count].label;
                         focusable: false;
-                        ring: root.focused == index;
                         clicked => {
-                            root.chosen(index);
+                            root.chosen(root.list-count);
                         }
                     }
                 }

@@ -208,6 +208,7 @@ mod tests {
             id: eid(number),
             text: RowText::new(&format!("Entry {number}"), "", ""),
             group_path: "".into(),
+            group: aegis_ui_api::GroupId::from_bytes([0; 16]),
             icon: None,
             has_totp: false,
             has_attachments: false,

@@ -591,3 +591,77 @@ fn actions_for_things_that_no_longer_exist_are_ignored() {
     assert!(!h.is_open(aegis_ui_api::Surface::Editor));
     assert_eq!(h.ui.main_titles(), ["Bank", "Shop"]);
 }
+
+#[test]
+fn move_to_lists_the_other_groups_and_moves_the_entry_where_the_user_picks() {
+    let h = open_standard();
+    let shop = h.entry("Shop");
+    h.send(Action::Main(MainAction::ChooseEntryGroup(shop)));
+    let dialog = h.ui.top_dialog().expect("the group picker");
+    assert_eq!(dialog.kind, aegis_ui_api::DialogKind::GroupPicker);
+    // the groups, then the cancel button last (Escape means it)
+    let (cancel, groups) = dialog.choices.split_last().expect("choices");
+    assert_eq!(cancel.role, aegis_ui_api::ChoiceRole::Cancel);
+    assert_eq!(dialog.cancel_choice, Some(cancel.id));
+    assert!(!groups.is_empty());
+    let labels: Vec<&str> = groups.iter().map(|c| c.label.as_str()).collect();
+    assert!(
+        labels.iter().all(|l| !l.contains("Recycle")),
+        "no recycle bin: {labels:?}"
+    );
+    // escape closes it and changes nothing
+    assert!(h.ui.dismiss_top_dialog());
+    assert!(h.ui.dialogs().is_empty());
+    assert!(!h.snapshot().main.unwrap().header.unsaved);
+
+    // pick "Mail" (or whatever path ends in it) that is not the entry's group
+    h.send(Action::Main(MainAction::ChooseEntryGroup(shop)));
+    let dialog = h.ui.top_dialog().expect("the group picker");
+    let pick = dialog
+        .choices
+        .iter()
+        .find(|c| c.label == "Mail")
+        .expect("Mail is offered")
+        .id;
+    assert!(h.ui.answer_top_dialog(pick));
+    assert!(h.ui.dialogs().is_empty());
+    let main = h.snapshot().main.unwrap();
+    assert!(main.header.unsaved, "an ordinary unsaved change");
+    assert!(main.list.rows.position_of(shop).is_none(), "left the list");
+    h.send(Action::Main(MainAction::SelectGroup(group(&h, "Mail"))));
+    assert!(h.ui.main_titles().contains(&"Shop".to_owned()));
+    // its own group is no longer offered
+    h.send(Action::Main(MainAction::ChooseEntryGroup(shop)));
+    let dialog = h.ui.top_dialog().expect("the group picker");
+    assert!(dialog.choices.iter().all(|c| c.label != "Mail"));
+}
+
+#[test]
+fn a_moved_entry_that_leaves_the_list_is_no_longer_selected() {
+    let h = open_standard();
+    let shop = h.entry("Shop");
+    h.send(Action::Main(MainAction::SelectEntry(Some(shop))));
+    assert!(h.snapshot().main.unwrap().detail.is_some());
+    h.send(Action::Main(MainAction::MoveEntry {
+        entry: shop,
+        group: group(&h, "Mail"),
+    }));
+    let main = h.snapshot().main.unwrap();
+    assert!(main.list.rows.position_of(shop).is_none(), "left the list");
+    assert!(main.detail.is_none(), "the detail pane is empty (D146/952)");
+}
+
+#[test]
+fn a_moved_entry_found_by_a_search_stays_selected() {
+    let h = open_standard();
+    let shop = h.entry("Shop");
+    h.send(Action::Main(MainAction::Search("Shop".to_owned())));
+    h.send(Action::Main(MainAction::SelectEntry(Some(shop))));
+    h.send(Action::Main(MainAction::MoveEntry {
+        entry: shop,
+        group: group(&h, "Mail"),
+    }));
+    let main = h.snapshot().main.unwrap();
+    assert!(main.list.rows.position_of(shop).is_some(), "still a result");
+    assert!(main.detail.is_some(), "still selected");
+}

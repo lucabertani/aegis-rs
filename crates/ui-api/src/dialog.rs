@@ -69,6 +69,9 @@ pub enum DialogKind {
     UnsavedChanges,
     /// The database file cannot be written (D43).
     ReadOnlyFile,
+    /// The user picks the group an entry moves to: every choice but the last (the cancel button)
+    /// is a group, which the GUI draws as a list moved with Up, Down and Enter.
+    GroupPicker,
     /// A browser asks to be associated with Aegis (D24, step 5.4).
     BrowserAssociation {
         /// The browser's name as it introduces itself.

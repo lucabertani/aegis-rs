@@ -1265,6 +1265,7 @@ impl App {
     fn run_pending(&mut self, pending: Pending) {
         match pending {
             Pending::Nothing => {}
+            Pending::MoveEntry(entry, group) => self.move_entry(entry, group),
             Pending::DeleteEntryToBin(id) => self.delete_entry_to_bin(id),
             Pending::DeleteGroupToBin(id) => self.delete_group_to_bin(id),
             Pending::RemoveField(id) => self.remove_field_confirmed(id),

@@ -9,7 +9,7 @@
 
 use std::sync::Arc;
 
-use crate::{EntryId, IconRef, Revision};
+use crate::{EntryId, GroupId, IconRef, Revision};
 
 /// The title, user name and URL of a row, in one allocation (step 4.13: three `String`s per row
 /// were a third of a 5,000-entry table).
@@ -87,6 +87,8 @@ pub struct EntryRow {
     /// Title, user name and URL ([`EntryRow::title`], [`EntryRow::username`],
     /// [`EntryRow::url`]).
     pub text: RowText,
+    /// The group the entry is in (drag and drop refuses to drop it onto its own group).
+    pub group: GroupId,
     /// Path of the entry's group (root excluded), for the popup and search results. Shared by
     /// the rows of one group.
     pub group_path: Arc<str>,
@@ -231,6 +233,7 @@ pub(crate) mod tests {
             id: EntryId::from_bytes([n; 16]),
             text: RowText::new(&format!("entry {n}"), "", ""),
             group_path: Arc::from(""),
+            group: GroupId::from_bytes([0; 16]),
             icon: None,
             expired: false,
             has_totp: false,

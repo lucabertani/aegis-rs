@@ -84,6 +84,7 @@ pub(super) fn label(key: TextKey) -> &'static str {
         MainNewEntry => "Nuova voce",
         MainEditEntry => "Modifica la voce",
         MainDeleteEntry => "Elimina la voce",
+        MainMoveEntryTo => "Sposta in…",
         MainMoveEntry => "Sposta la voce",
         MainNewGroup => "Nuovo gruppo",
         MainRenameGroup => "Rinomina il gruppo",
@@ -612,6 +613,9 @@ pub(super) fn msg(msg: &Msg) -> String {
         }
         ButtonRemovePasskey => "Rimuovi".into(),
         PasskeyRemoved => "Passkey rimossa.".into(),
+        MoveEntryTitle => "Sposta la voce".into(),
+        MoveEntryText(title) => format!("Scegli il gruppo in cui spostare «{title}»."),
+        NoGroupToMoveTo => "Non c'è un altro gruppo in cui spostare la voce.".into(),
         DeleteToBinTitle => "Sposta nel cestino".into(),
         DeleteEntryToBinText(title) => {
             format!("«{title}» verrà spostata nel cestino. Da lì potrai ripristinarla.")

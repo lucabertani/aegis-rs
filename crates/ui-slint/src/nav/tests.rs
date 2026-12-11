@@ -56,6 +56,7 @@ fn row(n: u8) -> EntryRow {
         id: eid(n),
         text: RowText::new(&format!("entry {n}"), "", ""),
         group_path: "".into(),
+        group: gid(0),
         icon: None,
         expired: false,
         has_totp: false,
@@ -1301,19 +1302,21 @@ fn menu_move_skips_separators_and_disabled_items_with_wraparound() {
     // Index 4: OpenUrl (disabled)
     // Index 5: separator
     // Index 6: EditEntry (enabled)
-    // Index 7: DeleteEntry (enabled)
-    // Index 8: separator
-    // Index 9: NewEntry (enabled)
-    // Index 10: separator
-    // Index 11: AutomaticWidths (enabled)
+    // Index 7: MoveEntry (enabled)
+    // Index 8: DeleteEntry (enabled)
+    // Index 9: separator
+    // Index 10: NewEntry (enabled)
+    // Index 11: separator
+    // Index 12: AutomaticWidths (enabled)
     assert_eq!(menu_move(&items, -1, "home"), 1);
-    assert_eq!(menu_move(&items, -1, "end"), 11);
+    assert_eq!(menu_move(&items, -1, "end"), 12);
     assert_eq!(menu_move(&items, 1, "down"), 6);
     assert_eq!(menu_move(&items, 6, "down"), 7);
-    assert_eq!(menu_move(&items, 7, "down"), 9);
-    assert_eq!(menu_move(&items, 9, "down"), 11);
-    assert_eq!(menu_move(&items, 11, "down"), 1, "wraps to first enabled");
-    assert_eq!(menu_move(&items, 1, "up"), 11, "wraps to last enabled");
+    assert_eq!(menu_move(&items, 7, "down"), 8);
+    assert_eq!(menu_move(&items, 8, "down"), 10);
+    assert_eq!(menu_move(&items, 10, "down"), 12);
+    assert_eq!(menu_move(&items, 12, "down"), 1, "wraps to first enabled");
+    assert_eq!(menu_move(&items, 1, "up"), 12, "wraps to last enabled");
     assert_eq!(
         menu_move(&items, 6, "up"),
         1,
@@ -1324,4 +1327,175 @@ fn menu_move_skips_separators_and_disabled_items_with_wraparound() {
     state.dialogs.push(confirm_dialog());
     assert!(open_entry_menu(&state, 0).is_none());
     assert!(entry_menu_command(&state, eid(1), Command::CopyPassword).is_empty());
+}
+
+// ---- drag and drop of an entry onto a group (D145) ----------------------------------------------
+
+/// The drag payload of entry `n`.
+fn payload(snapshot: &Snapshot, n: u8) -> String {
+    let main = snapshot.main.as_deref().expect("main");
+    let at = main.list.rows.position_of(eid(n)).expect("row");
+    drag_key(main.list.rows.row(at).expect("row"))
+}
+
+/// Changes the rows of the list (they are shared, so the table gets a new copy of them).
+fn edit_rows(main: &mut MainWindow, change: impl FnOnce(&mut [EntryRow])) {
+    let mut rows = main.list.rows.table.rows.to_vec();
+    change(&mut rows);
+    main.list.rows.table.rows = Arc::from(rows);
+}
+
+/// Puts entry `n` in group `g` (its own group, whatever the selected one is).
+fn put_entry_in(snapshot: &mut Snapshot, n: u8, g: u8) {
+    let main = main_mut(snapshot);
+    edit_rows(main, |rows| rows[usize::from(n) - 1].group = gid(g));
+}
+
+/// Marks the tree node at `position` as the recycle bin, or as inside it.
+fn mark_bin(snapshot: &mut Snapshot, position: usize, itself: bool) {
+    let main = main_mut(snapshot);
+    let mut nodes = main.groups.nodes.to_vec();
+    nodes[position].is_recycle_bin = itself;
+    nodes[position].in_recycle_bin = !itself;
+    main.groups.nodes = Arc::from(nodes);
+}
+
+#[test]
+fn a_drag_payload_names_the_entry_and_nothing_else_is_taken() {
+    let state = state_with(3, None, Some(1));
+    let text = payload(&state, 2);
+    assert!(text.starts_with("aegis-entry:"), "{text}");
+    assert_eq!(dragged_entry(&text), Some(eid(2)));
+    assert_eq!(dragged_entry(""), None);
+    assert_eq!(dragged_entry("hello"), None);
+    assert_eq!(dragged_entry("aegis-entry:zz"), None);
+    assert_eq!(
+        dragged_entry(&format!("aegis-entry:{}", "g".repeat(32))),
+        None
+    );
+    assert_eq!(dragged_entry(&format!("{text}00")), None);
+    // multi-byte text of the right byte length must not panic
+    assert_eq!(
+        dragged_entry(&format!("aegis-entry:{}", "\u{e9}".repeat(16))),
+        None
+    );
+}
+
+#[test]
+fn an_entry_in_the_recycle_bin_cannot_be_dragged() {
+    let mut state = state_with(2, None, Some(1));
+    edit_rows(main_mut(&mut state), |rows| rows[0].in_recycle_bin = true);
+    assert_eq!(payload(&state, 1), "");
+    assert!(payload(&state, 2).starts_with("aegis-entry:"));
+}
+
+#[test]
+fn a_drop_moves_the_entry_and_keeps_the_selected_group() {
+    let state = state_with(3, Some(1), Some(2));
+    let text = payload(&state, 2);
+    assert!(can_drop(&state, &text, 3));
+    assert_eq!(
+        only_main(&drop_entry(&state, &text, 3)),
+        MainAction::MoveEntry {
+            entry: eid(2),
+            group: gid(4)
+        }
+    );
+    // the view stays where it was: only the move is sent
+    assert_eq!(main_actions(&drop_entry(&state, &text, 3)).len(), 1);
+}
+
+#[test]
+fn the_current_group_of_the_entry_is_refused_even_during_a_search() {
+    // the selected group is Mail (2), but this row of the search results lives in Shop (4)
+    let mut state = state_with(2, None, Some(2));
+    put_entry_in(&mut state, 1, 4);
+    put_entry_in(&mut state, 2, 2);
+    let text = payload(&state, 1);
+    assert!(
+        !can_drop(&state, &text, 3),
+        "its own group, not the selected one"
+    );
+    assert!(drop_entry(&state, &text, 3).is_empty());
+    assert!(
+        can_drop(&state, &text, 1),
+        "the selected group is not the entry's"
+    );
+    let text = payload(&state, 2);
+    assert!(!can_drop(&state, &text, 1));
+    assert!(can_drop(&state, &text, 3));
+}
+
+#[test]
+fn the_recycle_bin_and_what_is_inside_it_take_no_drop() {
+    let mut state = state_with(1, None, Some(1));
+    let text = payload(&state, 1);
+    assert!(can_drop(&state, &text, 3));
+    mark_bin(&mut state, 3, true);
+    assert!(!can_drop(&state, &text, 3), "the bin");
+    assert!(drop_entry(&state, &text, 3).is_empty());
+    mark_bin(&mut state, 2, false);
+    assert!(!can_drop(&state, &text, 2), "inside the bin");
+    assert!(drop_entry(&state, &text, 2).is_empty());
+}
+
+#[test]
+fn a_drop_of_something_else_or_on_nothing_does_nothing() {
+    let state = state_with(1, None, Some(1));
+    assert!(!can_drop(&state, "just some text", 3));
+    assert!(drop_entry(&state, "just some text", 3).is_empty());
+    let unknown = format!("aegis-entry:{}", "ab".repeat(16));
+    assert!(
+        !can_drop(&state, &unknown, 3),
+        "an entry that is not listed"
+    );
+    let text = payload(&state, 1);
+    assert!(!can_drop(&state, &text, 9), "no such group row");
+    assert!(drop_entry(&state, &text, 9).is_empty());
+}
+
+#[test]
+fn nothing_is_dropped_under_a_dialog() {
+    let mut state = state_with(1, None, Some(1));
+    let text = payload(&state, 1);
+    state.dialogs.push(confirm_dialog());
+    assert!(!can_drop(&state, &text, 3));
+    assert!(drop_entry(&state, &text, 3).is_empty());
+}
+
+#[test]
+fn the_list_of_a_dialog_stops_at_its_ends_and_pages() {
+    assert_eq!(list_move(5, 0, "up"), 0);
+    assert_eq!(list_move(5, 0, "down"), 1);
+    assert_eq!(list_move(5, 4, "down"), 4);
+    assert_eq!(list_move(5, 2, "home"), 0);
+    assert_eq!(list_move(5, 2, "end"), 4);
+    assert_eq!(list_move(20, 1, "page-down"), 9);
+    assert_eq!(list_move(20, 18, "page-down"), 19);
+    assert_eq!(list_move(20, 9, "page-up"), 1);
+    assert_eq!(list_move(20, 3, "page-up"), 0);
+    // out of range starts from the first row; no rows, no move
+    assert_eq!(list_move(5, -1, "down"), 1);
+    assert_eq!(list_move(5, 9, "up"), 0);
+    assert_eq!(list_move(0, 3, "down"), 0);
+    assert_eq!(list_move(5, 2, "other"), 2);
+}
+
+#[test]
+fn move_to_asks_the_app_for_the_group_unless_the_entry_is_in_the_bin() {
+    let state = state_with(3, Some(2), Some(2));
+    assert_eq!(
+        only_main(&entry_menu_command(&state, eid(2), Command::MoveEntry)),
+        MainAction::ChooseEntryGroup(eid(2))
+    );
+    assert_eq!(
+        only_main(&command(&state, NONE, Command::MoveEntry)),
+        MainAction::ChooseEntryGroup(eid(2))
+    );
+    let mut bin = state_with(3, Some(2), Some(2));
+    {
+        let main = main_mut(&mut bin);
+        main.detail.as_mut().expect("detail").in_recycle_bin = true;
+    }
+    assert!(command(&bin, NONE, Command::MoveEntry).is_empty());
 }

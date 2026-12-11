@@ -51,10 +51,10 @@ mod generated {
 mod settings_window;
 use generated::{
     AttachmentData, Cmd, CommandFlags, CryptoData, CryptoLabels, CryptoLimitsData, DbLabels,
-    DbSettingsState, DetailData, DialogChoiceData, EditorAttachmentData, EditorFieldData,
-    EditorLabels, EditorState, EditorUrlData, EditorVersionData, EntryMenuItemData, EntryRowData,
-    FieldData, GroupRowData, HistoryData, IconName, IntRange, Labels, MainWindow as WindowUi,
-    PasskeyData, Skin, TotpData, UnlockLabels,
+    DbSettingsState, DetailData, DialogChoiceData, DragBridge, EditorAttachmentData,
+    EditorFieldData, EditorLabels, EditorState, EditorUrlData, EditorVersionData,
+    EntryMenuItemData, EntryRowData, FieldData, GroupRowData, HistoryData, IconName, IntRange,
+    Labels, MainWindow as WindowUi, PasskeyData, Skin, TotpData, UnlockLabels,
 };
 // (the settings window has its own file; its types are used there)
 
@@ -903,6 +903,7 @@ fn entry_row_data(row: EntryRowView, images: &mut Images) -> EntryRowData {
         image: images.of(row.custom),
         expired: row.expired,
         in_bin: row.in_bin,
+        drag_key: row.drag_key.into(),
     }
 }
 
@@ -1053,6 +1054,7 @@ fn entry_menu_icon(icon: views::EntryMenuIcon) -> IconName {
         views::EntryMenuIcon::Restore => IconName::Restore,
         views::EntryMenuIcon::Delete => IconName::Delete,
         views::EntryMenuIcon::Add => IconName::Add,
+        views::EntryMenuIcon::Folder => IconName::Folder,
     }
 }
 
@@ -1835,6 +1837,7 @@ fn sync_dialog(ui: &WindowUi, state: &Snapshot) {
             ui.set_dialog_tone(tone_code(view.tone));
             ui.set_dialog_default(view.default_index);
             ui.set_dialog_cancel(view.cancel_index);
+            ui.set_dialog_list(view.list_count);
             ui.set_dialog_choices(ModelRc::new(VecModel::from(
                 view.choices
                     .iter()
@@ -2115,6 +2118,35 @@ fn connect(ui: &WindowUi, inner: &Rc<Inner>, custom_images: &Rc<CustomImagesMode
         });
     }
     {
+        // drag and drop of an entry onto a group (D145): the markup asks Rust
+        let bridge = ui.global::<DragBridge>();
+        bridge.on_to_transfer(slint::DataTransfer::from);
+        let inner_accepts = Rc::clone(inner);
+        bridge.on_accepts(move |data, position| {
+            let (Ok(payload), Ok(position)) = (data.plain_text(), usize::try_from(position)) else {
+                return false;
+            };
+            inner_accepts
+                .core
+                .borrow()
+                .state()
+                .is_some_and(|state| nav::can_drop(state, payload.as_str(), position))
+        });
+        let inner = Rc::clone(inner);
+        let weak = ui.as_weak();
+        bridge.on_dropped(move |data, position| {
+            let (Some(ui), Ok(payload), Ok(position)) =
+                (weak.upgrade(), data.plain_text(), usize::try_from(position))
+            else {
+                return;
+            };
+            let effects = nav_state(&inner, |state| {
+                nav::drop_entry(state, payload.as_str(), position)
+            });
+            run_effects(&inner, &ui, effects);
+        });
+    }
+    {
         let inner = Rc::clone(inner);
         let weak = ui.as_weak();
         ui.on_group_toggled(move |position| {
@@ -2155,6 +2187,18 @@ fn connect(ui: &WindowUi, inner: &Rc<Inner>, custom_images: &Rc<CustomImagesMode
             if let Some(pane) = nav::pane_of_code(code) {
                 inner.actions.send(Action::Main(MainAction::Focus(pane)));
             }
+        });
+    }
+    {
+        let inner = Rc::clone(inner);
+        ui.on_dialog_list_move(move |direction, current| {
+            let count = inner
+                .core
+                .borrow()
+                .state()
+                .and_then(|state| state.dialogs.last())
+                .map_or(0, |dialog| views::dialog_view(dialog).list_count);
+            nav::list_move(count, current, &direction)
         });
     }
     {
@@ -2913,6 +2957,7 @@ mod tests {
             id: EntryId::from_bytes([n; 16]),
             text: RowText::new(&format!("Entry {n}"), "user", "https://example.test"),
             group_path: Arc::from("Vault"),
+            group: aegis_ui_api::GroupId::from_bytes([0; 16]),
             icon: None,
             expired: false,
             has_totp: false,

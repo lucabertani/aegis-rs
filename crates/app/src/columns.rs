@@ -244,6 +244,7 @@ mod tests {
                 EntryId::from_bytes(bytes)
             },
             text: RowText::new(title, user, url),
+            group: aegis_ui_api::GroupId::from_bytes([0; 16]),
             group_path: Arc::from(group),
             icon: None,
             expired: false,

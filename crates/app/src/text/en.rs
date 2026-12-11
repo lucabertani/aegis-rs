@@ -85,6 +85,7 @@ pub(super) fn label(key: TextKey) -> &'static str {
         MainEditEntry => "Edit entry",
         MainDeleteEntry => "Delete entry",
         MainMoveEntry => "Move entry",
+        MainMoveEntryTo => "Move to…",
         MainNewGroup => "New group",
         MainRenameGroup => "Rename group",
         MainDeleteGroup => "Delete group",
@@ -546,6 +547,9 @@ pub(super) fn msg(msg: &Msg) -> String {
         }
         ButtonRemovePasskey => "Remove".into(),
         PasskeyRemoved => "Passkey removed.".into(),
+        MoveEntryTitle => "Move entry".into(),
+        MoveEntryText(title) => format!("Choose the group “{title}” will be moved to."),
+        NoGroupToMoveTo => "There is no other group to move the entry to.".into(),
         DeleteToBinTitle => "Move to the recycle bin".into(),
         DeleteEntryToBinText(title) => {
             format!("“{title}” will be moved to the recycle bin. You can restore it from there.")

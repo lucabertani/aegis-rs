@@ -124,6 +124,8 @@ export struct EntryRowData {
     image: image,
     expired: bool,
     in-bin: bool,
+    // the payload a drag of this row carries; empty: the row cannot be dragged (D145)
+    drag-key: string,
 }
 
 // One row of the entry list's right-click context menu (or a separator when `separator` is true).
