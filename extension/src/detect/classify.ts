@@ -119,6 +119,8 @@ interface Info {
   desc: Tokenized;
   own: Tokenized;
   nameId: Tokenized;
+  /** The `name` attribute alone: the key the server receives. */
+  submitName: Tokenized;
   /** `desc` and `own` without "codice" where it names an identifier ("Codice utente"): for the code-field checks. */
   codeDesc: Tokenized;
   codeOwn: Tokenized;
@@ -279,6 +281,7 @@ function inspectVisible(el: HTMLInputElement, order: number, known: WeakSet<Elem
     desc,
     own,
     nameId: nameIdTok,
+    submitName: tokenizeSegments(describeParts(el, ["name"])),
     codeDesc: withoutUserCodes(desc),
     codeOwn: withoutUserCodes(own),
   };
@@ -293,10 +296,14 @@ function isNewPasswordField(i: Info): boolean {
  * The page's own code calls the field a username: `autocomplete=username`, or a username word in its
  * `name` / `id` with no word of other data there. Such a field is not excluded by other data mentioned
  * only in its placeholder or label, as in the ADFS page whose placeholder reads "Username (n.surname)".
+ * The `name` attribute, the key the server receives, wins over the `id`: the Reply OWL portal sends its
+ * username as `name="username"` from a field with `id="nome"` ("first name" in Italian).
  */
 function namedUsername(i: Info): boolean {
   if (i.auto.includes("username")) return true;
-  return hasTokenized(i.nameId, USERNAME_STRONG) && !hasOtherData(i.nameId, i.type === "email");
+  const isEmail = i.type === "email";
+  if (hasTokenized(i.submitName, USERNAME_STRONG) && !hasOtherData(i.submitName, isEmail)) return true;
+  return hasTokenized(i.nameId, USERNAME_STRONG) && !hasOtherData(i.nameId, isEmail);
 }
 
 /**

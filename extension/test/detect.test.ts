@@ -273,6 +273,17 @@ test("RelaxBanking sign-in: \"Codice utente o nickname\" is the username, not a 
   d.stop();
 });
 
+test("Reply OWL sign-in: name=username is the username although its id is \"nome\"", async () => {
+  const { doc } = await open("owl-reply-login.html");
+  const d = detect(doc);
+  assert.equal(d.groups().length, 1);
+  const g = d.groups()[0]!;
+  assert.equal(g.step, "single");
+  assert.equal(g.username?.id, "nome");
+  assert.equal(g.password?.id, "pass");
+  d.stop();
+});
+
 test("\"codice\" naming an identifier does not hide a username; a real code field stays a code field", () => {
   const cases: [string, string | null][] = [
     // Label with "codice" + an identifier noun, no autocomplete: still the username.
