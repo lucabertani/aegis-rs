@@ -81,6 +81,7 @@ pub mod icons;
 mod model;
 mod nav;
 mod passkey;
+mod placement;
 mod quick;
 mod settings;
 mod shell;

@@ -40,7 +40,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use aegis_ui_api::{
     Action, ActionSink, AppAction, ChoiceId, ChoiceRole, Dialog, EntryId, EntryRow, Frontend,
     Lifecycle, MainAction, Mirror, Notice, RevealTarget, RowView, SecretText, Snapshot, Surface,
-    TotpOwner, Transient, UiUpdate, UnlockAction, UpdateSink,
+    TotpOwner, Transient, UiUpdate, UnlockAction, UpdateSink, WindowGeometry,
 };
 
 mod recorder;
@@ -381,6 +381,11 @@ impl NullUi {
     /// [`AppAction::WindowActivated`]: the main window is in front again (D79/262).
     pub fn window_activated(&self) {
         self.send_action(Action::App(AppAction::WindowActivated));
+    }
+
+    /// [`AppAction::WindowPlaced`]: the user resized the main window (D147).
+    pub fn window_placed(&self, window: WindowGeometry) {
+        self.send_action(Action::App(AppAction::WindowPlaced(window)));
     }
 
     /// [`AppAction::Lock`].

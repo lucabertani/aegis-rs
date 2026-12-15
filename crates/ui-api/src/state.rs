@@ -7,7 +7,7 @@ use crate::{
     AboutScreen, Appearance, Catalog, ColumnWidths, DatabaseHeader, DatabaseSettings, Dialog,
     EntryDetail, EntryEditor, EntryId, EntryList, FieldId, GroupId, GroupTree, IconTable,
     MainWindow, Notice, Pane, PasskeyPrompt, QuickSearch, RowOrder, SecretText, SettingsWindow,
-    UnlockScreen, VersionId,
+    UnlockScreen, VersionId, WindowGeometry,
 };
 
 /// Whether a database is unlocked.
@@ -56,6 +56,9 @@ pub struct Snapshot {
     pub catalog: Arc<Catalog>,
     /// Theme and language.
     pub appearance: Appearance,
+    /// Size of the main window the user chose (D147); `None` until they change it. The GUI reads
+    /// it when it builds the window and does not resize a window that is open.
+    pub window: Option<WindowGeometry>,
     /// Locked or unlocked.
     pub lifecycle: Lifecycle,
     /// Custom icons of the open database (empty when locked).
@@ -88,6 +91,7 @@ impl Snapshot {
         Self {
             catalog,
             appearance,
+            window: None,
             lifecycle,
             icons: IconTable::default(),
             unlock: None,
@@ -124,6 +128,7 @@ impl Snapshot {
         match update {
             StateUpdate::Catalog(catalog) => self.catalog = catalog,
             StateUpdate::Appearance(appearance) => self.appearance = appearance,
+            StateUpdate::Window(window) => self.window = window,
             StateUpdate::Lifecycle(lifecycle) => self.lifecycle = lifecycle,
             StateUpdate::Icons(icons) => self.icons = icons,
             StateUpdate::Unlock(unlock) => self.unlock = unlock,
@@ -247,6 +252,9 @@ pub enum StateUpdate {
     Columns(ColumnWidths),
     /// The width of the groups pane changed (D144).
     GroupsWidth(u16),
+    /// The remembered size of the main window changed (D147). Nothing to draw: the window already
+    /// has it.
+    Window(Option<WindowGeometry>),
     /// Selection changed.
     SelectedEntry(Option<EntryId>),
     /// Detail pane changed.

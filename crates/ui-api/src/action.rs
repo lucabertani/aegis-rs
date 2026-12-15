@@ -8,7 +8,7 @@ use crate::{
     AttachmentId, ChoiceId, CivilDateTime, Column, ColumnWidths, Credential, CryptoForm,
     CustomIconId, Delivery, DialogId, EntryId, FieldId, GeneratorOptions, GroupId, IconRef,
     KeyChord, KeyFileChoice, Language, Pane, PasskeyId, QuickCommand, RevealTarget, SecretText,
-    Surface, Theme, TotpOwner, TotpParams, UrlId, VersionId,
+    Surface, Theme, TotpOwner, TotpParams, UrlId, VersionId, WindowGeometry,
 };
 
 /// Everything a GUI can ask of the app.
@@ -67,6 +67,9 @@ pub enum AppAction {
     /// had the focus). The app then checks whether the database file changed on disk (D79/262).
     /// Not a command (D80/269): it does not remove a notice that stays.
     WindowActivated,
+    /// The user moved, resized, maximized or restored the main window (D147, D148). Sent when it
+    /// has settled, not at every pixel. Not a command, like [`WindowActivated`](Self::WindowActivated).
+    WindowPlaced(WindowGeometry),
     /// Lock the database.
     Lock,
     /// Save the database.

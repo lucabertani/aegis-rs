@@ -90,12 +90,16 @@ pub enum Timer {
 /// commanded nothing), the keyboard
 /// focus moving to another pane, the GUI starting or stopping to watch a TOTP code (the
 /// window does that by itself) and the GUI telling the room of the entry list (it does that when
-/// the window changes size).
+/// the window changes size), and the new size of the window itself (D147).
 fn is_command(action: &Action) -> bool {
     !matches!(
         action,
-        Action::App(AppAction::Ready | AppAction::Activity | AppAction::WindowActivated)
-            | Action::Main(MainAction::Focus(_) | MainAction::SetColumnSpace(_))
+        Action::App(
+            AppAction::Ready
+                | AppAction::Activity
+                | AppAction::WindowActivated
+                | AppAction::WindowPlaced(_)
+        ) | Action::Main(MainAction::Focus(_) | MainAction::SetColumnSpace(_))
             | Action::WatchTotp(_)
     )
 }
@@ -394,6 +398,7 @@ impl App {
             },
             lifecycle,
         );
+        snapshot.window = self.persist.window;
         let ctx = Ctx::new(self.texts, &*self.services.clock);
         if let Some(db) = &self.db {
             snapshot.icons = db.icons();
@@ -640,6 +645,11 @@ impl App {
             AppAction::Activity => {}
             // the window is in front again: quick check now, async full confirmation in background (D79/262)
             AppAction::WindowActivated => self.check_disk_on_activate(),
+            AppAction::WindowPlaced(window) => {
+                if self.set_user_window(window) {
+                    self.push_global(StateUpdate::Window(self.persist.window));
+                }
+            }
             AppAction::Lock => self.request_leave(Leaving::Lock),
             AppAction::Save => self.explicit_save(),
             AppAction::OpenSettings => {

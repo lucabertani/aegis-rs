@@ -41,6 +41,76 @@ impl MainWindow {
     pub const GROUPS_WIDTH_MAX: u16 = 1200;
 }
 
+/// Size of the main window, in logical pixels without the frame, its position, and whether it is
+/// maximized (D147, D148). When it is maximized the size and the position are the ones it goes
+/// back to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct WindowGeometry {
+    /// Width when not maximized.
+    pub width: u16,
+    /// Height when not maximized.
+    pub height: u16,
+    /// Where the window is; `None` when it is not known: the system decides.
+    pub position: Option<WindowPosition>,
+    /// The window fills the screen.
+    pub maximized: bool,
+}
+
+/// The top left corner of the frame of the main window, in physical pixels of the whole desktop
+/// (D148): screens may have different scales, and a screen on the left or above the main one has
+/// negative coordinates.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct WindowPosition {
+    /// Horizontal.
+    pub x: i32,
+    /// Vertical.
+    pub y: i32,
+}
+
+impl WindowPosition {
+    /// Farthest coordinate accepted, on both sides of zero. Windows puts a minimised window
+    /// beyond it.
+    pub const MAX: i32 = 31_000;
+
+    /// Whether both coordinates are within the limits.
+    pub fn is_valid(self) -> bool {
+        let limits = -Self::MAX..=Self::MAX;
+        limits.contains(&self.x) && limits.contains(&self.y)
+    }
+}
+
+impl WindowGeometry {
+    /// Narrowest window.
+    pub const WIDTH_MIN: u16 = 760;
+    /// Lowest window.
+    pub const HEIGHT_MIN: u16 = 440;
+    /// Largest width or height the app accepts.
+    pub const SIDE_MAX: u16 = 16_384;
+
+    /// The same geometry with the size within the limits, and without a position out of them.
+    #[must_use]
+    pub fn clamped(self) -> Self {
+        Self {
+            width: self.width.clamp(Self::WIDTH_MIN, Self::SIDE_MAX),
+            height: self.height.clamp(Self::HEIGHT_MIN, Self::SIDE_MAX),
+            position: self.position.filter(|p| p.is_valid()),
+            maximized: self.maximized,
+        }
+    }
+}
+
+impl Default for WindowGeometry {
+    /// The window of a user who never resized it.
+    fn default() -> Self {
+        Self {
+            width: 960,
+            height: 620,
+            position: None,
+            maximized: false,
+        }
+    }
+}
+
 /// A column of the entry list.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Column {

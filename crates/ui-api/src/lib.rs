@@ -123,6 +123,7 @@ pub use list::{EntryRow, RowOrder, RowTable, RowText, RowView};
 pub use main_window::{
     AttachmentRow, Column, ColumnWidths, DatabaseHeader, EntryDetail, EntryList, FieldRow,
     GroupNode, GroupTree, HistoryRow, MainWindow, Pane, PasskeyRow, TotpStatus, UrlRow,
+    WindowGeometry, WindowPosition,
 };
 pub use passkey_prompt::{PasskeyOperation, PasskeyPrompt};
 pub use port::{ActionSink, Frontend, UpdateSink};

@@ -18,9 +18,12 @@ use std::time::{Duration, Instant};
 use aegis_ui_api::{
     Action, ActionSink, AppAction, AttachmentId, Catalog, CustomIconId, EditorTarget, EntryEditor,
     EntryId, FieldId, Frontend, IconTable, MainAction, RowView, Snapshot, Surface, TextKey,
-    TotpOwner, UiUpdate, UnlockScreen, UpdateSink, UrlId, VersionId,
+    TotpOwner, UiUpdate, UnlockScreen, UpdateSink, UrlId, VersionId, WindowGeometry,
+    WindowPosition,
 };
+use slint::winit_030::winit::dpi::{LogicalSize, PhysicalPosition};
 use slint::winit_030::winit::event::WindowEvent;
+use slint::winit_030::winit::monitor::MonitorHandle;
 use slint::winit_030::winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use slint::winit_030::{EventResult, WinitWindowAccessor};
 use slint::{
@@ -34,6 +37,7 @@ use crate::editor::{self, EditBox, Event as EditorEvent, RowState};
 use crate::icons;
 use crate::model::{Core, Dirty, Outcome, View};
 use crate::nav::{self, Command, Effect, NameFor};
+use crate::placement::{self, Area, Placement, Seen};
 use crate::signals::Signals;
 use crate::unlock::{self, Event as UnlockEvent, Face, Field};
 use crate::views::{self, DetailView, EntryRowView, PasswordView, Revealed, Tone};
@@ -430,6 +434,69 @@ struct WindowState {
     custom_images: Rc<CustomImagesModel>,
     /// Counts the times the unlock screen is asked to take the keyboard.
     focus_token: Cell<i32>,
+    /// The size the user gives the window (D147).
+    size: Rc<SizeWatch>,
+}
+
+/// The place of a screen on the desktop, in physical pixels divided by `scale`.
+fn screen_area(monitor: &MonitorHandle, scale: f64) -> Area {
+    let origin = monitor.position();
+    let size = monitor.size();
+    Area {
+        x: f64::from(origin.x) / scale,
+        y: f64::from(origin.y) / scale,
+        width: f64::from(size.width) / scale,
+        height: f64::from(size.height) / scale,
+    }
+}
+
+/// Tells the app the size and position the user gave the main window, once settled (D147, D148).
+struct SizeWatch {
+    placement: RefCell<Placement>,
+    timer: slint::Timer,
+    actions: Arc<dyn ActionSink>,
+}
+
+impl SizeWatch {
+    /// The native window has a new size or position.
+    fn changed(self: &Rc<Self>, window: &slint::Window) {
+        let seen = window.with_winit_window(|w| {
+            let scale = w.scale_factor();
+            let size = w.inner_size().to_logical::<f64>(scale);
+            let position = w.outer_position().ok()?;
+            Some(Seen {
+                size: (size.width, size.height),
+                position: WindowPosition {
+                    x: position.x,
+                    y: position.y,
+                },
+                maximized: w.is_maximized(),
+                screen: w.current_monitor().map(|m| screen_area(&m, 1.0)),
+                scale,
+            })
+        });
+        let Some(seen) = seen.flatten() else {
+            return;
+        };
+        if self.placement.borrow_mut().changed(seen) {
+            let weak = Rc::downgrade(self);
+            self.timer
+                .start(slint::TimerMode::SingleShot, placement::SETTLE, move || {
+                    if let Some(watch) = weak.upgrade() {
+                        watch.flush();
+                    }
+                });
+        }
+    }
+
+    /// Tells the app now what is still settling: the window is about to go.
+    fn flush(&self) {
+        let settled = self.placement.borrow_mut().settled();
+        if let Some(window) = settled {
+            self.actions
+                .send(Action::App(AppAction::WindowPlaced(window)));
+        }
+    }
 }
 
 /// The Slint [`Frontend`]: draws what [`Core`] says and forwards what the user does.
@@ -548,8 +615,25 @@ impl SlintFrontend {
                     .collect::<Vec<_>>(),
             )));
         }
+        let saved = self.inner.core.borrow().state().and_then(|s| s.window);
+        if let Some(saved) = saved {
+            ui.window().set_size(slint::LogicalSize::new(
+                f32::from(saved.width),
+                f32::from(saved.height),
+            ));
+            if let Some(at) = saved.position {
+                ui.window()
+                    .set_position(slint::PhysicalPosition::new(at.x, at.y));
+            }
+        }
+        let size = Rc::new(SizeWatch {
+            placement: RefCell::new(Placement::new(saved)),
+            timer: slint::Timer::default(),
+            actions: Arc::clone(&self.inner.actions),
+        });
         let state = WindowState {
             ui,
+            size: Rc::clone(&size),
             shown: view,
             surface: Rc::clone(&surface),
             entries,
@@ -578,13 +662,15 @@ impl SlintFrontend {
         {
             let actions = Arc::clone(&self.inner.actions);
             let surface = Rc::clone(&surface);
+            let size = Rc::clone(&size);
             state.ui.window().on_close_requested(move || {
+                size.flush();
                 actions.send(Action::App(AppAction::CloseRequested(surface.get())));
                 // the app decides: go to the tray (a release destroys the window) or quit
                 CloseRequestResponse::KeepWindowShown
             });
         }
-        watch_window_events(&state.ui, &self.inner.actions);
+        watch_window_events(&state.ui, &self.inner.actions, &size);
         if state.ui.show().is_err() {
             return icons_changed;
         }
@@ -614,6 +700,7 @@ impl SlintFrontend {
             ask_unlock_focus(&state);
         }
         finish_native_window(&state.ui, self.icon.clone(), Arc::clone(&self.shared));
+        place_window(state.ui.as_weak(), size, saved, 0);
         self.window = Some(state);
         icons_changed
     }
@@ -623,6 +710,7 @@ impl SlintFrontend {
     fn destroy_window(&mut self) {
         self.shared.window.store(0, Ordering::Release);
         if let Some(window) = self.window.take() {
+            window.size.flush();
             let _ = window.ui.hide();
         }
         self.release_images_if_idle();
@@ -2798,6 +2886,74 @@ fn try_finish(
     }
 }
 
+/// Once the native window is there (as in [`try_finish`]), gives a window the user has sized or
+/// moved its place (D147, D148): the remembered one, reduced or moved when the screens cannot show
+/// it, then maximized if it was. From then on a new size or position is the user's. Without a
+/// remembered place the window stays as it opened.
+fn place_window(
+    weak: slint::Weak<WindowUi>,
+    size: Rc<SizeWatch>,
+    saved: Option<WindowGeometry>,
+    attempt: u32,
+) {
+    let Some(ui) = weak.upgrade() else {
+        return;
+    };
+    let measured = ui.window().with_winit_window(|window| {
+        let scale = window.scale_factor();
+        let inner = window.inner_size().to_logical::<f64>(scale);
+        let at = window.outer_position().unwrap_or_default();
+        let opened = (
+            (inner.width, inner.height),
+            WindowPosition { x: at.x, y: at.y },
+        );
+        let (Some(saved), Some(monitor)) = (saved, window.current_monitor()) else {
+            return opened;
+        };
+        let outer = window.outer_size().to_logical::<f64>(scale);
+        let wanted = (f64::from(saved.width), f64::from(saved.height));
+        let corner = saved.position.unwrap_or(opened.1);
+        let screens: Vec<Area> = window
+            .available_monitors()
+            .map(|monitor| screen_area(&monitor, scale))
+            .collect();
+        let to = placement::place(
+            Area {
+                x: f64::from(corner.x) / scale,
+                y: f64::from(corner.y) / scale,
+                width: wanted.0 + outer.width - inner.width,
+                height: wanted.1 + outer.height - inner.height,
+            },
+            wanted,
+            saved.position.is_some(),
+            screen_area(&monitor, scale),
+            &screens,
+        );
+        let position = WindowPosition {
+            x: placement::pixel(to.x * scale),
+            y: placement::pixel(to.y * scale),
+        };
+        if position != opened.1 {
+            window.set_outer_position(PhysicalPosition::new(position.x, position.y));
+        }
+        if (to.width - inner.width).abs() > 1.0 || (to.height - inner.height).abs() > 1.0 {
+            let _ = window.request_inner_size(LogicalSize::new(to.width, to.height));
+        }
+        ((to.width, to.height), position)
+    });
+    if let Some((opened, position)) = measured {
+        size.placement.borrow_mut().opened(opened, position);
+        if saved.is_some_and(|saved| saved.maximized) {
+            ui.window().set_maximized(true);
+        }
+    } else if attempt < 100 {
+        drop(ui);
+        slint::Timer::single_shot(Duration::from_millis(10), move || {
+            place_window(weak, size, saved, attempt + 1);
+        });
+    }
+}
+
 fn set_native_icon(window: &slint::winit_030::winit::window::Window, icon: &WindowIcon) {
     use slint::winit_030::winit::window::Icon;
     let Ok(native) = Icon::from_rgba(icon.rgba().to_vec(), icon.width(), icon.height()) else {
@@ -2830,18 +2986,28 @@ fn force_full_repaint(ui: &slint::Weak<WindowUi>) {
 /// Watches the native events the markup does not expose: the window being minimised, the user
 /// being active, and the window coming back to the front. What each means for the app is decided
 /// in `signals.rs`.
-pub(crate) fn watch_window_events(ui: &WindowUi, actions: &Arc<dyn ActionSink>) {
+fn watch_window_events(ui: &WindowUi, actions: &Arc<dyn ActionSink>, size: &Rc<SizeWatch>) {
     let actions = Arc::clone(actions);
+    let watch = Rc::clone(size);
     let signals = RefCell::new(Signals::default());
     let weak = ui.as_weak();
-    ui.window().on_winit_window_event(move |_, event| {
+    ui.window().on_winit_window_event(move |window, event| {
         let action = match event {
             WindowEvent::Resized(size) => {
+                watch.changed(window);
                 let (action, restored) = signals.borrow_mut().resized_from(size.width, size.height);
                 if restored {
                     force_full_repaint(&weak);
                 }
+                if action.is_some() {
+                    // minimised: the app may release the window
+                    watch.flush();
+                }
                 action
+            }
+            WindowEvent::Moved(_) => {
+                watch.changed(window);
+                None
             }
             WindowEvent::Focused(focused) => signals.borrow().focus_changed(*focused),
             // a key, a click, a scroll or a move of the mouse is activity and nothing else

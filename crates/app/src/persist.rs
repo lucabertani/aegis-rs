@@ -18,6 +18,9 @@
 //! | `language` | `it` or `en`; written only once the user has chosen a language |
 //! | `last_database`, `last_key_file` | a path in double quotes, see [`quote`] |
 //! | `groups_width` | width in pixels of the groups pane, from 140 to 1200 (D144); written only once the user has dragged its border, absent: 200; a double click on the border removes it |
+//! | `window_width`, `window_height` | size of the main window in logical pixels without the frame, from 760 x 440 to 16384 (D147); written only once the user has resized or maximized the window; absent: 960 and 620 |
+//! | `window_x`, `window_y` | top left corner of the main window in physical pixels of the desktop, from -31000 to 31000 (D148); written with the size, once the position is known |
+//! | `window_maximized` | `true` or `false` (D147); written with the two above |
 //! | `column_title`, `column_username`, `column_third`, `column_group` | width in pixels of a column of the entry list, from 40 to 1200 (`column_third` is the URL column, `column_group` the third column while a search shows the group, D139/915); written only once the user has dragged a column border (D136), absent: the app fits the column to the content; "Automatic widths" removes them |
 //!
 //! A path is written between double quotes with `\\`, `\"`, `\n`, `\r`, `\t` and `\u{hex}` as the
@@ -50,6 +53,7 @@
 
 use aegis_ui_api::{
     ColumnWidths, Key, KeyChord, Language, MainWindow, Modifiers, NoticeKind, SettingChange, Theme,
+    WindowGeometry, WindowPosition,
 };
 
 use crate::App;
@@ -86,6 +90,8 @@ pub(crate) struct Loaded {
     pub columns: UserColumns,
     /// The width of the groups pane the user chose (D144), when there is one.
     pub groups_width: Option<u16>,
+    /// The size of the main window the user chose (D147), when there is one.
+    pub window: Option<WindowGeometry>,
     /// Lines with keys this version does not know, as found.
     pub extra: Vec<(String, String)>,
     /// The format version found (at least 1).
@@ -109,6 +115,7 @@ impl Loaded {
             custody_warning_due: false,
             columns: UserColumns::default(),
             groups_width: None,
+            window: None,
             extra: Vec::new(),
             version: FORMAT_VERSION,
             damaged: false,
@@ -142,6 +149,8 @@ pub(crate) struct Persist {
     pub columns: UserColumns,
     /// The width of the groups pane the user chose (D144); written only when set.
     pub groups_width: Option<u16>,
+    /// The size of the main window the user chose (D147), when there is one.
+    pub window: Option<WindowGeometry>,
     extra: Vec<(String, String)>,
     version: u32,
     /// The file must be written at the next pump.
@@ -160,6 +169,7 @@ impl Persist {
             custody_warning_due: loaded.custody_warning_due,
             columns: loaded.columns,
             groups_width: loaded.groups_width,
+            window: loaded.window,
             extra: loaded.extra.clone(),
             version: loaded.version,
             dirty: false,
@@ -294,6 +304,47 @@ fn read_entry(loaded: &mut Loaded, key: &str, value: &str) -> bool {
             loaded.groups_width = Some(width);
             true
         }
+        "window_width" => {
+            let Some(width) = window_side(value, WindowGeometry::WIDTH_MIN) else {
+                return false;
+            };
+            loaded.window.get_or_insert_default().width = width;
+            true
+        }
+        "window_height" => {
+            let Some(height) = window_side(value, WindowGeometry::HEIGHT_MIN) else {
+                return false;
+            };
+            loaded.window.get_or_insert_default().height = height;
+            true
+        }
+        "window_x" | "window_y" => {
+            let Some(at) = value
+                .parse::<i32>()
+                .ok()
+                .filter(|at| (-WindowPosition::MAX..=WindowPosition::MAX).contains(at))
+            else {
+                return false;
+            };
+            let position = loaded
+                .window
+                .get_or_insert_default()
+                .position
+                .get_or_insert(WindowPosition { x: 0, y: 0 });
+            if key.eq_ignore_ascii_case("window_x") {
+                position.x = at;
+            } else {
+                position.y = at;
+            }
+            true
+        }
+        "window_maximized" => {
+            let Some(maximized) = boolean(value) else {
+                return false;
+            };
+            loaded.window.get_or_insert_default().maximized = maximized;
+            true
+        }
         "last_database" => {
             loaded.last_database = unquote(value);
             loaded.last_database.is_some()
@@ -408,6 +459,15 @@ pub(crate) fn render(settings: &Settings, state: &Persist) -> String {
     if let Some(width) = state.groups_width {
         line("groups_width", &width.to_string());
     }
+    if let Some(window) = state.window {
+        line("window_width", &window.width.to_string());
+        line("window_height", &window.height.to_string());
+        if let Some(position) = window.position {
+            line("window_x", &position.x.to_string());
+            line("window_y", &position.y.to_string());
+        }
+        line("window_maximized", bool_text(window.maximized));
+    }
     if let Some(path) = &state.last_database {
         line("last_database", &quote(path));
     }
@@ -421,6 +481,13 @@ pub(crate) fn render(settings: &Settings, state: &Persist) -> String {
         }
     }
     out
+}
+
+/// A width or height of the main window, from `min` to the largest accepted (D147).
+fn window_side(value: &str, min: u16) -> Option<u16> {
+    number(value)
+        .and_then(|n| u16::try_from(n).ok())
+        .filter(|side| (min..=WindowGeometry::SIDE_MAX).contains(side))
 }
 
 fn bool_text(on: bool) -> &'static str {
@@ -625,6 +692,18 @@ impl App {
             return false;
         }
         self.persist.groups_width = width;
+        self.persist.dirty = true;
+        true
+    }
+
+    /// Replaces the size and position of the main window the user chose (D147, D148), brought within the limits: it
+    /// is kept and written. Returns whether it changed.
+    pub(crate) fn set_user_window(&mut self, window: WindowGeometry) -> bool {
+        let window = Some(window.clamped());
+        if self.persist.window == window {
+            return false;
+        }
+        self.persist.window = window;
         self.persist.dirty = true;
         true
     }

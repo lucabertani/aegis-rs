@@ -243,7 +243,9 @@ impl Dirty {
                 ..Self::default()
             },
             // the keyboard focus is the GUI's to move; the app only remembers it
+            // the size comes from the window itself: it already has it (D147)
             StateUpdate::Focus(_)
+            | StateUpdate::Window(_)
             | StateUpdate::QuickSearch(_)
             | StateUpdate::PasskeyPrompt(_)
             | StateUpdate::QuickSearchResults { .. } => Self::default(),
