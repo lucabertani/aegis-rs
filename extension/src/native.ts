@@ -35,6 +35,8 @@ export interface ConnectOptions {
   storage: PairingStorage;
   /** `firefox`, `chrome` or `edge`: goes in `hello`. */
   browser: string;
+  /** Browser version (e.g. `136.0`), optional: goes in `hello`. */
+  browserVersion?: string;
   /** Extension version: goes in `hello`. */
   extension: string;
   /** Name shown in the app's approval dialog (`Firefox`). */
@@ -212,7 +214,12 @@ export class Connection {
       live.closeReason = reason;
       if (live.connection) live.connection.#end(reason);
     });
-    const { session, hello } = ClientSession.create({ browser: options.browser, extension: options.extension, nonce: options.nonce });
+    const { session, hello } = ClientSession.create({
+      browser: options.browser,
+      browserVersion: options.browserVersion,
+      extension: options.extension,
+      nonce: options.nonce,
+    });
     try {
       port.postMessage(hello);
       session.onWelcome(await inbox.next(handshakeMs));

@@ -14,6 +14,13 @@ import { NumberField } from "fields.slint";
 import { Switch, ComboBox } from "choices.slint";
 import { Label, SecondaryLabel, SectionHeader, Separator } from "text.slint";
 
+export struct BrowserRow {
+    id: string,
+    name: string,
+    version: string,
+    added-at: string,
+}
+
 export struct SettingsLabels {
     title: string,
     start-at-login: string,
@@ -41,6 +48,12 @@ export struct SettingsLabels {
     section-security: string,
     section-database: string,
     section-appearance: string,
+    section-browsers: string,
+    browsers-empty: string,
+    browser-col-name: string,
+    browser-col-version: string,
+    browser-col-added: string,
+    browser-remove: string,
     about: string,
     close: string,
     cancel: string,
@@ -89,6 +102,8 @@ export global SettingsState {
     in property <bool> key-rejected: false;
     // why the last change was refused, translated
     in property <string> error;
+    // approved browsers, ordered by date added
+    in property <[BrowserRow]> approved-browsers;
     // changes when the keyboard must go back to the first box (the window opened)
     in property <int> refocus: 0;
     // changes when the keyboard must go back to the "About" button (the About screen closed)
@@ -110,6 +125,7 @@ export global SettingsState {
     callback close();
     callback open-about();
     callback about-close();
+    callback remove-browser(string);
 }
 
 // A line of the window: the label on the left, what it sets on the right.
@@ -452,6 +468,111 @@ export component SettingsScreen inherits Rectangle {
                             changed has-focus => {
                                 if self.has-focus {
                                     root.reveal(self.absolute-position.y, self.height);
+                                }
+                            }
+                        }
+                    }
+
+                    Rectangle {
+                        height: Skin.space-m;
+                    }
+                    SectionHeader {
+                        text: SettingsState.t.section-browsers;
+                    }
+                    if SettingsState.approved-browsers.length == 0: Hint {
+                        text: SettingsState.t.browsers-empty;
+                    }
+                    if SettingsState.approved-browsers.length > 0: Rectangle {
+                        background: Skin.panel;
+                        border-width: Skin.border-width;
+                        border-color: Skin.border;
+                        border-radius: Skin.radius;
+                        clip: true;
+                        VerticalLayout {
+                            Rectangle {
+                                height: 30px;
+                                background: Skin.raised;
+                                HorizontalLayout {
+                                    padding-left: Skin.space-m;
+                                    padding-right: Skin.space-m;
+                                    spacing: Skin.space-m;
+                                    Text {
+                                        horizontal-stretch: 1;
+                                        text: SettingsState.t.browser-col-name;
+                                        color: Skin.text-secondary;
+                                        font-size: Skin.font-size-small;
+                                        font-weight: 600;
+                                        vertical-alignment: center;
+                                        overflow: elide;
+                                    }
+                                    Text {
+                                        width: 130px;
+                                        text: SettingsState.t.browser-col-version;
+                                        color: Skin.text-secondary;
+                                        font-size: Skin.font-size-small;
+                                        font-weight: 600;
+                                        vertical-alignment: center;
+                                        overflow: elide;
+                                    }
+                                    Text {
+                                        width: 140px;
+                                        text: SettingsState.t.browser-col-added;
+                                        color: Skin.text-secondary;
+                                        font-size: Skin.font-size-small;
+                                        font-weight: 600;
+                                        vertical-alignment: center;
+                                        overflow: elide;
+                                    }
+                                    Rectangle {
+                                        width: 88px;
+                                    }
+                                }
+                            }
+                            for row in SettingsState.approved-browsers: VerticalLayout {
+                                Separator { }
+                                HorizontalLayout {
+                                    padding-left: Skin.space-m;
+                                    padding-right: Skin.space-m;
+                                    padding-top: Skin.space-s;
+                                    padding-bottom: Skin.space-s;
+                                    spacing: Skin.space-m;
+                                    Text {
+                                        horizontal-stretch: 1;
+                                        text: row.name;
+                                        color: Skin.text;
+                                        font-size: Skin.font-size;
+                                        vertical-alignment: center;
+                                        overflow: elide;
+                                    }
+                                    Text {
+                                        width: 130px;
+                                        text: row.version;
+                                        color: Skin.text-secondary;
+                                        font-size: Skin.font-size;
+                                        vertical-alignment: center;
+                                        overflow: elide;
+                                    }
+                                    Text {
+                                        width: 140px;
+                                        text: row.added-at;
+                                        color: Skin.text-secondary;
+                                        font-size: Skin.font-size;
+                                        vertical-alignment: center;
+                                        overflow: elide;
+                                    }
+                                    Button {
+                                        width: 88px;
+                                        kind: ButtonKind.danger;
+                                        text: SettingsState.t.browser-remove;
+                                        clicked => {
+                                            SettingsState.remove-browser(row.id);
+                                        }
+                                        changed has-focus => {
+                                            if self.has-focus {
+                                                root.reveal(self.absolute-position.y, self.height);
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }

@@ -59,7 +59,7 @@ export class RemoteError extends Error {
 }
 
 export type Envelope =
-  | { type: "hello"; versions: number[]; browser: string; extension: string; nonce: Bytes }
+  | { type: "hello"; versions: number[]; browser: string; browser_version?: string; extension: string; nonce: Bytes }
   | { type: "welcome"; app: string; nonce: Bytes }
   | { type: "associate"; key: Bytes; name: string }
   | { type: "associated"; id: Bytes }
@@ -72,8 +72,13 @@ export type Envelope =
 export function encodeEnvelope(env: Envelope, version: number): Record<string, unknown> {
   const ty = env.type;
   switch (env.type) {
-    case "hello":
-      return { type: ty, versions: env.versions, browser: env.browser, extension: env.extension, nonce: toBase64(env.nonce) };
+    case "hello": {
+      const out: Record<string, unknown> = { type: ty, versions: env.versions, browser: env.browser };
+      if (env.browser_version) out.browser_version = env.browser_version;
+      out.extension = env.extension;
+      out.nonce = toBase64(env.nonce);
+      return out;
+    }
     case "welcome":
       return { type: ty, v: version, app: env.app, nonce: toBase64(env.nonce) };
     case "associate":
@@ -143,10 +148,15 @@ export function decodeEnvelope(raw: unknown): { v: number | null; env: Envelope 
   const type = raw.type;
   if (typeof type !== "string") throw malformed("type");
   if (type === "hello") {
-    return {
-      v: null,
-      env: { type, versions: versions(raw), browser: label(raw, "browser"), extension: label(raw, "extension"), nonce: bytes(raw, "nonce", NONCE_LEN) },
+    const env: Envelope = {
+      type,
+      versions: versions(raw),
+      browser: label(raw, "browser"),
+      extension: label(raw, "extension"),
+      nonce: bytes(raw, "nonce", NONCE_LEN),
     };
+    if (raw.browser_version !== undefined) env.browser_version = label(raw, "browser_version");
+    return { v: null, env };
   }
   const v = uint(raw.v, "v");
   if (v > 0xffff_ffff) throw malformed("v");

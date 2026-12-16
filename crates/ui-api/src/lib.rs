@@ -129,7 +129,9 @@ pub use passkey_prompt::{PasskeyOperation, PasskeyPrompt};
 pub use port::{ActionSink, Frontend, UpdateSink};
 pub use quick_search::{QuickBinding, QuickCommand, QuickSearch};
 pub use secret::{SecretState, SecretText};
-pub use settings::{AboutScreen, DatabaseSettings, SettingsValues, SettingsWindow};
+pub use settings::{
+    AboutScreen, ApprovedBrowser, DatabaseSettings, SettingsValues, SettingsWindow,
+};
 pub use state::{
     Lifecycle, Mirror, RevealTarget, Snapshot, StateUpdate, Surface, TotpCode, TotpOwner,
     Transient, UiUpdate,

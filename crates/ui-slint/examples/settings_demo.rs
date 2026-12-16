@@ -141,6 +141,7 @@ impl Demo {
             clipboard_clear_seconds: Bounds { min: 5, max: 999 },
             global_shortcut_text: self.chord_text(&self.values.global_shortcut),
             capturing_shortcut: self.capturing,
+            approved_browsers: Vec::new(),
             error: self.error.clone(),
         }
     }

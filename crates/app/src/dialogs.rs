@@ -73,6 +73,8 @@ pub(crate) enum Pending {
         /// Approved (true) or refused.
         approve: bool,
     },
+    /// Remove an approved browser from the authorized list.
+    RemoveBrowser(aegis_ipc::crypto::PairingId),
 }
 
 /// The text of a button: a fixed label or a message.

@@ -413,6 +413,7 @@ fn all_envelopes() -> Vec<Envelope> {
         Envelope::Hello {
             versions: vec![1, 2],
             browser: "firefox".into(),
+            browser_version: "136.0".into(),
             extension: "0.1.0".into(),
             nonce: [1; 32],
         },
@@ -468,6 +469,7 @@ fn envelope_wire_form_is_stable() {
     let hello = Envelope::Hello {
         versions: vec![1],
         browser: "firefox".into(),
+        browser_version: String::new(),
         extension: "0.1.0".into(),
         nonce: [0; 32],
     };

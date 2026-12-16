@@ -427,10 +427,9 @@ impl App {
                         .map(|draft| Box::new(draft.view(&self.texts)));
                 }
             }
-            snapshot.settings = self
-                .settings_ui
-                .as_ref()
-                .map(|ui| Box::new(ui.view(&self.settings, &self.texts)));
+            snapshot.settings = self.settings_ui.as_ref().map(|ui| {
+                Box::new(ui.view(&self.settings, self.approved_browsers_view(), &self.texts))
+            });
             snapshot.about = self.about.then(|| Box::new(self.about_view()));
             snapshot.dialogs = self
                 .dialogs
@@ -1306,6 +1305,7 @@ impl App {
                 connection,
                 approve,
             } => self.browser_approval(connection, approve),
+            Pending::RemoveBrowser(id) => self.remove_browser_confirmed(id),
         }
     }
 

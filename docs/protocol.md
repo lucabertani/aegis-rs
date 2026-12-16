@@ -36,7 +36,7 @@ Binari in **base64 standard con padding** (quello di `btoa`), forma canonica sol
 
 | `type` | Verso | Campi | Note |
 |---|---|---|---|
-| `hello` | E → A | `versions` (array di interi, max 16), `browser`, `extension` (testo ≤ 64 caratteri, senza caratteri di controllo), `nonce` (32 byte) | Primo messaggio. Senza `v` |
+| `hello` | E → A | `versions` (array di interi, max 16), `browser`, `browser_version` (facoltativo, ≤ 64 caratteri), `extension` (testo ≤ 64 caratteri, senza caratteri di controllo), `nonce` (32 byte) | Primo messaggio. Senza `v` |
 | `welcome` | A → E | `v`, `app`, `nonce` (32 byte) | `v` = la versione più alta in comune |
 | `associate` | E → A | `v`, `key` (32 byte), `name` (≤ 64 caratteri) | Solo la prima volta; apre la finestra di approvazione nell'app |
 | `associated` | A → E | `v`, `id` (16 byte in esadecimale) | Approvato |

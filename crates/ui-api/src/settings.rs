@@ -2,6 +2,19 @@
 
 use crate::{Bounds, CryptoForm, CryptoLimits, KeyChord, Language, Theme};
 
+/// An approved browser shown in the application settings window.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ApprovedBrowser {
+    /// Pairing identifier (hex), opaque to the GUI.
+    pub id: String,
+    /// Display name of the browser (e.g. "Firefox", "Chrome", "Edge").
+    pub name: String,
+    /// Browser version (e.g. "136.0"), or "—" when unknown.
+    pub version: String,
+    /// Date and time when the browser was added, formatted for the user (or "—" when unknown).
+    pub added_at: String,
+}
+
 /// The application settings window (step 2.4 list).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SettingsWindow {
@@ -17,6 +30,8 @@ pub struct SettingsWindow {
     /// [`SettingChange::GlobalShortcut`](crate::SettingChange::GlobalShortcut) (the app
     /// suspends the current global shortcut meanwhile).
     pub capturing_shortcut: bool,
+    /// Approved browsers, ordered by date added.
+    pub approved_browsers: Vec<ApprovedBrowser>,
     /// Why the last change was refused (e.g. a shortcut taken by another program), translated.
     pub error: Option<String>,
 }

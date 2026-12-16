@@ -409,6 +409,8 @@ pub enum SettingsAction {
     BeginShortcutCapture,
     /// Stop recording without changing the shortcut.
     CancelShortcutCapture,
+    /// Remove an approved browser by its pairing identifier (the app asks for confirmation first).
+    RemoveBrowser(String),
 }
 
 /// One application setting changed.

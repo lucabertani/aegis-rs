@@ -1742,3 +1742,102 @@ fn a_group_chosen_in_the_window_and_then_deleted_gives_the_default_one() {
     let made = vault.passkey_entries("login.example.org");
     assert_eq!(vault.entry(made[0]).expect("entry").group(), g.mail);
 }
+
+#[test]
+fn settings_lists_authorized_browsers_ordered_by_date_and_removes_them() {
+    let (h, link, storage) = app_with_browser();
+    open_db(&h);
+
+    let start_with_version = |id: ConnectionId, browser: &str, version: &str, nonce: [u8; 32]| {
+        h.event(Event::Browser(BrowserLinkEvent::Connected(id)));
+        let (client, hello) =
+            ClientSession::with_browser_version(vec![1], browser, version, "0.2.3", nonce);
+        let mut peer = Peer {
+            h: &h,
+            link: link.clone(),
+            id,
+            client,
+        };
+        peer.write(&hello);
+        let welcome = peer.read().expect("welcome");
+        peer.client.on_welcome(&welcome).unwrap();
+        peer
+    };
+
+    // Pair first browser (Firefox 135.0) at t0
+    let mut p1 = start_with_version(10, "firefox", "135.0", [11; 32]);
+    let key1 = PairingKey::generate().unwrap();
+    let (_, frame1) = p1.client.associate(&key1, "Firefox").unwrap();
+    p1.write(&frame1);
+    assert!(
+        h.ui.answer_top_dialog_with_role(aegis_ui_api::ChoiceRole::Primary)
+    );
+    let pid1 = p1
+        .client
+        .on_associated(&p1.read().expect("associated"))
+        .unwrap();
+
+    // Advance clock by 1 hour and pair second browser (Chrome 131.0.6778.86)
+    h.advance(3600);
+    let mut p2 = start_with_version(11, "chrome", "131.0.6778.86", [22; 32]);
+    let key2 = PairingKey::generate().unwrap();
+    let (_, frame2) = p2.client.associate(&key2, "Chrome").unwrap();
+    p2.write(&frame2);
+    assert!(
+        h.ui.answer_top_dialog_with_role(aegis_ui_api::ChoiceRole::Primary)
+    );
+    let pid2 = p2
+        .client
+        .on_associated(&p2.read().expect("associated"))
+        .unwrap();
+
+    // Open an active session for Firefox so we can verify revocation closes it
+    let _active_p1 = Peer::open(&h, &link, 12, &pid1, &key1);
+    assert!(h.app(|a| a.browser_connections()) >= 1);
+
+    // Open settings and check table order (oldest first), names, versions and dates
+    h.send(Action::App(AppAction::OpenSettings));
+    let settings = h
+        .ui
+        .snapshot()
+        .and_then(|s| s.settings)
+        .expect("settings open");
+    assert_eq!(settings.approved_browsers.len(), 2);
+    assert_eq!(settings.approved_browsers[0].id, pid1.to_hex());
+    assert_eq!(settings.approved_browsers[0].name, "Firefox");
+    assert_eq!(settings.approved_browsers[0].version, "135.0");
+    assert_ne!(settings.approved_browsers[0].added_at, "—");
+    assert_eq!(settings.approved_browsers[1].id, pid2.to_hex());
+    assert_eq!(settings.approved_browsers[1].name, "Chrome");
+    assert_eq!(settings.approved_browsers[1].version, "131.0.6778.86");
+    assert_ne!(
+        settings.approved_browsers[0].added_at,
+        settings.approved_browsers[1].added_at
+    );
+
+    // Request removal of Firefox -> confirmation dialog -> confirm
+    h.send(Action::Settings(
+        aegis_ui_api::SettingsAction::RemoveBrowser(pid1.to_hex()),
+    ));
+    assert!(h.ui.top_dialog().is_some(), "removal asks for confirmation");
+    assert!(
+        h.ui.answer_top_dialog_with_role(aegis_ui_api::ChoiceRole::Destructive)
+    );
+
+    // Firefox is gone from settings and its active connection was closed
+    let settings = h
+        .ui
+        .snapshot()
+        .and_then(|s| s.settings)
+        .expect("settings still open");
+    assert_eq!(settings.approved_browsers.len(), 1);
+    assert_eq!(settings.approved_browsers[0].id, pid2.to_hex());
+    assert_eq!(settings.approved_browsers[0].name, "Chrome");
+    assert!(
+        link.closed().contains(&12),
+        "active session of removed browser was closed"
+    );
+
+    // Persisted storage has data
+    assert!(storage.0.lock().unwrap().is_some());
+}

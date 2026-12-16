@@ -18,6 +18,15 @@ pub(super) fn en(msg: &BrowserMsg) -> String {
             "The browser is connected, but Aegis could not save the approval: it will ask again at the next start."
                 .into()
         }
+        BrowserMsg::RemoveBrowserTitle => "Remove authorized browser".into(),
+        BrowserMsg::RemoveBrowserText { name } => format!(
+            "Remove {name} from the authorized browsers? The extension will need to be authorized again to reconnect."
+        ),
+        BrowserMsg::RemoveBrowserButton => "Remove".into(),
+        BrowserMsg::RemovalNotSaved => {
+            "The browser was removed for this session, but Aegis could not save the change to disk."
+                .into()
+        }
         BrowserMsg::PasskeyCreateQuestion { site, user } => {
             format!("Save a new passkey for {site} as {user}?")
         }
@@ -47,6 +56,15 @@ pub(super) fn it(msg: &BrowserMsg) -> String {
         BrowserMsg::AssociateButton => "Collega".into(),
         BrowserMsg::PairingNotSaved => {
             "Il browser è collegato, ma Aegis non ha potuto salvare l'approvazione: la chiederà di nuovo al prossimo avvio."
+                .into()
+        }
+        BrowserMsg::RemoveBrowserTitle => "Rimuovi browser autorizzato".into(),
+        BrowserMsg::RemoveBrowserText { name } => format!(
+            "Rimuovere {name} dai browser autorizzati? L'estensione dovrà essere autorizzata di nuovo per ricollegarsi."
+        ),
+        BrowserMsg::RemoveBrowserButton => "Rimuovi".into(),
+        BrowserMsg::RemovalNotSaved => {
+            "Il browser è stato rimosso per questa sessione, ma Aegis non ha potuto salvare la modifica su disco."
                 .into()
         }
         BrowserMsg::PasskeyCreateQuestion { site, user } => {

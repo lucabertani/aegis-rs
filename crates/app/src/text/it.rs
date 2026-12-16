@@ -194,6 +194,12 @@ pub(super) fn label(key: TextKey) -> &'static str {
         SettingsSectionSecurity => "Blocco e sicurezza",
         SettingsSectionDatabase => "Database",
         SettingsSectionAppearance => "Aspetto",
+        SettingsSectionBrowsers => "Browser autorizzati",
+        SettingsBrowsersEmpty => "Nessun browser autorizzato.",
+        SettingsBrowserColName => "Browser",
+        SettingsBrowserColVersion => "Versione",
+        SettingsBrowserColAdded => "Data di aggiunta",
+        SettingsBrowserRemove => "Rimuovi",
         SettingsRecording => "Premi la nuova scorciatoia…",
         SettingsShortcutKeyHint => {
             "Usa una lettera, una cifra o un tasto con nome come Spazio, una freccia o F1, insieme a Ctrl, Alt o al tasto Windows."

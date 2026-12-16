@@ -16,6 +16,13 @@ import { RemoteError } from "./wire.ts";
 
 const PAIRING_NAMES = { firefox: "Firefox", chrome: "Chrome", edge: "Edge" } as const;
 
+/** Extracts the browser version from `navigator.userAgent` for `hello.browser_version`. */
+function detectBrowserVersion(browser: "firefox" | "chrome" | "edge", userAgent: string): string {
+  const token = browser === "edge" ? "Edg" : browser === "firefox" ? "Firefox" : "Chrome";
+  const match = new RegExp(`\\b${token}/(\\d+(?:\\.\\d+)*)`).exec(userAgent);
+  return match?.[1] ?? "";
+}
+
 let current: Promise<Connection> | null = null;
 
 /**
@@ -56,6 +63,7 @@ function connection(): Promise<Connection> {
       connect: () => chrome.runtime.connectNative(HOST_NAME) as unknown as NativePort,
       storage: pairingStore,
       browser: __AEGIS_BROWSER__,
+      browserVersion: detectBrowserVersion(__AEGIS_BROWSER__, globalThis.navigator?.userAgent ?? ""),
       extension: __AEGIS_VERSION__,
       pairingName: PAIRING_NAMES[__AEGIS_BROWSER__],
       // The pairing confirmation code, to compare with the app's approval window: the popup shows it.

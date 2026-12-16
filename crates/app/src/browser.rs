@@ -60,7 +60,7 @@ use aegis_ipc::message::{
 use aegis_ipc::message::{Request, Response, Secret};
 use aegis_ipc::session::{AssociationRequest, PairingStore, ServerAction, ServerSession};
 use aegis_platform::browser::{BrowserLink, BrowserLinkEvent, ConnectionId};
-use aegis_ui_api::{ChoiceRole, DialogKind, NoticeKind, TextKey};
+use aegis_ui_api::{ApprovedBrowser, ChoiceRole, DialogKind, NoticeKind, TextKey};
 use zeroize::Zeroizing;
 
 use crate::App;
@@ -73,8 +73,10 @@ use crate::text::{BrowserMsg, Msg};
 pub const BROWSERS_FILE_NAME: &str = "browsers.bin";
 /// The first bytes of that file.
 const MAGIC: &[u8; 8] = b"AEGIS-BP";
-/// The version this code writes and reads.
-const VERSION: u16 = 1;
+/// The version this code writes (reads both v1 and v2).
+const VERSION: u16 = 2;
+/// The previous format version, still read on load for existing pairings.
+const VERSION_V1: u16 = 1;
 /// Largest protected list accepted.
 pub(crate) const MAX_BLOB_BYTES: usize = 64 * 1024;
 /// Most approved browsers.
@@ -157,6 +159,8 @@ pub fn write_pairings(
             key: key.clone(),
             name: name.clone(),
             browser: browser.clone(),
+            browser_version: String::new(),
+            added_at: None,
         })
         .collect();
     let Some(plain) = encode_list(&list) else {
@@ -175,6 +179,8 @@ pub(crate) struct Pairing {
     key: PairingKey,
     name: String,
     browser: String,
+    browser_version: String,
+    added_at: Option<i64>,
 }
 
 fn put_text(out: &mut Vec<u8>, text: &str) -> Option<()> {
@@ -183,7 +189,7 @@ fn put_text(out: &mut Vec<u8>, text: &str) -> Option<()> {
     Some(())
 }
 
-/// The plain list (before the platform protects it).
+/// The plain list (before the platform protects it), format v2.
 fn encode_list(pairings: &[Pairing]) -> Option<Zeroizing<Vec<u8>>> {
     if pairings.len() > MAX_PAIRINGS {
         return None;
@@ -195,6 +201,14 @@ fn encode_list(pairings: &[Pairing]) -> Option<Zeroizing<Vec<u8>>> {
         out.extend_from_slice(pairing.key.as_bytes());
         put_text(&mut out, &pairing.name)?;
         put_text(&mut out, &pairing.browser)?;
+        put_text(&mut out, &pairing.browser_version)?;
+        match pairing.added_at {
+            Some(ts) => {
+                out.push(1);
+                out.extend_from_slice(&ts.to_le_bytes());
+            }
+            None => out.push(0),
+        }
     }
     Some(out)
 }
@@ -222,9 +236,13 @@ impl<'a> Reader<'a> {
         let len = self.u16()?;
         String::from_utf8(self.take(len)?.to_vec()).ok()
     }
+
+    fn i64(&mut self) -> Option<i64> {
+        Some(i64::from_le_bytes(self.take(8)?.try_into().ok()?))
+    }
 }
 
-fn decode_list(bytes: &[u8]) -> Option<Vec<Pairing>> {
+fn decode_list(bytes: &[u8], version: u16) -> Option<Vec<Pairing>> {
     let mut reader = Reader(bytes);
     let count = reader.u32()?;
     if count > MAX_PAIRINGS {
@@ -236,11 +254,25 @@ fn decode_list(bytes: &[u8]) -> Option<Vec<Pairing>> {
         let key: [u8; 32] = reader.take(32)?.try_into().ok()?;
         let name = reader.text()?;
         let browser = reader.text()?;
+        let (browser_version, added_at) = if version >= VERSION {
+            let browser_version = reader.text()?;
+            let has_added_at = *reader.take(1)?.first()?;
+            let added_at = match has_added_at {
+                0 => None,
+                1 => Some(reader.i64()?),
+                _ => return None,
+            };
+            (browser_version, added_at)
+        } else {
+            (String::new(), None)
+        };
         pairings.push(Pairing {
             id: PairingId(id),
             key: PairingKey::from_bytes(key),
             name,
             browser,
+            browser_version,
+            added_at,
         });
     }
     reader.0.is_empty().then_some(pairings)
@@ -259,13 +291,14 @@ fn encode_file(blob: &[u8]) -> Option<Vec<u8>> {
     Some(out)
 }
 
-/// The protected list inside a file, or `None` for anything the format does not allow.
-fn decode_file(bytes: &[u8]) -> Option<&[u8]> {
+/// The format version and protected list inside a file, or `None` for anything disallowed.
+fn decode_file(bytes: &[u8]) -> Option<(u16, &[u8])> {
     let mut reader = Reader(bytes);
     if reader.take(MAGIC.len())? != MAGIC {
         return None;
     }
-    if u16::try_from(reader.u16()?).ok()? != VERSION {
+    let version = u16::try_from(reader.u16()?).ok()?;
+    if version != VERSION && version != VERSION_V1 {
         return None;
     }
     let len = reader.u32()?;
@@ -273,7 +306,7 @@ fn decode_file(bytes: &[u8]) -> Option<&[u8]> {
         return None;
     }
     let blob = reader.take(len)?;
-    reader.0.is_empty().then_some(blob)
+    reader.0.is_empty().then_some((version, blob))
 }
 
 struct Known<'a>(&'a [Pairing]);
@@ -447,17 +480,131 @@ impl App {
             .map_or(0, |bridge| bridge.connections.len())
     }
 
+    /// The approved browsers formatted for the settings window, ordered by date added (oldest
+    /// first, with legacy entries without a recorded date at the top).
+    pub(crate) fn approved_browsers_view(&self) -> Vec<ApprovedBrowser> {
+        let Some(bridge) = self.browser.as_ref() else {
+            return Vec::new();
+        };
+        let mut ordered: Vec<&Pairing> = bridge.pairings.iter().collect();
+        ordered.sort_by_key(|p| p.added_at);
+        ordered
+            .into_iter()
+            .map(|p| {
+                let name = if p.name.is_empty() {
+                    p.browser.clone()
+                } else {
+                    p.name.clone()
+                };
+                let version = if p.browser_version.is_empty() {
+                    "—".to_owned()
+                } else {
+                    p.browser_version.clone()
+                };
+                let added_at = match p.added_at {
+                    Some(ts) => {
+                        let offset = self.services.clock.utc_offset_seconds_at(ts);
+                        let civil = crate::convert::civil_from_timestamp(
+                            Timestamp::from_unix_seconds(ts),
+                            offset,
+                        );
+                        self.texts.date_time(civil)
+                    }
+                    None => "—".to_owned(),
+                };
+                ApprovedBrowser {
+                    id: p.id.to_hex(),
+                    name,
+                    version,
+                    added_at,
+                }
+            })
+            .collect()
+    }
+
+    /// Asks confirmation before removing an approved browser (D123).
+    pub(crate) fn ask_remove_browser(&mut self, id_hex: &str) {
+        let Some(id) = PairingId::from_hex(id_hex) else {
+            return;
+        };
+        let Some(name) = self.browser.as_ref().and_then(|bridge| {
+            bridge.pairings.iter().find(|p| p.id.0 == id.0).map(|p| {
+                if p.name.is_empty() {
+                    p.browser.clone()
+                } else {
+                    p.name.clone()
+                }
+            })
+        }) else {
+            return;
+        };
+        self.open_dialog(
+            DialogKind::Confirm,
+            Msg::Browser(BrowserMsg::RemoveBrowserTitle),
+            Msg::Browser(BrowserMsg::RemoveBrowserText { name }),
+            None,
+            vec![
+                (
+                    Label::Msg(Msg::Browser(BrowserMsg::RemoveBrowserButton)),
+                    ChoiceRole::Destructive,
+                    Pending::RemoveBrowser(id),
+                ),
+                (
+                    Label::Key(TextKey::Cancel),
+                    ChoiceRole::Cancel,
+                    Pending::Nothing,
+                ),
+            ],
+            None,
+            Some(1),
+        );
+    }
+
+    /// Removes an approved browser after confirmation, closes any active session for it, and
+    /// persists the updated list.
+    pub(crate) fn remove_browser_confirmed(&mut self, id: PairingId) {
+        let Some(mut bridge) = self.browser.take() else {
+            return;
+        };
+        let before = bridge.pairings.len();
+        bridge.pairings.retain(|p| p.id.0 != id.0);
+        let removed = bridge.pairings.len() != before;
+        if removed {
+            let active: Vec<ConnectionId> = bridge
+                .connections
+                .iter()
+                .filter_map(|(conn_id, conn)| {
+                    (conn.session.pairing_id().map(|p| p.0) == Some(id.0)).then_some(*conn_id)
+                })
+                .collect();
+            for conn_id in active {
+                bridge.end(conn_id, None);
+                self.passkey_connection_closed(conn_id);
+            }
+            if !self.store_pairings(&bridge) {
+                self.notify(
+                    NoticeKind::Warning,
+                    Msg::Browser(BrowserMsg::RemovalNotSaved),
+                );
+            }
+        }
+        self.browser = Some(bridge);
+        if removed && self.settings_ui.is_some() {
+            self.push_settings();
+        }
+    }
+
     fn load_pairings(&mut self, storage: &dyn PairingStorage) -> Vec<Pairing> {
         let Ok(Some(bytes)) = storage.load() else {
             return Vec::new();
         };
-        let Some(blob) = decode_file(&bytes) else {
+        let Some((version, blob)) = decode_file(&bytes) else {
             return Vec::new();
         };
         let Ok(plain) = self.services.protector.unprotect(blob) else {
             return Vec::new();
         };
-        decode_list(plain.expose()).unwrap_or_default()
+        decode_list(plain.expose(), version).unwrap_or_default()
     }
 
     /// Writes the list of approved browsers; false when it could not be done.
@@ -497,9 +644,12 @@ impl App {
         let Some(mut bridge) = self.browser.take() else {
             return;
         };
+        let mut pairings_changed = false;
         match event {
             BrowserLinkEvent::Connected(id) => self.browser_connected(&mut bridge, id),
-            BrowserLinkEvent::Data(id, bytes) => self.browser_data(&mut bridge, id, &bytes),
+            BrowserLinkEvent::Data(id, bytes) => {
+                pairings_changed = self.browser_data(&mut bridge, id, &bytes);
+            }
             BrowserLinkEvent::Closed(id) => {
                 bridge.connections.remove(&id);
                 self.passkey_connection_closed(id);
@@ -510,6 +660,9 @@ impl App {
             }
         }
         self.browser = Some(bridge);
+        if pairings_changed && self.settings_ui.is_some() {
+            self.push_settings();
+        }
     }
 
     fn browser_connected(&mut self, bridge: &mut Bridge, id: ConnectionId) {
@@ -545,37 +698,57 @@ impl App {
         );
     }
 
-    fn browser_data(&mut self, bridge: &mut Bridge, id: ConnectionId, bytes: &[u8]) {
+    fn browser_data(&mut self, bridge: &mut Bridge, id: ConnectionId, bytes: &[u8]) -> bool {
+        let mut pairings_changed = false;
         let Some(connection) = bridge.connections.get_mut(&id) else {
-            return;
+            return false;
         };
         if connection.decoder.push(bytes).is_err() {
             bridge.end(id, None);
-            return;
+            return false;
         }
         loop {
             let Some(connection) = bridge.connections.get_mut(&id) else {
-                return;
+                return pairings_changed;
             };
             let frame = match connection.decoder.next_frame() {
                 Ok(Some(frame)) => frame,
-                Ok(None) => return,
+                Ok(None) => return pairings_changed,
                 Err(_) => {
                     bridge.end(id, None);
-                    return;
+                    return pairings_changed;
                 }
             };
+            let was_open = connection.session.is_open();
             let action = connection.session.handle(&frame, &Known(&bridge.pairings));
+            let opened_now = !was_open && connection.session.is_open();
+            let opened_info = opened_now
+                .then(|| {
+                    connection
+                        .session
+                        .pairing_id()
+                        .map(|pid| (pid, connection.session.browser_version().to_owned()))
+                })
+                .flatten();
             drop(frame);
+            if let Some((pid, version)) = opened_info
+                && !version.is_empty()
+                && let Some(pairing) = bridge.pairings.iter_mut().find(|p| p.id.0 == pid.0)
+                && pairing.browser_version != version
+            {
+                pairing.browser_version = version;
+                let _ = self.store_pairings(bridge);
+                pairings_changed = true;
+            }
             match action {
                 ServerAction::Send(out) => bridge.send(id, &out),
                 ServerAction::Close(out) => {
                     bridge.end(id, Some(&out));
-                    return;
+                    return pairings_changed;
                 }
                 ServerAction::Ended(_) => {
                     bridge.end(id, None);
-                    return;
+                    return pairings_changed;
                 }
                 ServerAction::AskUser(request) => self.ask_approval(bridge, id, &request),
                 ServerAction::Request {
@@ -709,21 +882,25 @@ impl App {
         let Some(mut bridge) = self.browser.take() else {
             return;
         };
+        let mut approved = false;
         if bridge.asking == Some(id) {
             bridge.asking = None;
-            self.finish_approval(&mut bridge, id, approve);
+            approved = self.finish_approval(&mut bridge, id, approve);
         }
         self.browser = Some(bridge);
+        if approved && self.settings_ui.is_some() {
+            self.push_settings();
+        }
     }
 
-    fn finish_approval(&mut self, bridge: &mut Bridge, id: ConnectionId, approve: bool) {
+    fn finish_approval(&mut self, bridge: &mut Bridge, id: ConnectionId, approve: bool) -> bool {
         let Some(connection) = bridge.connections.get_mut(&id) else {
-            return;
+            return false;
         };
         if !approve {
             let frame = connection.session.deny();
             bridge.end(id, Some(&frame));
-            return;
+            return false;
         }
         match connection.session.approve() {
             Ok((new, frame)) => {
@@ -732,6 +909,8 @@ impl App {
                     key: new.key,
                     name: new.name,
                     browser: new.browser,
+                    browser_version: new.browser_version,
+                    added_at: Some(self.services.clock.unix_seconds()),
                 });
                 bridge.send(id, &frame);
                 if !self.store_pairings(bridge) {
@@ -740,8 +919,12 @@ impl App {
                         Msg::Browser(BrowserMsg::PairingNotSaved),
                     );
                 }
+                true
             }
-            Err(_) => bridge.end(id, None),
+            Err(_) => {
+                bridge.end(id, None);
+                false
+            }
         }
     }
 
@@ -1037,45 +1220,80 @@ mod tests {
             key: PairingKey::from_bytes([seed.wrapping_add(1); 32]),
             name: name.to_owned(),
             browser: "firefox".to_owned(),
+            browser_version: "136.0".to_owned(),
+            added_at: Some(1_700_000_000 + i64::from(seed)),
         }
     }
 
     #[test]
     fn the_list_round_trips() {
-        let list = vec![pairing(1, "Firefox"), pairing(2, "Edge \u{e8}")];
+        let mut second = pairing(2, "Edge \u{e8}");
+        second.browser_version = String::new();
+        second.added_at = None;
+        let list = vec![pairing(1, "Firefox"), second];
         let bytes = encode_list(&list).unwrap();
-        let back = decode_list(&bytes).unwrap();
+        let back = decode_list(&bytes, VERSION).unwrap();
         assert_eq!(back.len(), 2);
+        assert_eq!(back[0].browser_version, "136.0");
+        assert_eq!(back[0].added_at, Some(1_700_000_001));
         assert_eq!(back[1].name, "Edge \u{e8}");
+        assert_eq!(back[1].browser_version, "");
+        assert_eq!(back[1].added_at, None);
         assert_eq!(back[0].id.0, [1; PAIRING_ID_LEN]);
         assert_eq!(back[0].key.as_bytes(), &[2u8; 32]);
-        assert!(decode_list(&encode_list(&[]).unwrap()).unwrap().is_empty());
+        assert!(
+            decode_list(&encode_list(&[]).unwrap(), VERSION)
+                .unwrap()
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn a_v1_list_still_decodes_with_empty_version_and_no_date() {
+        let mut raw = Vec::new();
+        raw.extend_from_slice(&1u32.to_le_bytes());
+        raw.extend_from_slice(&[9u8; PAIRING_ID_LEN]);
+        raw.extend_from_slice(&[7u8; 32]);
+        put_text(&mut raw, "Firefox").unwrap();
+        put_text(&mut raw, "firefox").unwrap();
+        let back = decode_list(&raw, VERSION_V1).unwrap();
+        assert_eq!(back.len(), 1);
+        assert_eq!(back[0].name, "Firefox");
+        assert_eq!(back[0].browser, "firefox");
+        assert_eq!(back[0].browser_version, "");
+        assert_eq!(back[0].added_at, None);
     }
 
     #[test]
     fn a_damaged_list_is_refused_never_a_panic() {
         let good = encode_list(&[pairing(1, "Firefox")]).unwrap();
         for cut in 0..good.len() {
-            assert!(decode_list(&good[..cut]).is_none(), "cut at {cut}");
+            assert!(
+                decode_list(&good[..cut], VERSION).is_none(),
+                "cut at {cut}"
+            );
         }
         let mut extra = good.to_vec();
         extra.push(0);
-        assert!(decode_list(&extra).is_none());
+        assert!(decode_list(&extra, VERSION).is_none());
         // a count over the limit
         let mut many = vec![0u8; 4];
         many.copy_from_slice(&u32::try_from(MAX_PAIRINGS + 1).unwrap().to_le_bytes());
-        assert!(decode_list(&many).is_none());
+        assert!(decode_list(&many, VERSION).is_none());
         // a name that is not UTF-8
         let mut bad = good.to_vec();
         let name_at = 4 + PAIRING_ID_LEN + 32 + 2;
         bad[name_at] = 0xff;
-        assert!(decode_list(&bad).is_none());
+        assert!(decode_list(&bad, VERSION).is_none());
     }
 
     #[test]
     fn the_file_round_trips_and_refuses_anything_else() {
         let file = encode_file(b"protected").unwrap();
-        assert_eq!(decode_file(&file), Some(&b"protected"[..]));
+        assert_eq!(decode_file(&file), Some((VERSION, &b"protected"[..])));
+        let mut v1 = file.clone();
+        v1[8..10].copy_from_slice(&VERSION_V1.to_le_bytes());
+        assert_eq!(decode_file(&v1), Some((VERSION_V1, &b"protected"[..])));
         assert!(encode_file(b"").is_none());
         assert!(encode_file(&vec![0; MAX_BLOB_BYTES + 1]).is_none());
         for cut in 0..file.len() {
@@ -1085,7 +1303,7 @@ mod tests {
         wrong[0] = b'X';
         assert!(decode_file(&wrong).is_none());
         let mut version = file.clone();
-        version[8] = 2;
+        version[8] = 99;
         assert!(decode_file(&version).is_none());
         let mut extra = file;
         extra.push(0);

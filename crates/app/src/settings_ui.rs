@@ -7,8 +7,8 @@
 
 use aegis_platform::{Hotkey, HotkeyKey, HotkeyModifiers, PlatformError, PlatformErrorKind};
 use aegis_ui_api::{
-    Appearance, Key, KeyChord, NoticeKind, SettingChange, SettingsAction, SettingsWindow,
-    StateUpdate, Surface,
+    Appearance, ApprovedBrowser, Key, KeyChord, NoticeKind, SettingChange, SettingsAction,
+    SettingsWindow, StateUpdate, Surface,
 };
 
 use crate::App;
@@ -26,13 +26,19 @@ pub(crate) struct SettingsUi {
 
 impl SettingsUi {
     /// The window as the GUI draws it.
-    pub(crate) fn view(&self, settings: &Settings, texts: &Texts) -> SettingsWindow {
+    pub(crate) fn view(
+        &self,
+        settings: &Settings,
+        approved_browsers: Vec<ApprovedBrowser>,
+        texts: &Texts,
+    ) -> SettingsWindow {
         SettingsWindow {
             values: settings.values,
             auto_lock_minutes: AUTO_LOCK_MINUTES,
             clipboard_clear_seconds: CLIPBOARD_CLEAR_SECONDS,
             global_shortcut_text: texts.chord(&settings.values.global_shortcut),
             capturing_shortcut: self.capturing_shortcut,
+            approved_browsers,
             error: self.error.as_ref().map(|msg| texts.msg(msg)),
         }
     }
@@ -91,10 +97,11 @@ fn refusal_msg(refusal: SettingRefusal) -> Msg {
 
 impl App {
     pub(crate) fn push_settings(&mut self) {
+        let browsers = self.approved_browsers_view();
         let view = self
             .settings_ui
             .as_ref()
-            .map(|ui| Box::new(ui.view(&self.settings, &self.texts)));
+            .map(|ui| Box::new(ui.view(&self.settings, browsers, &self.texts)));
         self.push(Surface::Settings, StateUpdate::Settings(view));
     }
 
@@ -105,6 +112,10 @@ impl App {
         match action {
             SettingsAction::BeginShortcutCapture => ui.capturing_shortcut = true,
             SettingsAction::CancelShortcutCapture => ui.capturing_shortcut = false,
+            SettingsAction::RemoveBrowser(id) => {
+                self.ask_remove_browser(&id);
+                return;
+            }
             SettingsAction::Set(change) => {
                 ui.error = None;
                 let was_automatic = self.settings.values.save_automatically;

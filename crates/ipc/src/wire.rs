@@ -26,6 +26,8 @@ pub enum Envelope {
         versions: Vec<u32>,
         /// Browser, as the extension reports it (`firefox`, `chrome`, `edge`); informative.
         browser: String,
+        /// Browser version (e.g. `136.0`), optional; empty when omitted by older extensions.
+        browser_version: String,
         /// Extension version; informative.
         extension: String,
         /// Client nonce.
@@ -142,15 +144,22 @@ impl Envelope {
             Self::Hello {
                 versions,
                 browser,
+                browser_version,
                 extension,
                 nonce,
-            } => Value::object([
-                ty,
-                ("versions", versions_value(versions)),
-                ("browser", Value::str(browser)),
-                ("extension", Value::str(extension)),
-                ("nonce", Value::Str(base64_encode(nonce))),
-            ]),
+            } => {
+                let mut fields = vec![
+                    ("type".to_owned(), Value::str("hello")),
+                    ("versions".to_owned(), versions_value(versions)),
+                    ("browser".to_owned(), Value::str(browser)),
+                ];
+                if !browser_version.is_empty() {
+                    fields.push(("browser_version".to_owned(), Value::str(browser_version)));
+                }
+                fields.push(("extension".to_owned(), Value::str(extension)));
+                fields.push(("nonce".to_owned(), Value::Str(base64_encode(nonce))));
+                Value::Object(fields)
+            }
             Self::Welcome { app, nonce } => Value::object([
                 ty,
                 v,
@@ -208,11 +217,17 @@ impl Envelope {
             .to_owned();
         if ty == "hello" {
             let nonce = bytes32(&root, "nonce")?;
+            let browser_version = if root.get("browser_version").is_some() {
+                label(&mut root, "browser_version")?
+            } else {
+                String::new()
+            };
             return Ok((
                 None,
                 Self::Hello {
                     versions: versions(&root, "versions")?,
                     browser: label(&mut root, "browser")?,
+                    browser_version,
                     extension: label(&mut root, "extension")?,
                     nonce: *nonce,
                 },

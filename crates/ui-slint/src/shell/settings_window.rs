@@ -5,9 +5,11 @@
 use std::rc::Rc;
 
 use aegis_ui_api::{Action, Catalog, Snapshot, Surface, TextKey};
-use slint::{ComponentHandle, SharedString};
+use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 
-use super::generated::{AboutLabels, MainWindow as WindowUi, SettingsLabels, SettingsState};
+use super::generated::{
+    AboutLabels, BrowserRow, MainWindow as WindowUi, SettingsLabels, SettingsState,
+};
 use super::{Inner, label, strings};
 use crate::model::Dirty;
 use crate::settings::{self, Capture, NumberBox};
@@ -41,6 +43,12 @@ fn settings_labels(catalog: &Catalog) -> SettingsLabels {
         section_security: label(catalog, TextKey::SettingsSectionSecurity),
         section_database: label(catalog, TextKey::SettingsSectionDatabase),
         section_appearance: label(catalog, TextKey::SettingsSectionAppearance),
+        section_browsers: label(catalog, TextKey::SettingsSectionBrowsers),
+        browsers_empty: label(catalog, TextKey::SettingsBrowsersEmpty),
+        browser_col_name: label(catalog, TextKey::SettingsBrowserColName),
+        browser_col_version: label(catalog, TextKey::SettingsBrowserColVersion),
+        browser_col_added: label(catalog, TextKey::SettingsBrowserColAdded),
+        browser_remove: label(catalog, TextKey::SettingsBrowserRemove),
         about: label(catalog, TextKey::AppAbout),
         close: label(catalog, TextKey::Close),
         cancel: label(catalog, TextKey::Cancel),
@@ -123,6 +131,17 @@ pub(super) fn sync(ui: &WindowUi, inner: &Inner, state: &Snapshot, dirty: Dirty)
             }
             ss.set_key_rejected(inner.key_rejected.get());
             ss.set_error(SharedString::from(view.error.as_str()));
+            let browsers: Vec<BrowserRow> = view
+                .approved_browsers
+                .iter()
+                .map(|b| BrowserRow {
+                    id: SharedString::from(b.id.as_str()),
+                    name: SharedString::from(b.name.as_str()),
+                    version: SharedString::from(b.version.as_str()),
+                    added_at: SharedString::from(b.added_at.as_str()),
+                })
+                .collect();
+            ss.set_approved_browsers(ModelRc::new(VecModel::from(browsers)));
             // (the window is drawn when it is open, after the values are in)
             ss.set_open(true);
         }
@@ -135,6 +154,7 @@ pub(super) fn sync(ui: &WindowUi, inner: &Inner, state: &Snapshot, dirty: Dirty)
             ss.set_capturing(false);
             ss.set_key_rejected(false);
             ss.set_error(SharedString::new());
+            ss.set_approved_browsers(ModelRc::new(VecModel::from(Vec::new())));
         }
     }
     match state.about.as_deref() {
@@ -248,5 +268,11 @@ pub(super) fn connect(ui: &WindowUi, inner: &Rc<Inner>) {
     {
         let inner = Rc::clone(inner);
         ss.on_about_close(move || send(&inner, Some(settings::close(Surface::About))));
+    }
+    {
+        let inner = Rc::clone(inner);
+        ss.on_remove_browser(move |id| {
+            send(&inner, Some(settings::remove_browser(id.to_string())));
+        });
     }
 }

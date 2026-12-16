@@ -93,6 +93,17 @@ pub enum BrowserMsg {
     AssociateButton,
     /// The approval could not be written to disk: it holds for this run only.
     PairingNotSaved,
+    /// Title of the confirmation dialog when removing an approved browser.
+    RemoveBrowserTitle,
+    /// Confirmation question when removing an approved browser.
+    RemoveBrowserText {
+        /// Display name of the browser being removed.
+        name: String,
+    },
+    /// The button that confirms removing an approved browser.
+    RemoveBrowserButton,
+    /// The removal could not be written to disk.
+    RemovalNotSaved,
     /// The passkey window asks to save a new passkey (site, user name; the user name may be
     /// empty), D126.
     PasskeyCreateQuestion {
@@ -1472,6 +1483,10 @@ mod tests {
             },
             BrowserMsg::AssociateButton,
             BrowserMsg::PairingNotSaved,
+            BrowserMsg::RemoveBrowserTitle,
+            BrowserMsg::RemoveBrowserText { name: text() },
+            BrowserMsg::RemoveBrowserButton,
+            BrowserMsg::RemovalNotSaved,
             BrowserMsg::PasskeyCreateQuestion {
                 site: text(),
                 user: text(),

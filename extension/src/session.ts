@@ -36,6 +36,7 @@ type State =
 export interface ClientOptions {
   versions?: readonly number[];
   browser: string;
+  browserVersion?: string;
   extension: string;
   /** Only for tests: a nonce must never repeat. */
   nonce?: Bytes;
@@ -54,7 +55,17 @@ export class ClientSession {
   static create(options: ClientOptions): { session: ClientSession; hello: Record<string, unknown> } {
     const versions = options.versions ?? SUPPORTED_VERSIONS;
     const nonce = options.nonce ?? randomBytes(NONCE_LEN);
-    const hello = encodeEnvelope({ type: "hello", versions: [...versions], browser: options.browser, extension: options.extension, nonce }, 0);
+    const hello = encodeEnvelope(
+      {
+        type: "hello",
+        versions: [...versions],
+        browser: options.browser,
+        ...(options.browserVersion ? { browser_version: options.browserVersion } : {}),
+        extension: options.extension,
+        nonce,
+      },
+      0,
+    );
     return { session: new ClientSession(nonce, versions), hello };
   }
 

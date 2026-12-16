@@ -194,6 +194,12 @@ pub(super) fn label(key: TextKey) -> &'static str {
         SettingsSectionSecurity => "Locking and security",
         SettingsSectionDatabase => "Database",
         SettingsSectionAppearance => "Appearance",
+        SettingsSectionBrowsers => "Authorized browsers",
+        SettingsBrowsersEmpty => "No authorized browsers.",
+        SettingsBrowserColName => "Browser",
+        SettingsBrowserColVersion => "Version",
+        SettingsBrowserColAdded => "Date added",
+        SettingsBrowserRemove => "Remove",
         SettingsRecording => "Press the new shortcut…",
         SettingsShortcutKeyHint => {
             "Use a letter, a digit or a named key such as Space, an arrow or F1, with Ctrl, Alt or the Windows key."

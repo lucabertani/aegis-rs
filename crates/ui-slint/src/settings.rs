@@ -26,8 +26,8 @@
 //! it with a generic error. Whether the shortcut has a modifier is the app's rule.
 
 use aegis_ui_api::{
-    Action, AppAction, Bounds, KeyChord, Language, Modifiers, SettingChange, SettingsAction,
-    SettingsWindow, Surface, Theme,
+    Action, AppAction, ApprovedBrowser, Bounds, KeyChord, Language, Modifiers, SettingChange,
+    SettingsAction, SettingsWindow, Surface, Theme,
 };
 use slint::platform::Key as SlintKey;
 
@@ -74,6 +74,7 @@ pub(crate) struct SettingsView {
     pub language_index: i32,
     pub shortcut_text: String,
     pub capturing: bool,
+    pub approved_browsers: Vec<ApprovedBrowser>,
     /// Why the last change was refused; empty: nothing to say.
     pub error: String,
 }
@@ -123,6 +124,7 @@ pub(crate) fn settings_view(window: &SettingsWindow) -> SettingsView {
         language_index: language_index(values.language),
         shortcut_text: window.global_shortcut_text.clone(),
         capturing: window.capturing_shortcut,
+        approved_browsers: window.approved_browsers.clone(),
         error: window.error.clone().unwrap_or_default(),
     }
 }
@@ -181,6 +183,11 @@ pub(crate) fn open() -> Action {
 /// The About button of the settings window.
 pub(crate) fn open_about() -> Action {
     Action::App(AppAction::OpenAbout)
+}
+
+/// The Remove button on an approved browser row.
+pub(crate) fn remove_browser(id: String) -> Action {
+    Action::Settings(SettingsAction::RemoveBrowser(id))
 }
 
 /// What the recording of a shortcut does with a key.
@@ -531,6 +538,12 @@ mod tests {
             clipboard_clear_seconds: Bounds { min: 5, max: 999 },
             global_shortcut_text: "Ctrl+Shift+Space".to_owned(),
             capturing_shortcut: true,
+            approved_browsers: vec![ApprovedBrowser {
+                id: "01".repeat(16),
+                name: "Firefox".to_owned(),
+                version: "136.0".to_owned(),
+                added_at: "2026-12-16 09:00".to_owned(),
+            }],
             error: Some("no".to_owned()),
         };
         let view = settings_view(&window);
@@ -545,6 +558,8 @@ mod tests {
         assert_eq!((view.theme_index, view.language_index), (1, 1));
         assert_eq!(view.shortcut_text, "Ctrl+Shift+Space");
         assert!(view.capturing);
+        assert_eq!(view.approved_browsers.len(), 1);
+        assert_eq!(view.approved_browsers[0].name, "Firefox");
         assert_eq!(view.error, "no");
         let calm = SettingsWindow {
             error: None,

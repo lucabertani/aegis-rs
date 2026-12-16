@@ -61,6 +61,8 @@ pub struct NewPairing {
     pub name: String,
     /// Browser from `hello`.
     pub browser: String,
+    /// Browser version from `hello` (empty when omitted).
+    pub browser_version: String,
 }
 
 /// What the app does after [`ServerSession::handle`].
@@ -108,6 +110,8 @@ pub struct ServerSession {
     nonce: Nonce,
     version: u32,
     browser: String,
+    browser_version: String,
+    pairing_id: Option<PairingId>,
     state: ServerState,
 }
 
@@ -129,6 +133,8 @@ impl ServerSession {
             nonce,
             version: highest_supported(),
             browser: String::new(),
+            browser_version: String::new(),
+            pairing_id: None,
             state: ServerState::AwaitHello,
         }
     }
@@ -146,6 +152,16 @@ impl ServerSession {
     /// The browser named in `hello`.
     pub fn browser(&self) -> &str {
         &self.browser
+    }
+
+    /// The browser version reported in `hello` (empty when omitted).
+    pub fn browser_version(&self) -> &str {
+        &self.browser_version
+    }
+
+    /// The pairing id that opened this session, if open.
+    pub fn pairing_id(&self) -> Option<PairingId> {
+        self.pairing_id
     }
 
     fn fail(&mut self, code: ErrorCode) -> ServerAction {
@@ -178,6 +194,7 @@ impl ServerSession {
                 Envelope::Hello {
                     versions,
                     browser,
+                    browser_version,
                     nonce,
                     ..
                 },
@@ -192,6 +209,7 @@ impl ServerSession {
                 };
                 self.version = version;
                 self.browser = browser;
+                self.browser_version = browser_version;
                 self.state = ServerState::AwaitAuth {
                     client_nonce: nonce,
                 };
@@ -231,6 +249,7 @@ impl ServerSession {
                     proof: keys.server_proof(),
                 }
                 .encode(self.version);
+                self.pairing_id = Some(id);
                 self.state = ServerState::Open {
                     keys: Box::new(keys),
                     recv: 0,
@@ -289,6 +308,7 @@ impl ServerSession {
                 key,
                 name,
                 browser: self.browser.clone(),
+                browser_version: self.browser_version.clone(),
             },
             frame,
         ))
@@ -387,9 +407,21 @@ impl ClientSession {
         extension: &str,
         nonce: Nonce,
     ) -> (Self, Zeroizing<Vec<u8>>) {
+        Self::with_browser_version(versions, browser, "", extension, nonce)
+    }
+
+    /// A client with a chosen version list, browser version and nonce.
+    pub fn with_browser_version(
+        versions: Vec<u32>,
+        browser: &str,
+        browser_version: &str,
+        extension: &str,
+        nonce: Nonce,
+    ) -> (Self, Zeroizing<Vec<u8>>) {
         let hello = Envelope::Hello {
             versions: versions.clone(),
             browser: browser.to_owned(),
+            browser_version: browser_version.to_owned(),
             extension: extension.to_owned(),
             nonce,
         }
