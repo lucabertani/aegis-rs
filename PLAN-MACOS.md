@@ -2,11 +2,47 @@
 
 Analisi del 2026-12-18 sulla versione 0.2.5 (`8320906`). Dettaglia la Fase 9 di [`PLAN.md`](PLAN.md): il 9.1 diventa M0–M1, il 9.2 diventa M2, il 9.3 diventa M3–M4. Safari (M5) è nuovo ed è una **prova** (§3, Q14).
 
-Risposte alle scelte ricevute il 2026-12-18 e riportate qui. Via libera a M0 il 2026-12-18, con soli commit locali.
+Risposte alle scelte ricevute il 2026-12-18 e riportate qui.
+
+**Stato: M0 completato il 2026-12-18. Il prossimo step è M1.1, sul Mac** (vedi "Riprendere dal Mac" qui sotto).
 
 **Regola fissa:** sul PC Windows non si installa nulla per macOS: nessun target Rust Apple, SDK, linker o cross-compilatore. Il codice per macOS si compila sul MacBook Pro M2 Max e, per la release, su un runner macOS di GitHub.
 
 **Cosa è stato verificato:** lettura del codice, dei sorgenti di Slint e winit già presenti in locale e della documentazione Apple, MDN e Microsoft. **Aegis non è mai stato compilato per macOS**: la prima compilazione (M1.1) può far emergere altro.
+
+## Riprendere dal Mac
+
+1. `xcode-select --install` (Command Line Tools, Q16) e Rust da rustup; su Windows si è usato 1.100.1.
+2. `git clone` del repository, poi `git switch macos`.
+3. `cargo test --workspace --exclude memcheck --locked`. `memcheck` rifiuta di proposito di compilare fuori da Windows fino a M1.4.
+4. Seguire M1.1 e M1.2, poi l'ordine indicato in fondo al §4.
+
+**Cosa si trova già pronto**
+
+| Cosa | Dove |
+|---|---|
+| Servizi di sistema con nomi neutri | `crates/platform/src/os.rs`: `aegis` usa solo questi |
+| Servizi per un sistema senza implementazione | `crates/platform/src/portable.rs`: rispondono "non disponibile". Il modulo macOS li sostituisce uno alla volta |
+| Cartella dati e registrazione dei browser per cartella | In `portable.rs` e `nativehost.rs`, già con i percorsi macOS |
+| Indirizzo del socket | `channel_path` in `crates/ipc/src/pipe.rs`: `~/Library/Application Support/Aegis/nm.sock`, al massimo 103 byte |
+| Differenze fra i due sistemi | Tipo `System` in `aegis-ui-api`: passato come parametro, così i test di Windows coprono anche macOS |
+| Testi, simboli dei tasti, tasti del popup | `crates/app/src/text`, `crates/app/src/quick.rs`, `crates/ui-slint/src/keys.rs` |
+| Font delle icone | `crates/ui-slint/fonts`: 20 KB, con licenza e script per rigenerarlo. Si vede con `cargo run -p aegis-ui-slint --example gallery -- --system macos` |
+
+**Cosa aspettarsi alla prima build (M1.1)**
+
+- Falliranno i test di `crates/app/tests` che confrontano testi o tasti di Windows: `custody`, `hello`, `notices`, `park`, `quick_search`, `secrets`, `settings`, `shortcut`, `tray`. Vanno resi neutri.
+- `portable.rs` rifiuta anche la protezione della memoria: la finestra può aprirsi, ma tenere un database aperto richiede M1.2.
+- Il font dei testi è cercato come "System Font" e poi ".SF NS", nomi letti nei sorgenti e mai provati.
+
+**Da decidere o confermare**
+
+| # | Domanda | Serve per |
+|---|---|---|
+| A1 | Quale servizio sincronizza la cartella del database (Q19)? | M1.2, M2.7 |
+| A2 | I messaggi di errore dello sblocco nominano solo Touch ID, non Apple Watch né la password del Mac: va bene? | M2.9 |
+| A3 | Nel menu delle voci "Elimina" mostra `⌦`, che sui portatili è `Fn+⌫`. Aggiungere anche `⌘⌫`? | M1.2 |
+| A4 | Testi macOS e icone: rileggerli nell'app e nella galleria | M1.2 |
 
 ## 1. Situazione di partenza
 
@@ -18,7 +54,7 @@ Risposte alle scelte ricevute il 2026-12-18 e riportate qui. Via libera a M0 il 
 - Il riconoscimento dell'avvio da browser (`crates/aegis/src/bridge.rs`) accetta già gli argomenti senza `--parent-window`, che è solo di Windows.
 - Nell'estensione la porta verso l'app è un'interfaccia sostituibile (`NativePort` in `extension/src/native.ts`): Safari può averne una propria senza toccare il protocollo.
 
-**Da cambiare**
+**Da cambiare** (fotografia della 0.2.5). M0 ha risolto le righe su `aegis`, `Cargo.toml`, manifest dei browser, icone e font, tasti, posizione della finestra e testi. Restano il socket con il suo ponte, la finestra proprietaria, il menu di winit e i test solo Windows.
 
 | Dove | Problema su macOS |
 |---|---|
@@ -93,24 +129,26 @@ Risposte alle scelte ricevute il 2026-12-18 e riportate qui. Via libera a M0 il 
 
 **Dove:** `W` = si sviluppa e si verifica su questo PC · `M` = MacBook Pro M2 Max · `GH` = runner macOS di GitHub. Per ogni step vale `AGENTS.md`: test, prova reale, resoconto di ciò che non è stato verificato. I test Windows restano sempre verdi.
 
-### M0 — Preparazione, tutta su Windows
+### M0 — Preparazione, tutta su Windows — **completato**
+
+Controlli finali su Windows: 1858 test superati, 0 falliti, 8 ignorati (prima di M0 erano 1829, 0, 8); clippy senza avvisi. Galleria identica pixel per pixel in 8 viste. Nell'app di release, con un database di prova: sblocco, menu delle voci, impostazioni, registrazione e rimozione dei browser in una chiave di prova, pipe servita. `aegis` si compila anche con i servizi di `portable.rs` e l'interfaccia con le sue righe per macOS, sempre su Windows. Nulla di tutto questo è stato provato su un Mac.
 
 | ID | Step | Dipende | Dove | Accettazione |
 |---|---|---|---|---|
-| M0.1 | `platform` esporta nomi neutri (tray, hotkey, appunti…) e `aegis` usa quelli; i `cfg(windows)` dell'eseguibile si riducono al minimo | — | W | Nessun tipo `Windows*` in `crates/aegis/src` |
-| M0.2 | Dipendenze per sistema nei `Cargo.toml`, compreso il dev-dependency `windows` di `aegis` | C2 | W | Test V8 verde; dipendenze Windows invariate |
-| M0.3 | Testi per sistema operativo in `Texts`, italiano e inglese; simboli `⌃⌥⇧⌘`; via i "Ctrl+…" fissi da `views.rs` | Q7, Q11 | W | Test sui due sistemi; nessun "Windows" nei testi macOS |
-| M0.4 | Un solo punto che traduce i modificatori per GUI, popup e registrazione della scorciatoia | Q7, Q8 | W | Test col sistema passato come parametro |
-| M0.5 | Font e icone per sistema; area utile dello schermo al posto delle costanti della barra | Q9 | W | Galleria Windows identica; le 69 icone standard hanno un simbolo |
-| M0.6 | Registrazione nei browser senza registro: un manifest per browser nella sua cartella | — | W | Test su cartelle temporanee con i percorsi del §5 |
-| M0.7 | Indirizzo del canale per sistema (pipe o socket), anche in `--browser-pipe`; resi neutri i test con percorsi Windows | — | W | Test verdi; lunghezza del percorso del socket controllata |
+| ✅ M0.1 | `platform` esporta nomi neutri (tray, hotkey, appunti…) e `aegis` usa quelli; i `cfg(windows)` dell'eseguibile si riducono al minimo | — | W | Nessun tipo `Windows*` in `crates/aegis/src` |
+| ✅ M0.2 | Dipendenze per sistema nei `Cargo.toml`, compreso il dev-dependency `windows` di `aegis` | C2 | W | Test V8 verde; dipendenze Windows invariate. Le crate `objc2` si aggiungono in M1.2 |
+| ✅ M0.3 | Testi per sistema operativo in `Texts`, italiano e inglese; simboli `⌃⌥⇧⌘`; via i "Ctrl+…" fissi da `views.rs` | Q7, Q11 | W | Test sui due sistemi; nessun "Windows" nei testi macOS |
+| ✅ M0.4 | Un solo punto che traduce i modificatori per GUI, popup e registrazione della scorciatoia | Q7, Q8 | W | Test col sistema passato come parametro |
+| ✅ M0.5 | Font e icone per sistema; area utile dello schermo al posto delle costanti della barra | Q9 | W | Galleria Windows identica; le 69 icone standard hanno un simbolo. L'area utile su macOS è per ora una stima (38 punti in alto, 80 in basso): quella vera arriva in M1.2 |
+| ✅ M0.6 | Registrazione nei browser senza registro: un manifest per browser nella sua cartella | — | W | Test su cartelle temporanee con i percorsi del §5 |
+| ✅ M0.7 | Indirizzo del canale per sistema (pipe o socket), anche in `--browser-pipe`; resi neutri i test con percorsi Windows | — | W | Test verdi; lunghezza del percorso del socket controllata |
 
 ### M1 — Compila, parte, si misura
 
 | ID | Step | Dipende | Dove | Accettazione |
 |---|---|---|---|---|
 | M1.1 | Rust e Command Line Tools sul Mac; prima build, clippy e test | M0.1, M0.2, Q16 | M | Primo elenco completo degli errori, poi build verde |
-| M1.2 | Modulo macOS in `platform`: cartella dati, lingua, fuso orario e azzeramento veri; gli altri servizi rispondono "non disponibile". Finestra proprietaria AppKit | M0.5, M1.1 | M | La finestra si apre, crea, apre e salva un `.kdbx` di prova |
+| M1.2 | Modulo macOS in `platform`: cartella dati, lingua, fuso orario e azzeramento veri; gli altri servizi rispondono "non disponibile". Finestra proprietaria AppKit. Area utile da `NSScreen.visibleFrame` al posto della stima di `placement.rs` | M0.5, M1.1 | M | La finestra si apre, crea, apre e salva un `.kdbx` di prova |
 | M1.3 | Test di igiene della memoria e degli allegati portati su macOS | M1.2 | M | Stessi controlli di Windows, nessun segreto residuo |
 | M1.4 | `memcheck` su macOS con l'impronta fisica (la "Memoria" di Monitoraggio Attività); misure con 499 e 5.000 voci su Retina | M1.2, C3 | M | Numeri ripetibili; tetti V1/V2 decisi da te e scritti nel piano |
 
@@ -120,7 +158,7 @@ Risposte alle scelte ricevute il 2026-12-18 e riportate qui. Via libera a M0 il 
 |---|---|---|---|---|
 | M2.1 | Base AppKit: esecuzione sul thread principale senza attese bloccanti; delegato per `⌘Q` e riapertura; politica del Dock | M1.2, Q6 | M | `⌘Q` con modifiche non salvate si comporta come la chiusura su Windows; nessun blocco in uscita |
 | M2.2 | Icona nella barra dei menu e suo menu | M2.1 | M | Stesse voci della tray, tema chiaro e scuro |
-| M2.3 | Scorciatoia globale e memoria dell'app in primo piano | M0.4, M2.1, Q8 | M | Scorciatoia funzionante; se occupata, viene segnalato |
+| M2.3 | Scorciatoia globale e memoria dell'app in primo piano. Registrare `⌥` con una lettera probabilmente non funziona: il tasto arriva già trasformato (`⌥K` dà `˚`) | M0.4, M2.1, Q8 | M | Scorciatoia funzionante; se occupata, viene segnalato |
 | M2.4 | Popup sopra le altre app, anche a schermo intero e su altri Spaces; il focus torna all'app di prima | M2.3 | M | Prova reale in tre app; tempo misurato contro V4 |
 | M2.5 | Appunti: contenuto segreto marcato, escluso dagli Appunti condivisi con altri dispositivi, pulizia solo del proprio contenuto | M1.2 | M | Un testo copiato dopo non viene cancellato |
 | M2.6 | Digitazione automatica col permesso di macOS 27.3: controllo specifico per l'invio dei tasti, richiesta al primo uso, guida alla voce giusta delle impostazioni | M2.3, M4.2, Q15 | M | Accenti ed emoji corretti; permesso negato, o concesso solo per altre app, spiegato e nulla dato per digitato |
@@ -145,7 +183,7 @@ Risposte alle scelte ricevute il 2026-12-18 e riportate qui. Via libera a M0 il 
 | ID | Step | Dipende | Dove | Accettazione |
 |---|---|---|---|---|
 | M4.1 | Script che crea `Aegis.app`: `Info.plist`, versione da `Cargo.toml`, icona dallo scudo | M1.2, Q20 | M | Si avvia dal Finder |
-| M4.2 | Firma gratuita con certificato proprio e Hardened Runtime; stessa identità per sviluppo, DMG locale e release | M4.1, Q5 | M | `codesign --verify` pulito; permessi conservati tra due build |
+| M4.2 | Firma gratuita con certificato proprio e Hardened Runtime; stessa identità per sviluppo, DMG locale e release. Nel pacchetto va anche la licenza MIT del font delle icone | M4.1, Q5 | M | `codesign --verify` pulito; permessi conservati tra due build |
 | M4.3 | Script che prepara il DMG sul Mac: firmato, non notarizzato | M4.2, Q5 | M | Scaricato dal browser si apre dopo "Apri comunque", una volta sola |
 | M4.4 | Workflow `build-macos.yml`, avviato a mano come quello Windows: stessi script, stessa chiave presa dai segreti | M4.3, Q17 | GH, M | Il DMG di GitHub, installato sopra quello locale, conserva i permessi |
 | M4.5 | Release; README e guida di installazione per macOS, con la prima apertura spiegata | M4.4 | GH, M | DMG provato sul Mac prima di pubblicarlo, accanto allo zip Windows |
@@ -173,7 +211,7 @@ Resta fuori dal DMG pubblico. Si comincia da M5.1: se fallisce, gli altri passi 
 | M6.1 | Verifica finale V1–V8 sui due sistemi e revisione di sicurezza di socket, Portachiavi e Safari | tutto | W, M | Documento come `docs/verify-8.3.md` |
 | M6.2 | Allineamento di `PLAN.md`, decisioni e `docs/protocol.md` | M6.1 | W | Nessun riferimento superato |
 
-**Ordine:** M0 su questo PC; poi sul Mac M1, M4.1 e M4.2, perché permessi e Portachiavi dipendono dalla firma; quindi M2 e M3, M4.3–M4.5, la prova M5.1 e, se riesce, il resto di M5; infine M6. Per passare al Mac il lavoro di M0 va prima committato e inviato a GitHub (Q21). Al massimo 2 step in parallelo e 30 minuti per subagent (D93, D140).
+**Ordine:** M0 su questo PC; poi sul Mac M1, M4.1 e M4.2, perché permessi e Portachiavi dipendono dalla firma; quindi M2 e M3, M4.3–M4.5, la prova M5.1 e, se riesce, il resto di M5; infine M6. Il lavoro di M0 è sul branch `macos` di GitHub; l'unione a `master` (Q21) è ancora da fare. Al massimo 2 step in parallelo e 30 minuti per subagent (D93, D140).
 
 ## 5. Corrispondenza dei servizi
 
