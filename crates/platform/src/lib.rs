@@ -661,6 +661,7 @@ pub fn memory_protection_len(len: usize) -> usize {
     len.max(1).div_ceil(MEMORY_PROTECTION_BLOCK) * MEMORY_PROTECTION_BLOCK
 }
 
+mod application;
 pub mod browser;
 pub mod icon;
 pub mod nativehost;
@@ -681,6 +682,8 @@ mod portable;
 #[cfg(windows)]
 mod win;
 mod wipe;
+
+pub use application::{ApplicationHandler, ApplicationRequest};
 
 #[cfg(windows)]
 pub use win::{

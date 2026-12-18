@@ -136,11 +136,15 @@ fn inside_tile(x: f32, y: f32) -> bool {
 /// When `size` is 0 or so large that the buffer would not fit in memory.
 pub fn app_icon_rgba(size: u32) -> Vec<u8> {
     assert!(size > 0, "an icon has at least one pixel");
-    let rgb = |[b, g, r]: [u32; 3]| [r, g, b].map(|c| f32::from(u8::try_from(c).unwrap_or(u8::MAX)));
+    let rgb =
+        |[b, g, r]: [u32; 3]| [r, g, b].map(|c| f32::from(u8::try_from(c).unwrap_or(u8::MAX)));
     let (outer_colour, inner_colour) = (rgb(BLUE.0), rgb(BLUE.1));
     let side = usize::try_from(size).expect("size fits in usize");
     let mut pixels = Vec::with_capacity(side * side * 4);
-    #[allow(clippy::cast_precision_loss, reason = "sizes up to 1024 pixels, far below 2^24")]
+    #[allow(
+        clippy::cast_precision_loss,
+        reason = "sizes up to 1024 pixels, far below 2^24"
+    )]
     let scale = (size * SAMPLES) as f32;
     let span = 1.0 - 2.0 * TILE_MARGIN;
     for row in 0..size {
@@ -162,7 +166,9 @@ pub fn app_icon_rgba(size: u32) -> Vec<u8> {
                     } else if inside_shield(tile_x, tile_y, TILE_SHIELD) {
                         outer_colour
                     } else {
-                        std::array::from_fn(|c| TILE_TOP[c] + (TILE_BOTTOM[c] - TILE_TOP[c]) * tile_y)
+                        std::array::from_fn(|c| {
+                            TILE_TOP[c] + (TILE_BOTTOM[c] - TILE_TOP[c]) * tile_y
+                        })
                     };
                     for c in 0..3 {
                         sum[c] += colour[c];
@@ -330,7 +336,11 @@ mod tests {
         let pixels = app_icon_rgba(size);
         let i = ((512 * size + 130) * 4) as usize;
         assert_eq!(pixels[i + 3], 255);
-        assert!(pixels[i..i + 3].iter().all(|c| *c > 200), "{:?}", &pixels[i..i + 4]);
+        assert!(
+            pixels[i..i + 3].iter().all(|c| *c > 200),
+            "{:?}",
+            &pixels[i..i + 4]
+        );
         // the corner of the tile is rounded: transparent just inside its square
         let i = ((105 * size + 105) * 4) as usize;
         assert_eq!(pixels[i + 3], 0);

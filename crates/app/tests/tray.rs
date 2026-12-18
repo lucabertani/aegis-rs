@@ -371,6 +371,50 @@ fn quit_from_the_tray_with_unsaved_changes_brings_the_window_and_asks() {
     );
 }
 
+// ---- quitting from outside the windows (macOS: ⌘Q, the Dock) -------------------------------
+
+#[test]
+fn a_quit_asked_by_the_system_quits_like_the_tray() {
+    let (h, _) = open_standard();
+    h.event(Event::QuitRequested);
+    assert!(h.app(|a| a.should_quit()));
+}
+
+#[test]
+fn a_quit_asked_by_the_system_with_unsaved_changes_asks_first_and_can_be_cancelled() {
+    let (h, _) = open_standard();
+    make_unsaved(&h);
+    h.event(Event::QuitRequested);
+    assert!(!h.app(|a| a.should_quit()));
+    assert_eq!(
+        h.ui.top_dialog().expect("a question").kind,
+        DialogKind::UnsavedChanges
+    );
+    assert!(h.ui.answer_top_dialog_with_role(ChoiceRole::Cancel));
+    assert!(h.ui.dialogs().is_empty());
+    assert!(!h.app(|a| a.should_quit()));
+    assert!(h.app(|a| a.has_unsaved_changes()));
+    assert_eq!(state(&h), State::Unlocked);
+    // asked again, "discard and quit" quits
+    h.event(Event::QuitRequested);
+    assert!(h.ui.answer_top_dialog_with_role(ChoiceRole::Destructive));
+    assert!(h.app(|a| a.should_quit()));
+}
+
+#[test]
+fn a_quit_asked_by_the_system_in_the_tray_with_unsaved_changes_brings_the_window_and_asks() {
+    let (h, _) = open_standard();
+    make_unsaved(&h);
+    h.event(Event::HideToTray);
+    h.event(Event::QuitRequested);
+    assert!(!h.app(|a| a.should_quit()));
+    assert!(h.app(|a| a.is_shown()));
+    assert_eq!(
+        h.ui.top_dialog().expect("a question").kind,
+        DialogKind::UnsavedChanges
+    );
+}
+
 #[test]
 fn the_tray_events_do_not_count_as_activity_for_the_inactivity_lock() {
     let (h, _) = open_standard();

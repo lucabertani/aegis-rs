@@ -141,6 +141,8 @@ fn run() -> Result<u8, Failure> {
     let platform = services::build(&relay, settings_dir, &owner).map_err(Failure::service)?;
     // kept until the end: dropping it stops the notifications
     let session = services::session_events(&relay);
+    // kept until the end too: from then on `⌘Q` quits as the system does by itself
+    let application = services::application_events(&relay);
     // the GUI falls back on older icon fonts: the user is told that some icons may be missing
     relay::warn_if_icon_font_missing(os::icon_font_installed(), &relay);
 
@@ -169,10 +171,12 @@ fn run() -> Result<u8, Failure> {
         // (it may be asking a question nobody can answer any more)
         actions.send(Action::App(AppAction::Quit));
         let _ = done_rx.recv_timeout(Duration::from_secs(3));
+        drop(application);
         drop(session);
         return Err(Failure::gui(error));
     }
     let _ = waiter.join();
+    drop(application);
     drop(session);
     Ok(0)
 }

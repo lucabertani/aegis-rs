@@ -218,7 +218,11 @@ struct Listed {
 /// # Safety
 ///
 /// `dict` must be a live `CFDictionary` and `key` one of the `kCGWindow…` keys.
-unsafe fn read_number<T: Default>(dict: *const c_void, key: *const c_void, kind: isize) -> Option<T> {
+unsafe fn read_number<T: Default>(
+    dict: *const c_void,
+    key: *const c_void,
+    kind: isize,
+) -> Option<T> {
     // SAFETY: as the caller promises; a missing key gives null.
     let value = unsafe { CFDictionaryGetValue(dict, key) };
     if value.is_null() {

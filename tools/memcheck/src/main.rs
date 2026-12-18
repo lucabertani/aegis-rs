@@ -56,8 +56,10 @@ fn invasive_phases(
     driven: &mut Option<Window>,
 ) -> Result<(), String> {
     if !sys::CAN_DRIVE && !(cli.no_scroll && cli.no_minimize) {
-        log("scroll and minimize phases: not on this system (macOS sends no input without the \
-             Accessibility permission); do them by hand, then `attach --no-scroll --no-minimize`");
+        log(
+            "scroll and minimize phases: not on this system (macOS sends no input without the \
+             Accessibility permission); do them by hand, then `attach --no-scroll --no-minimize`",
+        );
         return Ok(());
     }
     if !cli.no_scroll {

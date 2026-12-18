@@ -5,11 +5,14 @@
 //! `PLAN-MACOS.md`); `os.rs` says which is which.
 
 mod alloc;
+mod application;
+mod mainthread;
 mod memprotect;
 mod sysinfo;
 mod timezone;
 
 pub use alloc::MacAllocator;
+pub use application::MacApplicationEvents;
 pub use memprotect::MacMemoryProtector;
 pub use sysinfo::MacSystemLocale;
 pub use timezone::MacLocalTimeZone;

@@ -11,7 +11,7 @@
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use aegis_app::Event;
-use aegis_platform::{Picked, SessionNotification, TrayAction, Verification};
+use aegis_platform::{ApplicationRequest, Picked, SessionNotification, TrayAction, Verification};
 
 /// Where connected events go.
 type Target = Box<dyn Fn(Event) + Send>;
@@ -114,6 +114,15 @@ pub fn icon_font_missing_event() -> Event {
 pub fn warn_if_icon_font_missing(installed: bool, relay: &EventRelay) {
     if !installed {
         relay.send(icon_font_missing_event());
+    }
+}
+
+/// The user asked something of the whole program from outside its windows (macOS: the Dock, the
+/// Finder, `⌘Q`): the same events as the second launch and the tray's "quit".
+pub fn application_event(request: ApplicationRequest) -> Event {
+    match request {
+        ApplicationRequest::ShowWindow => Event::ShowMainWindow,
+        ApplicationRequest::Quit => Event::QuitRequested,
     }
 }
 
@@ -227,6 +236,18 @@ mod tests {
         assert!(matches!(
             tray_event(TrayAction::Open),
             Event::Tray(TrayAction::Open)
+        ));
+    }
+
+    #[test]
+    fn the_requests_of_the_dock_are_the_events_of_the_second_launch_and_of_quitting() {
+        assert!(matches!(
+            application_event(ApplicationRequest::ShowWindow),
+            Event::ShowMainWindow
+        ));
+        assert!(matches!(
+            application_event(ApplicationRequest::Quit),
+            Event::QuitRequested
         ));
     }
 

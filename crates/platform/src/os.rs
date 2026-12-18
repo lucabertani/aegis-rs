@@ -21,14 +21,19 @@ pub use crate::win::{
 
 #[cfg(target_os = "macos")]
 pub use crate::mac::{
-    MacAllocator as Allocator, MacLocalTimeZone as LocalTimeZone,
-    MacMemoryProtector as MemoryProtector, MacSystemLocale as SystemLocale,
+    MacAllocator as Allocator, MacApplicationEvents as ApplicationEvents,
+    MacLocalTimeZone as LocalTimeZone, MacMemoryProtector as MemoryProtector,
+    MacSystemLocale as SystemLocale,
 };
 
 /// The allocator of the program: the system's as it is (on Windows the segment heap, chosen by
 /// the manifest of the executable).
 #[cfg(not(target_os = "macos"))]
 pub use std::alloc::System as Allocator;
+
+/// The requests of the Dock, the Finder and `⌘Q`: none on a system without them.
+#[cfg(not(target_os = "macos"))]
+pub use crate::application::NoApplicationEvents as ApplicationEvents;
 
 #[cfg(not(windows))]
 pub use crate::portable::{

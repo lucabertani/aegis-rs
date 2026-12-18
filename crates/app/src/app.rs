@@ -504,6 +504,7 @@ impl App {
         match event {
             Event::ShowMainWindow => self.show_main(),
             Event::HideToTray => self.go_tray(),
+            Event::QuitRequested => self.request_leave(Leaving::Quit),
             Event::SessionEventsUnavailable => {
                 self.owed_warning = Some(Msg::SessionEventsUnavailable);
                 self.raise_owed_warning();

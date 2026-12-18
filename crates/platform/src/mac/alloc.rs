@@ -151,7 +151,12 @@ mod tests {
     #[test]
     fn small_blocks_are_the_systems_and_large_ones_are_mapped() {
         let allocator = MacAllocator;
-        for (size, system) in [(16, true), (LARGE - 1, true), (LARGE, false), (9 << 20, false)] {
+        for (size, system) in [
+            (16, true),
+            (LARGE - 1, true),
+            (LARGE, false),
+            (9 << 20, false),
+        ] {
             // SAFETY: non-zero sizes; each block is freed with its own layout.
             unsafe {
                 let block = allocator.alloc(layout(size));
@@ -172,7 +177,11 @@ mod tests {
         unsafe {
             let block = allocator.alloc_zeroed(layout(SIZE));
             assert!(!block.is_null());
-            assert!(std::slice::from_raw_parts(block, SIZE).iter().all(|b| *b == 0));
+            assert!(
+                std::slice::from_raw_parts(block, SIZE)
+                    .iter()
+                    .all(|b| *b == 0)
+            );
             block.write_bytes(0x5A, SIZE);
             let held = footprint();
             assert!(held > before + (100 << 20), "held {held}, before {before}");
@@ -180,13 +189,24 @@ mod tests {
         }
         let after = footprint();
         // other tests run at the same time: a margin, far from the 128 MB
-        assert!(after < before + (32 << 20), "after {after}, before {before}");
+        assert!(
+            after < before + (32 << 20),
+            "after {after}, before {before}"
+        );
     }
 
     #[test]
     fn resizing_keeps_the_content_across_the_threshold() {
         let allocator = MacAllocator;
-        let sizes = [100, LARGE / 2, LARGE + 1, 3 * LARGE, 3 * LARGE + 10, 1000, 64];
+        let sizes = [
+            100,
+            LARGE / 2,
+            LARGE + 1,
+            3 * LARGE,
+            3 * LARGE + 10,
+            1000,
+            64,
+        ];
         // SAFETY: every resize passes the layout of the block as it is now.
         unsafe {
             let mut block = allocator.alloc(layout(sizes[0]));
@@ -247,7 +267,11 @@ mod tests {
             unsafe {
                 let block = allocator.alloc_zeroed(layout(size));
                 assert!(!block.is_null());
-                assert!(std::slice::from_raw_parts(block, size).iter().all(|b| *b == 0));
+                assert!(
+                    std::slice::from_raw_parts(block, size)
+                        .iter()
+                        .all(|b| *b == 0)
+                );
                 block.write_bytes(0xFF, size);
                 allocator.dealloc(block, layout(size));
             }

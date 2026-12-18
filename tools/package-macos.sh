@@ -2,7 +2,8 @@
 # Builds the release of Aegis and makes Aegis.app (M4.1 of PLAN-MACOS.md).
 #
 # The bundle is dist/Aegis.app: the executable, Info.plist (identifier io.github.lucabertani.aegis,
-# Q20; version from [workspace.package] of Cargo.toml; MallocLargeCache=0 in LSEnvironment, A5),
+# Q20; version from [workspace.package] of Cargo.toml; MallocLargeCache=0 in LSEnvironment, A5;
+# LSUIElement, so that the icon in the Dock comes only with the window, Q6),
 # the icon drawn from the shield (crates/platform/src/icon.rs) and the license of the icon font.
 # Signed ad hoc with the Hardened Runtime: the signature of our own certificate comes with M4.2.
 #
@@ -81,6 +82,9 @@ cat > "$app/Contents/Info.plist" <<PLIST
     </dict>
     <key>LSMinimumSystemVersion</key>
     <string>27.3</string>
+    <!-- no icon in the Dock until a window opens (Q6): Aegis puts itself there with its window -->
+    <key>LSUIElement</key>
+    <true/>
     <key>NSHighResolutionCapable</key>
     <true/>
     <key>NSHumanReadableCopyright</key>

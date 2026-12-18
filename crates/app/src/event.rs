@@ -13,10 +13,15 @@ use aegis_ui_api::SecretText;
 /// Something that happened outside the GUI, handed to [`App::handle_event`](crate::App).
 #[derive(Debug)]
 pub enum Event {
-    /// The user asked to see the main window (tray icon, a second launch of the program).
+    /// The user asked to see the main window (tray icon, a second launch of the program, on macOS
+    /// the icon in the Dock).
     ShowMainWindow,
     /// The user asked to hide to the tray (tray menu).
     HideToTray,
+    /// The system asked the program to quit for the user, from outside its windows: on macOS
+    /// `⌘Q` and "Quit" in the menu of the application or of the Dock. The same path as "Quit" in
+    /// the tray: unsaved changes are asked about first.
+    QuitRequested,
     /// The operating system locked the screen (D11): the database is locked.
     ScreenLocked,
     /// The system is going to sleep (D11): the database is locked.

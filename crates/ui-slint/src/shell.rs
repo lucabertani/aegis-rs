@@ -608,6 +608,9 @@ impl SlintFrontend {
     }
 
     fn sync(&mut self, outcome: Outcome) -> bool {
+        // before the window comes or goes: it comes as the window of a program in the Dock
+        #[cfg(target_os = "macos")]
+        appkit::show_in_dock(outcome.view.is_some());
         let Some(view) = outcome.view else {
             self.destroy_window();
             return false;

@@ -1,12 +1,14 @@
-//! What only AppKit can say of the windows and the screens. Only questions, all through the safe
-//! part of `objc2-app-kit`: no `unsafe` here, as in the rest of the GUI.
+//! What only AppKit can say of the windows and the screens, and the icon in the Dock. All through
+//! the safe part of `objc2-app-kit`: no `unsafe` here, as in the rest of the GUI.
 
 use std::ffi::c_void;
 use std::ptr::NonNull;
 
 use objc2::MainThreadMarker;
 use objc2::rc::Retained;
-use objc2_app_kit::{NSApplication, NSScreen, NSWindow, NSWindowStyleMask};
+use objc2_app_kit::{
+    NSApplication, NSApplicationActivationPolicy, NSScreen, NSWindow, NSWindowStyleMask,
+};
 use objc2_foundation::{NSPoint, NSRect, NSSize};
 
 use crate::placement::{Area, Edges};
@@ -32,6 +34,27 @@ pub(super) fn window_number(view: NonNull<c_void>) -> Option<isize> {
         })
         .map(|window| window.windowNumber())
         .filter(|number| *number > 0)
+}
+
+/// Puts Aegis in the Dock, with its menu bar, while its main window is open, and takes it away
+/// when the window is released: then only the icon in the menu bar is left (Q6 of
+/// `PLAN-MACOS.md`). Coming back it is made the active program, as a window asked for comes first.
+pub(super) fn show_in_dock(window_open: bool) {
+    let Some(main_thread) = MainThreadMarker::new() else {
+        return;
+    };
+    let app = NSApplication::sharedApplication(main_thread);
+    let wanted = if window_open {
+        NSApplicationActivationPolicy::Regular
+    } else {
+        NSApplicationActivationPolicy::Accessory
+    };
+    if app.activationPolicy() == wanted {
+        return;
+    }
+    if app.setActivationPolicy(wanted) && window_open {
+        app.activate();
+    }
 }
 
 /// What the menu bar and the Dock take of the screen with this identifier (`CGDirectDisplayID`),

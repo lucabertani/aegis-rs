@@ -12,8 +12,8 @@ use aegis_platform::{GlobalHotkey, PlatformError, os};
 use crate::clock::LocalClock;
 use crate::owner::{OwnedDialogs, OwnedPicker, OwnedVerifier, OwnerWindow};
 use crate::relay::{
-    EventRelay, keep_or_warn, picked_event, session_event, shortcut_event, tray_event,
-    verification_event,
+    EventRelay, application_event, keep_or_warn, picked_event, session_event, shortcut_event,
+    tray_event, verification_event,
 };
 use crate::stubs::UnavailableHotkey;
 
@@ -77,6 +77,15 @@ pub fn build(
         verifier: Box::new(OwnedVerifier::new(verifier, owner.clone())),
         memory: Box::new(os::MemoryProtector::new()),
     })
+}
+
+/// Listens to what the user asks of the whole program from outside its windows (on macOS the
+/// Dock, the Finder and `⌘Q`; nothing on Windows, where the tray and the second launch do it).
+pub fn application_events(relay: &EventRelay) -> os::ApplicationEvents {
+    let handler_relay = relay.clone();
+    os::ApplicationEvents::new(Box::new(move |request| {
+        handler_relay.send(application_event(request));
+    }))
 }
 
 /// Starts the session notifications (lock, suspend). A failure leaves the program running
