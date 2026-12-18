@@ -1,0 +1,104 @@
+#!/bin/bash
+# Builds the release of Aegis and makes Aegis.app (M4.1 of PLAN-MACOS.md).
+#
+# The bundle is dist/Aegis.app: the executable, Info.plist (identifier io.github.lucabertani.aegis,
+# Q20; version from [workspace.package] of Cargo.toml; MallocLargeCache=0 in LSEnvironment, A5),
+# the icon drawn from the shield (crates/platform/src/icon.rs) and the license of the icon font.
+# Signed ad hoc with the Hardened Runtime: the signature of our own certificate comes with M4.2.
+#
+# Run it from anywhere:  tools/package-macos.sh
+#   --skip-build   use the target/release/aegis already there
+set -euo pipefail
+
+root="$(cd "$(dirname "$0")/.." && pwd)"
+cd "$root"
+
+skip_build=0
+for arg in "$@"; do
+    case "$arg" in
+        --skip-build) skip_build=1 ;;
+        *) echo "unknown argument: $arg" >&2; exit 2 ;;
+    esac
+done
+
+version="$(sed -n '/^\[workspace\.package\]/,/^\[/s/^version *= *"\(.*\)"/\1/p' Cargo.toml)"
+if [ -z "$version" ]; then
+    echo "the version is not in the [workspace.package] table of Cargo.toml" >&2
+    exit 1
+fi
+
+if [ "$skip_build" -eq 0 ]; then
+    cargo build --release --locked -p aegis
+fi
+exe="target/release/aegis"
+if [ ! -x "$exe" ]; then
+    echo "$exe is not there" >&2
+    exit 1
+fi
+
+app="dist/Aegis.app"
+rm -rf "$app"
+mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
+cp "$exe" "$app/Contents/MacOS/aegis"
+
+work="$(mktemp -d)"
+trap 'rm -rf "$work"' EXIT
+cargo run --release --locked -q -p aegis-platform --example app_icon -- "$work/AppIcon.iconset"
+iconutil -c icns "$work/AppIcon.iconset" -o "$app/Contents/Resources/AppIcon.icns"
+cp crates/ui-slint/fonts/LICENSE.txt "$app/Contents/Resources/LICENSE-icon-font.txt"
+
+cat > "$app/Contents/Info.plist" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleDevelopmentRegion</key>
+    <string>en</string>
+    <key>CFBundleDisplayName</key>
+    <string>Aegis</string>
+    <key>CFBundleExecutable</key>
+    <string>aegis</string>
+    <key>CFBundleIconFile</key>
+    <string>AppIcon</string>
+    <key>CFBundleIdentifier</key>
+    <string>io.github.lucabertani.aegis</string>
+    <key>CFBundleInfoDictionaryVersion</key>
+    <string>6.0</string>
+    <key>CFBundleName</key>
+    <string>Aegis</string>
+    <key>CFBundlePackageType</key>
+    <string>APPL</string>
+    <key>CFBundleShortVersionString</key>
+    <string>${version}</string>
+    <key>CFBundleVersion</key>
+    <string>${version}</string>
+    <key>LSApplicationCategoryType</key>
+    <string>public.app-category.utilities</string>
+    <key>LSEnvironment</key>
+    <dict>
+        <key>MallocLargeCache</key>
+        <string>0</string>
+    </dict>
+    <key>LSMinimumSystemVersion</key>
+    <string>27.3</string>
+    <key>NSHighResolutionCapable</key>
+    <true/>
+    <key>NSHumanReadableCopyright</key>
+    <string>Aegis, MIT license</string>
+</dict>
+</plist>
+PLIST
+plutil -lint "$app/Contents/Info.plist" >/dev/null
+
+# what the bundle says must be what Cargo.toml says: a package without it is wrong
+if [ "$(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist")" != "$version" ]; then
+    echo "the version in Info.plist is not the one of Cargo.toml ($version)" >&2
+    exit 1
+fi
+
+codesign --force --sign - --options runtime "$app"
+codesign --verify --strict --deep "$app"
+
+size="$(du -sk "$app" | cut -f1)"
+echo "Bundle:  $root/$app"
+echo "Version: $version, $((size / 1024)) MB, signed ad hoc"

@@ -106,6 +106,90 @@ pub fn icon_bgra(size: u32, icon: TrayIcon) -> Vec<u8> {
     pixels
 }
 
+/// The tile of the icon of the application on macOS, in the unit square of the canvas: the grid of
+/// Apple's template, a body of 824 pixels in 1024 with corners of radius 185.
+const TILE_MARGIN: f32 = 100.0 / 1024.0;
+const TILE_RADIUS: f32 = 185.0 / 1024.0;
+/// How much of the tile the shield takes.
+const TILE_SHIELD: f32 = 0.74;
+/// The colours (red, green, blue) of the tile, from its top (#FFFFFF) to its bottom (#DDE5F0).
+const TILE_TOP: [f32; 3] = [255.0, 255.0, 255.0];
+const TILE_BOTTOM: [f32; 3] = [221.0, 229.0, 240.0];
+
+fn inside_tile(x: f32, y: f32) -> bool {
+    let (low, high) = (TILE_MARGIN, 1.0 - TILE_MARGIN);
+    if !(low..=high).contains(&x) || !(low..=high).contains(&y) {
+        return false;
+    }
+    let corner_x = x.clamp(low + TILE_RADIUS, high - TILE_RADIUS);
+    let corner_y = y.clamp(low + TILE_RADIUS, high - TILE_RADIUS);
+    (x - corner_x).powi(2) + (y - corner_y).powi(2) <= TILE_RADIUS * TILE_RADIUS
+}
+
+/// The icon of the application on macOS (`Aegis.app`, M4.1 of `PLAN-MACOS.md`): the shield on a
+/// light tile with the rounded corners of the icons of macOS, `size` x `size` pixels, four bytes
+/// each in the order red, green, blue, alpha (not premultiplied), rows from the top. Outside the
+/// tile everything is transparent.
+///
+/// # Panics
+///
+/// When `size` is 0 or so large that the buffer would not fit in memory.
+pub fn app_icon_rgba(size: u32) -> Vec<u8> {
+    assert!(size > 0, "an icon has at least one pixel");
+    let rgb = |[b, g, r]: [u32; 3]| [r, g, b].map(|c| f32::from(u8::try_from(c).unwrap_or(u8::MAX)));
+    let (outer_colour, inner_colour) = (rgb(BLUE.0), rgb(BLUE.1));
+    let side = usize::try_from(size).expect("size fits in usize");
+    let mut pixels = Vec::with_capacity(side * side * 4);
+    #[allow(clippy::cast_precision_loss, reason = "sizes up to 1024 pixels, far below 2^24")]
+    let scale = (size * SAMPLES) as f32;
+    let span = 1.0 - 2.0 * TILE_MARGIN;
+    for row in 0..size {
+        for column in 0..size {
+            let mut sum = [0.0_f32; 3];
+            let mut covered = 0_u32;
+            for sample_y in 0..SAMPLES {
+                for sample_x in 0..SAMPLES {
+                    #[allow(clippy::cast_precision_loss, reason = "see above")]
+                    let x = ((column * SAMPLES + sample_x) as f32 + 0.5) / scale;
+                    #[allow(clippy::cast_precision_loss, reason = "see above")]
+                    let y = ((row * SAMPLES + sample_y) as f32 + 0.5) / scale;
+                    if !inside_tile(x, y) {
+                        continue;
+                    }
+                    let (tile_x, tile_y) = ((x - TILE_MARGIN) / span, (y - TILE_MARGIN) / span);
+                    let colour = if inside_shield(tile_x, tile_y, TILE_SHIELD * 0.62) {
+                        inner_colour
+                    } else if inside_shield(tile_x, tile_y, TILE_SHIELD) {
+                        outer_colour
+                    } else {
+                        std::array::from_fn(|c| TILE_TOP[c] + (TILE_BOTTOM[c] - TILE_TOP[c]) * tile_y)
+                    };
+                    for c in 0..3 {
+                        sum[c] += colour[c];
+                    }
+                    covered += 1;
+                }
+            }
+            if covered == 0 {
+                pixels.extend_from_slice(&[0, 0, 0, 0]);
+                continue;
+            }
+            #[allow(clippy::cast_precision_loss, reason = "at most 16 samples")]
+            let samples = covered as f32;
+            for channel in sum {
+                #[allow(
+                    clippy::cast_possible_truncation,
+                    clippy::cast_sign_loss,
+                    reason = "an average of channels in 0..=255, rounded"
+                )]
+                pixels.push((channel / samples).round().clamp(0.0, 255.0) as u8);
+            }
+            pixels.push(u8::try_from(covered * 255 / (SAMPLES * SAMPLES)).unwrap_or(u8::MAX));
+        }
+    }
+    pixels
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -224,6 +308,32 @@ mod tests {
                 assert!(p[0] == p[1] && p[1] == p[2], "{p:?}");
             }
         }
+    }
+
+    #[test]
+    fn the_app_icon_is_a_tile_with_the_shield_and_transparent_corners() {
+        for size in [16, 32, 128, 1024] {
+            let pixels = app_icon_rgba(size);
+            assert_eq!(pixels.len(), (size * size * 4) as usize);
+            let at = |column: u32, row: u32| {
+                let i = ((row * size + column) * 4) as usize;
+                [pixels[i], pixels[i + 1], pixels[i + 2], pixels[i + 3]]
+            };
+            assert_eq!(at(0, 0)[3], 0, "corner, size {size}");
+            assert_eq!(at(size - 1, size - 1)[3], 0, "corner, size {size}");
+            let centre = at(size / 2, size / 2);
+            assert_eq!(centre[3], 255, "size {size}");
+            assert!(centre[2] > centre[0], "blue inside the shield: {centre:?}");
+        }
+        // the tile, between the shield and the edge: light and opaque
+        let size = 1024;
+        let pixels = app_icon_rgba(size);
+        let i = ((512 * size + 130) * 4) as usize;
+        assert_eq!(pixels[i + 3], 255);
+        assert!(pixels[i..i + 3].iter().all(|c| *c > 200), "{:?}", &pixels[i..i + 4]);
+        // the corner of the tile is rounded: transparent just inside its square
+        let i = ((105 * size + 105) * 4) as usize;
+        assert_eq!(pixels[i + 3], 0);
     }
 
     #[test]

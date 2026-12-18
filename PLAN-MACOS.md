@@ -4,7 +4,7 @@ Analisi del 2026-12-18 sulla versione 0.2.5 (`8320906`). Dettaglia la Fase 9 di 
 
 Risposte alle scelte ricevute il 2026-12-18 e riportate qui.
 
-**Stato: M0 completato il 2026-12-18 su Windows, M1 completato il 2026-12-18 sul Mac (tetti V1/V2 per macOS proposti, da confermare). Il prossimo step è M4.1.**
+**Stato: M0 completato il 2026-12-18 su Windows; M1 e M4.1 completati il 2026-12-18 sul Mac (tetti V1/V2 per macOS proposti, da confermare). Il prossimo step è M4.2.**
 
 **Regola fissa:** sul PC Windows non si installa nulla per macOS: nessun target Rust Apple, SDK, linker o cross-compilatore. Il codice per macOS si compila sul MacBook Pro M2 Max e, per la release, su un runner macOS di GitHub.
 
@@ -202,7 +202,7 @@ Controlli sul Mac (macOS 27.3, Rust 1.100.1): `cargo test --workspace --exclude 
 
 | ID | Step | Dipende | Dove | Accettazione |
 |---|---|---|---|---|
-| M4.1 | Script che crea `Aegis.app`: `Info.plist` (con `LSEnvironment` `MallocLargeCache=0`, A5), versione da `Cargo.toml`, icona dallo scudo | M1.2, Q20, A5 | M | Si avvia dal Finder; la variabile arriva al processo |
+| ✅ M4.1 | Script che crea `Aegis.app`: `Info.plist` (con `LSEnvironment` `MallocLargeCache=0`, A5), versione da `Cargo.toml`, icona dallo scudo | M1.2, Q20, A5 | M | Si avvia dal Finder; la variabile arriva al processo. `tools/package-macos.sh` → `dist/Aegis.app` (16 MB), firma ad hoc con Hardened Runtime fino a M4.2. Icona: lo scudo su una piastrella nella griglia di Apple, disegnata da `icon.rs`; macOS la mostra come icona standard. Avviato con `open` (LaunchServices, come il Finder) e `--data-dir` di prova: la variabile arriva, la finestra si apre. Non provato il doppio clic nel Finder, che userebbe la cartella dati vera |
 | M4.2 | Firma gratuita con certificato proprio e Hardened Runtime; stessa identità per sviluppo, DMG locale e release. Nel pacchetto va anche la licenza MIT del font delle icone | M4.1, Q5 | M | `codesign --verify` pulito; permessi conservati tra due build |
 | M4.3 | Script che prepara il DMG sul Mac: firmato, non notarizzato | M4.2, Q5 | M | Scaricato dal browser si apre dopo "Apri comunque", una volta sola |
 | M4.4 | Workflow `build-macos.yml`, avviato a mano come quello Windows: stessi script, stessa chiave presa dai segreti | M4.3, Q17 | GH, M | Il DMG di GitHub, installato sopra quello locale, conserva i permessi |
