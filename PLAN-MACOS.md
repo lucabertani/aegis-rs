@@ -4,7 +4,7 @@ Analisi del 2026-12-18 sulla versione 0.2.5 (`8320906`). Dettaglia la Fase 9 di 
 
 Risposte alle scelte ricevute il 2026-12-18 e riportate qui.
 
-**Stato: M0 completato il 2026-12-18 su Windows; M1, M4.1, M2.1 e M2.2 completati il 2026-12-18 sul Mac (tetti V1/V2 per macOS proposti, da confermare). M4.2 aspetta il via libera per il certificato; intanto si va avanti con gli step di M2 e M3 che non dipendono dalla firma.**
+**Stato al 2026-12-18 sera: M0 completato su Windows; M1, M4.1, M2.1 e M2.2 completati sul Mac. Lavoro fermato su richiesta, si riprende dal punto "Ripresa" qui sotto. M4.2 aspetta il via libera per il certificato (A6); intanto si va avanti con gli step di M2 e M3 che non dipendono dalla firma, a partire da M2.3.**
 
 **Regola fissa:** sul PC Windows non si installa nulla per macOS: nessun target Rust Apple, SDK, linker o cross-compilatore. Il codice per macOS si compila sul MacBook Pro M2 Max e, per la release, su un runner macOS di GitHub.
 
@@ -16,6 +16,20 @@ Risposte alle scelte ricevute il 2026-12-18 e riportate qui.
 2. `git clone` del repository, poi `git switch macos`.
 3. `cargo test --workspace --locked`. Da M1.4 anche `memcheck` compila su macOS.
 4. Seguire M1.1 e M1.2, poi l'ordine indicato in fondo al §4.
+
+**Ripresa (fermato il 2026-12-18)**
+
+- Branch `macos` locale con i commit non pushati da `bd6df86` in poi (M1.1–M1.4, M4.1, M2.1, M2.2 e questo aggiornamento del piano). `git status` pulito. Ultima verifica: `cargo test --workspace --locked` 1732 passati, 0 falliti, 8 ignorati; clippy del workspace senza avvisi; rustfmt pulito tranne `vendor/keepass`, come in `HEAD`.
+- **Prima di tutto, le risposte attese:** A6 (certificato di M4.2), A7 (target Rust Windows sul Mac), A8 (tetti V1/V2 per macOS). Senza A6 si possono fare M2.3, M2.4, M2.5, M2.7, M2.9, M2.10, M2.12 e M3.1–M3.4.
+- **Prossimo step: M2.3** (scorciatoia globale con `RegisterEventHotKey`, memoria dell'app in primo piano).
+- **Non ancora compilato per Windows** dopo il M0: i pezzi di codice di Windows toccati sono piccoli (`ApplicationEvents` vuoto in `platform/src/application.rs` e `os.rs`, `Event::QuitRequested` nell'app, `services.rs`/`main.rs`/`relay.rs` dell'eseguibile). Si controllano con A7 o sul PC Windows, che resta comunque obbligatorio prima dell'unione a `master`.
+- **Come si prova l'app sul Mac**, senza toccare la vera `~/Library/Application Support/Aegis`:
+  - un bundle di prova `AegisDev.app` (nella cartella temporanea della sessione, si rifà in un minuto): `Contents/MacOS/aegis` è `target/debug/aegis` o `target/release/aegis`, l'`Info.plist` ha `CFBundleIdentifier` `io.github.lucabertani.aegis.dev`, `CFBundleExecutable` `aegis`, `LSUIElement` true; firma con `codesign --force --sign - AegisDev.app` dopo ogni copia del binario. L'identificativo `.dev` è quello concesso al controllo dell'app da parte di Claude;
+  - avvio con `open -g -n AegisDev.app --args --data-dir <cartella di prova>`, più `--env MallocLargeCache=0` per misurare come il pacchetto vero;
+  - database solo copie di `testdata/` (password in `testdata/README.md`) o creati apposta nella cartella di prova; mai il `Passwords.kdbx` reale;
+  - i processi lanciati dalla shell di Claude non hanno Accessibilità né registrazione dello schermo: clic e tasti passano dal controllo dell'app, l'icona della barra dei menu si vede solo col controllo a schermo intero;
+  - KeePassXC (`/Applications/KeePassXC.app/Contents/MacOS/keepassxc-cli`) per rileggere i file salvati;
+  - l'evento "quit" del Dock si manda con `NSRunningApplication.terminate()` (non serve il permesso di Automazione); la riapertura con `open -g AegisDev.app` senza `-n`.
 
 **Cosa si trova già pronto**
 
@@ -43,6 +57,10 @@ Risposte alle scelte ricevute il 2026-12-18 e riportate qui.
 | A2 | I messaggi di errore dello sblocco nominano solo Touch ID, non Apple Watch né la password del Mac: va bene? | M2.9 |
 | A3 | Nel menu delle voci "Elimina" mostra `⌦`, che sui portatili è `Fn+⌫`. Aggiungere anche `⌘⌫`? | M1.2 |
 | A4 | Testi macOS e icone: rileggerli nell'app e nella galleria | M1.2 |
+| A6 | **M4.2, via libera richiesto:** creare nel Portachiavi di login un certificato self-signed "Aegis Code Signing" con la sua chiave privata, fidato per la firma del codice (macOS chiede la password del Mac in un suo dialogo, a cui risponde solo l'utente); copia di riserva fuori dal repository, protetta da una password scritta dall'utente nel dialogo di macOS | M4.2, M2.6, M2.8, M2.11 |
+| A7 | **Via libera richiesto:** scaricare sul Mac la libreria standard Rust per Windows (`rustup target add x86_64-pc-windows-msvc`, da static.rust-lang.org, circa 25–30 MB) per `cargo check --target x86_64-pc-windows-msvc`. Le altre crate per Windows sono già sul Mac. Non sostituisce i test sul PC Windows | Controllo dei rami Windows dal Mac |
+| A8 | Tetti di memoria per macOS proposti: **V1 55 MB** aperta con 5.000 voci (misurati 47,0), **V2 30 MB** nella barra dei menu con 5.000 voci (misurati 23,7). Confermare o cambiare | M1.4, M6.1 |
+| A9 | All'uscita dalla sessione, al riavvio e allo spegnimento Aegis lascia chiudere senza chiedere, come su Windows (le modifiche non salvate in quel momento si perdono, M2.1). Va bene, o su macOS si vuole il salvataggio automatico prima di chiudere (si può fare in M2.10)? | M2.10 |
 | A5 | La cache dei blocchi grandi di macOS tiene nell'impronta la memoria liberata (M1.4). **Fatte tutte e due, il 2026-12-18 col tuo "procedi con tutto"** (si possono togliere): un allocatore che dà i blocchi di Rust da 256 KiB in su a `mmap`/`munmap` (vale sempre) e `MallocLargeCache=0` nell'`Info.plist` (M4.1: vale per le librerie di sistema, se Aegis parte dal Finder, dal Dock o al login) | M1.4, M4.1 |
 
 ## 1. Situazione di partenza
@@ -231,7 +249,7 @@ Resta fuori dal DMG pubblico. Si comincia da M5.1: se fallisce, gli altri passi 
 | M6.1 | Verifica finale V1–V8 sui due sistemi e revisione di sicurezza di socket, Portachiavi e Safari | tutto | W, M | Documento come `docs/verify-8.3.md` |
 | M6.2 | Allineamento di `PLAN.md`, decisioni e `docs/protocol.md` | M6.1 | W | Nessun riferimento superato |
 
-**Ordine:** M0 su questo PC; poi sul Mac M1, M4.1 e M4.2, perché permessi e Portachiavi dipendono dalla firma; quindi M2 e M3, M4.3–M4.5, la prova M5.1 e, se riesce, il resto di M5; infine M6. Il lavoro di M0 è sul branch `macos` di GitHub; l'unione a `master` (Q21) è ancora da fare. Al massimo 2 step in parallelo e 30 minuti per subagent (D93, D140).
+**Ordine:** M0 su questo PC; poi sul Mac M1, M4.1 e M4.2, perché permessi e Portachiavi dipendono dalla firma; quindi M2 e M3, M4.3–M4.5, la prova M5.1 e, se riesce, il resto di M5; infine M6. Il lavoro di M0 è sul branch `macos` di GitHub; quello sul Mac (M1–M2.2, M4.1) è sullo stesso branch in locale, non ancora pushato; l'unione a `master` (Q21) è ancora da fare. Al massimo 2 step in parallelo e 30 minuti per subagent (D93, D140).
 
 ## 5. Corrispondenza dei servizi
 
