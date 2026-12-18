@@ -29,7 +29,24 @@ slint = { version = "=1.18.1", default-features = false, features = [
 
 # macOS: the icon font is in the program (PLAN-MACOS.md, Q9) and is given to Slint from Rust. The
 # fonts of Windows are the system's. The tests and the gallery need it on both.
+# The `objc2` crates, already in Slint, only to ask AppKit for the number of a window and the free
+# part of a screen (`shell/appkit.rs`).
 [target.'cfg(target_os = "macos")'.dependencies]
+objc2 = { version = "0.6.5", default-features = false, features = ["std"] }
+objc2-app-kit = { version = "0.3.2", default-features = false, features = [
+    "std",
+    "NSApplication",
+    "NSResponder",
+    "NSScreen",
+    "NSView",
+    "NSWindow",
+    "objc2-core-graphics",
+] }
+objc2-foundation = { version = "0.3.2", default-features = false, features = [
+    "std",
+    "NSArray",
+    "NSGeometry",
+] }
 slint = { version = "=1.18.1", default-features = false, features = ["unstable-fontique-011"] }
 
 [dev-dependencies]

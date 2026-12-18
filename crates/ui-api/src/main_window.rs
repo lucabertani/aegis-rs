@@ -56,8 +56,8 @@ pub struct WindowGeometry {
     pub maximized: bool,
 }
 
-/// The top left corner of the frame of the main window, in physical pixels of the whole desktop
-/// (D148): screens may have different scales, and a screen on the left or above the main one has
+/// The top left corner of the frame of the main window, on the whole desktop (D148): in physical
+/// pixels on Windows, in points on macOS. Screens may have different scales, and a screen on the left or above the main one has
 /// negative coordinates.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct WindowPosition {

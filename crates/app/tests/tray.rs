@@ -12,7 +12,7 @@ use aegis_ui_api::{
     SettingChange, SettingsAction, Surface,
 };
 use aegis_ui_null::TransientEvent;
-use common::{FakeLocale, FakeSettingsStore, Harness, standard_db};
+use common::{FakeLocale, FakeSettingsStore, Harness, per_system, standard_db};
 
 const MINUTE: u64 = 60;
 
@@ -430,7 +430,9 @@ fn a_failed_autostart_change_shows_a_notice_and_the_setting_stays_as_it_was() {
     let notice = h.snapshot().notice.expect("a notice");
     assert_eq!(notice.kind, NoticeKind::Error);
     assert!(
-        notice.text.contains("Start with Windows"),
+        notice
+            .text
+            .contains(per_system("Start with Windows", "Open at login")),
         "{}",
         notice.text
     );
@@ -480,7 +482,10 @@ fn the_failure_notice_is_in_italian_without_the_english_detail() {
     let notice = h.snapshot().notice.expect("a notice");
     assert_eq!(
         notice.text,
-        "L'impostazione \u{ab}Avvia con Windows\u{bb} non \u{e8} stata modificata."
+        per_system(
+            "L'impostazione \u{ab}Avvia con Windows\u{bb} non \u{e8} stata modificata.",
+            "L'impostazione \u{ab}Apri al login\u{bb} non \u{e8} stata modificata."
+        )
     );
 }
 

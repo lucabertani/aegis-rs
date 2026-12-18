@@ -13,6 +13,26 @@ use aegis_ui_api::{System, WindowGeometry, WindowPosition};
 /// change, not one for every pixel.
 pub(crate) const SETTLE: Duration = Duration::from_millis(500);
 
+/// How many units of the desktop a logical pixel is, on a screen with this `scale`. The places on
+/// the desktop are in physical pixels on Windows and in points on macOS, where a point is a logical
+/// pixel of every screen, whatever its scale.
+pub(crate) fn unit(system: System, scale: f64) -> f64 {
+    match system {
+        System::Windows => scale,
+        System::MacOs => 1.0,
+    }
+}
+
+/// A coordinate or a side that winit gives in physical pixels, in units of the desktop. On macOS
+/// winit has multiplied the points by the `scale` of the window, or of the screen, it speaks of:
+/// two screens with different scales can be compared only after this.
+pub(crate) fn on_desktop(system: System, physical: f64, scale: f64) -> f64 {
+    match system {
+        System::Windows => physical,
+        System::MacOs => physical / scale,
+    }
+}
+
 /// What a system keeps for itself at the edges of a screen and of a window: winit gives the whole
 /// screen, not the part that is free.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -21,6 +41,10 @@ pub(crate) struct Edges {
     top: f64,
     /// Height kept free at the bottom of the screen.
     bottom: f64,
+    /// Width kept free on the left of the screen.
+    left: f64,
+    /// Width kept free on the right of the screen.
+    right: f64,
     /// An invisible border around a window (left, right and bottom), that may go over the edge of
     /// the screen.
     border: f64,
@@ -33,15 +57,32 @@ impl Edges {
             System::Windows => Self {
                 top: 0.0,
                 bottom: 48.0,
+                left: 0.0,
+                right: 0.0,
                 border: 8.0,
             },
-            // the menu bar of a screen with the camera in it, the tallest, and the Dock at its
-            // usual size (the user can change it, and put it on a side)
+            // only for a screen AppKit does not know (the real ones are in `between`): the menu bar
+            // of a screen with the camera in it, the tallest, and the Dock at its usual size
             System::MacOs => Self {
                 top: 38.0,
                 bottom: 80.0,
+                left: 0.0,
+                right: 0.0,
                 border: 0.0,
             },
+        }
+    }
+
+    /// What is between a `screen` and the part of it that is `free`, as AppKit gives them: in
+    /// points, with `y` that grows upwards. Windows have no invisible border there.
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    pub(crate) fn between(screen: Area, free: Area) -> Self {
+        Self {
+            top: ((screen.y + screen.height) - (free.y + free.height)).max(0.0),
+            bottom: (free.y - screen.y).max(0.0),
+            left: (free.x - screen.x).max(0.0),
+            right: ((screen.x + screen.width) - (free.x + free.width)).max(0.0),
+            border: 0.0,
         }
     }
 }
@@ -58,6 +99,18 @@ pub(crate) struct Area {
     pub height: f64,
 }
 
+impl Area {
+    /// The same rectangle in a unit `unit` times as large.
+    pub(crate) fn divided(self, unit: f64) -> Self {
+        Self {
+            x: self.x / unit,
+            y: self.y / unit,
+            width: self.width / unit,
+            height: self.height / unit,
+        }
+    }
+}
+
 /// Where a window that has just opened goes: its size, and the position of its frame.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct Fitted {
@@ -72,8 +125,8 @@ pub(crate) struct Fitted {
 /// as the system placed it, `inner` its size without. `None` when it fits already.
 pub(crate) fn fit(outer: Area, inner: (f64, f64), screen: Area, edges: Edges) -> Option<Fitted> {
     let frame = (outer.width - inner.0, outer.height - inner.1);
-    let left = screen.x - edges.border;
-    let right = screen.x + screen.width + edges.border;
+    let left = screen.x + edges.left - edges.border;
+    let right = screen.x + screen.width - edges.right + edges.border;
     let top = screen.y + edges.top;
     let bottom = screen.y + screen.height - edges.bottom + edges.border;
     let width = inner
@@ -134,7 +187,9 @@ pub(crate) fn place(
         outer
     } else {
         Area {
-            x: screen.x + (screen.width - outer.width) / 2.0,
+            x: screen.x
+                + edges.left
+                + (screen.width - edges.left - edges.right - outer.width) / 2.0,
             y: screen.y
                 + edges.top
                 + (screen.height - edges.top - edges.bottom - outer.height) / 2.0,
@@ -160,13 +215,13 @@ fn overlap(a: Area, b: Area) -> f64 {
 pub(crate) struct Seen {
     /// Its size.
     pub size: (f64, f64),
-    /// The corner of its frame, in physical pixels.
+    /// The corner of its frame, in units of the desktop.
     pub position: WindowPosition,
     pub maximized: bool,
-    /// The screen it is on, in physical pixels.
+    /// The screen it is on, in units of the desktop.
     pub screen: Option<Area>,
-    /// The scale of that screen.
-    pub scale: f64,
+    /// The units of the desktop in a logical pixel (see [`unit`]).
+    pub unit: f64,
 }
 
 /// Tells the changes the user makes from the place the window opened in.
@@ -255,8 +310,8 @@ fn on_screen(back: WindowPosition, window: &WindowGeometry, seen: &Seen) -> Wind
         return back;
     };
     let middle = (
-        f64::from(back.x) + f64::from(window.width) * seen.scale / 2.0,
-        f64::from(back.y) + f64::from(window.height) * seen.scale / 2.0,
+        f64::from(back.x) + f64::from(window.width) * seen.unit / 2.0,
+        f64::from(back.y) + f64::from(window.height) * seen.unit / 2.0,
     );
     let inside = (screen.x..screen.x + screen.width).contains(&middle.0)
         && (screen.y..screen.y + screen.height).contains(&middle.1);
@@ -264,12 +319,12 @@ fn on_screen(back: WindowPosition, window: &WindowGeometry, seen: &Seen) -> Wind
         return back;
     }
     WindowPosition {
-        x: pixel(screen.x + INSET * seen.scale),
-        y: pixel(screen.y + INSET * seen.scale),
+        x: pixel(screen.x + INSET * seen.unit),
+        y: pixel(screen.y + INSET * seen.unit),
     }
 }
 
-/// A coordinate as a whole number of pixels.
+/// A coordinate as a whole number.
 #[expect(
     clippy::cast_possible_truncation,
     reason = "kept within the range of i32 first"
@@ -308,7 +363,7 @@ mod tests {
             position,
             maximized,
             screen: Some(SCREEN),
-            scale: 1.0,
+            unit: 1.0,
         }
     }
 
@@ -537,5 +592,48 @@ mod tests {
         let low = area(300.0, 250.0, 1000.0, 728.0);
         let f = place(low, inner, true, screen, &[screen], MACOS);
         assert_eq!((f.x, f.y), (300.0, 250.0));
+    }
+
+    #[test]
+    fn the_edges_are_what_the_menu_bar_and_the_dock_take() {
+        // `y` grows upwards: the Dock at the bottom moves the corner of the free part
+        let screen = area(0.0, 0.0, 1512.0, 982.0);
+        let edges = Edges::between(screen, area(0.0, 70.0, 1512.0, 879.0));
+        assert_eq!((edges.top, edges.bottom), (33.0, 70.0));
+        assert_eq!((edges.left, edges.right, edges.border), (0.0, 0.0, 0.0));
+        // a screen below and on the left of the main one, with nothing on it
+        let other = area(-1920.0, -300.0, 1920.0, 1080.0);
+        let edges = Edges::between(other, other);
+        assert_eq!((edges.top, edges.bottom), (0.0, 0.0));
+        assert_eq!((edges.left, edges.right), (0.0, 0.0));
+    }
+
+    #[test]
+    fn a_window_stays_out_of_a_dock_on_a_side() {
+        let screen = area(0.0, 0.0, 1512.0, 982.0);
+        let inner = (1000.0, 700.0);
+        let frame = |x: f64| area(x, 100.0, 1000.0, 728.0);
+        let on_left = Edges::between(screen, area(64.0, 0.0, 1448.0, 949.0));
+        let f = fit(frame(0.0), inner, screen, on_left).expect("moved");
+        assert_eq!((f.x, f.y), (64.0, 100.0));
+        let on_right = Edges::between(screen, area(0.0, 0.0, 1448.0, 949.0));
+        let f = fit(frame(512.0), inner, screen, on_right).expect("moved");
+        assert_eq!((f.x, f.y), (448.0, 100.0));
+        // in the middle of what is free
+        let f = place(frame(-5000.0), inner, true, screen, &[screen], on_left);
+        assert!((f.x - (64.0 + 448.0 / 2.0)).abs() < 1e-9, "{}", f.x);
+    }
+
+    #[test]
+    fn places_on_screens_with_different_scales_are_comparable() {
+        // macOS: a Retina screen (1512 x 982 points) and a plain one on its right. winit multiplies
+        // each by its own scale; in points they touch
+        let right_edge = on_desktop(System::MacOs, 3024.0, 2.0);
+        let next_screen = on_desktop(System::MacOs, 1512.0, 1.0);
+        assert!((right_edge - next_screen).abs() < 1e-9);
+        // Windows: the desktop is in physical pixels, whatever the scale
+        assert!((on_desktop(System::Windows, 3024.0, 2.0) - 3024.0).abs() < 1e-9);
+        assert!((unit(System::Windows, 1.5) - 1.5).abs() < 1e-9);
+        assert!((unit(System::MacOs, 2.0) - 1.0).abs() < 1e-9);
     }
 }

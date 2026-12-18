@@ -6,9 +6,9 @@ mod common;
 use aegis_app::{Event, Settings};
 use aegis_ui_api::{
     Action, AppAction, Credential, Delivery, Key, KeyChord, MainAction, Modifiers, QuickCommand,
-    QuickSearchAction, Surface,
+    QuickSearchAction, Surface, System,
 };
-use common::{Harness, standard_db};
+use common::{Harness, per_system, standard_db};
 
 fn open_standard(settings: Settings) -> Harness {
     let h = Harness::with_settings(settings);
@@ -63,16 +63,24 @@ fn the_shortcut_opens_the_popup_over_the_open_window_and_pressing_it_again_close
 }
 
 #[test]
-fn the_keys_are_ctrl_digits_and_enter_is_bound_to_nothing() {
+fn the_keys_are_the_main_modifier_and_digits_and_enter_is_bound_to_nothing() {
     let h = open_standard(Settings::default());
     shortcut(&h, None);
     let popup = h.snapshot().quick_search.unwrap();
     assert_eq!(popup.bindings.len(), 6);
-    let chord = |shift: bool, digit: char| KeyChord {
-        modifiers: Modifiers {
-            ctrl: true,
-            shift,
-            ..Modifiers::default()
+    // Ctrl, and Shift to copy, on Windows; Command, and Option to copy, on macOS (Q7)
+    let chord = |copy: bool, digit: char| KeyChord {
+        modifiers: match System::CURRENT {
+            System::Windows => Modifiers {
+                ctrl: true,
+                shift: copy,
+                ..Modifiers::default()
+            },
+            System::MacOs => Modifiers {
+                logo: true,
+                alt: copy,
+                ..Modifiers::default()
+            },
         },
         key: Key::Char(digit),
     };
@@ -100,7 +108,8 @@ fn the_keys_are_ctrl_digits_and_enter_is_bound_to_nothing() {
             .iter()
             .all(|b| !b.keys_text.is_empty() && !b.label.is_empty())
     );
-    assert!(popup.bindings.iter().any(|b| b.keys_text == "Ctrl+Shift+2"));
+    let copy_password = per_system("Ctrl+Shift+2", "\u{2325}\u{2318}2");
+    assert!(popup.bindings.iter().any(|b| b.keys_text == copy_password));
     // Enter, alone or with any modifier, does nothing (D15)
     for modifiers in [
         Modifiers::default(),

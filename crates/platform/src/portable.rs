@@ -22,7 +22,7 @@ fn unavailable(what: &str) -> PlatformError {
 
 /// The window that had the keyboard before Aegis; never known here.
 #[derive(Debug, Clone, Default)]
-pub struct ForegroundMemory;
+pub struct ForegroundMemory(());
 
 /// [`AutoType`](crate::AutoType) that types nothing.
 #[derive(Debug)]
@@ -31,7 +31,7 @@ pub struct AutoType;
 impl AutoType {
     /// The typer; `target` is the window to type into.
     pub fn new(target: ForegroundMemory) -> Self {
-        let ForegroundMemory = target;
+        let ForegroundMemory(()) = target;
         Self
     }
 }
@@ -164,7 +164,7 @@ impl GlobalHotkey {
 
     /// The memory of the window that was in front at the last press.
     pub fn foreground_memory(&self) -> ForegroundMemory {
-        ForegroundMemory
+        ForegroundMemory(())
     }
 }
 
@@ -312,6 +312,11 @@ impl SessionEvents {
         let _ = handler;
         Err(unavailable("the notices of screen lock and sleep"))
     }
+}
+
+impl Drop for SessionEvents {
+    /// Stops the notices, as dropping the real ones does: there is nothing to stop here.
+    fn drop(&mut self) {}
 }
 
 /// [`SettingsDirectory`](crate::SettingsDirectory): `~/Library/Application Support/Aegis`.
@@ -465,7 +470,7 @@ mod tests {
     #[test]
     fn what_needs_the_system_says_it_is_not_available() {
         assert!(is_unavailable(
-            AutoType::new(ForegroundMemory).type_text("x")
+            AutoType::new(ForegroundMemory::default()).type_text("x")
         ));
         assert!(is_unavailable(Clipboard::new().copy("x", true)));
         assert!(is_unavailable(UrlOpener::new().open("https://example.com")));

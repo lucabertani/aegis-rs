@@ -19,7 +19,7 @@ mod sysinfo;
 mod timezone;
 mod tray;
 mod urlopen;
-pub(crate) mod wipe;
+pub(crate) use crate::wipe;
 
 pub use autostart::{RUN_KEY_PATH, RUN_VALUE_NAME, WindowsAutostart};
 pub use autotype::WindowsAutoType;

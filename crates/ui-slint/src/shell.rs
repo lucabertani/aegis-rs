@@ -21,7 +21,7 @@ use aegis_ui_api::{
     TotpOwner, UiUpdate, UnlockScreen, UpdateSink, UrlId, VersionId, WindowGeometry,
     WindowPosition,
 };
-use slint::winit_030::winit::dpi::{LogicalSize, PhysicalPosition};
+use slint::winit_030::winit::dpi::{LogicalPosition, LogicalSize, PhysicalPosition, Position};
 use slint::winit_030::winit::event::WindowEvent;
 use slint::winit_030::winit::monitor::MonitorHandle;
 use slint::winit_030::winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
@@ -42,6 +42,8 @@ use crate::signals::Signals;
 use crate::unlock::{self, Event as UnlockEvent, Face, Field};
 use crate::views::{self, DetailView, EntryRowView, PasswordView, Revealed, Tone};
 
+#[cfg(target_os = "macos")]
+mod appkit;
 mod dbwindow;
 
 mod passkey_window;
@@ -449,16 +451,73 @@ fn set_fonts(skin: &Skin<'_>) {
     }
 }
 
-/// The place of a screen on the desktop, in physical pixels divided by `scale`.
-fn screen_area(monitor: &MonitorHandle, scale: f64) -> Area {
+/// The place of a screen, in units of the desktop.
+fn screen_area(monitor: &MonitorHandle) -> Area {
     let origin = monitor.position();
     let size = monitor.size();
+    let scale = monitor.scale_factor();
+    let on_desktop = |physical: f64| placement::on_desktop(System::CURRENT, physical, scale);
     Area {
-        x: f64::from(origin.x) / scale,
-        y: f64::from(origin.y) / scale,
-        width: f64::from(size.width) / scale,
-        height: f64::from(size.height) / scale,
+        x: on_desktop(f64::from(origin.x)),
+        y: on_desktop(f64::from(origin.y)),
+        width: on_desktop(f64::from(size.width)),
+        height: on_desktop(f64::from(size.height)),
     }
+}
+
+/// The corner of the frame of a window with this `scale`, as winit gives it, in units of the
+/// desktop.
+fn window_position(corner: PhysicalPosition<i32>, scale: f64) -> WindowPosition {
+    let on_desktop = |physical: i32| {
+        placement::pixel(placement::on_desktop(
+            System::CURRENT,
+            f64::from(physical),
+            scale,
+        ))
+    };
+    WindowPosition {
+        x: on_desktop(corner.x),
+        y: on_desktop(corner.y),
+    }
+}
+
+/// A place on the desktop as winit wants it.
+fn native_position(at: WindowPosition) -> Position {
+    match System::CURRENT {
+        System::Windows => PhysicalPosition::new(at.x, at.y).into(),
+        System::MacOs => LogicalPosition::new(at.x, at.y).into(),
+    }
+}
+
+/// The same place as Slint wants it before the native window exists. On macOS winit takes that as
+/// the corner of the content, with the title bar above it (`WindowAttributes::with_position`):
+/// the window opens where [`place_window`] will want it, instead of moving a moment later.
+fn slint_position(at: WindowPosition) -> slint::WindowPosition {
+    #[cfg(target_os = "macos")]
+    let title_bar = appkit::title_bar_height().unwrap_or(0.0);
+    #[cfg(not(target_os = "macos"))]
+    let title_bar = 0.0;
+    match System::CURRENT {
+        System::Windows => slint::PhysicalPosition::new(at.x, at.y).into(),
+        // within ±31000 (D148), exact in an f32
+        System::MacOs => {
+            slint::LogicalPosition::new(at.x as f32, (f64::from(at.y) + title_bar) as f32).into()
+        }
+    }
+}
+
+/// What the system keeps for itself at the edges of this screen.
+fn screen_edges(monitor: &MonitorHandle) -> placement::Edges {
+    #[cfg(target_os = "macos")]
+    {
+        use slint::winit_030::winit::platform::macos::MonitorHandleExtMacOS;
+        if let Some(edges) = appkit::screen_edges(monitor.native_id()) {
+            return edges;
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = monitor;
+    placement::Edges::of(System::CURRENT)
 }
 
 /// Tells the app the size and position the user gave the main window, once settled (D147, D148).
@@ -477,13 +536,10 @@ impl SizeWatch {
             let position = w.outer_position().ok()?;
             Some(Seen {
                 size: (size.width, size.height),
-                position: WindowPosition {
-                    x: position.x,
-                    y: position.y,
-                },
+                position: window_position(position, scale),
                 maximized: w.is_maximized(),
-                screen: w.current_monitor().map(|m| screen_area(&m, 1.0)),
-                scale,
+                screen: w.current_monitor().map(|m| screen_area(&m)),
+                unit: placement::unit(System::CURRENT, scale),
             })
         });
         let Some(seen) = seen.flatten() else {
@@ -633,8 +689,7 @@ impl SlintFrontend {
                 f32::from(saved.height),
             ));
             if let Some(at) = saved.position {
-                ui.window()
-                    .set_position(slint::PhysicalPosition::new(at.x, at.y));
+                ui.window().set_position(slint_position(at));
             }
         }
         let size = Rc::new(SizeWatch {
@@ -2882,18 +2937,29 @@ fn try_finish(
             if let Some(icon) = &icon {
                 set_native_icon(window, icon);
             }
-            if let Ok(handle) = window.window_handle()
-                && let RawWindowHandle::Win32(win32) = handle.as_raw()
-            {
-                shared.window.store(win32.hwnd.get(), Ordering::Release);
-            }
+            let Some(handle) = native_handle(window) else {
+                return false;
+            };
+            shared.window.store(handle, Ordering::Release);
+            true
         })
-        .is_some();
+        .unwrap_or(false);
     drop(ui);
     if !done && attempt < 100 {
         slint::Timer::single_shot(Duration::from_millis(10), move || {
             try_finish(weak, icon, shared, attempt + 1);
         });
+    }
+}
+
+/// The window as the plain number the services of the system take: the `HWND` on Windows, the
+/// number of the window on macOS (see [`appkit::window_number`]). `None` when there is none yet.
+fn native_handle(window: &slint::winit_030::winit::window::Window) -> Option<isize> {
+    match window.window_handle().ok()?.as_raw() {
+        RawWindowHandle::Win32(win32) => Some(win32.hwnd.get()),
+        #[cfg(target_os = "macos")]
+        RawWindowHandle::AppKit(handle) => appkit::window_number(handle.ns_view),
+        _ => None,
     }
 }
 
@@ -2914,39 +2980,37 @@ fn place_window(
         let scale = window.scale_factor();
         let inner = window.inner_size().to_logical::<f64>(scale);
         let at = window.outer_position().unwrap_or_default();
-        let opened = (
-            (inner.width, inner.height),
-            WindowPosition { x: at.x, y: at.y },
-        );
+        let opened = ((inner.width, inner.height), window_position(at, scale));
         let (Some(saved), Some(monitor)) = (saved, window.current_monitor()) else {
             return opened;
         };
+        let unit = placement::unit(System::CURRENT, scale);
         let outer = window.outer_size().to_logical::<f64>(scale);
         let wanted = (f64::from(saved.width), f64::from(saved.height));
         let corner = saved.position.unwrap_or(opened.1);
         let screens: Vec<Area> = window
             .available_monitors()
-            .map(|monitor| screen_area(&monitor, scale))
+            .map(|monitor| screen_area(&monitor).divided(unit))
             .collect();
         let to = placement::place(
             Area {
-                x: f64::from(corner.x) / scale,
-                y: f64::from(corner.y) / scale,
+                x: f64::from(corner.x) / unit,
+                y: f64::from(corner.y) / unit,
                 width: wanted.0 + outer.width - inner.width,
                 height: wanted.1 + outer.height - inner.height,
             },
             wanted,
             saved.position.is_some(),
-            screen_area(&monitor, scale),
+            screen_area(&monitor).divided(unit),
             &screens,
-            placement::Edges::of(System::CURRENT),
+            screen_edges(&monitor),
         );
         let position = WindowPosition {
-            x: placement::pixel(to.x * scale),
-            y: placement::pixel(to.y * scale),
+            x: placement::pixel(to.x * unit),
+            y: placement::pixel(to.y * unit),
         };
         if position != opened.1 {
-            window.set_outer_position(PhysicalPosition::new(position.x, position.y));
+            window.set_outer_position(native_position(position));
         }
         if (to.width - inner.width).abs() > 1.0 || (to.height - inner.height).abs() > 1.0 {
             let _ = window.request_inner_size(LogicalSize::new(to.width, to.height));

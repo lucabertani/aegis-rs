@@ -14,7 +14,7 @@ use aegis_ui_api::{
     Action, AppAction, Credential, Delivery, EditorAction, Lifecycle, MainAction, QuickCommand,
     QuickSearchAction, SecretText, Surface, UnlockAction,
 };
-use common::{Harness, PASSWORD, assert_timers, change_on_disk, read_db, standard_db};
+use common::{Harness, PASSWORD, assert_timers, change_on_disk, per_system, read_db, standard_db};
 
 /// Seconds between two polls of the file (`watch::POLL_INTERVAL_MS`).
 const POLL: u64 = 5;
@@ -545,9 +545,10 @@ fn a_reopen_that_fails_locks_with_a_message() {
     assert!(!parked(&h));
     assert_eq!(
         unlock_error(&h).as_deref(),
-        Some(
-            "The database could not be opened again after the tray and was locked. Enter the master password."
-        )
+        Some(per_system(
+            "The database could not be opened again after the tray and was locked. Enter the master password.",
+            "The database could not be opened again on returning from the menu bar, so it was locked. Enter the master password.",
+        ))
     );
     // the master password opens it as usual
     h.memory.set_failing_unprotect(false);

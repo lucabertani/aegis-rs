@@ -3,8 +3,8 @@
 //!
 //! Each name is the implementation of the trait of the crate with the same name, so the two are
 //! told apart by the module: `os::Tray` is a type, [`Tray`](crate::Tray) the trait it implements.
-//! On Windows they are the `Windows*` types of the crate; on a system that has no implementation
-//! yet they are those of the `portable` module, where the services answer "not available".
+//! On Windows they are the `Windows*` types of the crate, on macOS the `Mac*` ones. A service that
+//! has no implementation yet is the one of the `portable` module, which answers "not available".
 
 #[cfg(windows)]
 pub use crate::win::{
@@ -19,10 +19,18 @@ pub use crate::win::{
     show_error_box, show_info_box,
 };
 
+#[cfg(target_os = "macos")]
+pub use crate::mac::{
+    MacLocalTimeZone as LocalTimeZone, MacMemoryProtector as MemoryProtector,
+    MacSystemLocale as SystemLocale,
+};
+
 #[cfg(not(windows))]
 pub use crate::portable::{
     AutoType, Autostart, BrowserLink, Clipboard, FilePicker, ForegroundMemory, GlobalHotkey,
-    InstanceClaim, KeyProtector, LocalTimeZone, MemoryProtector, NativeHostRegistry, SessionEvents,
-    SettingsDirectory, SingleInstance, SystemLocale, Tray, UrlOpener, UserVerifier,
-    icon_font_installed, show_error_box, show_info_box,
+    InstanceClaim, KeyProtector, NativeHostRegistry, SessionEvents, SettingsDirectory,
+    SingleInstance, Tray, UrlOpener, UserVerifier, icon_font_installed, show_error_box,
+    show_info_box,
 };
+#[cfg(not(any(windows, target_os = "macos")))]
+pub use crate::portable::{LocalTimeZone, MemoryProtector, SystemLocale};

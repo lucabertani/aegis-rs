@@ -48,13 +48,13 @@
 //! application gets them from its UI.
 //!
 //! Must be the only test of this binary (nothing else may allocate while scanning). Windows
-//! only. `cargo test -p aegis-core --test hygiene -- --nocapture` prints the table;
+//! and macOS; the scan is in `scan/mod.rs`. `cargo test -p aegis-core --test hygiene -- --nocapture` prints the table;
 //! add `--release` for the optimized build.
 //!
 //! Known, accepted residue that this test does not look for (see `vendor/keepass/VENDORED.md`):
 //! unprotected values (titles, user names, ...) and Argon2's internal blocks.
 
-#![cfg(windows)]
+#![cfg(any(windows, target_os = "macos"))]
 #![allow(
     unsafe_code,
     clippy::unwrap_used,
@@ -62,7 +62,7 @@
     clippy::indexing_slicing
 )]
 
-use std::{ffi::c_void, hint::black_box};
+use std::hint::black_box;
 
 use aegis_core::passkey::{self, AuthenticatorOptions, PasskeyKey};
 use aegis_core::totp::TotpConfig;
@@ -81,6 +81,9 @@ use p256::{
 };
 use sha2::{Digest, Sha256};
 use zeroize::Zeroizing;
+
+mod scan;
+use scan::{count, count_in, shifted};
 
 const ENTRY_PW: &str = "Qx8$wVrT-needle-ENTRYPW-6604";
 const MASTER_PW: &str = "Qx8$wVrT-needle-MASTERPW-2297";
@@ -115,92 +118,6 @@ const PASSKEY_RP: &str = "example.com";
 const PASSKEY_CLIENT_HASH: [u8; 32] = [0x5a; 32];
 /// Number of columns of the table of counts.
 const COLUMNS: usize = 25;
-
-#[repr(C)]
-#[allow(non_snake_case)]
-struct MemoryBasicInformation {
-    BaseAddress: *mut c_void,
-    AllocationBase: *mut c_void,
-    AllocationProtect: u32,
-    PartitionId: u16,
-    RegionSize: usize,
-    State: u32,
-    Protect: u32,
-    Type: u32,
-}
-
-#[link(name = "kernel32")]
-unsafe extern "system" {
-    fn VirtualQuery(
-        address: *const c_void,
-        buffer: *mut MemoryBasicInformation,
-        length: usize,
-    ) -> usize;
-}
-
-const MEM_COMMIT: u32 = 0x1000;
-const MEM_PRIVATE: u32 = 0x20000;
-const PAGE_READWRITE: u32 = 0x04;
-
-fn shifted(s: &[u8]) -> Vec<u8> {
-    s.iter().map(|b| b.wrapping_add(1)).collect()
-}
-
-/// Number of non-overlapping occurrences of the (shifted) pattern in `bytes`.
-fn count_in(bytes: &[u8], pattern: &[u8]) -> usize {
-    let first = pattern[0].wrapping_sub(1);
-    let n = pattern.len();
-    let mut total = 0;
-    let mut i = 0;
-    while i + n <= bytes.len() {
-        if bytes[i] == first && (1..n).all(|k| bytes[i + k].wrapping_add(1) == pattern[k]) {
-            total += 1;
-            i += n;
-        } else {
-            i += 1;
-        }
-    }
-    total
-}
-
-/// Number of non-overlapping occurrences of the (shifted) pattern in private RW memory.
-fn count(pattern: &[u8]) -> usize {
-    let first = pattern[0].wrapping_sub(1);
-    let n = pattern.len();
-    let mut total = 0;
-    let mut address = 0usize;
-    loop {
-        // SAFETY: VirtualQuery only writes the struct it is given; a zeroed
-        // MEMORY_BASIC_INFORMATION is a valid value.
-        let mut mbi: MemoryBasicInformation = unsafe { std::mem::zeroed() };
-        let size = std::mem::size_of::<MemoryBasicInformation>();
-        // SAFETY: plain query of this process's address space.
-        if unsafe { VirtualQuery(address as *const c_void, &mut mbi, size) } == 0 {
-            break;
-        }
-        let base = mbi.BaseAddress as usize;
-        let region = mbi.RegionSize;
-        if mbi.State == MEM_COMMIT && mbi.Type == MEM_PRIVATE && mbi.Protect == PAGE_READWRITE {
-            // SAFETY: the region is committed and readable (PAGE_READWRITE, no guard flag), and
-            // nothing else runs while this test scans.
-            let bytes = unsafe { std::slice::from_raw_parts(base as *const u8, region) };
-            let mut i = 0;
-            while i + n <= bytes.len() {
-                if bytes[i] == first && (1..n).all(|k| bytes[i + k].wrapping_add(1) == pattern[k]) {
-                    total += 1;
-                    i += n;
-                } else {
-                    i += 1;
-                }
-            }
-        }
-        address = base + region;
-        if address == 0 {
-            break;
-        }
-    }
-    total
-}
 
 struct Needles {
     entry_pw: Vec<u8>,

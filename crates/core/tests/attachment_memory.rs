@@ -1,4 +1,5 @@
-//! Memory used by a database that holds attachments (step 1.6). Windows only, all `#[ignore]`.
+//! Memory used by a database that holds attachments (step 1.6). Windows and macOS, all
+//! `#[ignore]`.
 //!
 //! `cargo test -p aegis-core --release --test attachment_memory -- --ignored --nocapture measure`
 //!
@@ -11,16 +12,17 @@
 //! - `alloc`: bytes the process has allocated from the global allocator right now (a counting
 //!   allocator wraps `System`); the exact, repeatable number;
 //! - `peak`: the largest value of `alloc` since the previous stage;
-//! - `pws`: the private working set (`PrivateWorkingSetSize` of `GetProcessMemoryInfo`), the
+//! - `pws`: on Windows the private working set (`PrivateWorkingSetSize` of `GetProcessMemoryInfo`), the
 //!   metric of the PLAN (Task Manager's "Memory" column); it also depends on what Windows has
-//!   trimmed, so it is a confirmation, not the primary number;
-//! - `peakws`: the process's peak working set so far.
+//!   trimmed, so it is a confirmation, not the primary number. On macOS the physical footprint
+//!   (the "Memory" column of Activity Monitor);
+//! - `peakws`: the process's peak working set, or footprint, so far.
 //!
 //! Stages: `start`, `open` (open + decrypt + parse), `list` (list the attachments of every
 //! entry, sizes only), `read-held` (one 1 MB attachment read on request, buffer alive), `read`
 //! (the buffer dropped), `save` (atomic save with verification) and `lock`.
 
-#![cfg(windows)]
+#![cfg(any(windows, target_os = "macos"))]
 #![allow(
     unsafe_code,
     clippy::unwrap_used,
@@ -31,7 +33,6 @@
 
 use std::{
     alloc::{GlobalAlloc, Layout, System},
-    ffi::c_void,
     path::{Path, PathBuf},
     process::Command,
     sync::atomic::{AtomicUsize, Ordering},
@@ -97,47 +98,93 @@ unsafe impl GlobalAlloc for Counting {
 #[global_allocator]
 static ALLOCATOR: Counting = Counting;
 
-#[repr(C)]
-#[derive(Default)]
-#[allow(non_snake_case)]
-struct ProcessMemoryCountersEx2 {
-    cb: u32,
-    PageFaultCount: u32,
-    PeakWorkingSetSize: usize,
-    WorkingSetSize: usize,
-    QuotaPeakPagedPoolUsage: usize,
-    QuotaPagedPoolUsage: usize,
-    QuotaPeakNonPagedPoolUsage: usize,
-    QuotaNonPagedPoolUsage: usize,
-    PagefileUsage: usize,
-    PeakPagefileUsage: usize,
-    PrivateUsage: usize,
-    PrivateWorkingSetSize: u64,
-    SharedCommitUsage: u64,
-}
+#[cfg(windows)]
+mod system {
+    use std::ffi::c_void;
 
-#[link(name = "kernel32")]
-unsafe extern "system" {
-    fn GetCurrentProcess() -> *mut c_void;
-    fn K32GetProcessMemoryInfo(
-        process: *mut c_void,
-        counters: *mut ProcessMemoryCountersEx2,
+    #[repr(C)]
+    #[derive(Default)]
+    #[allow(non_snake_case)]
+    struct ProcessMemoryCountersEx2 {
         cb: u32,
-    ) -> i32;
+        PageFaultCount: u32,
+        PeakWorkingSetSize: usize,
+        WorkingSetSize: usize,
+        QuotaPeakPagedPoolUsage: usize,
+        QuotaPagedPoolUsage: usize,
+        QuotaPeakNonPagedPoolUsage: usize,
+        QuotaNonPagedPoolUsage: usize,
+        PagefileUsage: usize,
+        PeakPagefileUsage: usize,
+        PrivateUsage: usize,
+        PrivateWorkingSetSize: u64,
+        SharedCommitUsage: u64,
+    }
+
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetCurrentProcess() -> *mut c_void;
+        fn K32GetProcessMemoryInfo(
+            process: *mut c_void,
+            counters: *mut ProcessMemoryCountersEx2,
+            cb: u32,
+        ) -> i32;
+    }
+
+    /// `(private working set, peak working set)` of this process, in bytes.
+    pub fn process_memory() -> (u64, usize) {
+        let mut counters = ProcessMemoryCountersEx2 {
+            cb: size_of::<ProcessMemoryCountersEx2>() as u32,
+            ..Default::default()
+        };
+        // SAFETY: the structure is the documented layout of PROCESS_MEMORY_COUNTERS_EX2 and `cb`
+        // is its size; the call only fills it.
+        let ok =
+            unsafe { K32GetProcessMemoryInfo(GetCurrentProcess(), &mut counters, counters.cb) };
+        assert_ne!(ok, 0, "GetProcessMemoryInfo failed");
+        (counters.PrivateWorkingSetSize, counters.PeakWorkingSetSize)
+    }
 }
 
-/// `(private working set, peak working set)` of this process, in bytes.
-fn process_memory() -> (u64, usize) {
-    let mut counters = ProcessMemoryCountersEx2 {
-        cb: size_of::<ProcessMemoryCountersEx2>() as u32,
-        ..Default::default()
-    };
-    // SAFETY: the structure is the documented layout of PROCESS_MEMORY_COUNTERS_EX2 and `cb`
-    // is its size; the call only fills it.
-    let ok = unsafe { K32GetProcessMemoryInfo(GetCurrentProcess(), &mut counters, counters.cb) };
-    assert_ne!(ok, 0, "GetProcessMemoryInfo failed");
-    (counters.PrivateWorkingSetSize, counters.PeakWorkingSetSize)
+#[cfg(target_os = "macos")]
+mod system {
+    /// `rusage_info_v4` of `sys/resource.h` without its first 16 bytes, the identifier of the
+    /// executable: all the rest are 64-bit numbers.
+    #[repr(C)]
+    struct Usage {
+        uuid: [u8; 16],
+        numbers: [u64; NUMBERS],
+    }
+    const NUMBERS: usize = 35;
+    /// `ri_phys_footprint`, the "Memory" column of Activity Monitor.
+    const FOOTPRINT: usize = 7;
+    /// `ri_lifetime_max_phys_footprint`
+    const PEAK_FOOTPRINT: usize = 28;
+    /// `RUSAGE_INFO_V4`
+    const FLAVOR: i32 = 4;
+
+    unsafe extern "C" {
+        fn proc_pid_rusage(pid: i32, flavor: i32, buffer: *mut Usage) -> i32;
+    }
+
+    /// `(physical footprint, its peak)` of this process, in bytes.
+    pub fn process_memory() -> (u64, usize) {
+        let mut usage = Usage {
+            uuid: [0; 16],
+            numbers: [0; NUMBERS],
+        };
+        // SAFETY: the structure has the size and the layout of the flavor asked for; the call only
+        // fills it.
+        let status = unsafe { proc_pid_rusage(std::process::id() as i32, FLAVOR, &raw mut usage) };
+        assert_eq!(status, 0, "proc_pid_rusage failed");
+        (
+            usage.numbers[FOOTPRINT],
+            usage.numbers[PEAK_FOOTPRINT] as usize,
+        )
+    }
 }
+
+use system::process_memory;
 
 fn mib(bytes: u64) -> f64 {
     bytes as f64 / (1024.0 * 1024.0)

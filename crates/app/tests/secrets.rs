@@ -10,7 +10,9 @@ use aegis_ui_api::{
     Action, Credential, Delivery, Language, MainAction, NoticeKind, RevealTarget, SettingChange,
     SettingsAction, TotpOwner,
 };
-use common::{FakeLocale, FakeSettingsStore, Harness, assert_timers, make_db, standard_db};
+use common::{
+    FakeLocale, FakeSettingsStore, Harness, assert_timers, make_db, per_system, standard_db,
+};
 
 fn open_standard() -> Harness {
     let h = Harness::new();
@@ -265,13 +267,25 @@ const TYPE_FAILURES: [(PlatformErrorKind, &str, &str); 3] = [
     ),
     (
         PlatformErrorKind::KeysHeld,
-        "Typing cancelled: release the Ctrl, Shift, Alt and Win keys and try again.",
-        "Digitazione annullata: rilascia i tasti Ctrl, Shift, Alt e Win e riprova.",
+        per_system(
+            "Typing cancelled: release the Ctrl, Shift, Alt and Win keys and try again.",
+            "Typing cancelled: release the \u{2318}, \u{2303}, \u{2325} and \u{21E7} keys and try again.",
+        ),
+        per_system(
+            "Digitazione annullata: rilascia i tasti Ctrl, Shift, Alt e Win e riprova.",
+            "Digitazione annullata: rilascia i tasti \u{2318}, \u{2303}, \u{2325} e \u{21E7} e riprova.",
+        ),
     ),
     (
         PlatformErrorKind::TargetElevated,
-        "Cannot type into a window that was started as administrator.",
-        "Non \u{e8} possibile digitare in una finestra avviata come amministratore.",
+        per_system(
+            "Cannot type into a window that was started as administrator.",
+            "macOS does not let Aegis type into this window.",
+        ),
+        per_system(
+            "Non \u{e8} possibile digitare in una finestra avviata come amministratore.",
+            "macOS non consente ad Aegis di digitare in questa finestra.",
+        ),
     ),
 ];
 

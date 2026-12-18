@@ -7,10 +7,10 @@
 //! The scalar is a string literal (its only copies outside the image are the ones the code makes);
 //! the search patterns are stored shifted by +1 so that they never match themselves.
 //!
-//! Must be the only test of this binary. Windows only. `cargo test -p aegis-core --test
+//! Must be the only test of this binary. Windows and macOS. `cargo test -p aegis-core --test
 //! passkey_hygiene -- --nocapture` prints the counts; add `--release` for the optimized build.
 
-#![cfg(windows)]
+#![cfg(any(windows, target_os = "macos"))]
 #![allow(
     unsafe_code,
     clippy::unwrap_used,
@@ -18,7 +18,7 @@
     clippy::indexing_slicing
 )]
 
-use std::{ffi::c_void, hint::black_box};
+use std::hint::black_box;
 
 use aegis_core::passkey::{self, AuthenticatorOptions, PasskeyKey, client_data_hash};
 use aegis_core::vault::{
@@ -26,94 +26,11 @@ use aegis_core::vault::{
     SaveOptions, VaultFile,
 };
 
+mod scan;
+use scan::{count, count_in, shifted};
+
 /// The scalar of the test key: 32 bytes that are a valid P-256 scalar (ASCII, below the order).
 const SCALAR: &[u8; 32] = b"Qx8$wVrT-needle-PASSKEY-SCALAR-1";
-
-#[repr(C)]
-#[allow(non_snake_case)]
-struct MemoryBasicInformation {
-    BaseAddress: *mut c_void,
-    AllocationBase: *mut c_void,
-    AllocationProtect: u32,
-    PartitionId: u16,
-    RegionSize: usize,
-    State: u32,
-    Protect: u32,
-    Type: u32,
-}
-
-#[link(name = "kernel32")]
-unsafe extern "system" {
-    fn VirtualQuery(
-        address: *const c_void,
-        buffer: *mut MemoryBasicInformation,
-        length: usize,
-    ) -> usize;
-}
-
-const MEM_COMMIT: u32 = 0x1000;
-const MEM_PRIVATE: u32 = 0x20000;
-const PAGE_READWRITE: u32 = 0x04;
-
-fn shifted(s: &[u8]) -> Vec<u8> {
-    s.iter().map(|b| b.wrapping_add(1)).collect()
-}
-
-/// Number of non-overlapping occurrences of the (shifted) pattern in `bytes`.
-fn count_in(bytes: &[u8], pattern: &[u8]) -> usize {
-    let first = pattern[0].wrapping_sub(1);
-    let n = pattern.len();
-    let mut total = 0;
-    let mut i = 0;
-    while i + n <= bytes.len() {
-        if bytes[i] == first && (1..n).all(|k| bytes[i + k].wrapping_add(1) == pattern[k]) {
-            total += 1;
-            i += n;
-        } else {
-            i += 1;
-        }
-    }
-    total
-}
-
-/// Number of non-overlapping occurrences of the (shifted) pattern in private RW memory.
-fn count(pattern: &[u8]) -> usize {
-    let first = pattern[0].wrapping_sub(1);
-    let n = pattern.len();
-    let mut total = 0;
-    let mut address = 0usize;
-    loop {
-        // SAFETY: VirtualQuery only writes the struct it is given; a zeroed
-        // MEMORY_BASIC_INFORMATION is a valid value.
-        let mut mbi: MemoryBasicInformation = unsafe { std::mem::zeroed() };
-        let size = std::mem::size_of::<MemoryBasicInformation>();
-        // SAFETY: plain query of this process's address space.
-        if unsafe { VirtualQuery(address as *const c_void, &mut mbi, size) } == 0 {
-            break;
-        }
-        let base = mbi.BaseAddress as usize;
-        let region = mbi.RegionSize;
-        if mbi.State == MEM_COMMIT && mbi.Type == MEM_PRIVATE && mbi.Protect == PAGE_READWRITE {
-            // SAFETY: the region is committed and readable (PAGE_READWRITE, no guard flag), and
-            // nothing else runs while this test scans.
-            let bytes = unsafe { std::slice::from_raw_parts(base as *const u8, region) };
-            let mut i = 0;
-            while i + n <= bytes.len() {
-                if bytes[i] == first && (1..n).all(|k| bytes[i + k].wrapping_add(1) == pattern[k]) {
-                    total += 1;
-                    i += n;
-                } else {
-                    i += 1;
-                }
-            }
-        }
-        address = base + region;
-        if address == 0 {
-            break;
-        }
-    }
-    total
-}
 
 /// Shifted patterns: the scalar's first 24 bytes, and the 16 characters of base64 that the
 /// scalar's first 12 bytes make in the PEM (the scalar starts at byte 36 of the DER, a multiple

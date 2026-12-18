@@ -27,11 +27,20 @@ use aegis_platform::{
     PlatformError, PlatformErrorKind, SecretBytes, SystemLocale, Tray, TrayView, UrlOpener,
     UserVerifier, Verification, VerificationOutcome, VerifierAvailability, VerifyToken,
 };
-use aegis_ui_api::{Action, EntryId, EntryRow, Snapshot, Surface, UiUpdate, UpdateSink};
+use aegis_ui_api::{Action, EntryId, EntryRow, Snapshot, Surface, System, UiUpdate, UpdateSink};
 use aegis_ui_null::NullUi;
 use zeroize::Zeroizing;
 
 pub const PASSWORD: &str = "test-master-password";
+
+/// The text the app shows on the system these tests run on: it speaks of the system of the build.
+/// (The tests of `aegis_app::text` check the texts of both systems on either one.)
+pub const fn per_system(windows: &'static str, macos: &'static str) -> &'static str {
+    match System::CURRENT {
+        System::Windows => windows,
+        System::MacOs => macos,
+    }
+}
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)

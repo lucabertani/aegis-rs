@@ -256,7 +256,8 @@ pub struct WindowHandle {
 }
 
 impl WindowHandle {
-    /// The handle (an `HWND` on Windows) of the main window, or `None` when there is no window
+    /// The handle (an `HWND` on Windows, the number of the window on macOS) of the main window, or
+    /// `None` when there is no window
     /// (before the first snapshot, in the tray). A handle read earlier may be stale: whoever uses
     /// it must be ready for a window that is gone.
     pub fn get(&self) -> Option<isize> {

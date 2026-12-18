@@ -5,7 +5,7 @@ mod common;
 
 use aegis_app::{NOTICE_TIMEOUT_SECONDS, Settings, Timer};
 use aegis_ui_api::{Action, AppAction, Credential, Delivery, MainAction, NoticeKind};
-use common::{Harness, assert_timers, standard_db};
+use common::{Harness, assert_timers, per_system, standard_db};
 
 fn open_standard() -> Harness {
     let h = Harness::new();
@@ -326,13 +326,16 @@ fn every_kind_of_command_removes_a_seen_sticky_warning() {
     }
 }
 
-// ---- Windows does not deliver the lock-screen notices (D79/260) ------------------------------
+// ---- The system does not deliver the lock-screen notices (D79/260) ------------------------------
 
 fn session_warning_text(h: &Harness) -> String {
     h.ui.notice().expect("the warning is on screen").text
 }
 
-const SESSION_WARNING_EN: &str = "Aegis does not receive screen-lock and sleep notices from Windows: it will not lock itself in those cases. Locking on inactivity still works.";
+const SESSION_WARNING_EN: &str = per_system(
+    "Aegis does not receive screen-lock and sleep notices from Windows: it will not lock itself in those cases. Locking on inactivity still works.",
+    "Aegis does not receive screen-lock and sleep notices from macOS: it will not lock itself in those cases. Locking on inactivity still works.",
+);
 
 #[test]
 fn the_session_warning_is_a_sticky_warning_shown_at_once_when_the_window_is_up() {
@@ -449,7 +452,10 @@ fn another_notice_replaces_the_session_warning() {
 
 // ---- The icon font is missing (D81/272) -----------------------------------------------------
 
-const ICON_FONT_WARNING_EN: &str = "The icon font \"Segoe Fluent Icons\" is not installed on this computer: some icons may be missing or shown as text. Everything still works.";
+const ICON_FONT_WARNING_EN: &str = per_system(
+    "The icon font \"Segoe Fluent Icons\" is not installed on this computer: some icons may be missing or shown as text. Everything still works.",
+    "The icon font of Aegis could not be loaded: some icons may be missing or shown as text. Everything still works.",
+);
 
 #[test]
 fn the_icon_font_warning_is_a_sticky_warning_shown_at_once_in_both_languages() {
@@ -477,7 +483,11 @@ fn the_icon_font_warning_is_a_sticky_warning_shown_at_once_in_both_languages() {
     h.start();
     h.event(aegis_app::Event::IconFontMissing);
     let text = h.ui.notice().expect("a notice").text;
-    assert!(text.contains("Segoe Fluent Icons"), "{text}");
+    let font = per_system(
+        "Segoe Fluent Icons",
+        "Il carattere delle icone di Aegis non è stato caricato",
+    );
+    assert!(text.contains(font), "{text}");
     assert!(text.contains("icone"), "{text}");
 }
 

@@ -8,7 +8,7 @@ use aegis_platform::{Hotkey, HotkeyKey, HotkeyModifiers, PlatformErrorKind};
 use aegis_ui_api::{
     Action, AppAction, Key, KeyChord, Modifiers, NoticeKind, SettingChange, SettingsAction, Surface,
 };
-use common::{FakeLocale, FakeSettingsStore, Harness, standard_db};
+use common::{FakeLocale, FakeSettingsStore, Harness, per_system, standard_db};
 
 fn chord(ctrl: bool, alt: bool, shift: bool, logo: bool, key: Key) -> KeyChord {
     KeyChord {
@@ -261,7 +261,10 @@ fn a_shortcut_taken_by_another_program_changes_nothing_and_says_so() {
         "the recording stays on, as for a refused shortcut"
     );
     assert_eq!(w.values.global_shortcut, aegis_app::default_shortcut());
-    assert_eq!(w.global_shortcut_text, "Ctrl+Shift+Space");
+    assert_eq!(
+        w.global_shortcut_text,
+        per_system("Ctrl+Shift+Space", "\u{2303}\u{21E7}Space")
+    );
     assert_eq!(
         h.hotkey.registered(),
         Some(default_hotkey()),

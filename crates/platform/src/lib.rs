@@ -8,8 +8,9 @@
 //! never has to depend on the application logic.
 //!
 //! The Windows implementations (from step 3.1: the tray icon and start with Windows; from 3.2: the global shortcut; from 3.5: the key custody's protection, DPAPI; from 3.6: Windows Hello and the in-memory protection of the key kept while locked) are in the
-//! private `win` module, behind `cfg(windows)`, and use only the `windows` crate (D66). The
-//! only place of the project where `unsafe` is allowed is this crate. The executable reaches them
+//! private `win` module, behind `cfg(windows)`, and use only the `windows` crate (D66); the macOS
+//! ones are in `mac` and use Apple's frameworks through the `objc2` crates (C2 of
+//! `PLAN-MACOS.md`). The only place of the project where `unsafe` is allowed is this crate. The executable reaches them
 //! through [`os`], whose names are the same on every system.
 //!
 //! None of these services ever goes through a GUI: a value to copy or type travels from the
@@ -437,8 +438,8 @@ pub trait GlobalHotkey: Send {
 /// Bytes of a secret handed back by a platform service (the key that
 /// [`KeyProtector::unprotect`] recovers).
 ///
-/// The bytes are overwritten with zeros when the value is dropped (best effort: volatile writes
-/// on Windows; copies the system or the allocator made earlier are out of reach). `Debug` does not
+/// The bytes are overwritten with zeros when the value is dropped (best effort: volatile writes;
+/// copies the system or the allocator made earlier are out of reach). `Debug` does not
 /// show them and the type is not `Clone`, so a copy exists only where one is made on purpose.
 pub struct SecretBytes(Vec<u8>);
 
@@ -465,13 +466,7 @@ impl SecretBytes {
 
     /// Overwrites the bytes with zeros now (what dropping does).
     fn wipe_now(&mut self) {
-        #[cfg(windows)]
-        win::wipe::wipe(&mut self.0);
-        #[cfg(not(windows))]
-        {
-            self.0.fill(0);
-            std::hint::black_box(&mut self.0);
-        }
+        wipe::wipe(&mut self.0);
     }
 }
 
@@ -599,7 +594,7 @@ pub trait UserVerifier: Send {
 
     /// Shows the system's verification prompt with `message` (already translated: this crate has
     /// no visible string), attached to the window `window` when one is given (a window handle as
-    /// an integer, `HWND` on Windows). The answer arrives through the handler with `token`.
+    /// an integer: `HWND` on Windows, the window number on macOS). The answer arrives through the handler with `token`.
     ///
     /// One request at a time: while one is pending another one is refused.
     ///
@@ -671,11 +666,21 @@ pub mod icon;
 pub mod nativehost;
 pub mod os;
 
+#[cfg(target_os = "macos")]
+mod mac;
 #[cfg(any(not(windows), test))]
-#[cfg_attr(windows, allow(dead_code, unreachable_pub))]
+#[cfg_attr(
+    any(windows, target_os = "macos"),
+    allow(
+        dead_code,
+        unreachable_pub,
+        reason = "only what `os` takes from it is used"
+    )
+)]
 mod portable;
 #[cfg(windows)]
 mod win;
+mod wipe;
 
 #[cfg(windows)]
 pub use win::{

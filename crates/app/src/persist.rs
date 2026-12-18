@@ -19,7 +19,7 @@
 //! | `last_database`, `last_key_file` | a path in double quotes, see [`quote`] |
 //! | `groups_width` | width in pixels of the groups pane, from 140 to 1200 (D144); written only once the user has dragged its border, absent: 200; a double click on the border removes it |
 //! | `window_width`, `window_height` | size of the main window in logical pixels without the frame, from 760 x 440 to 16384 (D147); written only once the user has resized or maximized the window; absent: 960 and 620 |
-//! | `window_x`, `window_y` | top left corner of the main window in physical pixels of the desktop, from -31000 to 31000 (D148); written with the size, once the position is known |
+//! | `window_x`, `window_y` | top left corner of the main window in physical pixels of the desktop on Windows, in points on macOS, from -31000 to 31000 (D148); written with the size, once the position is known |
 //! | `window_maximized` | `true` or `false` (D147); written with the two above |
 //! | `column_title`, `column_username`, `column_third`, `column_group` | width in pixels of a column of the entry list, from 40 to 1200 (`column_third` is the URL column, `column_group` the third column while a search shows the group, D139/915); written only once the user has dragged a column border (D136), absent: the app fits the column to the content; "Automatic widths" removes them |
 //!

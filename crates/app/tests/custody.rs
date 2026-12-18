@@ -15,11 +15,14 @@ use aegis_ui_api::{
 };
 use common::{
     FAKE_BLOB_PREFIX, FakeKeyProtector, FakeSettingsStore, Harness, PASSWORD, TestDir,
-    change_on_disk, fast_crypto, standard_db,
+    change_on_disk, fast_crypto, per_system, standard_db,
 };
 
 const NEEDS_PASSWORD: &str = "To change the master password, the key file or the encryption settings, lock the database and unlock it with the master password.";
-const KEY_FILE_WARNING: &str = "Start already unlocked is on. This database uses a key file: at start it will open without the key file too, for anyone using your Windows account.";
+const KEY_FILE_WARNING: &str = per_system(
+    "Start already unlocked is on. This database uses a key file: at start it will open without the key file too, for anyone using your Windows account.",
+    "Start already unlocked is on. This database uses a key file: at start it will open without the key file too, for anyone using your Mac account.",
+);
 const RELOAD_NEEDS_PASSWORD: &str =
     "The database was changed by another program. Enter the master password to open it again.";
 

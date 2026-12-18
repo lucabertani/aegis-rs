@@ -14,13 +14,24 @@ use aegis_ui_api::{
     SettingsAction, Surface, UnlockAction,
 };
 use common::{
-    FakeKeyProtector, FakeSettingsStore, Harness, PASSWORD, TestDir, change_on_disk, standard_db,
+    FakeKeyProtector, FakeSettingsStore, Harness, PASSWORD, TestDir, change_on_disk, per_system,
+    standard_db,
 };
 
-const PROMPT: &str = "Unlock the Aegis database";
-const FAILED: &str = "Windows Hello did not confirm. Try again or enter the master password.";
-const UNAVAILABLE: &str = "Windows Hello is not available. Enter the master password.";
-const NOT_AVAILABLE: &str = "Unlocking with Windows is not available.";
+// macOS writes "Aegis is trying to" before it
+const PROMPT: &str = per_system("Unlock the Aegis database", "unlock your database");
+const FAILED: &str = per_system(
+    "Windows Hello did not confirm. Try again or enter the master password.",
+    "Touch ID did not confirm. Try again or enter the master password.",
+);
+const UNAVAILABLE: &str = per_system(
+    "Windows Hello is not available. Enter the master password.",
+    "Touch ID is not available. Enter the master password.",
+);
+const NOT_AVAILABLE: &str = per_system(
+    "Unlocking with Windows is not available.",
+    "Unlocking with Touch ID is not available.",
+);
 const CHANGED_ELSEWHERE: &str =
     "The database was changed by another program. Enter the master password to open it again.";
 const NEEDS_PASSWORD: &str = "To change the master password, the key file or the encryption settings, lock the database and unlock it with the master password.";

@@ -8,7 +8,7 @@ use aegis_ui_api::{
     Action, AppAction, Key, KeyChord, Language, MainAction, Modifiers, RevealTarget, SettingChange,
     SettingsAction, Surface, Theme, TotpOwner,
 };
-use common::{Harness, standard_db};
+use common::{Harness, per_system, standard_db};
 
 fn open_settings(h: &Harness) {
     h.send(Action::App(AppAction::OpenSettings));
@@ -44,7 +44,11 @@ fn the_window_shows_the_defaults_of_the_decisions() {
     assert_eq!(w.values.auto_lock_minutes, 15, "D11");
     assert_eq!(w.values.clipboard_clear_seconds, 15, "D17");
     assert_eq!(w.values.theme, Theme::Dark, "D2");
-    assert_eq!(w.global_shortcut_text, "Ctrl+Shift+Space", "D14");
+    assert_eq!(
+        w.global_shortcut_text,
+        per_system("Ctrl+Shift+Space", "\u{2303}\u{21E7}Space"),
+        "D14"
+    );
     assert_eq!((w.auto_lock_minutes.min, w.auto_lock_minutes.max), (1, 999));
     assert_eq!(
         (w.clipboard_clear_seconds.min, w.clipboard_clear_seconds.max),
@@ -123,7 +127,10 @@ fn out_of_range_values_and_unusable_shortcuts_are_refused_with_a_message() {
     set(&h, SettingChange::GlobalShortcut(chosen));
     let w = window(&h);
     assert!(w.error.is_none() && !w.capturing_shortcut);
-    assert_eq!(w.global_shortcut_text, "Ctrl+Alt+P");
+    assert_eq!(
+        w.global_shortcut_text,
+        per_system("Ctrl+Alt+P", "\u{2303}\u{2325}P")
+    );
     assert_eq!(w.values.global_shortcut, chosen);
     h.send(Action::Settings(SettingsAction::BeginShortcutCapture));
     h.send(Action::Settings(SettingsAction::CancelShortcutCapture));

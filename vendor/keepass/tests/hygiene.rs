@@ -12,13 +12,11 @@
 //! in the caller's stack frame, which no code in this crate can reach (observed: one copy of the
 //! master password in release builds).
 //!
-//! Must be the only test of this binary (nothing else may allocate while scanning). Windows only.
+//! Must be the only test of this binary (nothing else may allocate while scanning). Windows and macOS.
 //! Run with `--nocapture` to see the table; `cargo test --release` measures the optimized build.
 
-#![cfg(all(windows, feature = "save_kdbx4"))]
+#![cfg(all(any(windows, target_os = "macos"), feature = "save_kdbx4"))]
 #![allow(unsafe_code, clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
-
-use std::ffi::c_void;
 
 use keepass::{
     db::{fields, Value},
@@ -26,74 +24,14 @@ use keepass::{
 };
 use sha2::{Digest, Sha256};
 
+// the scan of the hygiene tests of aegis-core
+#[path = "../../../crates/core/tests/scan/mod.rs"]
+mod scan;
+use scan::{count, shifted};
+
 const ENTRY_PW: &str = "Zq7#pLmN-needle-PASS-4491";
 const MASTER_PW: &str = "Zq7#pLmN-needle-MASTER-8812";
 const ATTACH: &[u8] = b"Zq7#pLmN-needle-ATTACHMENT-5530-padding-padding";
-
-#[repr(C)]
-#[allow(non_snake_case)]
-struct MemoryBasicInformation {
-    BaseAddress: *mut c_void,
-    AllocationBase: *mut c_void,
-    AllocationProtect: u32,
-    PartitionId: u16,
-    RegionSize: usize,
-    State: u32,
-    Protect: u32,
-    Type: u32,
-}
-
-#[link(name = "kernel32")]
-extern "system" {
-    fn VirtualQuery(address: *const c_void, buffer: *mut MemoryBasicInformation, length: usize) -> usize;
-}
-
-const MEM_COMMIT: u32 = 0x1000;
-const MEM_PRIVATE: u32 = 0x20000;
-const PAGE_READWRITE: u32 = 0x04;
-
-fn shifted(s: &[u8]) -> Vec<u8> {
-    s.iter().map(|b| b.wrapping_add(1)).collect()
-}
-
-/// Number of non-overlapping occurrences of the (shifted) pattern in private RW memory.
-fn count(pattern: &[u8]) -> usize {
-    let first = pattern[0].wrapping_sub(1);
-    let n = pattern.len();
-    let mut total = 0;
-    let mut address = 0usize;
-    loop {
-        // SAFETY: VirtualQuery only writes the struct it is given; a zeroed
-        // MEMORY_BASIC_INFORMATION is a valid value.
-        let mut mbi: MemoryBasicInformation = unsafe { std::mem::zeroed() };
-        let size = std::mem::size_of::<MemoryBasicInformation>();
-        // SAFETY: plain query of this process's address space.
-        if unsafe { VirtualQuery(address as *const c_void, &mut mbi, size) } == 0 {
-            break;
-        }
-        let base = mbi.BaseAddress as usize;
-        let region = mbi.RegionSize;
-        if mbi.State == MEM_COMMIT && mbi.Type == MEM_PRIVATE && mbi.Protect == PAGE_READWRITE {
-            // SAFETY: the region is committed and readable (PAGE_READWRITE, no guard flag), and
-            // nothing else runs while this test scans.
-            let bytes = unsafe { std::slice::from_raw_parts(base as *const u8, region) };
-            let mut i = 0;
-            while i + n <= bytes.len() {
-                if bytes[i] == first && (1..n).all(|k| bytes[i + k].wrapping_add(1) == pattern[k]) {
-                    total += 1;
-                    i += n;
-                } else {
-                    i += 1;
-                }
-            }
-        }
-        address = base + region;
-        if address == 0 {
-            break;
-        }
-    }
-    total
-}
 
 struct Needles {
     entry_pw: Vec<u8>,

@@ -4,11 +4,11 @@ Analisi del 2026-12-18 sulla versione 0.2.5 (`8320906`). Dettaglia la Fase 9 di 
 
 Risposte alle scelte ricevute il 2026-12-18 e riportate qui.
 
-**Stato: M0 completato il 2026-12-18. Il prossimo step è M1.1, sul Mac** (vedi "Riprendere dal Mac" qui sotto).
+**Stato: M0 completato il 2026-12-18 su Windows, M1.1–M1.3 completati il 2026-12-18 sul Mac. Il prossimo step è M1.4** (prima la domanda A5).
 
 **Regola fissa:** sul PC Windows non si installa nulla per macOS: nessun target Rust Apple, SDK, linker o cross-compilatore. Il codice per macOS si compila sul MacBook Pro M2 Max e, per la release, su un runner macOS di GitHub.
 
-**Cosa è stato verificato:** lettura del codice, dei sorgenti di Slint e winit già presenti in locale e della documentazione Apple, MDN e Microsoft. **Aegis non è mai stato compilato per macOS**: la prima compilazione (M1.1) può far emergere altro.
+**Cosa è stato verificato:** lettura del codice, dei sorgenti di Slint e winit già presenti in locale e della documentazione Apple, MDN e Microsoft. Da M1.1 Aegis si compila e si prova sul Mac (risultati in M1).
 
 ## Riprendere dal Mac
 
@@ -43,6 +43,7 @@ Risposte alle scelte ricevute il 2026-12-18 e riportate qui.
 | A2 | I messaggi di errore dello sblocco nominano solo Touch ID, non Apple Watch né la password del Mac: va bene? | M2.9 |
 | A3 | Nel menu delle voci "Elimina" mostra `⌦`, che sui portatili è `Fn+⌫`. Aggiungere anche `⌘⌫`? | M1.2 |
 | A4 | Testi macOS e icone: rileggerli nell'app e nella galleria | M1.2 |
+| A5 | La cache dei blocchi grandi di macOS tiene nell'impronta la memoria liberata (M1.4). Spegnerla con `MallocLargeCache=0` nell'`Info.plist` (vale solo se Aegis parte dal Finder o dal login) o dare ad Aegis un allocatore che restituisce subito i blocchi grandi? | M1.4, M4.1 |
 
 ## 1. Situazione di partenza
 
@@ -77,7 +78,7 @@ Risposte alle scelte ricevute il 2026-12-18 e riportate qui.
 | # | Decisione precedente | Eccezione accettata per macOS |
 |---|---|---|
 | C1 | **D29/D115**: un solo eseguibile | Un secondo eseguibile dentro `Aegis.app`, **solo per Safari** e solo nella versione personale (Q14). Nel DMG pubblico l'eseguibile resta uno |
-| C2 | **D66**: `platform` usa solo la crate `windows` | Solo su macOS si usano `objc2`, `objc2-app-kit`, `objc2-foundation`, `block2`, `dispatch2` (già nel lock tramite Slint), più `objc2-local-authentication`, `objc2-service-management`, `objc2-security` |
+| C2 | **D66**: `platform` usa solo la crate `windows` | Solo su macOS si usano `objc2`, `objc2-app-kit`, `objc2-foundation`, `block2`, `dispatch2` e `libc` (già nel lock tramite Slint), più `objc2-local-authentication`, `objc2-service-management`, `objc2-security`. Da M1.2 anche `ui-slint` usa `objc2-app-kit`, senza `unsafe`: numero della finestra e area utile |
 | C3 | **V1/V2**: 21,1 MB aperta, 5 MB in tray | Limiti più larghi: su Retina una finestra 1200×800 occupa da sola circa 15 MB per ogni buffer (stima). Il numero si fissa dopo le misure (M1.4) |
 | C4 | **D76/246**: chiave in memoria cifrata dal sistema durante il blocco | Chiave casuale di processo in pagine `mlock`, più Hardened Runtime che ostacola i debugger. Protezione più debole contro una copia della memoria |
 
@@ -143,14 +144,16 @@ Controlli finali su Windows: 1858 test superati, 0 falliti, 8 ignorati (prima di
 | ✅ M0.6 | Registrazione nei browser senza registro: un manifest per browser nella sua cartella | — | W | Test su cartelle temporanee con i percorsi del §5 |
 | ✅ M0.7 | Indirizzo del canale per sistema (pipe o socket), anche in `--browser-pipe`; resi neutri i test con percorsi Windows | — | W | Test verdi; lunghezza del percorso del socket controllata |
 
-### M1 — Compila, parte, si misura
+### M1 — Compila, parte, si misura — **M1.1–M1.3 completati**
+
+Controlli sul Mac (macOS 27.3, Rust 1.100.1): `cargo test --workspace --exclude memcheck --locked` 1702 superati, 0 falliti, 8 ignorati in 59 binari; clippy senza avvisi. Prova nell'app di debug, in un bundle provvisorio firmato ad hoc e con `--data-dir` di prova: creato un `.kdbx`, aggiunta una voce, salvato, bloccato, rifiutata una password sbagliata, riaperto con la voce; `keepassxc-cli` legge lo stesso file. Finestra: posizione salvata in punti e riletta uguale, riportata dentro lo schermo se esce, ingrandita esattamente sull'area utile; nasce già al suo posto, senza spostarsi dopo. Non provati: la cartella dati vera (`~/Library/Application Support/Aegis`, solo test), un secondo monitor, il Dock visibile.
 
 | ID | Step | Dipende | Dove | Accettazione |
 |---|---|---|---|---|
-| M1.1 | Rust e Command Line Tools sul Mac; prima build, clippy e test | M0.1, M0.2, Q16 | M | Primo elenco completo degli errori, poi build verde |
-| M1.2 | Modulo macOS in `platform`: cartella dati, lingua, fuso orario e azzeramento veri; gli altri servizi rispondono "non disponibile". Finestra proprietaria AppKit. Area utile da `NSScreen.visibleFrame` al posto della stima di `placement.rs` | M0.5, M1.1 | M | La finestra si apre, crea, apre e salva un `.kdbx` di prova |
-| M1.3 | Test di igiene della memoria e degli allegati portati su macOS | M1.2 | M | Stessi controlli di Windows, nessun segreto residuo |
-| M1.4 | `memcheck` su macOS con l'impronta fisica (la "Memoria" di Monitoraggio Attività); misure con 499 e 5.000 voci su Retina | M1.2, C3 | M | Numeri ripetibili; tetti V1/V2 decisi da te e scritti nel piano |
+| ✅ M1.1 | Rust e Command Line Tools sul Mac; prima build, clippy e test | M0.1, M0.2, Q16 | M | Primo elenco completo degli errori, poi build verde. Nessun errore di compilazione; 27 test falliti, tutti testi o tasti di Windows nei 9 file attesi, ora scelti per sistema (`per_system`). Clippy: 3 avvisi in `crates/aegis` sui servizi di `portable.rs`, corretti |
+| ✅ M1.2 | Modulo macOS in `platform`: cartella dati, lingua, fuso orario e azzeramento veri; gli altri servizi rispondono "non disponibile". Finestra proprietaria AppKit. Area utile da `NSScreen.visibleFrame` al posto della stima di `placement.rs` | M0.5, M1.1 | M | La finestra si apre, crea, apre e salva un `.kdbx` di prova. In `platform/src/mac`: lingua (`NSLocale`), fuso orario (`localtime_r`), protezione in memoria come C4 (CommonCrypto); azzeramento comune in `wipe.rs`. Finestra proprietaria: il numero di finestra di AppKit, non un puntatore. Coordinate del desktop in punti su macOS; la stima resta solo come ripiego |
+| ✅ M1.3 | Test di igiene della memoria e degli allegati portati su macOS | M1.2 | M | Stessi controlli di Windows, nessun segreto residuo. Scansione delle regioni Mach senza la shared region di dyld (equivalente delle DLL); `memory_scan.rs` prova che lo scanner trova i segreti presenti. Verde in debug e release. `attachment_memory` misura l'impronta fisica |
+| M1.4 | `memcheck` su macOS con l'impronta fisica (la "Memoria" di Monitoraggio Attività); misure con 499 e 5.000 voci su Retina | M1.2, C3, A5 | M | Numeri ripetibili; tetti V1/V2 decisi da te e scritti nel piano. Già visto in M1.3: la memoria liberata resta nell'impronta e `malloc_zone_pressure_relief` non restituisce nulla. Con 100 MB di allegati, dopo il blocco l'impronta è 716 MB, 3 MB con `MallocLargeCache=0` |
 
 ### M2 — Servizi di sistema
 
