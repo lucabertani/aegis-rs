@@ -1769,9 +1769,7 @@ fn settings_lists_authorized_browsers_ordered_by_date_and_removes_them() {
     let key1 = PairingKey::generate().unwrap();
     let (_, frame1) = p1.client.associate(&key1, "Firefox").unwrap();
     p1.write(&frame1);
-    assert!(
-        h.ui.answer_top_dialog_with_role(aegis_ui_api::ChoiceRole::Primary)
-    );
+    assert!(h.ui.answer_top_dialog_with_role(aegis_ui_api::ChoiceRole::Primary));
     let pid1 = p1
         .client
         .on_associated(&p1.read().expect("associated"))
@@ -1783,9 +1781,7 @@ fn settings_lists_authorized_browsers_ordered_by_date_and_removes_them() {
     let key2 = PairingKey::generate().unwrap();
     let (_, frame2) = p2.client.associate(&key2, "Chrome").unwrap();
     p2.write(&frame2);
-    assert!(
-        h.ui.answer_top_dialog_with_role(aegis_ui_api::ChoiceRole::Primary)
-    );
+    assert!(h.ui.answer_top_dialog_with_role(aegis_ui_api::ChoiceRole::Primary));
     let pid2 = p2
         .client
         .on_associated(&p2.read().expect("associated"))
@@ -1797,11 +1793,10 @@ fn settings_lists_authorized_browsers_ordered_by_date_and_removes_them() {
 
     // Open settings and check table order (oldest first), names, versions and dates
     h.send(Action::App(AppAction::OpenSettings));
-    let settings = h
-        .ui
-        .snapshot()
-        .and_then(|s| s.settings)
-        .expect("settings open");
+    let settings =
+        h.ui.snapshot()
+            .and_then(|s| s.settings)
+            .expect("settings open");
     assert_eq!(settings.approved_browsers.len(), 2);
     assert_eq!(settings.approved_browsers[0].id, pid1.to_hex());
     assert_eq!(settings.approved_browsers[0].name, "Firefox");
@@ -1820,16 +1815,13 @@ fn settings_lists_authorized_browsers_ordered_by_date_and_removes_them() {
         aegis_ui_api::SettingsAction::RemoveBrowser(pid1.to_hex()),
     ));
     assert!(h.ui.top_dialog().is_some(), "removal asks for confirmation");
-    assert!(
-        h.ui.answer_top_dialog_with_role(aegis_ui_api::ChoiceRole::Destructive)
-    );
+    assert!(h.ui.answer_top_dialog_with_role(aegis_ui_api::ChoiceRole::Destructive));
 
     // Firefox is gone from settings and its active connection was closed
-    let settings = h
-        .ui
-        .snapshot()
-        .and_then(|s| s.settings)
-        .expect("settings still open");
+    let settings =
+        h.ui.snapshot()
+            .and_then(|s| s.settings)
+            .expect("settings still open");
     assert_eq!(settings.approved_browsers.len(), 1);
     assert_eq!(settings.approved_browsers[0].id, pid2.to_hex());
     assert_eq!(settings.approved_browsers[0].name, "Chrome");

@@ -1,5 +1,9 @@
 //! The quick-search popup: its state, its results and what its keys do (D14–D16, D52).
 //!
+//! The digits 1, 2 and 3 are the user name, the password and the one-time code. With the main
+//! modifier of the system they type (`Ctrl+1`, `Command+1` on macOS), with one more key they copy
+//! (`Ctrl+Shift+1`, `Option+Command+1`).
+//!
 //! The global shortcut and the lookup of the active window are Phase 3: the app is told with
 //! [`Event::GlobalShortcut`](crate::Event) and the window title as plain text. The popup shares
 //! the main list's row table; every keystroke sends only a new order.
@@ -10,13 +14,14 @@ use aegis_core::search::SearchOptions;
 use aegis_core::vault as core;
 use aegis_ui_api::{
     Credential, Delivery, EntryId, Key, KeyChord, Modifiers, QuickBinding, QuickCommand,
-    QuickSearch, QuickSearchAction, Revision, RowOrder, RowView, StateUpdate, Surface, TextKey,
-    Transient,
+    QuickSearch, QuickSearchAction, Revision, RowOrder, RowView, StateUpdate, Surface, System,
+    TextKey, Transient,
 };
 
 use crate::App;
 use crate::convert::{core_entry_id, entry_id};
 use crate::db::Db;
+use crate::text::Texts;
 
 /// The popup's state.
 #[derive(Debug, Clone)]
@@ -95,15 +100,62 @@ fn suggests(db: &Db, id: core::EntryId, window: &str) -> bool {
     title.chars().count() >= 2 && window.contains(&title)
 }
 
-fn chord(shift: bool, digit: char) -> KeyChord {
+/// The keys of one command of the popup on `system`. Copying takes one more key than typing: Shift
+/// on Windows, Option on macOS, where Shift and Command with a digit are the system's own
+/// shortcuts for pictures of the screen.
+fn chord(system: System, delivery: Delivery, digit: char) -> KeyChord {
+    let mut modifiers = Modifiers::main(system);
+    if delivery == Delivery::Copy {
+        match system {
+            System::Windows => modifiers.shift = true,
+            System::MacOs => modifiers.alt = true,
+        }
+    }
     KeyChord {
-        modifiers: Modifiers {
-            ctrl: true,
-            shift,
-            ..Modifiers::default()
-        },
+        modifiers,
         key: Key::Char(digit),
     }
+}
+
+/// The key bindings of the popup, with their hints, in the language and for the system of
+/// `texts`. Enter is bound to nothing (D15).
+fn bindings(texts: &Texts) -> Vec<QuickBinding> {
+    let commands = [
+        (
+            '1',
+            Credential::Username,
+            TextKey::QuickTypeUsername,
+            TextKey::QuickCopyUsername,
+        ),
+        (
+            '2',
+            Credential::Password,
+            TextKey::QuickTypePassword,
+            TextKey::QuickCopyPassword,
+        ),
+        (
+            '3',
+            Credential::Totp,
+            TextKey::QuickTypeTotp,
+            TextKey::QuickCopyTotp,
+        ),
+    ];
+    let mut bindings = Vec::new();
+    for (digit, credential, type_label, copy_label) in commands {
+        for (delivery, label) in [(Delivery::Type, type_label), (Delivery::Copy, copy_label)] {
+            let keys = chord(texts.system(), delivery, digit);
+            bindings.push(QuickBinding {
+                chord: keys,
+                command: QuickCommand {
+                    credential,
+                    delivery,
+                },
+                keys_text: texts.chord(&keys),
+                label: texts.label(label).into_owned(),
+            });
+        }
+    }
+    bindings
 }
 
 impl App {
@@ -119,53 +171,13 @@ impl App {
             },
             _ => RowView::empty(Revision::new(0)),
         };
-        let texts = &self.texts;
-        let commands = [
-            (
-                '1',
-                Credential::Username,
-                TextKey::QuickTypeUsername,
-                TextKey::QuickCopyUsername,
-            ),
-            (
-                '2',
-                Credential::Password,
-                TextKey::QuickTypePassword,
-                TextKey::QuickCopyPassword,
-            ),
-            (
-                '3',
-                Credential::Totp,
-                TextKey::QuickTypeTotp,
-                TextKey::QuickCopyTotp,
-            ),
-        ];
-        // Enter is bound to nothing (D15)
-        let mut bindings = Vec::new();
-        for (digit, credential, type_label, copy_label) in commands {
-            for (shift, delivery, label) in [
-                (false, Delivery::Type, type_label),
-                (true, Delivery::Copy, copy_label),
-            ] {
-                let keys = chord(shift, digit);
-                bindings.push(QuickBinding {
-                    chord: keys,
-                    command: QuickCommand {
-                        credential,
-                        delivery,
-                    },
-                    keys_text: texts.chord(&keys),
-                    label: texts.label(label).to_owned(),
-                });
-            }
-        }
         QuickSearch {
             query: popup.query.clone(),
             rows,
             suggested: popup.suggested,
             selected: popup.selected.filter(|_| !popup.locked).map(entry_id),
             target_window: popup.target_window.clone(),
-            bindings,
+            bindings: bindings(&self.texts),
             locked: popup.locked,
         }
     }
@@ -282,5 +294,94 @@ impl App {
             selected: popup.selected.map(entry_id),
         };
         self.push(Surface::QuickSearch, update);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use aegis_ui_api::Language;
+
+    use super::*;
+
+    #[test]
+    fn the_keys_of_the_popup_on_each_system() {
+        let ctrl = Modifiers {
+            ctrl: true,
+            ..Modifiers::default()
+        };
+        let ctrl_shift = Modifiers {
+            shift: true,
+            ..ctrl
+        };
+        let command = Modifiers {
+            logo: true,
+            ..Modifiers::default()
+        };
+        let option_command = Modifiers {
+            alt: true,
+            ..command
+        };
+        let credentials = [
+            ('1', Credential::Username),
+            ('2', Credential::Password),
+            ('3', Credential::Totp),
+        ];
+        for (system, types, copies, shown) in [
+            (
+                System::Windows,
+                ctrl,
+                ctrl_shift,
+                [
+                    "Ctrl+1",
+                    "Ctrl+Shift+1",
+                    "Ctrl+2",
+                    "Ctrl+Shift+2",
+                    "Ctrl+3",
+                    "Ctrl+Shift+3",
+                ],
+            ),
+            (
+                System::MacOs,
+                command,
+                option_command,
+                [
+                    "\u{2318}1",
+                    "\u{2325}\u{2318}1",
+                    "\u{2318}2",
+                    "\u{2325}\u{2318}2",
+                    "\u{2318}3",
+                    "\u{2325}\u{2318}3",
+                ],
+            ),
+        ] {
+            for language in [Language::English, Language::Italian] {
+                let got = bindings(&Texts::with_system(language, system));
+                let keys: Vec<&str> = got.iter().map(|b| b.keys_text.as_str()).collect();
+                assert_eq!(keys, shown, "{system:?} {language:?}");
+                let expected: Vec<(KeyChord, QuickCommand)> = credentials
+                    .iter()
+                    .flat_map(|&(digit, credential)| {
+                        [(types, Delivery::Type), (copies, Delivery::Copy)].map(
+                            |(modifiers, delivery)| {
+                                (
+                                    KeyChord {
+                                        modifiers,
+                                        key: Key::Char(digit),
+                                    },
+                                    QuickCommand {
+                                        credential,
+                                        delivery,
+                                    },
+                                )
+                            },
+                        )
+                    })
+                    .collect();
+                let bound: Vec<(KeyChord, QuickCommand)> =
+                    got.iter().map(|b| (b.chord, b.command)).collect();
+                assert_eq!(bound, expected, "{system:?} {language:?}");
+                assert!(got.iter().all(|b| !b.label.is_empty()));
+            }
+        }
     }
 }

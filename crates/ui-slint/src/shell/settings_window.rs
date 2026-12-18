@@ -4,7 +4,7 @@
 
 use std::rc::Rc;
 
-use aegis_ui_api::{Action, Catalog, Snapshot, Surface, TextKey};
+use aegis_ui_api::{Action, Catalog, Snapshot, Surface, System, TextKey};
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 
 use super::generated::{
@@ -237,8 +237,8 @@ pub(super) fn connect(ui: &WindowUi, inner: &Rc<Inner>) {
     {
         let inner = Rc::clone(inner);
         let weak = ui.as_weak();
-        ss.on_shortcut_key(move |text, ctrl, shift, alt, logo| {
-            match settings::capture_key(&text, ctrl, shift, alt, logo) {
+        ss.on_shortcut_key(move |text, control, shift, alt, meta| {
+            match settings::capture_key(System::CURRENT, &text, control, shift, alt, meta) {
                 Capture::Ignore => {}
                 Capture::Cancel => send(&inner, Some(settings::cancel_capture())),
                 Capture::Rejected => {

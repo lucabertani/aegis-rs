@@ -11,12 +11,12 @@
 //!
 //! | where                    | key                    | what                                          |
 //! |--------------------------|------------------------|-----------------------------------------------|
-//! | main window              | `Ctrl+,`               | open the settings                             |
+//! | main window              | `Ctrl+,` (`Command+,` on macOS) | open the settings                    |
 //! | settings                 | `Tab`, `Shift+Tab`   | next / previous control, in the order drawn   |
 //! |                          | `Space`, `Enter`     | switch a setting, open a list, press a button |
 //! |                          | `Up`, `Down`         | change a number or a choice                   |
 //! |                          | `Esc`                | close the settings                            |
-//! | recording the shortcut   | a key with `Ctrl`, `Alt` or `Win` | the new shortcut (every key goes to the recording) |
+//! | recording the shortcut   | a key with `Ctrl`, `Alt` or `Win` (Control, Option or Command) | the new shortcut (every key goes to the recording) |
 //! |                          | `Esc`                | stop recording, the shortcut stays            |
 //! | About                    | `Esc`, `Enter`       | close it (back to the settings)               |
 //!
@@ -27,11 +27,13 @@
 
 use aegis_ui_api::{
     Action, AppAction, ApprovedBrowser, Bounds, KeyChord, Language, Modifiers, SettingChange,
-    SettingsAction, SettingsWindow, Surface, Theme,
+    SettingsAction, SettingsWindow, Surface, System, Theme,
 };
 use slint::platform::Key as SlintKey;
 
 use aegis_ui_api::Key;
+
+use crate::keys::physical_modifiers;
 
 /// The themes in the order of the list the window shows.
 pub(crate) const THEMES: [Theme; 2] = [Theme::Dark, Theme::Light];
@@ -265,18 +267,25 @@ fn named_key(c: char) -> Option<(Key, bool)> {
         .map(|n| (Key::F(n), false))
 }
 
-/// A key pressed while a shortcut is being recorded: the text of Slint's key event and the
-/// modifiers held.
-pub(crate) fn capture_key(text: &str, ctrl: bool, shift: bool, alt: bool, logo: bool) -> Capture {
+/// A key pressed while a shortcut is being recorded: the text of Slint's key event and its modifier
+/// flags as Slint gives them on `system`. The chord holds the physical keys
+/// ([`physical_modifiers`]): what is recorded is what is registered.
+pub(crate) fn capture_key(
+    system: System,
+    text: &str,
+    control: bool,
+    shift: bool,
+    alt: bool,
+    meta: bool,
+) -> Capture {
     let mut chars = text.chars();
     let (Some(c), None) = (chars.next(), chars.next()) else {
         return Capture::Ignore;
     };
+    let held = physical_modifiers(system, control, shift, alt, meta);
     let modifiers = |extra_shift: bool| Modifiers {
-        ctrl,
-        alt,
-        shift: shift || extra_shift,
-        logo,
+        shift: held.shift || extra_shift,
+        ..held
     };
     if let Some((key, extra_shift)) = named_key(c) {
         if key == Key::Escape {
@@ -334,6 +343,11 @@ mod tests {
             },
             key,
         })
+    }
+
+    /// The recording on Windows, where the flags of Slint are the physical keys.
+    fn capture_key(text: &str, ctrl: bool, shift: bool, alt: bool, logo: bool) -> Capture {
+        super::capture_key(System::Windows, text, ctrl, shift, alt, logo)
     }
 
     fn text(key: SlintKey) -> String {
@@ -425,6 +439,31 @@ mod tests {
         assert_eq!(
             capture_key("ab", true, false, false, false),
             Capture::Ignore
+        );
+    }
+
+    #[test]
+    fn on_macos_the_recorded_chord_holds_the_physical_keys() {
+        let recorded = |control: bool, shift: bool, alt: bool, meta: bool| {
+            super::capture_key(System::MacOs, " ", control, shift, alt, meta)
+        };
+        // Control+Shift+Space: Slint says meta for Control
+        assert_eq!(
+            recorded(false, true, false, true),
+            chord(true, true, false, Key::Space)
+        );
+        // Option+Command+Space: Slint says control for Command
+        assert_eq!(
+            recorded(true, false, true, false),
+            Capture::Chord(KeyChord {
+                modifiers: Modifiers {
+                    ctrl: false,
+                    alt: true,
+                    shift: false,
+                    logo: true
+                },
+                key: Key::Space
+            })
         );
     }
 

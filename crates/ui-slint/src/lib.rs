@@ -78,6 +78,7 @@ mod contrast;
 mod dbsettings;
 mod editor;
 pub mod icons;
+mod keys;
 mod model;
 mod nav;
 mod passkey;

@@ -656,6 +656,7 @@ pub(crate) fn entry_menu_items(
     let in_bin = row.in_recycle_bin;
     let can_new = commands(main).new_entry;
     let can_move = has_move_target(main);
+    // the keys are texts of the app: their names depend on the language and on the system
     let enter_key = catalog.get(TextKey::MainKeyEnter);
     let del_key = catalog.get(TextKey::MainKeyDelete);
 
@@ -663,7 +664,7 @@ pub(crate) fn entry_menu_items(
     items.push(EntryMenuItemView::action(
         EntryMenuIcon::User,
         catalog.get(TextKey::QuickCopyUsername),
-        "Ctrl+B",
+        catalog.get(TextKey::MainKeyCopyUsername),
         has_username,
         false,
         Command::CopyUsername,
@@ -671,7 +672,7 @@ pub(crate) fn entry_menu_items(
     items.push(EntryMenuItemView::action(
         EntryMenuIcon::Key,
         catalog.get(TextKey::QuickCopyPassword),
-        "Ctrl+P",
+        catalog.get(TextKey::MainKeyCopyPassword),
         has_password,
         false,
         Command::CopyPassword,
@@ -688,7 +689,7 @@ pub(crate) fn entry_menu_items(
         items.push(EntryMenuItemView::action(
             EntryMenuIcon::Totp,
             catalog.get(TextKey::QuickCopyTotp),
-            "Ctrl+T",
+            catalog.get(TextKey::MainKeyCopyTotp),
             true,
             false,
             Command::CopyTotp,
@@ -698,7 +699,7 @@ pub(crate) fn entry_menu_items(
     items.push(EntryMenuItemView::action(
         EntryMenuIcon::ExternalLink,
         catalog.get(TextKey::MainOpenUrl),
-        "Ctrl+U",
+        catalog.get(TextKey::MainKeyOpenUrl),
         has_url,
         false,
         Command::OpenUrl,
@@ -1445,9 +1446,26 @@ mod tests {
             .iter()
             .find(|i| i.command == Command::DeleteEntry)
             .unwrap();
-        // the names of Enter and Delete come from the catalogue (translated by the app)
+        // the names of the keys come from the catalogue (the app writes them for the language and
+        // the system); no item has a key written here
         assert_eq!(edit.shortcut, "<main.key_enter>");
         assert_eq!(delete.shortcut, "<main.key_delete>");
+        let shortcuts: Vec<(Command, &str)> = items
+            .iter()
+            .filter(|i| !i.separator && !i.shortcut.is_empty())
+            .map(|i| (i.command, i.shortcut.as_str()))
+            .collect();
+        assert_eq!(
+            shortcuts,
+            vec![
+                (Command::CopyUsername, "<main.key_copy_username>"),
+                (Command::CopyPassword, "<main.key_copy_password>"),
+                (Command::CopyTotp, "<main.key_copy_totp>"),
+                (Command::OpenUrl, "<main.key_open_url>"),
+                (Command::EditEntry, "<main.key_enter>"),
+                (Command::DeleteEntry, "<main.key_delete>"),
+            ]
+        );
         assert!(delete.danger);
 
         // Entry without username, URL, TOTP, password (detail matches), in recycle bin.

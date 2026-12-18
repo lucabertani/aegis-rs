@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use crate::{CustomIconId, Language};
+use crate::{CustomIconId, Language, System};
 
 /// Colour theme (D2: dark is mandatory, light is offered).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -94,6 +94,20 @@ pub struct Modifiers {
     pub shift: bool,
     /// Windows key (Command on macOS).
     pub logo: bool,
+}
+
+impl Modifiers {
+    /// The main modifier of the shortcuts of `system`, alone: Control on Windows, Command on
+    /// macOS.
+    pub const fn main(system: System) -> Self {
+        let mac = matches!(system, System::MacOs);
+        Self {
+            ctrl: !mac,
+            alt: false,
+            shift: false,
+            logo: mac,
+        }
+    }
 }
 
 /// A key, independent of the GUI framework's key codes.
@@ -288,6 +302,24 @@ mod tests {
         late.minute = 0;
         late.hour = 24;
         assert!(!late.is_valid());
+    }
+
+    #[test]
+    fn the_main_modifier_is_control_on_windows_and_command_on_macos() {
+        assert_eq!(
+            Modifiers::main(System::Windows),
+            Modifiers {
+                ctrl: true,
+                ..Modifiers::default()
+            }
+        );
+        assert_eq!(
+            Modifiers::main(System::MacOs),
+            Modifiers {
+                logo: true,
+                ..Modifiers::default()
+            }
+        );
     }
 
     #[test]

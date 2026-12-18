@@ -114,7 +114,7 @@ impl App {
         let (site, user) = match entry.passkey() {
             Ok(info) => (info.relying_party, info.username),
             Err(_) => (
-                self.texts.label(TextKey::PasskeyUnreadable).to_owned(),
+                self.texts.label(TextKey::PasskeyUnreadable).into_owned(),
                 String::new(),
             ),
         };

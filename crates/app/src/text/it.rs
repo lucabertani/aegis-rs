@@ -1,11 +1,12 @@
 //! Italian texts.
 
-use aegis_ui_api::TextKey;
+use aegis_ui_api::{System, TextKey};
 
 use super::{CryptoProblem, DiskChange, Leaving, Msg, StartupProblem, What};
 
-pub(super) fn label(key: TextKey) -> &'static str {
+pub(super) fn label(system: System, key: TextKey) -> &'static str {
     use TextKey::*;
+    let mac = system == System::MacOs;
     match key {
         // Common
         Ok => "OK",
@@ -42,6 +43,7 @@ pub(super) fn label(key: TextKey) -> &'static str {
         UnlockKeyFile => "File chiave",
         UnlockNoKeyFile => "Nessun file chiave",
         UnlockSubmit => "Sblocca",
+        UnlockWithSystem if mac => "Sblocca con Touch ID",
         UnlockWithSystem => "Sblocca con Windows",
         UnlockOpenOther => "Apri un altro database",
         UnlockCreateNew => "Nuovo database",
@@ -94,6 +96,8 @@ pub(super) fn label(key: TextKey) -> &'static str {
         MainCopyUrl => "Copia l'indirizzo",
         MainKeyEnter => "Invio",
         MainKeyDelete => "Canc",
+        // written by `Texts::label` from the keys themselves
+        MainKeyCopyUsername | MainKeyCopyPassword | MainKeyCopyTotp | MainKeyOpenUrl => "",
         MainUnsaved => "Modifiche non salvate",
         MainReadOnly => "File di sola lettura",
         MainExpired => "Scaduta",
@@ -177,9 +181,11 @@ pub(super) fn label(key: TextKey) -> &'static str {
         QuickCopyTotp => "Copia il codice monouso",
         // Settings window
         SettingsTitle => "Impostazioni",
+        SettingsStartAtLogin if mac => "Apri al login",
         SettingsStartAtLogin => "Avvia con Windows",
         SettingsStartMinimized => "Avvia ridotto a icona",
         SettingsCloseMinimizes => "Il pulsante di chiusura riduce a icona",
+        SettingsMinimizeToTray if mac => "Riduci nella barra dei menu",
         SettingsMinimizeToTray => "Riduci nell'area di notifica",
         SettingsGlobalShortcut => "Scorciatoia globale",
         SettingsRecordShortcut => "Registra la scorciatoia",
@@ -189,6 +195,7 @@ pub(super) fn label(key: TextKey) -> &'static str {
         SettingsTheme => "Tema",
         SettingsSaveAutomatically => "Salva dopo ogni modifica",
         SettingsKeyCustody => "Avvia già sbloccato",
+        SettingsHelloUnlock if mac => "Sblocca con Touch ID",
         SettingsHelloUnlock => "Sblocca con Windows Hello",
         SettingsSectionStartup => "Avvio e finestra",
         SettingsSectionSecurity => "Blocco e sicurezza",
@@ -201,11 +208,20 @@ pub(super) fn label(key: TextKey) -> &'static str {
         SettingsBrowserColAdded => "Data di aggiunta",
         SettingsBrowserRemove => "Rimuovi",
         SettingsRecording => "Premi la nuova scorciatoia…",
+        SettingsShortcutKeyHint if mac => {
+            "Usa una lettera, una cifra o un tasto con nome come Spazio, una freccia o F1, insieme a ⌘, ⌃ o ⌥."
+        }
         SettingsShortcutKeyHint => {
             "Usa una lettera, una cifra o un tasto con nome come Spazio, una freccia o F1, insieme a Ctrl, Alt o al tasto Windows."
         }
+        SettingsKeyCustodyHint if mac => {
+            "Conserva la chiave del database che Aegis apre all'avvio, protetta dal Portachiavi del Mac, così Aegis parte già sbloccato. Chiunque usi la tua sessione del Mac può allora aprire il database."
+        }
         SettingsKeyCustodyHint => {
             "Conserva la chiave del database che Aegis apre all'avvio, protetta dall'account di Windows, così Aegis parte già sbloccato. Chiunque usi la tua sessione di Windows può allora aprire il database."
+        }
+        SettingsHelloUnlockHint if mac => {
+            "Dopo un blocco, Touch ID, Apple Watch o la password del Mac confermano lo sblocco."
         }
         SettingsHelloUnlockHint => {
             "Dopo un blocco, Windows Hello conferma lo sblocco. Funziona solo se questo PC ha Windows Hello configurato."
@@ -325,8 +341,9 @@ fn plural(n: usize, one: &str, many: &str) -> String {
     }
 }
 
-pub(super) fn msg(msg: &Msg) -> String {
+pub(super) fn msg(system: System, msg: &Msg) -> String {
     use Msg::*;
+    let mac = system == System::MacOs;
     match msg {
         ChooseDatabase => "Scegli il file del database.".into(),
         ChooseNewDatabasePath => "Scegli dove creare il database.".into(),
@@ -369,6 +386,7 @@ pub(super) fn msg(msg: &Msg) -> String {
             "Il testo «{}» contiene un carattere che un file KeePass non può contenere.",
             field_name(field)
         ),
+        SystemUnlockUnavailable if mac => "Lo sblocco con Touch ID non è disponibile.".into(),
         SystemUnlockUnavailable => "Lo sblocco con Windows non è disponibile.".into(),
         BadGroupName => "Il nome non è valido.".into(),
         HistoryLimitOutOfRange => "Il limite della cronologia non è nei limiti.".into(),
@@ -379,6 +397,7 @@ pub(super) fn msg(msg: &Msg) -> String {
 
         AutoLockRange => "Inserisci un numero di minuti da 1 a 999.".into(),
         ClipboardRange => "Inserisci un numero di secondi da 5 a 999.".into(),
+        ShortcutNeedsModifier if mac => "La scorciatoia deve includere ⌘, ⌃ o ⌥.".into(),
         ShortcutNeedsModifier => {
             "La scorciatoia deve includere Ctrl, Alt o il tasto Windows.".into()
         }
@@ -394,7 +413,7 @@ pub(super) fn msg(msg: &Msg) -> String {
         }
         ReloadFailed(why) => format!(
             "Il file è stato modificato da un altro programma ma non è stato possibile ricaricarlo; il database aperto è rimasto com'era. {}",
-            self::msg(why)
+            self::msg(system, why)
         ),
         FileUnchanged => "Il file su disco non è cambiato.".into(),
         Copied(w, seconds) => {
@@ -560,6 +579,9 @@ pub(super) fn msg(msg: &Msg) -> String {
         TrayTooltipLocked => "Aegis — bloccato".into(),
         TrayTooltipUnlocked => "Aegis — sbloccato".into(),
         // The technical detail stays in English everywhere, so it is not appended here.
+        AutostartFailed(_) if mac => {
+            "L'impostazione «Apri al login» non è stata modificata.".into()
+        }
         AutostartFailed(_) => {
             "L'impostazione «Avvia con Windows» non è stata modificata.".into()
         }
@@ -569,14 +591,24 @@ pub(super) fn msg(msg: &Msg) -> String {
             "Non c'è una finestra in cui digitare: la finestra di destinazione non è più in primo piano."
                 .into()
         }
+        TypeKeysHeld if mac => {
+            "Digitazione annullata: rilascia i tasti ⌘, ⌃, ⌥ e ⇧ e riprova.".into()
+        }
         TypeKeysHeld => {
             "Digitazione annullata: rilascia i tasti Ctrl, Shift, Alt e Win e riprova.".into()
+        }
+        TypeTargetElevated if mac => {
+            "macOS non consente ad Aegis di digitare in questa finestra.".into()
         }
         TypeTargetElevated => {
             "Non è possibile digitare in una finestra avviata come amministratore.".into()
         }
         CustodyNeedsMasterPassword => {
             "Per cambiare la master password, il file chiave o le impostazioni di cifratura, blocca il database e sbloccalo con la master password."
+                .into()
+        }
+        CustodyKeyFileWarning if mac => {
+            "Avvio già sbloccato attivo. Questo database usa un file chiave: all'avvio si aprirà anche senza il file chiave, per chiunque usi il tuo account del Mac."
                 .into()
         }
         CustodyKeyFileWarning => {
@@ -591,8 +623,15 @@ pub(super) fn msg(msg: &Msg) -> String {
         CustodyNotDeleted(_) => {
             "Non è stato possibile eliminare la chiave conservata per l'avvio già sbloccato.".into()
         }
+        HelloPrompt if mac => "sbloccare il database".into(),
         HelloPrompt => "Sblocca il database di Aegis".into(),
+        HelloFailed if mac => {
+            "Touch ID non ha dato la conferma. Riprova o inserisci la master password.".into()
+        }
         HelloFailed => "Windows Hello non ha dato la conferma. Riprova o inserisci la master password.".into(),
+        HelloUnavailable if mac => {
+            "Touch ID non è disponibile. Inserisci la master password.".into()
+        }
         HelloUnavailable => "Windows Hello non è disponibile. Inserisci la master password.".into(),
         PickOpenDatabaseTitle => "Apri database".into(),
         PickNewDatabaseTitle => "Crea database".into(),
@@ -605,6 +644,10 @@ pub(super) fn msg(msg: &Msg) -> String {
         FilterKeyFile => "File chiave (*.keyx, *.key)".into(),
         FilterPng => "Immagini PNG (*.png)".into(),
         FilterAllFiles => "Tutti i file (*.*)".into(),
+        IconFontMissing if mac => {
+            "Il carattere delle icone di Aegis non è stato caricato: alcune icone possono mancare o comparire come testo. Tutto funziona comunque."
+                .into()
+        }
         IconFontMissing => "Il carattere delle icone \"Segoe Fluent Icons\" non è installato su questo computer: alcune icone possono mancare o comparire come testo. Tutto funziona comunque.".into(),
         PasskeyRemoveTitle => "Rimuovi la passkey".into(),
         PasskeyRemoveText(site, user) => {
@@ -656,6 +699,9 @@ pub(super) fn msg(msg: &Msg) -> String {
         RemoveMasterKeyFileText => {
             "Il file chiave verrà rimosso dal database, che si aprirà solo con la password. La modifica si applica quando premi Applica.".into()
         }
+        TrayReopenFailed if mac => {
+            "Non è stato possibile riaprire il database tornando dalla barra dei menu, quindi è stato bloccato. Inserisci la master password.".into()
+        }
         TrayReopenFailed => {
             "Non è stato possibile riaprire il database all'uscita dalla tray ed è stato bloccato. Inserisci la master password.".into()
         }
@@ -664,6 +710,10 @@ pub(super) fn msg(msg: &Msg) -> String {
             StartupProblem::BadArguments(why) => {
                 format!("La riga di comando non è valida: {why}.\n\nUso: aegis [--data-dir <cartella>]")
             }
+            StartupProblem::NoSettingsFolder if mac => {
+                "macOS non indica dove tenere le impostazioni del programma. Scegli una cartella con --data-dir <cartella>."
+                    .into()
+            }
             StartupProblem::NoSettingsFolder => {
                 "Windows non indica dove tenere le impostazioni del programma. Scegli una cartella con --data-dir <cartella>."
                     .into()
@@ -671,11 +721,18 @@ pub(super) fn msg(msg: &Msg) -> String {
             StartupProblem::Gui(why) => {
                 format!("Il sistema delle finestre non è partito: {why}")
             }
+            StartupProblem::Service(why) if mac => {
+                format!("Un servizio di macOS di cui il programma ha bisogno non è partito: {why}")
+            }
             StartupProblem::Service(why) => {
                 format!("Un servizio di Windows di cui il programma ha bisogno non è partito: {why}")
             }
         },
         Browser(msg) => super::browser::it(msg),
+        SessionEventsUnavailable if mac => {
+            "Aegis non riceve da macOS gli avvisi di blocco schermo e sospensione: non si bloccherà da solo in quei casi. Il blocco per inattività funziona comunque."
+                .into()
+        }
         SessionEventsUnavailable => "Aegis non riceve da Windows gli avvisi di blocco schermo e sospensione: non si bloccherà da solo in quei casi. Il blocco per inattività funziona comunque.".into(),
     }
 }
