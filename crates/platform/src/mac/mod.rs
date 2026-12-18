@@ -10,9 +10,11 @@ mod mainthread;
 mod memprotect;
 mod sysinfo;
 mod timezone;
+mod tray;
 
 pub use alloc::MacAllocator;
 pub use application::MacApplicationEvents;
 pub use memprotect::MacMemoryProtector;
 pub use sysinfo::MacSystemLocale;
 pub use timezone::MacLocalTimeZone;
+pub use tray::MacTray;

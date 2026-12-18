@@ -196,6 +196,45 @@ pub fn app_icon_rgba(size: u32) -> Vec<u8> {
     pixels
 }
 
+/// How much of the shield the hollow of the outline takes, in the icon of the menu bar.
+const MENU_BAR_HOLLOW: f32 = 0.70;
+
+/// The icon of the menu bar of macOS (M2.2 of `PLAN-MACOS.md`) as `size` x `size` values of
+/// opacity, rows from the top: a template image, which macOS paints in the colour of the menu bar
+/// (light or dark). [`TrayIcon::Active`] is the whole shield, [`TrayIcon::Inactive`] its outline:
+/// the two differ by shape, as colours are not shown there.
+///
+/// # Panics
+///
+/// When `size` is 0 or so large that the buffer would not fit in memory.
+pub fn menu_bar_alpha(size: u32, icon: TrayIcon) -> Vec<u8> {
+    assert!(size > 0, "an icon has at least one pixel");
+    let side = usize::try_from(size).expect("size fits in usize");
+    let mut alpha = Vec::with_capacity(side * side);
+    #[allow(clippy::cast_precision_loss, reason = "sizes are a few dozen pixels")]
+    let scale = (size * SAMPLES) as f32;
+    for row in 0..size {
+        for column in 0..size {
+            let mut covered = 0_u32;
+            for sample_y in 0..SAMPLES {
+                for sample_x in 0..SAMPLES {
+                    #[allow(clippy::cast_precision_loss, reason = "see above")]
+                    let x = ((column * SAMPLES + sample_x) as f32 + 0.5) / scale;
+                    #[allow(clippy::cast_precision_loss, reason = "see above")]
+                    let y = ((row * SAMPLES + sample_y) as f32 + 0.5) / scale;
+                    let hollow =
+                        matches!(icon, TrayIcon::Inactive) && inside_shield(x, y, MENU_BAR_HOLLOW);
+                    if inside_shield(x, y, 1.0) && !hollow {
+                        covered += 1;
+                    }
+                }
+            }
+            alpha.push(u8::try_from(covered * 255 / (SAMPLES * SAMPLES)).unwrap_or(u8::MAX));
+        }
+    }
+    alpha
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -344,6 +383,29 @@ mod tests {
         // the corner of the tile is rounded: transparent just inside its square
         let i = ((105 * size + 105) * 4) as usize;
         assert_eq!(pixels[i + 3], 0);
+    }
+
+    #[test]
+    fn the_menu_bar_icon_is_the_whole_shield_when_active_and_its_outline_when_not() {
+        for size in [16, 18, 32, 36] {
+            let active = menu_bar_alpha(size, TrayIcon::Active);
+            let inactive = menu_bar_alpha(size, TrayIcon::Inactive);
+            assert_eq!(active.len(), (size * size) as usize);
+            let centre = ((size / 2) * size + size / 2) as usize;
+            assert_eq!(active[centre], 255, "size {size}");
+            assert_eq!(inactive[centre], 0, "hollow, size {size}");
+            assert_eq!(active[0], 0, "corner, size {size}");
+            // the outline is in both, and nothing is drawn that the whole shield does not have
+            let ring = active
+                .iter()
+                .zip(&inactive)
+                .filter(|(a, i)| **a == 255 && **i == 255);
+            assert!(ring.count() > (size as usize), "size {size}");
+            assert!(
+                active.iter().zip(&inactive).all(|(a, i)| i <= a),
+                "size {size}"
+            );
+        }
     }
 
     #[test]
