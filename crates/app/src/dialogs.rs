@@ -119,7 +119,7 @@ impl DialogSpec {
             .map(|choice| ui::DialogChoice {
                 id: choice.id,
                 label: match &choice.label {
-                    Label::Key(key) => texts.label(*key).to_owned(),
+                    Label::Key(key) => texts.label(*key).into_owned(),
                     Label::Msg(msg) => texts.msg(msg),
                     Label::Text(text) => text.clone(),
                 },

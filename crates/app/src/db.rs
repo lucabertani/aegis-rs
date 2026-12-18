@@ -684,7 +684,7 @@ fn passkey_rows(entry: &EntryView<'_>, ctx: &Ctx) -> Vec<ui::PasskeyRow> {
     let (relying_party, user_name) = match entry.passkey() {
         Ok(info) => (info.relying_party, info.username),
         Err(_) => (
-            ctx.texts.label(ui::TextKey::PasskeyUnreadable).to_owned(),
+            ctx.texts.label(ui::TextKey::PasskeyUnreadable).into_owned(),
             String::new(),
         ),
     };

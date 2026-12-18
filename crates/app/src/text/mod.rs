@@ -10,13 +10,19 @@
 //!   in its state and renders it when it builds an update, so a change of language re-renders
 //!   everything. Step 2.5 reviews and completes the wording; adding a message means adding a
 //!   variant and its two sentences.
+//!
+//! A text that names something of the operating system (its name, its way to unlock, the tray, its
+//! keys) has one wording per [`System`]: in `en.rs` and `it.rs` the macOS one is an arm of its own
+//! (`if mac`) just before the Windows one.
 
 mod browser;
 mod en;
 mod it;
 
+use std::borrow::Cow;
+
 use aegis_platform::{PickRequest, PickTexts};
-use aegis_ui_api::{Catalog, CivilDateTime, Key, KeyChord, Language, TextKey};
+use aegis_ui_api::{Catalog, CivilDateTime, Key, KeyChord, Language, Modifiers, System, TextKey};
 
 /// What a credential is, for the messages about copying and typing it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -389,7 +395,8 @@ pub enum Msg {
     TrayTooltipUnlocked,
 
     // ---- misc -------------------------------------------------------------------------
-    /// "Start with Windows" could not be changed (system reason); the setting was not changed.
+    /// "Start with Windows" ("Open at login" on macOS) could not be changed (system reason); the
+    /// setting was not changed.
     AutostartFailed(String),
     /// The global shortcut is already taken by another program; the setting was not changed.
     ShortcutInUse,
@@ -397,9 +404,10 @@ pub enum Msg {
     ShortcutFailed(String),
     /// Auto-type: there is no window to type into (none remembered, gone, or not in the foreground).
     TypeNoTarget,
-    /// Auto-type cancelled: Ctrl, Shift, Alt or Win were still held.
+    /// Auto-type cancelled: a modifier key was still held.
     TypeKeysHeld,
-    /// Auto-type: the target window runs as administrator and cannot receive keys.
+    /// Auto-type: the system does not let Aegis type into the target window (on Windows, it runs as
+    /// administrator).
     TypeTargetElevated,
     /// Key custody: refused change of the master key or encryption settings of a database
     /// opened from the kept key (D75/240).
@@ -411,13 +419,14 @@ pub enum Msg {
     CustodyReloadNeedsPassword,
     /// The kept key could not be deleted when the setting was turned off (system reason).
     CustodyNotDeleted(String),
-    /// The message of the Windows Hello prompt (D76/248).
+    /// The message of the Windows Hello prompt (D76/248). macOS shows it inside a sentence of its
+    /// own ("Aegis is trying to ..."), so there it is a verb phrase in lowercase, with no period.
     HelloPrompt,
-    /// Windows Hello did not confirm (an error, the device busy, too many attempts); the kept
-    /// key stays and the user can try again or type the master password.
+    /// Windows Hello (Touch ID on macOS) did not confirm (an error, the device busy, too many
+    /// attempts); the kept key stays and the user can try again or type the master password.
     HelloFailed,
-    /// Windows Hello cannot be used any more on this computer (not set up, no device, a
-    /// policy); the master password is needed.
+    /// Windows Hello (Touch ID on macOS) cannot be used any more on this computer (not set up, no
+    /// device, a policy); the master password is needed.
     HelloUnavailable,
     /// Title of the dialog that asks for an existing database (D79/258).
     PickOpenDatabaseTitle,
@@ -441,10 +450,10 @@ pub enum Msg {
     FilterPng,
     /// Name of the file type "all files" in a file dialog.
     FilterAllFiles,
-    /// Windows does not deliver the lock-screen and sleep notices: the program will not lock
+    /// The system does not deliver the lock-screen and sleep notices: the program will not lock
     /// itself in those cases (D79/260). A warning; the inactivity lock still works.
     SessionEventsUnavailable,
-    /// The icon font "Segoe Fluent Icons" is not installed: some icons may be missing (D81/272).
+    /// The icon font ("Segoe Fluent Icons" on Windows) is missing: some icons may be too (D81/272).
     /// A warning shown at start.
     IconFontMissing,
     /// Title of the remove-passkey question.
@@ -521,16 +530,50 @@ pub enum DiskChange {
     Unreadable,
 }
 
-/// The texts of one language.
+/// The macOS symbol of the Control key.
+const MAC_CONTROL: char = '\u{2303}';
+/// The macOS symbol of the Option key.
+const MAC_OPTION: char = '\u{2325}';
+/// The macOS symbol of the Shift key.
+const MAC_SHIFT: char = '\u{21E7}';
+/// The macOS symbol of the Command key.
+const MAC_COMMAND: char = '\u{2318}';
+
+/// The keys that a label of the entry menu names, or `None` when the label is plain text.
+///
+/// The shortcuts of the window are the main modifier of the system and a letter. `Enter` and
+/// `Delete` are plain text on Windows, where the menu has a shorter name for Delete than
+/// [`Texts::chord`].
+fn menu_chord(system: System, label: TextKey) -> Option<KeyChord> {
+    let mac = system == System::MacOs;
+    let (modifiers, key) = match label {
+        TextKey::MainKeyCopyUsername => (Modifiers::main(system), Key::Char('b')),
+        TextKey::MainKeyCopyPassword => (Modifiers::main(system), Key::Char('p')),
+        TextKey::MainKeyCopyTotp => (Modifiers::main(system), Key::Char('t')),
+        TextKey::MainKeyOpenUrl => (Modifiers::main(system), Key::Char('u')),
+        TextKey::MainKeyEnter if mac => (Modifiers::default(), Key::Enter),
+        TextKey::MainKeyDelete if mac => (Modifiers::default(), Key::Delete),
+        _ => return None,
+    };
+    Some(KeyChord { modifiers, key })
+}
+
+/// The texts of one language, worded for one operating system.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Texts {
     language: Language,
+    system: System,
 }
 
 impl Texts {
-    /// Texts in `language`.
+    /// Texts in `language`, worded for the operating system of this build.
     pub fn new(language: Language) -> Self {
-        Self { language }
+        Self::with_system(language, System::CURRENT)
+    }
+
+    /// Texts in `language`, worded for `system`.
+    pub fn with_system(language: Language, system: System) -> Self {
+        Self { language, system }
     }
 
     /// The language.
@@ -538,24 +581,33 @@ impl Texts {
         self.language
     }
 
-    /// The catalogue of fixed labels.
-    pub fn catalog(&self) -> Catalog {
-        Catalog::build(self.language, |key| self.label(key).to_owned())
+    /// The operating system the texts are worded for.
+    pub fn system(&self) -> System {
+        self.system
     }
 
-    /// The text of one fixed label.
-    pub fn label(&self, key: TextKey) -> &'static str {
-        match self.language {
-            Language::English => en::label(key),
-            Language::Italian => it::label(key),
+    /// The catalogue of fixed labels.
+    pub fn catalog(&self) -> Catalog {
+        Catalog::build(self.language, |key| self.label(key).into_owned())
+    }
+
+    /// The text of one fixed label. A label that names a shortcut is written by
+    /// [`chord`](Self::chord).
+    pub fn label(&self, key: TextKey) -> Cow<'static, str> {
+        if let Some(chord) = menu_chord(self.system, key) {
+            return Cow::Owned(self.chord(&chord));
         }
+        Cow::Borrowed(match self.language {
+            Language::English => en::label(self.system, key),
+            Language::Italian => it::label(self.system, key),
+        })
     }
 
     /// Renders a dynamic message.
     pub fn msg(&self, msg: &Msg) -> String {
         match self.language {
-            Language::English => en::msg(msg),
-            Language::Italian => it::msg(msg),
+            Language::English => en::msg(self.system, msg),
+            Language::Italian => it::msg(self.system, msg),
         }
     }
 
@@ -568,9 +620,10 @@ impl Texts {
         )
     }
 
-    /// The texts in the language of the system, for what is shown before the settings are
+    /// The texts in the language the system is set to, for what is shown before the settings are
     /// read: Italian when the locale tag names Italian, English otherwise and when the system
-    /// does not say (D28, D60/153).
+    /// does not say (D28, D60/153). Worded for the operating system of this build, as with
+    /// [`new`](Self::new).
     pub fn for_system(locale_tag: Option<&str>) -> Self {
         Self::new(locale_tag.map_or(Language::English, crate::persist::language_from_tag))
     }
@@ -653,10 +706,25 @@ impl Texts {
         }
     }
 
-    /// A key chord as shown in the interface ("Ctrl+Shift+Space").
+    /// A key chord as shown in the interface: "Ctrl+Shift+Space" on Windows; on macOS the symbols
+    /// of the modifiers in Apple's order (Control, Option, Shift, Command), then the key, with
+    /// nothing in between.
     pub fn chord(&self, chord: &KeyChord) -> String {
-        let mut parts: Vec<String> = Vec::new();
         let modifiers = chord.modifiers;
+        if self.system == System::MacOs {
+            let mut text: String = [
+                (modifiers.ctrl, MAC_CONTROL),
+                (modifiers.alt, MAC_OPTION),
+                (modifiers.shift, MAC_SHIFT),
+                (modifiers.logo, MAC_COMMAND),
+            ]
+            .into_iter()
+            .filter_map(|(held, symbol)| held.then_some(symbol))
+            .collect();
+            text.push_str(&self.key_name(chord.key));
+            return text;
+        }
+        let mut parts: Vec<String> = Vec::new();
         if modifiers.ctrl {
             parts.push("Ctrl".to_owned());
         }
@@ -675,8 +743,15 @@ impl Texts {
 
     fn key_name(&self, key: Key) -> String {
         let italian = self.language == Language::Italian;
+        let mac = self.system == System::MacOs;
         match key {
             Key::Char(c) => c.to_uppercase().collect(),
+            Key::Backspace if mac => "\u{232B}".to_owned(),
+            Key::Delete if mac => "\u{2326}".to_owned(),
+            Key::Up if mac => "\u{2191}".to_owned(),
+            Key::Down if mac => "\u{2193}".to_owned(),
+            Key::Left if mac => "\u{2190}".to_owned(),
+            Key::Right if mac => "\u{2192}".to_owned(),
             Key::Enter if italian => "Invio".to_owned(),
             Key::Enter => "Enter".to_owned(),
             Key::Escape if italian => "Esc".to_owned(),
@@ -710,9 +785,12 @@ impl Texts {
 
 #[cfg(test)]
 mod tests {
-    use aegis_ui_api::Modifiers;
-
     use super::*;
+
+    /// The English and the Italian texts of `system`.
+    fn both(system: System) -> [Texts; 2] {
+        [Language::English, Language::Italian].map(|language| Texts::with_system(language, system))
+    }
 
     #[test]
     fn catalogs_are_complete_and_differ() {
@@ -732,8 +810,7 @@ mod tests {
 
     #[test]
     fn dates_sizes_and_shortcuts() {
-        let en = Texts::new(Language::English);
-        let it = Texts::new(Language::Italian);
+        let [en, it] = both(System::Windows);
         let when = CivilDateTime {
             year: 2026,
             month: 11,
@@ -761,8 +838,7 @@ mod tests {
 
     #[test]
     fn navigation_keys_are_translated_in_italian() {
-        let en = Texts::new(Language::English);
-        let it = Texts::new(Language::Italian);
+        let [en, it] = both(System::Windows);
         let keys = [
             (Key::Up, "Up", "Su"),
             (Key::Down, "Down", "Giù"),
@@ -790,6 +866,244 @@ mod tests {
         };
         assert_eq!(en.chord(&chord), "Ctrl+PageDown");
         assert_eq!(it.chord(&chord), "Ctrl+Pag Giù");
+    }
+
+    #[test]
+    fn chords_on_macos_are_symbols_in_apples_order_with_nothing_in_between() {
+        let [en, it] = both(System::MacOs);
+        let chord = |ctrl: bool, alt: bool, shift: bool, logo: bool, key: Key| KeyChord {
+            modifiers: Modifiers {
+                ctrl,
+                alt,
+                shift,
+                logo,
+            },
+            key,
+        };
+        let bare = |key: Key| chord(false, false, false, false, key);
+        let cases = [
+            (
+                chord(true, false, true, false, Key::Space),
+                "\u{2303}\u{21E7}Space",
+                "\u{2303}\u{21E7}Spazio",
+            ),
+            (
+                chord(true, true, true, true, Key::Char('k')),
+                "\u{2303}\u{2325}\u{21E7}\u{2318}K",
+                "\u{2303}\u{2325}\u{21E7}\u{2318}K",
+            ),
+            (
+                chord(false, false, false, true, Key::Char('1')),
+                "\u{2318}1",
+                "\u{2318}1",
+            ),
+            (
+                chord(false, true, false, true, Key::F(5)),
+                "\u{2325}\u{2318}F5",
+                "\u{2325}\u{2318}F5",
+            ),
+            (bare(Key::Enter), "Enter", "Invio"),
+            (bare(Key::Escape), "Esc", "Esc"),
+            (bare(Key::Tab), "Tab", "Tab"),
+            (bare(Key::Home), "Home", "Inizio"),
+            (bare(Key::End), "End", "Fine"),
+            (bare(Key::PageUp), "PageUp", "Pag Su"),
+            (bare(Key::PageDown), "PageDown", "Pag Gi\u{f9}"),
+            (bare(Key::Up), "\u{2191}", "\u{2191}"),
+            (bare(Key::Down), "\u{2193}", "\u{2193}"),
+            (bare(Key::Left), "\u{2190}", "\u{2190}"),
+            (bare(Key::Right), "\u{2192}", "\u{2192}"),
+            (bare(Key::Backspace), "\u{232B}", "\u{232B}"),
+            (bare(Key::Delete), "\u{2326}", "\u{2326}"),
+        ];
+        for (keys, english, italian) in cases {
+            assert_eq!(en.chord(&keys), english, "{keys:?}");
+            assert_eq!(it.chord(&keys), italian, "{keys:?}");
+        }
+    }
+
+    #[test]
+    fn the_entry_menu_names_the_keys_of_each_system() {
+        let labels = [
+            TextKey::MainKeyCopyUsername,
+            TextKey::MainKeyCopyPassword,
+            TextKey::MainKeyCopyTotp,
+            TextKey::MainKeyOpenUrl,
+            TextKey::MainKeyEnter,
+            TextKey::MainKeyDelete,
+        ];
+        let cases = [
+            (
+                System::Windows,
+                ["Ctrl+B", "Ctrl+P", "Ctrl+T", "Ctrl+U", "Enter", "Del"],
+                ["Ctrl+B", "Ctrl+P", "Ctrl+T", "Ctrl+U", "Invio", "Canc"],
+            ),
+            (
+                System::MacOs,
+                [
+                    "\u{2318}B",
+                    "\u{2318}P",
+                    "\u{2318}T",
+                    "\u{2318}U",
+                    "Enter",
+                    "\u{2326}",
+                ],
+                [
+                    "\u{2318}B",
+                    "\u{2318}P",
+                    "\u{2318}T",
+                    "\u{2318}U",
+                    "Invio",
+                    "\u{2326}",
+                ],
+            ),
+        ];
+        for (system, english, italian) in cases {
+            for (texts, expected) in both(system).iter().zip([english, italian]) {
+                let catalog = texts.catalog();
+                assert_eq!(
+                    labels.map(|key| catalog.get(key)),
+                    expected,
+                    "{system:?} {:?}",
+                    texts.language()
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn new_texts_speak_of_the_system_of_the_build() {
+        for language in [Language::English, Language::Italian] {
+            let texts = Texts::new(language);
+            assert_eq!(texts.system(), System::CURRENT);
+            assert_eq!(texts, Texts::with_system(language, System::CURRENT));
+        }
+        assert_eq!(Texts::for_system(Some("it-IT")).system(), System::CURRENT);
+    }
+
+    /// Every text of `texts`, with the name it is found under: the labels, then the messages.
+    fn every_text(texts: &Texts) -> Vec<(String, String)> {
+        let catalog = texts.catalog();
+        let labels = TextKey::ALL
+            .iter()
+            .map(|key| (format!("{key:?}"), catalog.get(*key).to_owned()));
+        // `samples` has every variant (`every_message_has_a_sample`)
+        let messages = samples()
+            .into_iter()
+            .map(|msg| (format!("{msg:?}"), texts.msg(&msg)));
+        labels.chain(messages).collect()
+    }
+
+    #[test]
+    fn no_text_of_macos_names_something_of_windows() {
+        for texts in both(System::MacOs) {
+            for (name, text) in every_text(&texts) {
+                assert!(!text.trim().is_empty(), "{name} in {:?}", texts.language());
+                for phrase in [
+                    "Windows",
+                    "Ctrl",
+                    "Win ",
+                    "Hello",
+                    "tray",
+                    "area di notifica",
+                ] {
+                    assert!(
+                        !text.contains(phrase),
+                        "{name} in {:?} says {phrase:?}: {text}",
+                        texts.language()
+                    );
+                }
+                // whole words, as they are also a part of others ("Altri")
+                for word in text.split(|c: char| !c.is_alphanumeric()) {
+                    assert!(
+                        !["Alt", "Shift", "Win", "PC", "Segoe"].contains(&word),
+                        "{name} in {:?} says {word:?}: {text}",
+                        texts.language()
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_text_worded_for_macos_is_so_in_both_languages() {
+        let [windows_en, windows_it] = both(System::Windows).map(|texts| every_text(&texts));
+        let [mac_en, mac_it] = both(System::MacOs).map(|texts| every_text(&texts));
+        let mut worded = 0;
+        for i in 0..windows_en.len() {
+            let english = windows_en[i] != mac_en[i];
+            let italian = windows_it[i] != mac_it[i];
+            assert_eq!(english, italian, "{}", windows_en[i].0);
+            worded += usize::from(english);
+        }
+        assert!(worded > 0);
+    }
+
+    #[test]
+    fn macos_texts_are_exact_in_both_languages() {
+        let [en, it] = both(System::MacOs);
+        let labels = [
+            (
+                TextKey::UnlockWithSystem,
+                "Unlock with Touch ID",
+                "Sblocca con Touch ID",
+            ),
+            (
+                TextKey::SettingsStartAtLogin,
+                "Open at login",
+                "Apri al login",
+            ),
+            (
+                TextKey::SettingsMinimizeToTray,
+                "Minimize to the menu bar",
+                "Riduci nella barra dei menu",
+            ),
+            (
+                TextKey::SettingsHelloUnlock,
+                "Unlock with Touch ID",
+                "Sblocca con Touch ID",
+            ),
+            (
+                TextKey::SettingsHelloUnlockHint,
+                "After a lock, Touch ID, Apple Watch or your Mac password confirms the unlock.",
+                "Dopo un blocco, Touch ID, Apple Watch o la password del Mac confermano lo sblocco.",
+            ),
+        ];
+        for (key, english, italian) in labels {
+            assert_eq!(en.label(key), english);
+            assert_eq!(it.label(key), italian);
+        }
+        let messages = [
+            (
+                Msg::HelloPrompt,
+                "unlock your database",
+                "sbloccare il database",
+            ),
+            (
+                Msg::TypeTargetElevated,
+                "macOS does not let Aegis type into this window.",
+                "macOS non consente ad Aegis di digitare in questa finestra.",
+            ),
+            (
+                Msg::ShortcutNeedsModifier,
+                "The shortcut must include \u{2318}, \u{2303} or \u{2325}.",
+                "La scorciatoia deve includere \u{2318}, \u{2303} o \u{2325}.",
+            ),
+            (
+                Msg::TypeKeysHeld,
+                "Typing cancelled: release the \u{2318}, \u{2303}, \u{2325} and \u{21E7} keys and try again.",
+                "Digitazione annullata: rilascia i tasti \u{2318}, \u{2303}, \u{2325} e \u{21E7} e riprova.",
+            ),
+            (
+                Msg::AutostartFailed("detail".to_owned()),
+                "The \"Open at login\" setting could not be changed: detail",
+                "L'impostazione \u{ab}Apri al login\u{bb} non \u{e8} stata modificata.",
+            ),
+        ];
+        for (msg, english, italian) in messages {
+            assert_eq!(en.msg(&msg), english);
+            assert_eq!(it.msg(&msg), italian);
+        }
     }
 
     #[test]
@@ -849,8 +1163,7 @@ mod tests {
 
     #[test]
     fn file_dialog_and_session_warning_texts_are_exact_in_both_languages() {
-        let en = Texts::new(Language::English);
-        let it = Texts::new(Language::Italian);
+        let [en, it] = both(System::Windows);
         let all = [
             (Msg::PickOpenDatabaseTitle, "Open database", "Apri database"),
             (
@@ -1031,8 +1344,7 @@ mod tests {
 
     #[test]
     fn key_custody_texts_are_exact_in_both_languages() {
-        let en = Texts::new(Language::English);
-        let it = Texts::new(Language::Italian);
+        let [en, it] = both(System::Windows);
         let all = [
             (
                 Msg::CustodyNeedsMasterPassword,
@@ -1072,8 +1384,7 @@ mod tests {
 
     #[test]
     fn windows_hello_texts_are_exact_in_both_languages() {
-        let en = Texts::new(Language::English);
-        let it = Texts::new(Language::Italian);
+        let [en, it] = both(System::Windows);
         let all = [
             (
                 Msg::HelloPrompt,

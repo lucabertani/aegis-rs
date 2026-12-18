@@ -120,7 +120,8 @@ export global SettingsState {
     callback box-focus(int, bool);
     callback begin-capture();
     callback cancel-capture();
-    // a key while a shortcut is being recorded: text, ctrl, shift, alt, logo
+    // a key while a shortcut is being recorded: text, then Slint's control, shift, alt and meta as
+    // they are (src/keys.rs turns them into physical keys: on macOS Slint swaps control and meta)
     callback shortcut-key(string, bool, bool, bool, bool);
     callback close();
     callback open-about();

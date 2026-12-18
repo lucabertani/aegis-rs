@@ -5,7 +5,8 @@
 //! window event, by physical key, so that `Ctrl+1` is the same key on every keyboard layout (on a
 //! French layout the digit row needs Shift; with Shift held the character of the key is a symbol
 //! on most others). The bindings themselves are data of the contract
-//! ([`QuickSearch::bindings`]): this file only asks which command a chord has.
+//! ([`QuickSearch::bindings`]): this file only asks which command a chord has. The table shows
+//! those of Windows; on macOS the app binds `Command+1` and `Option+Command+1`.
 //!
 //! | key                         | what                                                    |
 //! |-----------------------------|---------------------------------------------------------|
@@ -38,7 +39,8 @@ pub(crate) enum PopupKey {
     Enter,
 }
 
-/// A key with the modifiers held while it was pressed.
+/// A key with the modifiers held while it was pressed: physical keys, as winit gives them on every
+/// system (Slint's own key events swap two on macOS, `keys.rs`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct KeyInput {
     pub key: PopupKey,
@@ -77,13 +79,15 @@ pub(crate) fn on_key(state: &QuickSearch, input: KeyInput) -> KeyResult {
         // D15: Enter does nothing, with or without modifiers
         PopupKey::Enter => KeyResult::Nothing,
         PopupKey::Escape => send(QuickSearchAction::Close),
-        PopupKey::Digit(digit) if ctrl && !alt && !logo => {
+        // the keys really held, all of them: a chord the app did not bind (a digit alone, AltGr with
+        // a digit) is the search box's
+        PopupKey::Digit(digit) => {
             let chord = KeyChord {
                 modifiers: Modifiers {
-                    ctrl: true,
-                    alt: false,
+                    ctrl,
+                    alt,
                     shift,
-                    logo: false,
+                    logo,
                 },
                 key: Key::Char(digit),
             };
@@ -309,6 +313,58 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn command_and_option_command_run_the_bindings_of_macos() {
+        let mut state = popup(3, Some(1));
+        for binding in &mut state.bindings {
+            binding.chord.modifiers = Modifiers {
+                logo: true,
+                alt: binding.command.delivery == Delivery::Copy,
+                ..Modifiers::default()
+            };
+        }
+        let held = |digit: char, alt: bool| KeyInput {
+            logo: true,
+            alt,
+            ..input(PopupKey::Digit(digit))
+        };
+        for (digit, credential) in [
+            ('1', Credential::Username),
+            ('2', Credential::Password),
+            ('3', Credential::Totp),
+        ] {
+            for (alt, delivery) in [(false, Delivery::Type), (true, Delivery::Copy)] {
+                assert_eq!(
+                    on_key(&state, held(digit, alt)),
+                    KeyResult::Send(QuickSearchAction::Run(QuickCommand {
+                        credential,
+                        delivery
+                    }))
+                );
+            }
+        }
+        // the chords of Windows, a digit alone and one key more are not bound there
+        for other in [
+            with_ctrl('1', false),
+            with_ctrl('1', true),
+            input(PopupKey::Digit('1')),
+            KeyInput {
+                shift: true,
+                ..held('1', false)
+            },
+            KeyInput {
+                ctrl: true,
+                ..held('1', false)
+            },
+            held('4', false),
+        ] {
+            assert_eq!(on_key(&state, other), KeyResult::Pass, "{other:?}");
+        }
+        // with no result selected they do nothing and the popup stays
+        state.selected = None;
+        assert_eq!(on_key(&state, held('1', false)), KeyResult::Nothing);
     }
 
     #[test]

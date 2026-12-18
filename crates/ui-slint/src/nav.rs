@@ -7,6 +7,9 @@
 //!
 //! # Keys of the main window
 //!
+//! `Ctrl` in this table is the main modifier of the system: Ctrl on Windows, Command on macOS (see
+//! [`parse_key`]).
+//!
 //! | where           | key                         | what                                          |
 //! |-----------------|-----------------------------|-----------------------------------------------|
 //! | anywhere        | `Ctrl+F`                    | go to the search box and select its text      |
@@ -70,6 +73,7 @@ pub(crate) enum Key {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct KeyInput {
     pub key: Key,
+    /// The main modifier of the system (Slint's `control`): Ctrl on Windows, Command on macOS.
     pub ctrl: bool,
     pub shift: bool,
     pub alt: bool,
@@ -98,6 +102,10 @@ impl KeyInput {
 }
 
 /// Reads the text of a Slint key event. `None`: a key the main window has no use for.
+///
+/// `ctrl` is Slint's `control` flag as it is, with no translation to physical keys
+/// (`keys.rs`): Slint gives it the meaning these shortcuts want, Ctrl on Windows and Command on
+/// macOS, so `Ctrl+F` here is Command+F there.
 pub(crate) fn parse_key(text: &str, ctrl: bool, shift: bool, alt: bool) -> Option<KeyInput> {
     let mut chars = text.chars();
     let c = chars.next()?;

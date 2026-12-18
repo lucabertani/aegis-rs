@@ -404,6 +404,7 @@ fn connect(
                 let Some(popup_key) = popup_key(key.physical_key) else {
                     return EventResult::Propagate;
                 };
+                // physical keys on every system: winit does not swap them as Slint does on macOS
                 let held = modifiers.get();
                 let input = KeyInput {
                     key: popup_key,

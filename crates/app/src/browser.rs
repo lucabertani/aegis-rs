@@ -1268,10 +1268,7 @@ mod tests {
     fn a_damaged_list_is_refused_never_a_panic() {
         let good = encode_list(&[pairing(1, "Firefox")]).unwrap();
         for cut in 0..good.len() {
-            assert!(
-                decode_list(&good[..cut], VERSION).is_none(),
-                "cut at {cut}"
-            );
+            assert!(decode_list(&good[..cut], VERSION).is_none(), "cut at {cut}");
         }
         let mut extra = good.to_vec();
         extra.push(0);

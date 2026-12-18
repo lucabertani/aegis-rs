@@ -44,7 +44,8 @@ impl SettingsUi {
     }
 }
 
-/// The platform's plain description of a key combination.
+/// The platform's plain description of a key combination. Both sides name physical keys, so nothing
+/// is translated here: `logo` is the Windows key, Command on macOS, and `win` is the same key.
 pub(crate) fn hotkey_from_chord(chord: &KeyChord) -> Hotkey {
     let modifiers = chord.modifiers;
     Hotkey {
@@ -119,7 +120,7 @@ impl App {
             SettingsAction::Set(change) => {
                 ui.error = None;
                 let was_automatic = self.settings.values.save_automatically;
-                // "Start with Windows" is a fact about the system, not only a value of ours: it
+                // starting at login is a fact about the system, not only a value of ours: it
                 // is changed there first, and when that fails nothing changes here, so what the
                 // window shows is what the system does
                 if let SettingChange::StartAtLogin(on) = change
@@ -176,7 +177,7 @@ impl App {
         }
     }
 
-    /// At the start: "start with Windows" follows what the system says (D68/211). A difference is
+    /// At the start: starting at login follows what the system says (D68/211). A difference is
     /// corrected silently, in memory only: no `enable`/`disable`, no notice, and the file is not
     /// marked for writing (the system is asked again at every start). An answer that fails keeps
     /// the stored value.
@@ -199,7 +200,7 @@ impl App {
     fn settings_applied(&mut self, change: SettingChange, was_automatic: bool) {
         match change {
             SettingChange::Language(language) => {
-                self.texts = Texts::new(language);
+                self.texts = Texts::with_system(language, self.texts.system());
                 self.catalog = std::sync::Arc::new(self.texts.catalog());
                 // every label and every message changes: a resync (revealed values survive, D59)
                 self.resync();
