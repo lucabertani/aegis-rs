@@ -99,6 +99,7 @@ mod quick_search;
 mod secret;
 mod settings;
 mod state;
+mod system;
 mod text;
 mod unlock;
 
@@ -136,6 +137,7 @@ pub use state::{
     Lifecycle, Mirror, RevealTarget, Snapshot, StateUpdate, Surface, TotpCode, TotpOwner,
     Transient, UiUpdate,
 };
+pub use system::System;
 pub use text::{Catalog, Language, TextKey};
 pub use unlock::{
     CipherChoice, CreateForm, CryptoForm, CryptoLimits, KdfChoice, KeyFileChoice, UnlockScreen,

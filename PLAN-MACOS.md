@@ -1,0 +1,246 @@
+# PLAN-MACOS — Aegis su macOS
+
+Analisi del 2026-12-18 sulla versione 0.2.5 (`8320906`). Dettaglia la Fase 9 di [`PLAN.md`](PLAN.md): il 9.1 diventa M0–M1, il 9.2 diventa M2, il 9.3 diventa M3–M4. Safari (M5) è nuovo ed è una **prova** (§3, Q14).
+
+Risposte alle scelte ricevute il 2026-12-18 e riportate qui. Via libera a M0 il 2026-12-18, con soli commit locali.
+
+**Regola fissa:** sul PC Windows non si installa nulla per macOS: nessun target Rust Apple, SDK, linker o cross-compilatore. Il codice per macOS si compila sul MacBook Pro M2 Max e, per la release, su un runner macOS di GitHub.
+
+**Cosa è stato verificato:** lettura del codice, dei sorgenti di Slint e winit già presenti in locale e della documentazione Apple, MDN e Microsoft. **Aegis non è mai stato compilato per macOS**: la prima compilazione (M1.1) può far emergere altro.
+
+## 1. Situazione di partenza
+
+**Già pronto**
+
+- `core`, `ipc`, `app`, `ui-api` non usano API di Windows. Il core ha già i rami `cfg(unix)` per permessi `0600` e sync della cartella (`crates/core/src/vault/atomic.rs:158`), mai eseguiti finora.
+- I servizi di sistema passano da trait definiti nella crate `platform`; l'implementazione Windows sta in `crates/platform/src/win`.
+- Il `Cargo.lock` attuale contiene già le dipendenze di Slint e winit per `aarch64-apple-darwin` (controllato offline con `cargo tree`).
+- Il riconoscimento dell'avvio da browser (`crates/aegis/src/bridge.rs`) accetta già gli argomenti senza `--parent-window`, che è solo di Windows.
+- Nell'estensione la porta verso l'app è un'interfaccia sostituibile (`NativePort` in `extension/src/native.ts`): Safari può averne una propria senza toccare il protocollo.
+
+**Da cambiare**
+
+| Dove | Problema su macOS |
+|---|---|
+| `crates/aegis/src/main.rs:55` | Fuori da Windows il programma stampa un messaggio ed esce |
+| `services.rs`, `browser.rs`, `nativehost.rs`, `startup.rs`, `uninstall.rs` in `crates/aegis/src` | Usano i tipi `Windows*` per nome |
+| `crates/aegis/Cargo.toml` | La crate `windows` nei dev-dependencies non è limitata a Windows |
+| `crates/ipc/src/pipe.rs`, `crates/nm-host/src/lib.rs:169` | Solo named pipe; altrove il ponte risponde sempre "app non disponibile" |
+| `crates/platform/src/nativehost.rs` | Presuppone il registro; Chrome ed Edge condividono un manifest. Su macOS conta la posizione del file e ne serve uno per browser |
+| `crates/ui-slint/src/icons.rs:22`, `crates/ui-slint/ui/skin.slint:62` | Icone da "Segoe Fluent Icons" e testo in "Segoe UI": su macOS non ci sono, le icone non si vedrebbero |
+| `crates/ui-slint/src/shell/popup.rs:410` | Il popup legge i tasti da winit (`Ctrl` fisico), il resto della GUI da Slint, che su macOS scambia `Ctrl` e `⌘` |
+| `crates/ui-slint/src/settings.rs:270` | Per lo stesso scambio, la scorciatoia globale registrata avrebbe i modificatori invertiti |
+| `crates/ui-slint/src/shell.rs:2875` | La finestra proprietaria dei dialoghi è presa solo come `Win32` |
+| `crates/ui-slint/src/placement.rs:17` | Barra delle applicazioni (48 px in basso) e bordo invisibile sono costanti di Windows |
+| `crates/app/src/text`, `crates/ui-slint/src/views.rs:666` | "Windows", "Windows Hello", "tasto Windows" e "Ctrl+B" scritti nei testi |
+| Menu predefinito di winit | Contiene "Quit" (`⌘Q`) che chiama `terminate:`: il programma uscirebbe senza passare dalla chiusura di Aegis e dalle modifiche non salvate |
+| Test `hygiene`, `passkey_hygiene`, `attachment_memory`, `bridge`, `browser_pipe`, `hotkey`, `uninstall`, `pipe` (nm-host) e `tools/memcheck` | Solo Windows: su macOS non controllerebbero nulla |
+
+## 2. Contrasti con decisioni già prese: accettati
+
+| # | Decisione precedente | Eccezione accettata per macOS |
+|---|---|---|
+| C1 | **D29/D115**: un solo eseguibile | Un secondo eseguibile dentro `Aegis.app`, **solo per Safari** e solo nella versione personale (Q14). Nel DMG pubblico l'eseguibile resta uno |
+| C2 | **D66**: `platform` usa solo la crate `windows` | Solo su macOS si usano `objc2`, `objc2-app-kit`, `objc2-foundation`, `block2`, `dispatch2` (già nel lock tramite Slint), più `objc2-local-authentication`, `objc2-service-management`, `objc2-security` |
+| C3 | **V1/V2**: 21,1 MB aperta, 5 MB in tray | Limiti più larghi: su Retina una finestra 1200×800 occupa da sola circa 15 MB per ogni buffer (stima). Il numero si fissa dopo le misure (M1.4) |
+| C4 | **D76/246**: chiave in memoria cifrata dal sistema durante il blocco | Chiave casuale di processo in pagine `mlock`, più Hardened Runtime che ostacola i debugger. Protezione più debole contro una copia della memoria |
+
+## 3. Decisioni e dubbi rimasti
+
+**Deciso**
+
+| # | Scelta |
+|---|---|
+| Q1 | Si compila e si prova sul MacBook Pro M2 Max |
+| Q2 | Solo l'ultimo macOS e l'ultimo Safari. Versione minima proposta: macOS 27.3 |
+| Q3 | Solo Apple Silicon |
+| Q4 | Nessun abbonamento Apple a pagamento |
+| Q5 | DMG con firma gratuita, quindi **non notarizzato** |
+| Q6 | Icona nel Dock solo con la finestra aperta, altrimenti barra dei menu |
+| Q7 | Popup: `⌘1/2/3` digita, `⌥⌘1/2/3` copia |
+| Q8 | Scorciatoia globale iniziale `⌃⇧Spazio` |
+| Q9 | Font "Fluent UI System Icons" (MIT) ridotto e incluso, solo su macOS |
+| Q10 | Chiave casuale nel Portachiavi di login che cifra il file della custodia |
+| Q11 | Touch ID o Apple Watch, con la password del Mac come ripiego |
+| Q12 | Avvio al login con `SMAppService` |
+| Q13 | Niente Xcode; il componente per Safari in Rust. Unica eccezione: creare il certificato di Q14 |
+
+**Cosa comporta la firma gratuita**
+
+- Si usa un certificato creato sul Mac (*self-signed*), sempre lo stesso: così i permessi dovrebbero restare validi da una build all'altra. Chiave privata e copia di riserva stanno fuori dal repository.
+- L'app compilata sul Mac si apre normalmente. Chi scarica il DMG deve autorizzarla una volta da Impostazioni di Sistema → Privacy e sicurezza → "Apri comunque", con la password.
+
+**Deciso con la seconda serie di risposte** (chieste come D1–D5, rinominate per non confonderle con `docs/plan/decisions.md`)
+
+| # | Scelta |
+|---|---|
+| Q14 | Estensione Safari: **prova** con un certificato gratuito "Apple Development", dopo M4. Solo sul Mac dell'utente, mai nel DMG |
+| Q15 | Digitazione automatica col permesso "System & App Protection Override" di macOS 27.3, chiesto solo al primo uso |
+| Q16 | Command Line Tools di Apple sul Mac: sì |
+| Q17 | DMG preparato **sia sul Mac**, per provarlo, **sia su GitHub**, per la release |
+| Q18 | Va bene se dopo un aggiornamento il Portachiavi chiede una volta la password del Mac |
+| Q19 | Stesso database su Windows e Mac, in una cartella sincronizzata. **Il servizio è ancora da sapere**, serve per M1.2 e M2.7. Aegis non unisce le modifiche: se il file è cambiato altrove chiede se sovrascrivere o ricaricare |
+| Q20 | Identificativo dell'app: `io.github.lucabertani.aegis`. Non si cambia più: i permessi sono legati a questo nome |
+| Q21 | Lavoro sul branch `macos`, unito a `master` con i test Windows verdi |
+
+**Cosa ne segue**
+
+- **Eccezione a Q13.** Non ho trovato un modo documentato di creare il certificato di Q14 senza Xcode completo. Si installa solo quando si arriva a M5.1; creato il certificato, la firma si fa da riga di comando. Il certificato dura circa un anno, poi va rinnovato.
+- **Una sola chiave per i DMG.** Mac e GitHub firmano con lo stesso certificato proprio, altrimenti passando da un DMG all'altro macOS richiede di nuovo i permessi. Su GitHub la chiave sta nei segreti del repository.
+- **Due versioni, se la prova di Safari riesce.** Quella personale con Safari ha una firma diversa dal DMG pubblico. Come farle convivere si decide dopo M5.1, con i risultati in mano.
+
+## 4. Step
+
+**Dove:** `W` = si sviluppa e si verifica su questo PC · `M` = MacBook Pro M2 Max · `GH` = runner macOS di GitHub. Per ogni step vale `AGENTS.md`: test, prova reale, resoconto di ciò che non è stato verificato. I test Windows restano sempre verdi.
+
+### M0 — Preparazione, tutta su Windows
+
+| ID | Step | Dipende | Dove | Accettazione |
+|---|---|---|---|---|
+| M0.1 | `platform` esporta nomi neutri (tray, hotkey, appunti…) e `aegis` usa quelli; i `cfg(windows)` dell'eseguibile si riducono al minimo | — | W | Nessun tipo `Windows*` in `crates/aegis/src` |
+| M0.2 | Dipendenze per sistema nei `Cargo.toml`, compreso il dev-dependency `windows` di `aegis` | C2 | W | Test V8 verde; dipendenze Windows invariate |
+| M0.3 | Testi per sistema operativo in `Texts`, italiano e inglese; simboli `⌃⌥⇧⌘`; via i "Ctrl+…" fissi da `views.rs` | Q7, Q11 | W | Test sui due sistemi; nessun "Windows" nei testi macOS |
+| M0.4 | Un solo punto che traduce i modificatori per GUI, popup e registrazione della scorciatoia | Q7, Q8 | W | Test col sistema passato come parametro |
+| M0.5 | Font e icone per sistema; area utile dello schermo al posto delle costanti della barra | Q9 | W | Galleria Windows identica; le 69 icone standard hanno un simbolo |
+| M0.6 | Registrazione nei browser senza registro: un manifest per browser nella sua cartella | — | W | Test su cartelle temporanee con i percorsi del §5 |
+| M0.7 | Indirizzo del canale per sistema (pipe o socket), anche in `--browser-pipe`; resi neutri i test con percorsi Windows | — | W | Test verdi; lunghezza del percorso del socket controllata |
+
+### M1 — Compila, parte, si misura
+
+| ID | Step | Dipende | Dove | Accettazione |
+|---|---|---|---|---|
+| M1.1 | Rust e Command Line Tools sul Mac; prima build, clippy e test | M0.1, M0.2, Q16 | M | Primo elenco completo degli errori, poi build verde |
+| M1.2 | Modulo macOS in `platform`: cartella dati, lingua, fuso orario e azzeramento veri; gli altri servizi rispondono "non disponibile". Finestra proprietaria AppKit | M0.5, M1.1 | M | La finestra si apre, crea, apre e salva un `.kdbx` di prova |
+| M1.3 | Test di igiene della memoria e degli allegati portati su macOS | M1.2 | M | Stessi controlli di Windows, nessun segreto residuo |
+| M1.4 | `memcheck` su macOS con l'impronta fisica (la "Memoria" di Monitoraggio Attività); misure con 499 e 5.000 voci su Retina | M1.2, C3 | M | Numeri ripetibili; tetti V1/V2 decisi da te e scritti nel piano |
+
+### M2 — Servizi di sistema
+
+| ID | Step | Dipende | Dove | Accettazione |
+|---|---|---|---|---|
+| M2.1 | Base AppKit: esecuzione sul thread principale senza attese bloccanti; delegato per `⌘Q` e riapertura; politica del Dock | M1.2, Q6 | M | `⌘Q` con modifiche non salvate si comporta come la chiusura su Windows; nessun blocco in uscita |
+| M2.2 | Icona nella barra dei menu e suo menu | M2.1 | M | Stesse voci della tray, tema chiaro e scuro |
+| M2.3 | Scorciatoia globale e memoria dell'app in primo piano | M0.4, M2.1, Q8 | M | Scorciatoia funzionante; se occupata, viene segnalato |
+| M2.4 | Popup sopra le altre app, anche a schermo intero e su altri Spaces; il focus torna all'app di prima | M2.3 | M | Prova reale in tre app; tempo misurato contro V4 |
+| M2.5 | Appunti: contenuto segreto marcato, escluso dagli Appunti condivisi con altri dispositivi, pulizia solo del proprio contenuto | M1.2 | M | Un testo copiato dopo non viene cancellato |
+| M2.6 | Digitazione automatica col permesso di macOS 27.3: controllo specifico per l'invio dei tasti, richiesta al primo uso, guida alla voce giusta delle impostazioni | M2.3, M4.2, Q15 | M | Accenti ed emoji corretti; permesso negato, o concesso solo per altre app, spiegato e nulla dato per digitato |
+| M2.7 | Finestre per i file, apertura degli indirizzi, messaggi di errore | M2.1 | M | Dialoghi legati alla finestra, filtri corretti |
+| M2.8 | Custodia della chiave nel Portachiavi | M4.2, Q10 | M | Avvio sbloccato; file inutile su un altro account; comportamento dopo un aggiornamento misurato (Q18) |
+| M2.9 | Sblocco con Touch ID e protezione della chiave in memoria | M2.1, Q11, C4 | M | Provati conferma, annullamento e sensore assente |
+| M2.10 | Blocco schermo, stop e cambio utente | M2.1 | M | Il db si blocca in ogni caso |
+| M2.11 | Avvio al login | M4.2, Q12 | M | Riavvio reale con la firma gratuita; disattivazione dalle Impostazioni di Sistema riconosciuta. Se `SMAppService` la rifiuta, si torna a chiedere (Q12) |
+| M2.12 | Istanza unica | M2.1 | M | Il secondo avvio mostra la finestra; dopo un arresto anomalo si riparte |
+
+### M3 — Chrome, Firefox, Edge
+
+| ID | Step | Dipende | Dove | Accettazione |
+|---|---|---|---|---|
+| M3.1 | Server su socket Unix: cartella `0700`, controllo dell'utente di chi si collega, pulizia del socket rimasto | M0.7, M1.1 | M | Stessi test della pipe Windows; altro utente rifiutato |
+| M3.2 | Ponte `aegis` sul socket | M3.1 | M | I test del ponte girano verdi su macOS |
+| M3.3 | Registrazione e `--uninstall`; nessuna registrazione se l'app gira da una copia temporanea di macOS (*app translocation*), con invito a spostarla in Applicazioni | M0.6, M4.1 | M | Manifest corretti, rimossi da `--uninstall` |
+| M3.4 | Prova nei tre browser | M3.2, M3.3 | M | Associazione, compilazione, salvataggio, TOTP, passkey |
+
+### M4 — Pacchetto
+
+| ID | Step | Dipende | Dove | Accettazione |
+|---|---|---|---|---|
+| M4.1 | Script che crea `Aegis.app`: `Info.plist`, versione da `Cargo.toml`, icona dallo scudo | M1.2, Q20 | M | Si avvia dal Finder |
+| M4.2 | Firma gratuita con certificato proprio e Hardened Runtime; stessa identità per sviluppo, DMG locale e release | M4.1, Q5 | M | `codesign --verify` pulito; permessi conservati tra due build |
+| M4.3 | Script che prepara il DMG sul Mac: firmato, non notarizzato | M4.2, Q5 | M | Scaricato dal browser si apre dopo "Apri comunque", una volta sola |
+| M4.4 | Workflow `build-macos.yml`, avviato a mano come quello Windows: stessi script, stessa chiave presa dai segreti | M4.3, Q17 | GH, M | Il DMG di GitHub, installato sopra quello locale, conserva i permessi |
+| M4.5 | Release; README e guida di installazione per macOS, con la prima apertura spiegata | M4.4 | GH, M | DMG provato sul Mac prima di pubblicarlo, accanto allo zip Windows |
+
+### M5 — Estensione Safari (prova)
+
+Resta fuori dal DMG pubblico. Si comincia da M5.1: se fallisce, gli altri passi non si fanno e in Safari si usano popup, digitazione automatica e copia.
+
+| ID | Step | Dipende | Dove | Accettazione |
+|---|---|---|---|---|
+| M5.1 | **Prototipo usa e getta**: certificato gratuito, componente Rust senza progetto Xcode, estensione ancora attiva dopo il riavvio di Safari, canale del §6 | M3.1, M4.3, Q14, Q13 | M | Trasporto scelto con i numeri; se una parte fallisce, Safari si abbandona |
+| M5.2 | Quarto bersaglio `safari` nella build dell'estensione: manifest, tipi, nome e versione del browser | M5.1 | W | Build e test Node verdi; Chrome, Edge e Firefox invariati |
+| M5.3 | Porta Safari: una `NativePort` sopra i messaggi di Safari | M5.1, M5.2 | W | Test con un Safari finto: ordine, eventi, riconnessione |
+| M5.4 | Componente nativo: inoltra i frame senza interpretarli, non conserva chiavi | M5.1, C1 | M | Limite di 1 MiB rispettato; richieste contemporanee in ordine |
+| M5.5 | Secondo socket nell'App Group, accessibile dal componente in sandbox | M5.4, M4.2 | M | Safari e Chrome collegati insieme |
+| M5.6 | Nell'app: stato dell'estensione e pulsante che apre le impostazioni di Safari; nel popup: come consentire i siti | M5.5 | M | Percorso completo da utente nuovo |
+| M5.7 | Compatibilità delle pagine: overlay, barra "Salva", finestre modali, schermo intero, shadow root | M5.3, M5.5 | M | Pagine di `browser-check` senza regressioni di sicurezza |
+| M5.8 | Passkey, con ripiego su quelle di sistema | M5.7 | M | Creazione e uso su webauthn.io; rifiuto e ripiego |
+| M5.9 | Componente incluso nella build personale di `Aegis.app`; guida all'attivazione e al rinnovo del certificato | M5.6 | M | Attivo dopo il riavvio di Safari e dopo una nuova build, senza "Allow unsigned extensions" |
+
+### M6 — Chiusura
+
+| ID | Step | Dipende | Dove | Accettazione |
+|---|---|---|---|---|
+| M6.1 | Verifica finale V1–V8 sui due sistemi e revisione di sicurezza di socket, Portachiavi e Safari | tutto | W, M | Documento come `docs/verify-8.3.md` |
+| M6.2 | Allineamento di `PLAN.md`, decisioni e `docs/protocol.md` | M6.1 | W | Nessun riferimento superato |
+
+**Ordine:** M0 su questo PC; poi sul Mac M1, M4.1 e M4.2, perché permessi e Portachiavi dipendono dalla firma; quindi M2 e M3, M4.3–M4.5, la prova M5.1 e, se riesce, il resto di M5; infine M6. Per passare al Mac il lavoro di M0 va prima committato e inviato a GitHub (Q21). Al massimo 2 step in parallelo e 30 minuti per subagent (D93, D140).
+
+## 5. Corrispondenza dei servizi
+
+| Windows | macOS |
+|---|---|
+| `tray` | `NSStatusItem` |
+| `hotkey` | `RegisterEventHotKey`, che non dovrebbe richiedere permessi |
+| `autotype` | `CGEvent` con testo Unicode; permesso chiesto con `CGRequestPostEventAccess` (Q15) |
+| `clipboard` | `NSPasteboard`, `changeCount` e tipo `org.nspasteboard.ConcealedType` |
+| `keyprotect` (DPAPI) | Portachiavi (Q10) |
+| `hello` | `LAContext` |
+| `memprotect` | `mlock` e chiave di processo (C4); `malloc_zone_pressure_relief` per restituire memoria |
+| `session` | Notifiche di `NSWorkspace` e `com.apple.screenIsLocked` (non documentata) |
+| `filepicker`, `msgbox`, `urlopen` | `NSOpenPanel`/`NSSavePanel`, `NSAlert`, `NSWorkspace` |
+| `autostart` | `SMAppService` |
+| `instance`, `pipe` | File di lock e socket Unix |
+| `sysinfo` | `~/Library/Application Support/Aegis`, lingue preferite di sistema |
+
+**Differenza strutturale:** su Windows tray, scorciatoia e notifiche di sessione hanno un proprio thread con la sua coda di messaggi. AppKit vuole quasi tutto sul thread principale, già occupato da Slint. Per questo M2.1 viene prima degli altri.
+
+**Manifest dei browser**, sempre `com.aegis.nm.json` dentro `~/Library/Application Support/`:
+
+- Firefox: `Mozilla/NativeMessagingHosts/`
+- Chrome: `Google/Chrome/NativeMessagingHosts/`
+- Edge: `Microsoft Edge/NativeMessagingHosts/`
+
+## 6. Come funziona Safari
+
+```
+pagina ─ content script ─ background ──sendNativeMessage──► Aegis.appex (sandbox) ──socket nell'App Group──► aegis
+```
+
+- Safari ignora il nome dell'host e consegna i messaggi solo al componente nativo dentro l'app. Il manifest di native messaging non serve.
+- Ogni messaggio dal JavaScript ha una sola risposta. Aegis però invia anche eventi spontanei (db bloccato o sbloccato) e tiene aperte richieste lunghe: la conferma di una passkey può durare fino a 10 minuti.
+- Due trasporti da confrontare in M5.1:
+  - **richiesta in attesa**: il JavaScript chiede "novità?" e il componente risponde quando arriva un frame; usa solo il meccanismo documentato;
+  - **invio dall'app** con `SFSafariApplication.dispatchMessage`: più immediato, ma la consegna è meno certa.
+- Cifratura e associazione restano tra estensione e app. Il componente nativo vede in chiaro solo la chiave durante la prima associazione, come già accade oggi nel ponte.
+- L'utente deve attivare l'estensione nelle impostazioni di Safari e consentire i siti. Ogni profilo di Safari può richiedere la propria associazione.
+
+| API usata dall'estensione | Da Safari |
+|---|---|
+| Content script con `world: MAIN` (passkey) | 18 |
+| `match_about_blank` | 18.4 |
+| `storage.session` | 16.4 |
+| `commands` con tasti modificabili | 26 |
+| `dom.openOrClosedShadowRoot` | 26 |
+
+## 7. Rischi
+
+1. **Permesso per la digitazione.** È cambiato con macOS 27.3, uscito a metà dicembre 2026. Secondo alcuni sviluppatori il vecchio controllo dice "concesso" anche quando i tasti vengono scartati: va provato con cura.
+2. **Firma gratuita.** Portachiavi e avvio al login non hanno conferme chiare con un certificato proprio: si provano presto, subito dopo M4.2.
+3. **Memoria su Retina.** Il limite macOS sarà più alto di V1; il valore arriva da M1.4.
+4. **Focus del popup.** winit crea finestre normali, non pannelli "non attivanti": il ritorno all'app precedente va provato presto.
+5. **Resa del testo.** La correzione del contrasto (D144) è tarata guardando Windows: su macOS va riguardata.
+6. **Safari.** Le fonti non concordano sul fatto che un'estensione con certificato gratuito resti attiva dopo il riavvio. Restano incerti Safari 27 col certificato gratuito, il componente senza Xcode e la durata delle richieste verso il componente.
+
+## 8. Fuori da questo piano
+
+iOS e iPadOS, Mac App Store, notarizzazione, Mac Intel, aggiornamento automatico, apertura dei `.kdbx` con doppio clic.
+
+## Fonti
+
+- Permessi in macOS 27.3: [nota per gli utenti](https://support.apple.com/en-us/149699) e [note per sviluppatori](https://developer.apple.com/documentation/macos-release-notes/macos-27_3-release-notes) di Apple
+- App non notarizzate: [guida Apple](https://support.apple.com/guide/mac-help/open-a-mac-app-from-an-unidentified-developer-mh40616/mac)
+- Safari con certificato gratuito: [ricerca del progetto arcfari](https://github.com/kfriars/arcfari/blob/research/signing/docs/research/signing.md) (non Apple)
+- Apple: [messaggi tra app e JavaScript](https://developer.apple.com/documentation/safariservices/messaging-between-the-app-and-javascript-in-a-safari-web-extension), [impacchettare](https://developer.apple.com/documentation/safariservices/packaging-a-web-extension-for-safari), [provare](https://developer.apple.com/documentation/safariservices/running-your-safari-web-extension) e [distribuire](https://developer.apple.com/documentation/safariservices/distributing-your-safari-web-extension) l'estensione, [App Group](https://developer.apple.com/documentation/bundleresources/entitlements/com.apple.security.application-groups)
+- Versioni di Safari per API: [MDN browser-compat-data](https://github.com/mdn/browser-compat-data/tree/main/webextensions)
+- Native messaging: [Chrome](https://developer.chrome.com/docs/extensions/develop/concepts/native-messaging), [Edge](https://learn.microsoft.com/en-us/microsoft-edge/extensions/developer-guide/native-messaging), [Firefox](https://developer.mozilla.org/en-US/docs/Mozilla/Add-ons/WebExtensions/Native_manifests)
+- Tasti, menu e delegato: sorgenti di `i-slint-core` e `i-slint-backend-winit` 1.18.1 e `winit` 0.30.13
