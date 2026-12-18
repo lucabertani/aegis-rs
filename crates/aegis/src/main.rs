@@ -1,10 +1,14 @@
 //! Aegis: the password manager. This executable only wires the pieces together: the app
-//! (`aegis-app`), the Windows services (`aegis-platform`) and one GUI (a `ui-*` crate chosen by
+//! (`aegis-app`), the services of the system (`aegis-platform`) and one GUI (a `ui-*` crate chosen by
 //! a Cargo feature). It holds no logic.
 //!
 //! Command line: `--data-dir <folder>` keeps the settings in that folder instead of
-//! `%APPDATA%\Aegis`; `--uninstall` removes the registrations the program made (step 8.1). The program is also the native-messaging host of the browsers: started by
-//! one with its arguments it only runs the bridge to the app and exits (`bridge.rs`).
+//! the user's own (`%APPDATA%\Aegis` on Windows, `~/Library/Application Support/Aegis` on macOS);
+//! `--uninstall` removes the registrations the program made (step 8.1). The program is also the
+//! native-messaging host of the browsers: started by one with its arguments it only runs the
+//! bridge to the app and exits (`bridge.rs`).
+//!
+//! Nothing here names a system: the services are those of `aegis_platform::os`.
 
 #![windows_subsystem = "windows"]
 
@@ -14,7 +18,6 @@ compile_error!("enable one GUI feature: `ui-slint`");
 mod args;
 mod bridge;
 mod browser;
-#[cfg(windows)]
 mod clock;
 #[cfg(feature = "e2e-answer")]
 mod e2e_answer;
@@ -31,10 +34,8 @@ mod ui_slint;
 #[cfg(feature = "ui-slint")]
 use ui_slint as ui;
 
-#[cfg(windows)]
 mod services;
 
-#[cfg(windows)]
 fn main() -> std::process::ExitCode {
     // A browser starting the native host (step 8.0, D115): bridge stdio to the app and exit,
     // before anything else of the program (instance claim, registry, settings, GUI).
@@ -45,30 +46,23 @@ fn main() -> std::process::ExitCode {
     match run() {
         Ok(code) => std::process::ExitCode::from(code),
         Err(failure) => {
-            // there is no console (windows subsystem): the user is told with a message box
+            // there may be no console (windows subsystem): the user is told with a message box
             startup::report(&failure);
             std::process::ExitCode::from(failure.code)
         }
     }
 }
 
-#[cfg(not(windows))]
-fn main() {
-    eprintln!("aegis: this build only supports Windows for now");
-}
-
 use startup::Failure;
 
-#[cfg(windows)]
 fn run() -> Result<u8, Failure> {
     use std::sync::mpsc;
     use std::time::Duration;
 
     use aegis_app::AppConfig;
     use aegis_app::runner::Runner;
-    use aegis_platform::{
-        InstanceClaim, SettingsDirectory, SingleInstance, WindowsSettingsDirectory,
-    };
+    use aegis_platform::SettingsDirectory as _;
+    use aegis_platform::os::{self, InstanceClaim, SingleInstance};
     use aegis_ui_api::{Action, AppAction};
 
     let options =
@@ -79,7 +73,7 @@ fn run() -> Result<u8, Failure> {
         let data_dir = options
             .data_dir
             .clone()
-            .or_else(|| WindowsSettingsDirectory.settings_dir())
+            .or_else(|| os::SettingsDirectory.settings_dir())
             .ok_or_else(Failure::no_settings_folder)?;
         return Ok(uninstall::run(&options, &data_dir));
     }
@@ -89,7 +83,7 @@ fn run() -> Result<u8, Failure> {
         let data_dir = options
             .data_dir
             .clone()
-            .or_else(|| WindowsSettingsDirectory.settings_dir())
+            .or_else(|| os::SettingsDirectory.settings_dir())
             .ok_or_else(Failure::no_settings_folder)?;
         return nativehost::run_one_shot(&task, &data_dir, options.native_host_root.as_deref())
             .map(|()| 0)
@@ -122,7 +116,7 @@ fn run() -> Result<u8, Failure> {
     let aligns_native_host = nativehost::aligns_at_startup(&options);
     let settings_dir = options
         .data_dir
-        .or_else(|| WindowsSettingsDirectory.settings_dir())
+        .or_else(|| os::SettingsDirectory.settings_dir())
         .ok_or_else(Failure::no_settings_folder)?;
     // keep the registration with the browsers right, in the background (D68/211 style); never for
     // a trial instance with its own `--data-dir`
@@ -143,7 +137,7 @@ fn run() -> Result<u8, Failure> {
     // kept until the end: dropping it stops the notifications
     let session = services::session_events(&relay);
     // the GUI falls back on older icon fonts: the user is told that some icons may be missing
-    relay::warn_if_icon_font_missing(aegis_platform::fluent_icons_installed(), &relay);
+    relay::warn_if_icon_font_missing(os::icon_font_installed(), &relay);
 
     let runner = Runner::start_with_browser(AppConfig::default(), platform, ui.updates(), browser);
     let events = runner.events();

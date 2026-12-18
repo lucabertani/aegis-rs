@@ -94,8 +94,8 @@ mod tests {
     }
 
     #[test]
-    fn the_real_windows_zone_gives_a_plausible_offset_for_every_date() {
-        let clock = LocalClock::new(aegis_platform::WindowsLocalTimeZone);
+    fn the_real_zone_gives_a_plausible_offset_for_every_date() {
+        let clock = LocalClock::new(aegis_platform::os::LocalTimeZone);
         for date in [0, 1_705_320_000, 1_721_044_800, clock.unix_seconds()] {
             let offset = clock.utc_offset_seconds_at(date);
             assert!((-12 * 3600..=14 * 3600).contains(&offset), "{offset}");

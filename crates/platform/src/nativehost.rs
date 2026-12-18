@@ -1,11 +1,17 @@
 //! Registration of the native messaging host with the browsers (step 5.4).
 //!
-//! A browser starts the native host (`aegis.exe`) only when it finds a JSON *manifest* that names the program and the
-//! extensions allowed to start it, and a registry entry that points to that manifest. This module
-//! writes the manifests and drives the registry through the [`NativeHostRegistry`] trait, so that
-//! everything here is tested without touching a real registry key: the tests use
-//! [`FakeNativeHostRegistry`], and the Windows implementation (`WindowsNativeHostRegistry`) takes
-//! a registry root of its own for its tests and trial runs.
+//! A browser starts the native host (the Aegis executable) only when it finds a JSON *manifest* that
+//! names the program and the extensions allowed to start it. How it finds the manifest depends on
+//! the system, and is behind the [`NativeHostRegistry`] trait:
+//!
+//! - Windows: a registry entry per browser points to the manifest, which is in a folder of ours
+//!   (`WindowsNativeHostRegistry`);
+//! - macOS: there is no registry; each browser reads the manifests of its own folder under
+//!   `~/Library/Application Support`, by file name ([`FolderNativeHostRegistry`]).
+//!
+//! This module writes the manifests and drives the trait, so that everything here is tested
+//! without touching what a real browser reads: the tests use [`FakeNativeHostRegistry`], and both
+//! implementations take a root of their own for their tests and trial runs.
 //!
 //! Which extension may start the host: Firefox lists add-on ids (`allowed_extensions`), Chrome and
 //! Edge list origins (`allowed_origins`, built from the extension ids).
@@ -44,6 +50,16 @@ impl NativeHostBrowser {
         }
     }
 
+    /// The folder of the browser under `~/Library/Application Support` (macOS), as Mozilla, Google
+    /// and Microsoft document it for the hosts of one user. Its names are not those of the registry.
+    pub fn application_support_path(self) -> &'static str {
+        match self {
+            Self::Firefox => "Mozilla",
+            Self::Chrome => "Google/Chrome",
+            Self::Edge => "Microsoft Edge",
+        }
+    }
+
     /// Whether the manifest lists extension origins (Chrome and Edge) and not add-on ids.
     fn uses_origins(self) -> bool {
         !matches!(self, Self::Firefox)
@@ -59,10 +75,18 @@ impl NativeHostBrowser {
     }
 }
 
-/// Where a browser finds the manifest of a host: one registry entry per browser and host.
+/// Where a browser finds the manifest of a host: one entry per browser and host.
 ///
 /// Only [`NativeHostSetup`] calls it, with the path of a manifest it has just written.
 pub trait NativeHostRegistry: Send {
+    /// The file where `browser` looks for the manifest of `host` by itself, on a system where the
+    /// place of the file is all there is (macOS). `None`, the default, means that the manifest
+    /// stays in the folder of the setup and an entry points at it (the Windows registry).
+    fn manifest_place(&self, browser: NativeHostBrowser, host: &str) -> Option<PathBuf> {
+        let _ = (browser, host);
+        None
+    }
+
     /// Points `browser`'s entry for `host` at `manifest`, creating it when it is not there.
     ///
     /// # Errors
@@ -140,6 +164,106 @@ impl NativeHostRegistry for FakeNativeHostRegistry {
     }
 }
 
+/// The folders where the browsers look for manifests on a system without a registry (macOS):
+/// `<root>/<browser>/NativeMessagingHosts/<host>.json`, where the root is
+/// `~/Library/Application Support`. The file being there is the whole registration, so there is no
+/// entry to write: [`NativeHostSetup`] puts the manifest in that place and takes it away.
+///
+/// Only files are used, nothing of one system, so it is tested everywhere.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FolderNativeHostRegistry {
+    root: PathBuf,
+}
+
+impl FolderNativeHostRegistry {
+    /// The folder, inside the one of each browser, of the manifests.
+    const HOSTS_FOLDER: &str = "NativeMessagingHosts";
+
+    /// The browsers' own folders of the user whose home folder is `home`.
+    pub fn of_home(home: &Path) -> Self {
+        Self::with_root(home.join("Library").join("Application Support"))
+    }
+
+    /// Folders under `root`, in place of `~/Library/Application Support`. For tests and trial
+    /// runs; no browser reads them.
+    pub fn with_root(root: impl Into<PathBuf>) -> Self {
+        Self { root: root.into() }
+    }
+
+    fn place(&self, browser: NativeHostBrowser, host: &str) -> PathBuf {
+        self.root
+            .join(browser.application_support_path())
+            .join(Self::HOSTS_FOLDER)
+            .join(format!("{host}.json"))
+    }
+}
+
+impl NativeHostRegistry for FolderNativeHostRegistry {
+    fn manifest_place(&self, browser: NativeHostBrowser, host: &str) -> Option<PathBuf> {
+        Some(self.place(browser, host))
+    }
+
+    /// Nothing to write: the manifest is already in its place. Any other path is refused, because
+    /// no browser would find it.
+    fn set(
+        &mut self,
+        browser: NativeHostBrowser,
+        host: &str,
+        manifest: &Path,
+    ) -> Result<(), PlatformError> {
+        let place = self.place(browser, host);
+        if manifest == place {
+            Ok(())
+        } else {
+            Err(PlatformError::failed(format!(
+                "the browser reads {} and not {}",
+                place.display(),
+                manifest.display()
+            )))
+        }
+    }
+
+    fn get(
+        &self,
+        browser: NativeHostBrowser,
+        host: &str,
+    ) -> Result<Option<PathBuf>, PlatformError> {
+        let place = self.place(browser, host);
+        match fs::symlink_metadata(&place) {
+            Ok(_) => Ok(Some(place)),
+            Err(error) if is_absent(&error) => Ok(None),
+            Err(error) => Err(PlatformError::failed(format!(
+                "the manifest {} could not be read: {error}",
+                place.display()
+            ))),
+        }
+    }
+
+    fn remove(&mut self, browser: NativeHostBrowser, host: &str) -> Result<(), PlatformError> {
+        remove_manifest(&self.place(browser, host)).map(|_| ())
+    }
+}
+
+/// Whether `error` says that the file, or a folder on its path, does not exist.
+fn is_absent(error: &std::io::Error) -> bool {
+    matches!(
+        error.kind(),
+        std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+    )
+}
+
+/// Deletes a manifest; whether there was one.
+fn remove_manifest(path: &Path) -> Result<bool, PlatformError> {
+    match fs::remove_file(path) {
+        Ok(()) => Ok(true),
+        Err(error) if is_absent(&error) => Ok(false),
+        Err(error) => Err(PlatformError::failed(format!(
+            "the manifest {} could not be removed: {error}",
+            path.display()
+        ))),
+    }
+}
+
 /// What happened to one browser.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BrowserOutcome {
@@ -196,7 +320,7 @@ pub struct NativeHostSetup {
     pub description: String,
     /// The program the browser starts: an absolute path.
     pub host_exe: PathBuf,
-    /// The folder of the manifest files.
+    /// The folder of the manifest files, on a system where an entry points at them.
     pub manifest_dir: PathBuf,
     /// Firefox add-on ids allowed to start the host (`aegis@aegis.local`, D94/411).
     pub firefox_extension_ids: Vec<String>,
@@ -205,7 +329,15 @@ pub struct NativeHostSetup {
 }
 
 impl NativeHostSetup {
-    /// The path of the manifest file `browser` uses.
+    /// Where the manifest of `browser` goes with `registry`: the place the browser looks in by
+    /// itself, if the system has one, otherwise a file of our own folder.
+    fn place(&self, registry: &dyn NativeHostRegistry, browser: NativeHostBrowser) -> PathBuf {
+        registry
+            .manifest_place(browser, &self.host_name)
+            .unwrap_or_else(|| self.manifest_path(browser))
+    }
+
+    /// The manifest file of `browser` in the folder of the setup.
     pub fn manifest_path(&self, browser: NativeHostBrowser) -> PathBuf {
         self.manifest_dir.join(format!(
             "{}.{}.json",
@@ -288,7 +420,7 @@ impl NativeHostSetup {
         let Some(json) = self.manifest_json(browser) else {
             return Ok(BrowserOutcome::Skipped);
         };
-        let path = self.manifest_path(browser);
+        let path = self.place(registry, browser);
         let mut changed = false;
         // Chrome and Edge share a file: the second one finds it already right
         if fs::read_to_string(&path).ok().as_deref() != Some(json.as_str()) {
@@ -326,17 +458,7 @@ impl NativeHostSetup {
     ) -> Result<BrowserOutcome, PlatformError> {
         let had_entry = registry.get(browser, &self.host_name)?.is_some();
         registry.remove(browser, &self.host_name)?;
-        let path = self.manifest_path(browser);
-        let had_file = match fs::remove_file(&path) {
-            Ok(()) => true,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
-            Err(error) => {
-                return Err(PlatformError::failed(format!(
-                    "the manifest {} could not be removed: {error}",
-                    path.display()
-                )));
-            }
-        };
+        let had_file = remove_manifest(&self.place(registry, browser))?;
         Ok(if had_entry || had_file {
             BrowserOutcome::Removed
         } else {
@@ -359,7 +481,7 @@ impl NativeHostSetup {
             let Some(json) = self.manifest_json(browser) else {
                 continue;
             };
-            let path = self.manifest_path(browser);
+            let path = self.place(registry, browser);
             let file_ok = fs::read_to_string(&path).ok().as_deref() == Some(json.as_str());
             let entry_ok =
                 registry.get(browser, &self.host_name)?.as_deref() == Some(path.as_path());
@@ -643,6 +765,104 @@ mod tests {
         // a relative path is refused too (the browsers need an absolute one)
         setup.host_exe = PathBuf::from("aegis.exe");
         assert!(setup.register(&mut registry).is_err());
+    }
+
+    #[test]
+    fn without_a_registry_the_manifests_go_in_the_folders_the_browsers_read() {
+        let folder = Folder::new("folders");
+        let setup = setup(&folder, &[CHROME_ID]);
+        let home = folder.0.join("home");
+        let mut registry = FolderNativeHostRegistry::of_home(&home);
+        let support = home.join("Library").join("Application Support");
+        let places = [
+            (
+                NativeHostBrowser::Firefox,
+                support.join("Mozilla/NativeMessagingHosts/com.aegis.nm.json"),
+            ),
+            (
+                NativeHostBrowser::Chrome,
+                support.join("Google/Chrome/NativeMessagingHosts/com.aegis.nm.json"),
+            ),
+            (
+                NativeHostBrowser::Edge,
+                support.join("Microsoft Edge/NativeMessagingHosts/com.aegis.nm.json"),
+            ),
+        ];
+
+        assert!(setup.status(&registry).unwrap().iter().all(|(_, ok)| !ok));
+        let report = setup.register(&mut registry).unwrap();
+        assert!(report.first_failure().is_none(), "{report:?}");
+        for (browser, place) in &places {
+            assert_eq!(report.outcome(*browser), Some(&BrowserOutcome::Updated));
+            assert_eq!(
+                fs::read_to_string(place).unwrap(),
+                setup.manifest_json(*browser).unwrap(),
+                "{browser:?}"
+            );
+            assert_eq!(
+                registry.get(*browser, "com.aegis.nm").unwrap().as_ref(),
+                Some(place)
+            );
+        }
+        assert!(setup.status(&registry).unwrap().iter().all(|(_, ok)| *ok));
+        assert!(
+            !setup.manifest_dir.exists(),
+            "nothing is written in the folder of the setup"
+        );
+        assert!(!setup.register(&mut registry).unwrap().changed());
+
+        // the manifest of another program in the same folder is not ours to touch
+        let other = places[1].1.with_file_name("com.example.other.json");
+        fs::write(&other, "{}").unwrap();
+        let report = setup.unregister(&mut registry);
+        for (browser, place) in &places {
+            assert_eq!(report.outcome(*browser), Some(&BrowserOutcome::Removed));
+            assert!(!place.exists());
+        }
+        assert_eq!(fs::read_to_string(&other).unwrap(), "{}");
+        let again = setup.unregister(&mut registry);
+        assert!(!again.changed() && again.first_failure().is_none());
+    }
+
+    #[test]
+    fn without_a_registry_a_moved_program_or_a_changed_manifest_is_corrected() {
+        let folder = Folder::new("folders-moved");
+        let mut setup = setup(&folder, &[]);
+        let mut registry = FolderNativeHostRegistry::with_root(folder.0.join("root"));
+        setup.register(&mut registry).unwrap();
+        let place = registry
+            .manifest_place(NativeHostBrowser::Firefox, "com.aegis.nm")
+            .unwrap();
+
+        setup.host_exe = folder.0.join("moved.exe");
+        fs::write(&setup.host_exe, b"x").unwrap();
+        assert!(!setup.status(&registry).unwrap()[0].1);
+        assert!(setup.register(&mut registry).unwrap().changed());
+        assert!(fs::read_to_string(&place).unwrap().contains("moved.exe"));
+
+        fs::write(&place, "half a manifest").unwrap();
+        assert!(!setup.status(&registry).unwrap()[0].1);
+        assert!(setup.register(&mut registry).unwrap().changed());
+        assert!(setup.status(&registry).unwrap()[0].1);
+    }
+
+    #[test]
+    fn without_a_registry_only_the_place_of_the_browser_is_accepted() {
+        let folder = Folder::new("folders-place");
+        let mut registry = FolderNativeHostRegistry::with_root(&folder.0);
+        let (browser, host) = (NativeHostBrowser::Edge, "com.aegis.nm");
+        let place = registry.manifest_place(browser, host).unwrap();
+        registry.set(browser, host, &place).unwrap();
+        assert!(
+            registry
+                .set(browser, host, &folder.0.join("elsewhere.json"))
+                .is_err()
+        );
+        assert_eq!(registry.get(browser, host).unwrap(), None);
+        // a folder of the browser that is in fact a file: no manifest there, and no failure
+        fs::write(folder.0.join("Microsoft Edge"), b"x").unwrap();
+        assert_eq!(registry.get(browser, host).unwrap(), None);
+        registry.remove(browser, host).unwrap();
     }
 
     #[test]

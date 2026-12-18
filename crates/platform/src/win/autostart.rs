@@ -44,7 +44,18 @@ impl WindowsAutostart {
         let exe = std::env::current_exe().map_err(|e| {
             PlatformError::failed(format!("the path of the program is not known: {e}"))
         })?;
-        Ok(Self::with_location(RUN_KEY_PATH, RUN_VALUE_NAME, exe))
+        Ok(Self::for_program(exe))
+    }
+
+    /// Autostart of `exe`, through the real `Run` key.
+    pub fn for_program(exe: impl Into<PathBuf>) -> Self {
+        Self::with_location(RUN_KEY_PATH, RUN_VALUE_NAME, exe)
+    }
+
+    /// Autostart of `exe` for a trial run: the `Run` key is under `root`, which stands in for
+    /// `Software`, so that the real one is never touched.
+    pub fn under_root(root: &str, exe: impl Into<PathBuf>) -> Self {
+        Self::with_location(trial_run_key(root), RUN_VALUE_NAME, exe)
     }
 
     /// Autostart of `exe` through the value `value_name` of the key `key_path` (under
@@ -69,6 +80,15 @@ impl WindowsAutostart {
     fn command(&self) -> String {
         quoted(&self.exe)
     }
+}
+
+/// The `Run` key of a trial run: `root` stands in for `Software`.
+fn trial_run_key(root: &str) -> String {
+    format!(
+        r"{}{}",
+        root.trim_matches('\\'),
+        &RUN_KEY_PATH["Software".len()..]
+    )
 }
 
 fn quoted(path: &Path) -> String {
@@ -375,6 +395,21 @@ mod tests {
         autostart.enable().unwrap();
         assert!(autostart.is_enabled().unwrap());
         assert_eq!(scratch.raw("Aegis"), Some(format!("\"{exe}\"")));
+    }
+
+    #[test]
+    fn a_trial_run_has_its_own_run_key_under_the_root() {
+        for (root, key) in [
+            (
+                r"Software\AegisTest\x",
+                r"Software\AegisTest\x\Microsoft\Windows\CurrentVersion\Run",
+            ),
+            (r"\Root\", r"Root\Microsoft\Windows\CurrentVersion\Run"),
+        ] {
+            let trial = WindowsAutostart::under_root(root, EXE);
+            assert_eq!(trial.key_path, key);
+            assert_eq!(trial.value_name, RUN_VALUE_NAME);
+        }
     }
 
     #[test]

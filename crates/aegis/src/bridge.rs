@@ -13,10 +13,10 @@
 //! Anything else is a normal start. The shapes are matched exactly, so no option of a normal
 //! start (`--data-dir`, ...) can be taken for a browser and the other way round.
 //!
-//! The pipe is always the user's (`aegis_ipc::pipe::pipe_path()`), as the separate bridge always
+//! The channel is always the user's (`aegis_ipc::pipe::channel_path()`), as the separate bridge always
 //! did: a browser cannot pass options, so an instance with its own `--data-dir` (D82/278) is not
 //! reached by a browser; only `--browser-pipe <path>` at the end of a bridge command line names
-//! another pipe, for tests and measurements, like the option of the same name of a normal start.
+//! another one, for tests and measurements, like the option of the same name of a normal start.
 //! `--data-dir` is not part of the bridge command line.
 
 use std::ffi::OsString;
@@ -32,7 +32,7 @@ const PARENT_WINDOW: &str = "--parent-window=";
 /// A launch recognised as a browser starting the native host.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Launch {
-    /// The pipe to bridge to: `None` is the user's pipe.
+    /// The channel (pipe or socket) to bridge to: `None` is the user's.
     pub pipe: Option<String>,
 }
 
@@ -84,10 +84,13 @@ fn is_firefox(manifest: &str, id: &str) -> bool {
 /// with no console: the standard streams are the handles the browser gave it (a closed or absent
 /// one reads as the end of the stream and swallows writes, never a crash).
 pub fn run(launch: &Launch) -> ExitCode {
+    // with no usable address there is nothing to connect to: the bridge runs anyway, and answers
+    // the browser that the app is not there
     let path = launch
         .pipe
         .clone()
-        .unwrap_or_else(aegis_ipc::pipe::pipe_path);
+        .or_else(aegis_ipc::pipe::channel_path)
+        .unwrap_or_default();
     match aegis_nm_host::run_on_stdio(&path) {
         Outcome::BrowserClosed | Outcome::AppClosed => ExitCode::SUCCESS,
         Outcome::Failed => ExitCode::FAILURE,

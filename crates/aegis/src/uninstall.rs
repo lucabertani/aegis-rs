@@ -2,8 +2,9 @@
 //! the user what it did.
 //!
 //! Removed: the native messaging registrations of Firefox, Chrome and Edge, the manifests (and
-//! their folder when it is empty) and the entry that starts the program with Windows. Never
-//! removed: the databases, and the data folder (`%APPDATA%\Aegis`: settings and key custody file);
+//! their folder when it is empty) and the entry that starts the program with the system. Never
+//! removed: the databases, and the data folder (`%APPDATA%\Aegis` on Windows,
+//! `~/Library/Application Support/Aegis` on macOS: settings and key custody file);
 //! the message says where it is, so that the user can delete it by hand.
 //!
 //! The executable has no console, so the result is a message box (like the errors of the start,
@@ -15,7 +16,7 @@ use aegis_platform::nativehost::{
     BrowserOutcome, NativeHostBrowser, NativeHostRegistry, NativeHostSetup,
 };
 use aegis_platform::{Autostart, PlatformError};
-use aegis_ui_api::Language;
+use aegis_ui_api::{Language, System};
 
 /// What the removal did.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -26,7 +27,7 @@ pub struct Report {
     pub exe: PathBuf,
     /// What happened to each browser.
     pub browsers: Vec<(NativeHostBrowser, BrowserOutcome)>,
-    /// Whether the entry that starts the program with Windows is gone.
+    /// Whether the entry that starts the program with the system is gone.
     pub autostart: Result<(), PlatformError>,
 }
 
@@ -69,8 +70,8 @@ fn browser_name(browser: NativeHostBrowser) -> &'static str {
     }
 }
 
-/// The title and the text of the message, in `language`.
-pub fn message(report: &Report, language: Language) -> (String, String) {
+/// The title and the text of the message, in `language` and with the names of `system`.
+pub fn message(report: &Report, language: Language, system: System) -> (String, String) {
     let it = language == Language::Italian;
     let mut text = String::new();
     text.push_str(if it {
@@ -95,14 +96,13 @@ pub fn message(report: &Report, language: Language) -> (String, String) {
         (Err(error), true) => format!("non disattivato: {error}"),
         (Err(error), false) => format!("not turned off: {error}"),
     };
-    text.push_str(&format!(
-        "- {}: {autostart}\n\n",
-        if it {
-            "Avvio con Windows"
-        } else {
-            "Start with Windows"
-        }
-    ));
+    let start = match (system, it) {
+        (System::Windows, true) => "Avvio con Windows",
+        (System::Windows, false) => "Start with Windows",
+        (System::MacOs, true) => "Apertura al login",
+        (System::MacOs, false) => "Open at login",
+    };
+    text.push_str(&format!("- {start}: {autostart}\n\n"));
     let (data, exe) = (report.data_dir.display(), report.exe.display());
     if it {
         text.push_str(&format!(
@@ -124,15 +124,11 @@ pub fn message(report: &Report, language: Language) -> (String, String) {
 
 /// Runs the task of `options` with the real system (or the trial root of `--native-host-root`),
 /// shows the result and returns the exit code.
-#[cfg(windows)]
 pub fn run(options: &crate::args::Options, data_dir: &Path) -> u8 {
     use aegis_app::Texts;
-    use aegis_platform::{
-        RUN_KEY_PATH, RUN_VALUE_NAME, SystemLocale, WindowsAutostart, WindowsNativeHostRegistry,
-        WindowsSystemLocale, show_error_box, show_info_box,
-    };
+    use aegis_platform::{SystemLocale as _, os};
 
-    let tag = WindowsSystemLocale.language_tag();
+    let tag = os::SystemLocale.language_tag();
     let language = Texts::for_system(tag.as_deref()).language();
     let exe = match std::env::current_exe() {
         Ok(exe) => exe,
@@ -142,34 +138,24 @@ pub fn run(options: &crate::args::Options, data_dir: &Path) -> u8 {
         }
     };
     let setup = crate::nativehost::setup(&exe, data_dir);
-    let (mut registry, mut autostart) = match options.native_host_root.as_deref() {
-        Some(root) => (
-            WindowsNativeHostRegistry::with_root(root),
-            // a trial run keeps away from the real `Run` key as well: it is under the same root
-            WindowsAutostart::with_location(trial_run_key(root), RUN_VALUE_NAME, exe),
-        ),
-        None => (
-            WindowsNativeHostRegistry::real(),
-            WindowsAutostart::with_location(RUN_KEY_PATH, RUN_VALUE_NAME, exe),
-        ),
+    let root = options.native_host_root.as_deref();
+    let mut registry = crate::nativehost::registry(root);
+    let mut autostart = match root {
+        // a trial run keeps away from the real start-up entry as well: it is under the same root
+        Some(root) => os::Autostart::under_root(root, exe),
+        None => os::Autostart::for_program(exe),
     };
     let report = remove(&setup, data_dir, &mut registry, &mut autostart);
-    let (title, text) = message(&report, language);
+    let (title, text) = message(&report, language, System::CURRENT);
     eprintln!("{title}\n{text}");
     if !options.quiet {
         if report.is_complete() {
-            show_info_box(&title, &text);
+            os::show_info_box(&title, &text);
         } else {
-            show_error_box(&title, &text);
+            os::show_error_box(&title, &text);
         }
     }
     u8::from(!report.is_complete())
-}
-
-/// The `Run` key of a trial run: `root` stands in for `Software`.
-pub fn trial_run_key(root: &str) -> String {
-    let real = r"Software\Microsoft\Windows\CurrentVersion\Run";
-    format!(r"{}{}", root.trim_matches('\\'), &real["Software".len()..])
 }
 
 #[cfg(test)]
@@ -287,7 +273,7 @@ mod tests {
         let report = remove(&setup, &data_dir, &mut registry, &mut autostart);
         assert!(!report.is_complete());
         assert!(registry.is_empty(), "the browsers were done anyway");
-        let (title, text) = message(&report, Language::English);
+        let (title, text) = message(&report, Language::English, System::Windows);
         assert_eq!(title, "Aegis: removal incomplete");
         assert!(
             text.contains("not turned off") && text.contains("access denied"),
@@ -319,7 +305,7 @@ mod tests {
                 "Non toccati: i tuoi database",
             ),
         ] {
-            let (got, text) = message(&report, language);
+            let (got, text) = message(&report, language, System::CURRENT);
             assert_eq!(got, title);
             for needle in [removed, kept, "Chrome", "Edge"] {
                 assert!(text.contains(needle), "{needle} in {text}");
@@ -334,14 +320,34 @@ mod tests {
     }
 
     #[test]
-    fn a_trial_run_has_its_own_run_key_under_the_root() {
-        assert_eq!(
-            trial_run_key(r"Software\AegisTest\x"),
-            r"Software\AegisTest\x\Microsoft\Windows\CurrentVersion\Run"
-        );
-        assert_eq!(
-            trial_run_key(r"\Root\"),
-            r"Root\Microsoft\Windows\CurrentVersion\Run"
-        );
+    fn the_message_speaks_of_the_system_it_runs_on() {
+        let report = Report {
+            data_dir: PathBuf::from("data"),
+            exe: PathBuf::from("aegis"),
+            browsers: Vec::new(),
+            autostart: Ok(()),
+        };
+        for (system, language, start) in [
+            (
+                System::Windows,
+                Language::Italian,
+                "- Avvio con Windows: disattivato",
+            ),
+            (
+                System::Windows,
+                Language::English,
+                "- Start with Windows: off",
+            ),
+            (
+                System::MacOs,
+                Language::Italian,
+                "- Apertura al login: disattivato",
+            ),
+            (System::MacOs, Language::English, "- Open at login: off"),
+        ] {
+            let (_, text) = message(&report, language, system);
+            assert!(text.contains(start), "{text}");
+            assert_eq!(text.contains("Windows"), system == System::Windows);
+        }
     }
 }

@@ -13,11 +13,12 @@
 //!   and never touches the browsers' keys;
 //! - `--register-native-host` / `--unregister-native-host`: do it once and exit. With a
 //!   `--data-dir` they need `--native-host-root`, a registry key of the caller's choice that
-//!   stands in for `Software`.
+//!   stands in for `Software` (on macOS a folder, for `~/Library/Application Support`).
 
 use std::path::{Path, PathBuf};
 
 use aegis_platform::nativehost::NativeHostSetup;
+use aegis_platform::os;
 
 /// The host the extension connects to (D94/410).
 pub const HOST_NAME: &str = "com.aegis.nm";
@@ -30,7 +31,8 @@ pub const FIREFOX_EXTENSION_ID: &str = "aegis@aegis.local";
 /// recomputes it from the manifests. The private key is kept outside the repository.
 pub const CHROME_EXTENSION_IDS: &[&str] = &["ljjmblabdfpibdlpgpkpekhpckaceede"];
 
-/// The folder, inside the data folder, of the manifest files.
+/// The folder, inside the data folder, of the manifest files. Not used on macOS, where each
+/// browser reads a folder of its own.
 pub const MANIFEST_FOLDER: &str = "native-messaging";
 
 /// What the registration is made of, for the program `exe` (the running executable, whatever its
@@ -75,23 +77,21 @@ pub fn aligns_at_startup(options: &crate::args::Options) -> bool {
 }
 
 /// The running program, by the absolute path it was started from (links are not resolved).
-#[cfg(windows)]
 fn running_exe() -> Result<PathBuf, String> {
     std::env::current_exe().map_err(|e| format!("the path of the program: {e}"))
 }
 
-/// The registry of the call: the browsers' own keys, or the root given with `--native-host-root`.
-#[cfg(windows)]
-fn registry(root: Option<&str>) -> aegis_platform::WindowsNativeHostRegistry {
+/// The registry of the call: the browsers' own places, or the root given with
+/// `--native-host-root`.
+pub fn registry(root: Option<&str>) -> os::NativeHostRegistry {
     match root {
-        Some(root) => aegis_platform::WindowsNativeHostRegistry::with_root(root),
-        None => aegis_platform::WindowsNativeHostRegistry::real(),
+        Some(root) => os::NativeHostRegistry::with_root(root),
+        None => os::NativeHostRegistry::real(),
     }
 }
 
 /// Aligns the registration without a word: for the start of the program. Nothing is reported; a
 /// browser that cannot be registered is tried again at the next start.
-#[cfg(windows)]
 pub fn align_silently(data_dir: PathBuf) {
     let _ = std::thread::Builder::new()
         .name("native-host-registration".to_owned())
@@ -108,7 +108,6 @@ pub fn align_silently(data_dir: PathBuf) {
 ///
 /// What went wrong, for the message box: the program is missing, or a browser could not be
 /// registered.
-#[cfg(windows)]
 pub fn run_one_shot(task: &OneShot, data_dir: &Path, root: Option<&str>) -> Result<(), String> {
     let setup = setup(&running_exe()?, data_dir);
     let mut registry = registry(root);
@@ -133,7 +132,10 @@ mod tests {
         assert_eq!(setup.host_name, "com.aegis.nm");
         assert_eq!(setup.firefox_extension_ids, ["aegis@aegis.local"]);
         assert_eq!(setup.host_exe, Path::new(r"C:\Aegis\aegis.exe"));
-        assert_eq!(setup.manifest_dir, Path::new(r"C:\Data\native-messaging"));
+        assert_eq!(
+            setup.manifest_dir,
+            Path::new(r"C:\Data").join("native-messaging")
+        );
     }
 
     #[test]
@@ -148,7 +150,6 @@ mod tests {
         );
     }
 
-    #[cfg(windows)]
     #[test]
     fn the_running_program_is_an_absolute_path_of_this_executable() {
         let exe = running_exe().expect("path");

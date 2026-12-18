@@ -9,7 +9,8 @@
 //!
 //! The Windows implementations (from step 3.1: the tray icon and start with Windows; from 3.2: the global shortcut; from 3.5: the key custody's protection, DPAPI; from 3.6: Windows Hello and the in-memory protection of the key kept while locked) are in the
 //! private `win` module, behind `cfg(windows)`, and use only the `windows` crate (D66). The
-//! only place of the project where `unsafe` is allowed is this crate.
+//! only place of the project where `unsafe` is allowed is this crate. The executable reaches them
+//! through [`os`], whose names are the same on every system.
 //!
 //! None of these services ever goes through a GUI: a value to copy or type travels from the
 //! core, through the app, to these traits, and a GUI never sees it.
@@ -668,7 +669,11 @@ pub fn memory_protection_len(len: usize) -> usize {
 pub mod browser;
 pub mod icon;
 pub mod nativehost;
+pub mod os;
 
+#[cfg(any(not(windows), test))]
+#[cfg_attr(windows, allow(dead_code, unreachable_pub))]
+mod portable;
 #[cfg(windows)]
 mod win;
 

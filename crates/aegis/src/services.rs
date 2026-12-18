@@ -1,4 +1,4 @@
-//! The real Windows services, wired to the app's [`PlatformServices`].
+//! The real services of the system (`aegis_platform::os`), wired to the app's [`PlatformServices`].
 //!
 //! Each service gets a handler that hands its event to the [`EventRelay`] and returns: the work
 //! is the app's, on its own thread.
@@ -7,12 +7,7 @@ use std::path::PathBuf;
 
 use aegis_app::runner::PlatformServices;
 use aegis_app::{StdFiles, StdSettingsStore};
-use aegis_platform::{
-    ForegroundMemory, PlatformError, WindowsAutoType, WindowsAutostart, WindowsClipboard,
-    WindowsFilePicker, WindowsHotkey, WindowsKeyProtector, WindowsLocalTimeZone,
-    WindowsMemoryProtector, WindowsSessionEvents, WindowsSystemLocale, WindowsTray,
-    WindowsUrlOpener, WindowsUserVerifier,
-};
+use aegis_platform::{GlobalHotkey, PlatformError, os};
 
 use crate::clock::LocalClock;
 use crate::owner::{OwnedDialogs, OwnedPicker, OwnedVerifier, OwnerWindow};
@@ -22,7 +17,7 @@ use crate::relay::{
 };
 use crate::stubs::UnavailableHotkey;
 
-impl OwnedDialogs for WindowsFilePicker {
+impl OwnedDialogs for os::FilePicker {
     fn set_owner(&mut self, window: Option<isize>) {
         self.set_owner_window(window);
     }
@@ -42,55 +37,55 @@ pub fn build(
     owner: &OwnerWindow,
 ) -> Result<PlatformServices, PlatformError> {
     let tray_relay = relay.clone();
-    let tray = WindowsTray::new(Box::new(move |action| tray_relay.send(tray_event(action))))?;
-    let autostart = WindowsAutostart::for_current_executable()?;
+    let tray = os::Tray::new(Box::new(move |action| tray_relay.send(tray_event(action))))?;
+    let autostart = os::Autostart::for_current_executable()?;
 
     let hotkey_relay = relay.clone();
-    let (hotkey, foreground): (Box<dyn aegis_platform::GlobalHotkey>, ForegroundMemory) =
-        match WindowsHotkey::new(Box::new(move |title| {
+    let (hotkey, foreground): (Box<dyn GlobalHotkey>, os::ForegroundMemory) =
+        match os::GlobalHotkey::new(Box::new(move |title| {
             hotkey_relay.send(shortcut_event(title));
         })) {
             Ok(hotkey) => {
                 let memory = hotkey.foreground_memory();
                 (Box::new(hotkey), memory)
             }
-            Err(_) => (Box::new(UnavailableHotkey), ForegroundMemory::default()),
+            Err(_) => (Box::new(UnavailableHotkey), os::ForegroundMemory::default()),
         };
 
     let picker_relay = relay.clone();
-    let picker = WindowsFilePicker::new(Box::new(move |picked| {
+    let picker = os::FilePicker::new(Box::new(move |picked| {
         picker_relay.send(picked_event(picked));
     }));
     let verifier_relay = relay.clone();
-    let verifier = WindowsUserVerifier::new(Box::new(move |answer| {
+    let verifier = os::UserVerifier::new(Box::new(move |answer| {
         verifier_relay.send(verification_event(answer));
     }));
 
     Ok(PlatformServices {
-        clock: Box::new(LocalClock::new(WindowsLocalTimeZone)),
-        clipboard: Box::new(WindowsClipboard::new()),
-        autotype: Box::new(WindowsAutoType::new(foreground)),
+        clock: Box::new(LocalClock::new(os::LocalTimeZone)),
+        clipboard: Box::new(os::Clipboard::new()),
+        autotype: Box::new(os::AutoType::new(foreground)),
         picker: Box::new(OwnedPicker::new(picker, owner.clone())),
-        urls: Box::new(WindowsUrlOpener::new()),
+        urls: Box::new(os::UrlOpener::new()),
         files: Box::new(StdFiles),
         settings: Box::new(StdSettingsStore::new(settings_dir)),
-        locale: Box::new(WindowsSystemLocale),
+        locale: Box::new(os::SystemLocale),
         tray: Box::new(tray),
         autostart: Box::new(autostart),
         hotkey,
-        protector: Box::new(WindowsKeyProtector::new()),
+        protector: Box::new(os::KeyProtector::new()),
         verifier: Box::new(OwnedVerifier::new(verifier, owner.clone())),
-        memory: Box::new(WindowsMemoryProtector::new()),
+        memory: Box::new(os::MemoryProtector::new()),
     })
 }
 
 /// Starts the session notifications (lock, suspend). A failure leaves the program running
 /// without them and tells the app, which warns the user (D79/260): the warning waits in the
 /// relay until the app is connected, and in the app until a window shows it.
-pub fn session_events(relay: &EventRelay) -> Option<WindowsSessionEvents> {
+pub fn session_events(relay: &EventRelay) -> Option<os::SessionEvents> {
     let handler_relay = relay.clone();
     keep_or_warn(
-        WindowsSessionEvents::new(Box::new(move |notification| {
+        os::SessionEvents::new(Box::new(move |notification| {
             handler_relay.send(session_event(notification));
         })),
         relay,

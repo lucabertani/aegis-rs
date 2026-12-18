@@ -2,7 +2,7 @@
 //! (D80/267).
 //!
 //! The executable has no console (windows subsystem), so a failure printed to stderr goes
-//! nowhere. The user sees a Windows message box instead, with a title and text from the app's
+//! nowhere. The user sees a message box of the system instead, with a title and text from the app's
 //! catalog of translations, in the language of the system (the settings are not read yet, and
 //! may be what failed). The exit code stays for a script that started the program.
 
@@ -42,7 +42,7 @@ impl Failure {
         }
     }
 
-    /// A Windows service the program needs could not start.
+    /// A service of the system the program needs could not start.
     pub fn service(detail: impl std::fmt::Display) -> Self {
         Self {
             code: 1,
@@ -58,14 +58,14 @@ impl Failure {
 
 /// Tells the user: a message box in the system's language, and the same text on stderr for a
 /// script that has one.
-#[cfg(windows)]
 pub fn report(failure: &Failure) {
-    use aegis_platform::{SystemLocale, WindowsSystemLocale, show_error_box};
+    use aegis_platform::SystemLocale as _;
+    use aegis_platform::os;
 
-    let tag = WindowsSystemLocale.language_tag();
+    let tag = os::SystemLocale.language_tag();
     let (title, text) = failure.texts(tag.as_deref());
     eprintln!("{title}: {text}");
-    show_error_box(&title, &text);
+    os::show_error_box(&title, &text);
 }
 
 #[cfg(test)]

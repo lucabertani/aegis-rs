@@ -11,17 +11,17 @@ pub struct Options {
     /// The folder of the settings file and the key custody file, instead of `%APPDATA%\Aegis`.
     /// This is how tests and measurements keep away from the real folder.
     pub data_dir: Option<PathBuf>,
-    /// `--browser-pipe <path>`: serve the browser link on this pipe even with an explicit data
-    /// folder. For tests and measurements only: the normal program serves the pipe of
-    /// `aegis_ipc::pipe::pipe_path()` with the default folder and none otherwise (step 5.2).
+    /// `--browser-pipe <path>`: serve the browser link on this pipe (a socket on macOS) even with
+    /// an explicit data folder. For tests and measurements only: the normal program serves
+    /// `aegis_ipc::pipe::channel_path()` with the default folder and none otherwise (step 5.2).
     pub browser_pipe: Option<String>,
     /// `--register-native-host`: register the native host (`aegis.exe` itself) with the browsers, then exit (step 5.4).
     pub register_native_host: bool,
     /// `--unregister-native-host`: remove that registration, then exit (step 5.4).
     pub unregister_native_host: bool,
     /// `--native-host-root <key>`: for the two options above (and for trial runs), the registry
-    /// key under `HKEY_CURRENT_USER` that stands in for `Software`, so that no real browser key is
-    /// written.
+    /// key under `HKEY_CURRENT_USER` that stands in for `Software` (on macOS the folder that stands
+    /// in for `~/Library/Application Support`), so that nothing a real browser reads is written.
     pub native_host_root: Option<String>,
     /// `--uninstall`: take away what the program put in the system (the registrations with the
     /// browsers, the entry that starts it with Windows, the manifests), tell the result, then
