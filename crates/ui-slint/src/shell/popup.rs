@@ -20,7 +20,6 @@ use slint::{CloseRequestResponse, ComponentHandle, Model, ModelRc, VecModel};
 
 use super::generated::{QuickHintData, QuickLabels, QuickPopup, Skin};
 use super::{EntryModel, SlintFrontend, label};
-use crate::icons;
 use crate::quick::{self, KeyInput, KeyResult, PopupChange, PopupKey};
 
 /// A moment in the life of the popup window that [`Gui::set_popup_probe`](crate::Gui) reports.
@@ -112,7 +111,7 @@ impl SlintFrontend {
             // nothing to draw into; the next update tries again
             return;
         };
-        ui.global::<Skin>().set_icon_font(icons::icon_font().into());
+        super::set_fonts(&ui.global::<Skin>());
         let rows = Rc::new(EntryModel::new(Rc::clone(&self.inner.images)));
         ui.set_rows(ModelRc::from(Rc::clone(&rows) as Rc<dyn Model<Data = _>>));
         ui.set_hints(ModelRc::new(VecModel::<QuickHintData>::default()));

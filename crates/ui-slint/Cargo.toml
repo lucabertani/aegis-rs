@@ -27,5 +27,13 @@ slint = { version = "=1.18.1", default-features = false, features = [
     "unstable-winit-030",
 ] }
 
+# macOS: the icon font is in the program (PLAN-MACOS.md, Q9) and is given to Slint from Rust. The
+# fonts of Windows are the system's. The tests and the gallery need it on both.
+[target.'cfg(target_os = "macos")'.dependencies]
+slint = { version = "=1.18.1", default-features = false, features = ["unstable-fontique-011"] }
+
+[dev-dependencies]
+slint = { version = "=1.18.1", default-features = false, features = ["unstable-fontique-011"] }
+
 [build-dependencies]
 slint-build = "=1.18.1"

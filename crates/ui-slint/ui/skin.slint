@@ -9,7 +9,7 @@
 export global Skin {
     // ----- switches, set from Rust -----
     in-out property <bool> dark: true;
-    // The icon font; Rust replaces it when "Segoe Fluent Icons" is not installed.
+    // The icon font; Rust replaces it when "Segoe Fluent Icons" is not installed, and on macOS.
     in-out property <string> icon-font: "Segoe Fluent Icons";
 
     // ----- surfaces -----
@@ -59,7 +59,8 @@ export global Skin {
     out property <color> notice-error-bg: dark ? #44272a : #fbe3e5;
 
     // ----- fonts -----
-    out property <string> font: "Segoe UI";
+    // Rust replaces it on macOS.
+    in-out property <string> font: "Segoe UI";
     out property <length> font-size: 13px;
     out property <length> font-size-small: 11px;
     out property <length> font-size-large: 16px;

@@ -17,7 +17,7 @@ use std::time::{Duration, Instant};
 
 use aegis_ui_api::{
     Action, ActionSink, AppAction, AttachmentId, Catalog, CustomIconId, EditorTarget, EntryEditor,
-    EntryId, FieldId, Frontend, IconTable, MainAction, RowView, Snapshot, Surface, TextKey,
+    EntryId, FieldId, Frontend, IconTable, MainAction, RowView, Snapshot, Surface, System, TextKey,
     TotpOwner, UiUpdate, UnlockScreen, UpdateSink, UrlId, VersionId, WindowGeometry,
     WindowPosition,
 };
@@ -438,6 +438,17 @@ struct WindowState {
     size: Rc<SizeWatch>,
 }
 
+/// Gives a new window the fonts of the system. The markup has those of Windows 11.
+fn set_fonts(skin: &Skin<'_>) {
+    skin.set_icon_font(icons::icon_font().into());
+    #[cfg(target_os = "macos")]
+    {
+        let mut known = slint::fontique_011::shared_collection();
+        let family = crate::fonts::text_family(|name| known.family_by_name(name).is_some());
+        skin.set_font(family.into());
+    }
+}
+
 /// The place of a screen on the desktop, in physical pixels divided by `scale`.
 fn screen_area(monitor: &MonitorHandle, scale: f64) -> Area {
     let origin = monitor.position();
@@ -577,7 +588,7 @@ impl SlintFrontend {
             // nothing to draw into; the next snapshot tries again
             return false;
         };
-        ui.global::<Skin>().set_icon_font(icons::icon_font().into());
+        set_fonts(&ui.global::<Skin>());
         show_in(&ui, &view);
         let surface = Rc::new(Cell::new(view.surface));
         let entries = Rc::new(EntryModel::new(Rc::clone(&self.inner.images)));
@@ -2928,6 +2939,7 @@ fn place_window(
             saved.position.is_some(),
             screen_area(&monitor, scale),
             &screens,
+            placement::Edges::of(System::CURRENT),
         );
         let position = WindowPosition {
             x: placement::pixel(to.x * scale),

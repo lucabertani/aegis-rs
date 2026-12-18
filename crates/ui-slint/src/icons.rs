@@ -1,16 +1,19 @@
 //! The icons of the GUI, as plain data: the 69 standard KeePass icons mapped to glyphs of the
-//! system icon font (D78/253, D78/254), and the choice of the font itself.
+//! icon font (D78/253, D78/254), and the choice of the font itself: the system's on Windows, the
+//! one in the program on macOS (`fonts.rs`), with its icons at the same code points.
 //!
 //! The GUI's own icons (add, edit, ...) are mapped in `ui/icon.slint` (`IconSet.glyph`); this
 //! table is the Rust counterpart for the numbers a database stores (`IconRef::Standard`). Both
-//! are the only places that know code points, so replacing the icon set (macOS, phase 9) touches
-//! these two files and no screen.
+//! are the only places that know code points, so replacing the icon set touches these two files,
+//! the font of macOS and no screen.
 //!
 //! Every code point is in Microsoft's documented list of "Segoe Fluent Icons" glyphs (the name
 //! in the comment of each row is Microsoft's name for it). Rows marked weak have no close
 //! meaning in that font: the glyph is the nearest one and the gallery lets the user judge it.
 
 use std::path::Path;
+
+use aegis_ui_api::System;
 
 /// How many standard icons a KeePass file can name (numbers 0 to 68).
 pub const STANDARD_ICON_COUNT: usize = 69;
@@ -22,6 +25,8 @@ pub const FALLBACK_GLYPH: char = '\u{E7C3}'; // Page
 pub const FLUENT_FONT: &str = "Segoe Fluent Icons";
 /// The family name of its predecessor, installed on Windows 10.
 pub const MDL2_FONT: &str = "Segoe MDL2 Assets";
+/// The family name of the icon font that is in the program on macOS.
+pub const EMBEDDED_FONT: &str = "Aegis Icons";
 
 /// (KeePass name, glyph, weak match), indexed by the KeePass icon number.
 const STANDARD: [(&str, char, bool); STANDARD_ICON_COUNT] = [
@@ -130,12 +135,15 @@ pub fn icon_font_in(fonts_dir: &Path) -> &'static str {
     }
 }
 
-/// The icon font to draw with on this machine (see [`icon_font_in`]). The system fonts folder is
-/// taken from `WINDIR`.
+/// The icon font to draw with on this machine: on Windows see [`icon_font_in`], with the system
+/// fonts folder taken from `WINDIR`; on macOS [`EMBEDDED_FONT`].
 pub fn icon_font() -> &'static str {
-    match std::env::var_os("WINDIR") {
-        Some(windir) => icon_font_in(&Path::new(&windir).join("Fonts")),
-        None => FLUENT_FONT,
+    match System::CURRENT {
+        System::Windows => match std::env::var_os("WINDIR") {
+            Some(windir) => icon_font_in(&Path::new(&windir).join("Fonts")),
+            None => FLUENT_FONT,
+        },
+        System::MacOs => EMBEDDED_FONT,
     }
 }
 

@@ -99,7 +99,7 @@ pub fn message(report: &Report, language: Language, system: System) -> (String, 
     let start = match (system, it) {
         (System::Windows, true) => "Avvio con Windows",
         (System::Windows, false) => "Start with Windows",
-        (System::MacOs, true) => "Apertura al login",
+        (System::MacOs, true) => "Apri al login",
         (System::MacOs, false) => "Open at login",
     };
     text.push_str(&format!("- {start}: {autostart}\n\n"));
@@ -341,7 +341,7 @@ mod tests {
             (
                 System::MacOs,
                 Language::Italian,
-                "- Apertura al login: disattivato",
+                "- Apri al login: disattivato",
             ),
             (System::MacOs, Language::English, "- Open at login: off"),
         ] {

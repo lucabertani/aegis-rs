@@ -7,17 +7,47 @@
 
 use std::time::Duration;
 
-use aegis_ui_api::{WindowGeometry, WindowPosition};
+use aegis_ui_api::{System, WindowGeometry, WindowPosition};
 
 /// How long the size must stay the same before the app is told: a drag of the border is one
 /// change, not one for every pixel.
 pub(crate) const SETTLE: Duration = Duration::from_millis(500);
 
-/// Height kept free for the Windows taskbar: winit gives the whole screen, not the work area.
-const TASKBAR: f64 = 48.0;
-/// The invisible border Windows puts around a window (left, right and bottom). It may go over
-/// the edge of the screen: that is how a window placed on half of the screen looks.
-const INVISIBLE_BORDER: f64 = 8.0;
+/// What a system keeps for itself at the edges of a screen and of a window: winit gives the whole
+/// screen, not the part that is free.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct Edges {
+    /// Height kept free at the top of the screen.
+    top: f64,
+    /// Height kept free at the bottom of the screen.
+    bottom: f64,
+    /// An invisible border around a window (left, right and bottom), that may go over the edge of
+    /// the screen.
+    border: f64,
+}
+
+impl Edges {
+    pub(crate) const fn of(system: System) -> Self {
+        match system {
+            // the taskbar, and the border that a window placed on half of the screen has outside
+            System::Windows => Self {
+                top: 0.0,
+                bottom: 48.0,
+                border: 8.0,
+            },
+            // the menu bar of a screen with the camera in it, the tallest, and the Dock at its
+            // usual size (the user can change it, and put it on a side)
+            System::MacOs => Self {
+                top: 38.0,
+                bottom: 80.0,
+                border: 0.0,
+            },
+        }
+    }
+}
+
+/// How far from the corner of its screen a window goes that has no place of its own there.
+const INSET: f64 = 48.0;
 
 /// A rectangle on the desktop.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -39,22 +69,23 @@ pub(crate) struct Fitted {
 
 /// Makes a window fit its `screen`: a size too large for it is reduced (not under the smallest
 /// window), and a window that would end outside is moved in. `outer` is the window with its frame
-/// as Windows placed it, `inner` its size without. `None` when it fits already.
-pub(crate) fn fit(outer: Area, inner: (f64, f64), screen: Area) -> Option<Fitted> {
+/// as the system placed it, `inner` its size without. `None` when it fits already.
+pub(crate) fn fit(outer: Area, inner: (f64, f64), screen: Area, edges: Edges) -> Option<Fitted> {
     let frame = (outer.width - inner.0, outer.height - inner.1);
-    let left = screen.x - INVISIBLE_BORDER;
-    let right = screen.x + screen.width + INVISIBLE_BORDER;
-    let bottom = screen.y + screen.height - TASKBAR + INVISIBLE_BORDER;
+    let left = screen.x - edges.border;
+    let right = screen.x + screen.width + edges.border;
+    let top = screen.y + edges.top;
+    let bottom = screen.y + screen.height - edges.bottom + edges.border;
     let width = inner
         .0
         .min(right - left - frame.0)
         .max(f64::from(WindowGeometry::WIDTH_MIN).min(inner.0));
     let height = inner
         .1
-        .min(bottom - screen.y - frame.1)
+        .min(bottom - top - frame.1)
         .max(f64::from(WindowGeometry::HEIGHT_MIN).min(inner.1));
     let x = outer.x.min(right - width - frame.0).max(left);
-    let y = outer.y.min(bottom - height - frame.1).max(screen.y);
+    let y = outer.y.min(bottom - height - frame.1).max(top);
     let fitted = Fitted {
         width,
         height,
@@ -69,7 +100,7 @@ pub(crate) fn fit(outer: Area, inner: (f64, f64), screen: Area) -> Option<Fitted
 
 /// Where a window with a remembered place opens. With a position of the user's (`positioned`) the
 /// window stays exactly there as long as the screens show all of it, also across two of them or
-/// under the taskbar; on a screen that is gone it goes to the middle of `screen`, the nearest one.
+/// under the taskbar or the Dock; on a screen that is gone it goes to the middle of `screen`, the nearest one.
 /// Everything else is as in [`fit`].
 pub(crate) fn place(
     outer: Area,
@@ -77,6 +108,7 @@ pub(crate) fn place(
     positioned: bool,
     screen: Area,
     screens: &[Area],
+    edges: Edges,
 ) -> Fitted {
     let asked = Fitted {
         width: inner.0,
@@ -85,13 +117,13 @@ pub(crate) fn place(
         y: outer.y,
     };
     if !positioned {
-        return fit(outer, inner, screen).unwrap_or(asked);
+        return fit(outer, inner, screen, edges).unwrap_or(asked);
     }
     let seen = Area {
-        x: outer.x + INVISIBLE_BORDER,
+        x: outer.x + edges.border,
         y: outer.y,
-        width: outer.width - 2.0 * INVISIBLE_BORDER,
-        height: outer.height - INVISIBLE_BORDER,
+        width: outer.width - 2.0 * edges.border,
+        height: outer.height - edges.border,
     };
     let shown: f64 = screens.iter().map(|screen| overlap(seen, *screen)).sum();
     // a pixel of tolerance all around, for the rounding of the scale
@@ -103,11 +135,13 @@ pub(crate) fn place(
     } else {
         Area {
             x: screen.x + (screen.width - outer.width) / 2.0,
-            y: screen.y + (screen.height - TASKBAR - outer.height) / 2.0,
+            y: screen.y
+                + edges.top
+                + (screen.height - edges.top - edges.bottom - outer.height) / 2.0,
             ..outer
         }
     };
-    fit(outer, inner, screen).unwrap_or(Fitted {
+    fit(outer, inner, screen, edges).unwrap_or(Fitted {
         x: outer.x,
         y: outer.y,
         ..asked
@@ -230,8 +264,8 @@ fn on_screen(back: WindowPosition, window: &WindowGeometry, seen: &Seen) -> Wind
         return back;
     }
     WindowPosition {
-        x: pixel(screen.x + TASKBAR * seen.scale),
-        y: pixel(screen.y + TASKBAR * seen.scale),
+        x: pixel(screen.x + INSET * seen.scale),
+        y: pixel(screen.y + INSET * seen.scale),
     }
 }
 
@@ -286,6 +320,9 @@ mod tests {
             height,
         }
     }
+
+    const WINDOWS: Edges = Edges::of(System::Windows);
+    const MACOS: Edges = Edges::of(System::MacOs);
 
     const SCREEN: Area = Area {
         x: 0.0,
@@ -365,16 +402,16 @@ mod tests {
     #[test]
     fn a_window_inside_the_screen_stays_where_it_is() {
         let outer = area(100.0, 100.0, 1016.0, 739.0);
-        assert_eq!(fit(outer, (1000.0, 700.0), SCREEN), None);
+        assert_eq!(fit(outer, (1000.0, 700.0), SCREEN, WINDOWS), None);
         // half of the screen, as Windows places it
         let half = area(-8.0, 0.0, 976.0, 1040.0);
-        assert_eq!(fit(half, (960.0, 1001.0), SCREEN), None);
+        assert_eq!(fit(half, (960.0, 1001.0), SCREEN, WINDOWS), None);
     }
 
     #[test]
     fn a_window_that_would_end_outside_is_moved_and_keeps_its_size() {
         let outer = area(1200.0, 500.0, 1016.0, 739.0);
-        let f = fit(outer, (1000.0, 700.0), SCREEN).expect("moved");
+        let f = fit(outer, (1000.0, 700.0), SCREEN, WINDOWS).expect("moved");
         assert_eq!((f.width, f.height), (1000.0, 700.0));
         assert_eq!((f.x, f.y), (1928.0 - 1016.0, 1040.0 - 739.0));
     }
@@ -384,7 +421,7 @@ mod tests {
         // a screen on the left of the main one
         let screen = area(-1366.0, 0.0, 1366.0, 768.0);
         let outer = area(-1300.0, 50.0, 1816.0, 1239.0);
-        let f = fit(outer, (1800.0, 1200.0), screen).expect("reduced");
+        let f = fit(outer, (1800.0, 1200.0), screen, WINDOWS).expect("reduced");
         assert_eq!((f.width, f.height), (1366.0, 728.0 - 39.0));
         assert_eq!((f.x, f.y), (-1374.0, 0.0));
     }
@@ -393,7 +430,7 @@ mod tests {
     fn a_tiny_screen_does_not_go_under_the_smallest_window() {
         let screen = area(0.0, 0.0, 640.0, 400.0);
         let outer = area(0.0, 0.0, 1016.0, 739.0);
-        let f = fit(outer, (1000.0, 700.0), screen).expect("reduced");
+        let f = fit(outer, (1000.0, 700.0), screen, WINDOWS).expect("reduced");
         assert_eq!((f.width, f.height), (760.0, 440.0));
         assert_eq!((f.x, f.y), (-8.0, 0.0), "the title bar stays in reach");
     }
@@ -453,25 +490,52 @@ mod tests {
         let inner = (1000.0, 700.0);
         // across the two screens
         let across = area(-500.0, 100.0, 1016.0, 739.0);
-        let f = place(across, inner, true, SCREEN, &[SCREEN, left]);
+        let f = place(across, inner, true, SCREEN, &[SCREEN, left], WINDOWS);
         assert_eq!(
             (f.x, f.y, f.width, f.height),
             (-500.0, 100.0, 1000.0, 700.0)
         );
         // partly under the taskbar
         let low = area(300.0, 345.0, 1016.0, 739.0);
-        let f = place(low, inner, true, SCREEN, &[SCREEN]);
+        let f = place(low, inner, true, SCREEN, &[SCREEN], WINDOWS);
         assert_eq!((f.x, f.y), (300.0, 345.0));
         // the second screen is gone: what is outside comes in
-        let f = place(across, inner, true, SCREEN, &[SCREEN]);
+        let f = place(across, inner, true, SCREEN, &[SCREEN], WINDOWS);
         assert_eq!((f.x, f.y), (-8.0, 100.0));
     }
 
     #[test]
     fn a_position_on_a_screen_that_is_gone_is_ignored() {
         let gone = area(-3000.0, 100.0, 1016.0, 740.0);
-        let f = place(gone, (1000.0, 701.0), true, SCREEN, &[SCREEN]);
+        let f = place(gone, (1000.0, 701.0), true, SCREEN, &[SCREEN], WINDOWS);
         assert_eq!((f.x, f.y), (452.0, 146.0), "the middle of the screen");
         assert_eq!((f.width, f.height), (1000.0, 701.0));
+    }
+
+    #[test]
+    fn on_macos_a_window_stays_between_the_menu_bar_and_the_dock() {
+        // 14 inches, at the default scale; the title bar is the only frame of a window
+        let screen = area(0.0, 0.0, 1512.0, 982.0);
+        let inner = (1000.0, 700.0);
+        let inside = area(200.0, 100.0, 1000.0, 728.0);
+        assert_eq!(fit(inside, inner, screen, MACOS), None);
+        // no border goes over the edges
+        let f = fit(area(-8.0, 0.0, 1000.0, 728.0), inner, screen, MACOS).expect("moved");
+        assert_eq!((f.x, f.y), (0.0, 38.0));
+        let f = fit(area(900.0, 600.0, 1000.0, 728.0), inner, screen, MACOS).expect("moved");
+        assert_eq!((f.x, f.y), (512.0, 902.0 - 728.0));
+        // too large: all the free part, title bar included
+        let large = area(0.0, 0.0, 1800.0, 1228.0);
+        let f = fit(large, (1800.0, 1200.0), screen, MACOS).expect("reduced");
+        assert_eq!((f.width, f.height), (1512.0, 902.0 - 38.0 - 28.0));
+        assert_eq!((f.x, f.y), (0.0, 38.0));
+        // the screen is gone: the middle of the free part
+        let gone = area(-3000.0, 100.0, 1000.0, 728.0);
+        let f = place(gone, inner, true, screen, &[screen], MACOS);
+        assert_eq!((f.x, f.y), (256.0, 38.0 + (902.0 - 38.0 - 728.0) / 2.0));
+        // the place of the user stays, also where the Dock is
+        let low = area(300.0, 250.0, 1000.0, 728.0);
+        let f = place(low, inner, true, screen, &[screen], MACOS);
+        assert_eq!((f.x, f.y), (300.0, 250.0));
     }
 }

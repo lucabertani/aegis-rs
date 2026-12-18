@@ -15,7 +15,6 @@ use slint::{CloseRequestResponse, ComponentHandle, Model, ModelRc, SharedString,
 use super::generated::{PasskeyPromptWindow, Skin};
 use super::popup::{finish_native_window, raise_popup};
 use super::{SlintFrontend, label};
-use crate::icons;
 use crate::passkey::PromptChange;
 
 /// The window, its list of accounts and, for a creation, its list of groups.
@@ -77,7 +76,7 @@ impl SlintFrontend {
             // nothing to draw into; the next update tries again
             return false;
         };
-        ui.global::<Skin>().set_icon_font(icons::icon_font().into());
+        super::set_fonts(&ui.global::<Skin>());
         let accounts = Rc::new(VecModel::<SharedString>::default());
         ui.set_accounts(ModelRc::from(Rc::clone(&accounts)));
         let groups = Rc::new(VecModel::<SharedString>::default());

@@ -77,6 +77,8 @@
 mod contrast;
 mod dbsettings;
 mod editor;
+#[cfg(any(target_os = "macos", test))]
+mod fonts;
 pub mod icons;
 mod keys;
 mod model;
@@ -187,6 +189,9 @@ impl Gui {
             .renderer_name("software".into())
             .select()
             .map_err(|e| GuiError(format!("the Slint backend could not be selected: {e}")))?;
+        // without it the icons are empty boxes and the windows still work
+        #[cfg(target_os = "macos")]
+        fonts::add_icons(&mut slint::fontique_011::shared_collection());
         Ok(Self {
             shared: Shared::new(),
             icon: None,

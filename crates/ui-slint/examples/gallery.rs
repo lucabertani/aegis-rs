@@ -13,6 +13,13 @@
 #![windows_subsystem = "windows"]
 #![allow(missing_docs, reason = "the generated Slint code")]
 
+#[path = "../src/fonts.rs"]
+#[allow(
+    dead_code,
+    reason = "the font of the texts is looked for only on macOS"
+)]
+mod fonts;
+
 use aegis_ui_slint::icons;
 use slint::{ComponentHandle, ModelRc, VecModel};
 
@@ -37,7 +44,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .windows(2)
         .find(|pair| pair[0] == "--icon-font")
         .map(|pair| pair[1].clone());
-    let font = chosen.unwrap_or_else(|| icons::icon_font().to_owned());
+    // `--system macos` draws the icons of the macOS version, with the font that is in the program
+    // there
+    let macos = args
+        .windows(2)
+        .any(|pair| pair[0] == "--system" && pair[1] == "macos");
+    let font = chosen.unwrap_or_else(|| {
+        if macos && fonts::add_icons(&mut slint::fontique_011::shared_collection()) {
+            icons::EMBEDDED_FONT.to_owned()
+        } else {
+            icons::icon_font().to_owned()
+        }
+    });
     ui.global::<Skin>().set_icon_font(font.as_str().into());
     ui.set_icon_font_name(font.as_str().into());
 
