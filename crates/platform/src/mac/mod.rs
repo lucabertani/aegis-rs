@@ -4,10 +4,12 @@
 //! The services that are not here yet are those of the `portable` module (phase M2 of
 //! `PLAN-MACOS.md`); `os.rs` says which is which.
 
+mod alloc;
 mod memprotect;
 mod sysinfo;
 mod timezone;
 
+pub use alloc::MacAllocator;
 pub use memprotect::MacMemoryProtector;
 pub use sysinfo::MacSystemLocale;
 pub use timezone::MacLocalTimeZone;

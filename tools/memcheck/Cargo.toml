@@ -1,6 +1,6 @@
 [package]
 name = "memcheck"
-description = "Windows-only memory and startup-time measurement tool for GUI executables"
+description = "Memory and startup-time measurement tool for GUI executables, on Windows and macOS"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -15,6 +15,9 @@ windows = { version = "0.62", features = [
     "Win32_System_Threading",
     "Win32_UI_WindowsAndMessaging",
 ] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+libc = "0.2.191"
 
 [lints]
 workspace = true

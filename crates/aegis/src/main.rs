@@ -36,6 +36,11 @@ use ui_slint as ui;
 
 mod services;
 
+/// The allocator of the system this build is for: on macOS one that gives the large blocks back
+/// to the system at once (`aegis_platform::os::Allocator`).
+#[global_allocator]
+static ALLOCATOR: aegis_platform::os::Allocator = aegis_platform::os::Allocator;
+
 fn main() -> std::process::ExitCode {
     // A browser starting the native host (step 8.0, D115): bridge stdio to the app and exit,
     // before anything else of the program (instance claim, registry, settings, GUI).

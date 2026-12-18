@@ -1,19 +1,27 @@
-//! memcheck: measures private working set and startup time of a GUI executable using a
-//! fixed protocol. Windows only. See `memcheck --help`.
+//! memcheck: measures private working set (physical footprint on macOS) and startup time of a
+//! GUI executable using a fixed protocol. Windows and macOS. See `memcheck --help`.
 
-#[cfg(not(windows))]
-compile_error!("memcheck supports Windows only");
+#[cfg(not(any(windows, target_os = "macos")))]
+compile_error!("memcheck supports Windows and macOS only");
 
 mod cli;
+#[cfg(target_os = "macos")]
+mod mac;
 mod report;
+#[cfg(windows)]
 mod win;
+
+#[cfg(target_os = "macos")]
+use mac as sys;
+#[cfg(windows)]
+use win as sys;
 
 use cli::{Cli, Command};
 use report::{Report, Sample, check_thresholds};
 use std::process::ExitCode;
 use std::thread::sleep;
 use std::time::{Duration, Instant};
-use windows::Win32::Foundation::HWND;
+use sys::Window;
 
 fn log(msg: &str) {
     eprintln!("[memcheck] {msg}");
@@ -23,7 +31,7 @@ fn wait(secs: u64, pid: u32, what: &str) -> Result<(), String> {
     log(&format!("waiting {secs} s ({what})"));
     let end = Instant::now() + Duration::from_secs(secs);
     while Instant::now() < end {
-        if !win::is_running(pid) {
+        if !sys::is_running(pid) {
             return Err("target process exited unexpectedly".into());
         }
         sleep(Duration::from_millis(100).min(end - Instant::now()));
@@ -32,7 +40,7 @@ fn wait(secs: u64, pid: u32, what: &str) -> Result<(), String> {
 }
 
 fn take(pid: u32, name: &str) -> Result<Sample, String> {
-    let s = win::sample(pid)?;
+    let s = sys::sample(pid)?;
     log(&format!(
         "sample {name}: private_ws {} bytes",
         s.root.private_ws
@@ -45,17 +53,22 @@ fn invasive_phases(
     cli: &Cli,
     pid: u32,
     r: &mut Report,
-    driven: &mut Option<HWND>,
+    driven: &mut Option<Window>,
 ) -> Result<(), String> {
+    if !sys::CAN_DRIVE && !(cli.no_scroll && cli.no_minimize) {
+        log("scroll and minimize phases: not on this system (macOS sends no input without the \
+             Accessibility permission); do them by hand, then `attach --no-scroll --no-minimize`");
+        return Ok(());
+    }
     if !cli.no_scroll {
-        let pids = win::tree_pids(pid);
-        match win::main_window(&pids) {
+        let pids = sys::tree_pids(pid);
+        match sys::main_window(&pids) {
             Some(hwnd) => {
                 *driven = Some(hwnd);
                 log("posting 200 wheel notches down, 200 up (~4 s)");
                 for down in [true, false] {
                     for _ in 0..200 {
-                        win::post_wheel(hwnd, down);
+                        sys::post_wheel(hwnd, down);
                         sleep(Duration::from_millis(10));
                     }
                 }
@@ -65,12 +78,12 @@ fn invasive_phases(
         }
     }
     if !cli.no_minimize {
-        let pids = win::tree_pids(pid);
-        match win::main_window(&pids) {
+        let pids = sys::tree_pids(pid);
+        match sys::main_window(&pids) {
             Some(hwnd) => {
                 *driven = Some(hwnd);
                 log("posting SC_MINIMIZE");
-                win::post_minimize(hwnd);
+                sys::post_minimize(hwnd);
                 wait(cli.idle_secs, pid, "tray")?;
                 r.d = Some(take(pid, "tray")?);
             }
@@ -87,18 +100,19 @@ fn file_size(p: &str) -> Option<u64> {
 /// Asks the launched program to close, as gently as it can be asked: WM_CLOSE to its main window
 /// only (the one visible now, or the one the run drove if it still exists). Windows the program
 /// keeps hidden for its own machinery (winit's event window, a tray icon's window) are left
-/// alone: closing them does not make the program quit and can stall it.
+/// alone: closing them does not make the program quit and can stall it. On macOS the owner of the
+/// main window gets `SIGTERM` instead.
 ///
 /// A program with no window at all (it went to the tray) has nothing to be asked, and nothing
 /// short of its own "quit" menu item would end it by itself: nothing is posted, and the caller's
 /// grace period then ends in `TerminateProcess`.
-fn close_launched(pid: u32, driven: Option<HWND>) {
-    let pids = win::tree_pids(pid);
-    let target = win::main_window(&pids).or_else(|| driven.filter(|h| win::window_exists(*h)));
+fn close_launched(pid: u32, driven: Option<Window>) {
+    let pids = sys::tree_pids(pid);
+    let target = sys::main_window(&pids).or_else(|| driven.filter(|h| sys::window_exists(*h)));
     match target {
         Some(hwnd) => {
-            log("closing launched process: WM_CLOSE to its main window, 3 s grace");
-            win::post_close_window(hwnd);
+            log("closing launched process: close request to its main window, 3 s grace");
+            sys::post_close_window(hwnd);
         }
         None => {
             log("no main window to close (the program is in the tray?): 3 s grace, then terminate");
@@ -127,7 +141,7 @@ fn do_run(cli: &Cli, exe: &str, args: &[String]) -> Result<Report, String> {
         ..Default::default()
     };
     // the window the run drives (found at the start): what is closed at the end, if it is still there
-    let mut driven: Option<HWND> = None;
+    let mut driven: Option<Window> = None;
     let result = (|| -> Result<(), String> {
         // Startup: poll for a visible main window of the root process (every ms), and of its
         // descendants (every 20th poll, a process snapshot is comparatively costly).
@@ -135,12 +149,12 @@ fn do_run(cli: &Cli, exe: &str, args: &[String]) -> Result<Report, String> {
         let mut n = 0u32;
         loop {
             let pids = if n.is_multiple_of(20) {
-                win::tree_pids(pid)
+                sys::tree_pids(pid)
             } else {
                 vec![pid]
             };
             n += 1;
-            if let Some(hwnd) = win::main_window(&pids) {
+            if let Some(hwnd) = sys::main_window(&pids) {
                 driven = Some(hwnd);
                 r.startup_ms = Some(t0.elapsed().as_secs_f64() * 1000.0);
                 break;
@@ -174,7 +188,7 @@ fn do_run(cli: &Cli, exe: &str, args: &[String]) -> Result<Report, String> {
             sleep(Duration::from_millis(50));
         }
         if matches!(child.try_wait(), Ok(None)) {
-            log("grace period over: TerminateProcess");
+            log("grace period over: terminate");
             let _ = child.kill();
         }
         let _ = child.wait();
@@ -186,7 +200,7 @@ fn do_attach(cli: &Cli, pid: Option<u32>, name: Option<&str>) -> Result<Report, 
     let pid = match (pid, name) {
         (Some(p), _) => p,
         (None, Some(n)) => {
-            let pids = win::pids_by_name(n);
+            let pids = sys::pids_by_name(n);
             match pids.as_slice() {
                 [] => return Err(format!("no running process named {n}")),
                 [p] => *p,
@@ -195,7 +209,7 @@ fn do_attach(cli: &Cli, pid: Option<u32>, name: Option<&str>) -> Result<Report, 
                     let with_win: Vec<u32> = many
                         .iter()
                         .copied()
-                        .filter(|p| win::main_window(&[*p]).is_some())
+                        .filter(|p| sys::main_window(&[*p]).is_some())
                         .collect();
                     match with_win.as_slice() {
                         [p] => *p,
@@ -210,10 +224,10 @@ fn do_attach(cli: &Cli, pid: Option<u32>, name: Option<&str>) -> Result<Report, 
         }
         (None, None) => unreachable!("validated by the parser"),
     };
-    if !win::is_running(pid) {
+    if !sys::is_running(pid) {
         return Err(format!("process {pid} is not running"));
     }
-    let path = win::image_path(pid);
+    let path = sys::image_path(pid);
     let label = cli.label.clone().unwrap_or_else(|| {
         path.as_deref()
             .and_then(|p| std::path::Path::new(p).file_name())

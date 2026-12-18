@@ -21,9 +21,14 @@ pub use crate::win::{
 
 #[cfg(target_os = "macos")]
 pub use crate::mac::{
-    MacLocalTimeZone as LocalTimeZone, MacMemoryProtector as MemoryProtector,
-    MacSystemLocale as SystemLocale,
+    MacAllocator as Allocator, MacLocalTimeZone as LocalTimeZone,
+    MacMemoryProtector as MemoryProtector, MacSystemLocale as SystemLocale,
 };
+
+/// The allocator of the program: the system's as it is (on Windows the segment heap, chosen by
+/// the manifest of the executable).
+#[cfg(not(target_os = "macos"))]
+pub use std::alloc::System as Allocator;
 
 #[cfg(not(windows))]
 pub use crate::portable::{

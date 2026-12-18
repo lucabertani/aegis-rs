@@ -2735,6 +2735,7 @@ dependencies = [
 name = "memcheck"
 version = "0.2.5"
 dependencies = [
+ "libc",
  "windows",
 ]
 

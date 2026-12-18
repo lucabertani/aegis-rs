@@ -4,7 +4,7 @@ Analisi del 2026-12-18 sulla versione 0.2.5 (`8320906`). Dettaglia la Fase 9 di 
 
 Risposte alle scelte ricevute il 2026-12-18 e riportate qui.
 
-**Stato: M0 completato il 2026-12-18 su Windows, M1.1–M1.3 completati il 2026-12-18 sul Mac. Il prossimo step è M1.4** (prima la domanda A5).
+**Stato: M0 completato il 2026-12-18 su Windows, M1 completato il 2026-12-18 sul Mac (tetti V1/V2 per macOS proposti, da confermare). Il prossimo step è M4.1.**
 
 **Regola fissa:** sul PC Windows non si installa nulla per macOS: nessun target Rust Apple, SDK, linker o cross-compilatore. Il codice per macOS si compila sul MacBook Pro M2 Max e, per la release, su un runner macOS di GitHub.
 
@@ -14,7 +14,7 @@ Risposte alle scelte ricevute il 2026-12-18 e riportate qui.
 
 1. `xcode-select --install` (Command Line Tools, Q16) e Rust da rustup; su Windows si è usato 1.100.1.
 2. `git clone` del repository, poi `git switch macos`.
-3. `cargo test --workspace --exclude memcheck --locked`. `memcheck` rifiuta di proposito di compilare fuori da Windows fino a M1.4.
+3. `cargo test --workspace --locked`. Da M1.4 anche `memcheck` compila su macOS.
 4. Seguire M1.1 e M1.2, poi l'ordine indicato in fondo al §4.
 
 **Cosa si trova già pronto**
@@ -43,7 +43,7 @@ Risposte alle scelte ricevute il 2026-12-18 e riportate qui.
 | A2 | I messaggi di errore dello sblocco nominano solo Touch ID, non Apple Watch né la password del Mac: va bene? | M2.9 |
 | A3 | Nel menu delle voci "Elimina" mostra `⌦`, che sui portatili è `Fn+⌫`. Aggiungere anche `⌘⌫`? | M1.2 |
 | A4 | Testi macOS e icone: rileggerli nell'app e nella galleria | M1.2 |
-| A5 | La cache dei blocchi grandi di macOS tiene nell'impronta la memoria liberata (M1.4). Spegnerla con `MallocLargeCache=0` nell'`Info.plist` (vale solo se Aegis parte dal Finder o dal login) o dare ad Aegis un allocatore che restituisce subito i blocchi grandi? | M1.4, M4.1 |
+| A5 | La cache dei blocchi grandi di macOS tiene nell'impronta la memoria liberata (M1.4). **Fatte tutte e due, il 2026-12-18 col tuo "procedi con tutto"** (si possono togliere): un allocatore che dà i blocchi di Rust da 256 KiB in su a `mmap`/`munmap` (vale sempre) e `MallocLargeCache=0` nell'`Info.plist` (M4.1: vale per le librerie di sistema, se Aegis parte dal Finder, dal Dock o al login) | M1.4, M4.1 |
 
 ## 1. Situazione di partenza
 
@@ -144,7 +144,7 @@ Controlli finali su Windows: 1858 test superati, 0 falliti, 8 ignorati (prima di
 | ✅ M0.6 | Registrazione nei browser senza registro: un manifest per browser nella sua cartella | — | W | Test su cartelle temporanee con i percorsi del §5 |
 | ✅ M0.7 | Indirizzo del canale per sistema (pipe o socket), anche in `--browser-pipe`; resi neutri i test con percorsi Windows | — | W | Test verdi; lunghezza del percorso del socket controllata |
 
-### M1 — Compila, parte, si misura — **M1.1–M1.3 completati**
+### M1 — Compila, parte, si misura — **completato**
 
 Controlli sul Mac (macOS 27.3, Rust 1.100.1): `cargo test --workspace --exclude memcheck --locked` 1702 superati, 0 falliti, 8 ignorati in 59 binari; clippy senza avvisi. Prova nell'app di debug, in un bundle provvisorio firmato ad hoc e con `--data-dir` di prova: creato un `.kdbx`, aggiunta una voce, salvato, bloccato, rifiutata una password sbagliata, riaperto con la voce; `keepassxc-cli` legge lo stesso file. Finestra: posizione salvata in punti e riletta uguale, riportata dentro lo schermo se esce, ingrandita esattamente sull'area utile; nasce già al suo posto, senza spostarsi dopo. Non provati: la cartella dati vera (`~/Library/Application Support/Aegis`, solo test), un secondo monitor, il Dock visibile.
 
@@ -153,7 +153,24 @@ Controlli sul Mac (macOS 27.3, Rust 1.100.1): `cargo test --workspace --exclude 
 | ✅ M1.1 | Rust e Command Line Tools sul Mac; prima build, clippy e test | M0.1, M0.2, Q16 | M | Primo elenco completo degli errori, poi build verde. Nessun errore di compilazione; 27 test falliti, tutti testi o tasti di Windows nei 9 file attesi, ora scelti per sistema (`per_system`). Clippy: 3 avvisi in `crates/aegis` sui servizi di `portable.rs`, corretti |
 | ✅ M1.2 | Modulo macOS in `platform`: cartella dati, lingua, fuso orario e azzeramento veri; gli altri servizi rispondono "non disponibile". Finestra proprietaria AppKit. Area utile da `NSScreen.visibleFrame` al posto della stima di `placement.rs` | M0.5, M1.1 | M | La finestra si apre, crea, apre e salva un `.kdbx` di prova. In `platform/src/mac`: lingua (`NSLocale`), fuso orario (`localtime_r`), protezione in memoria come C4 (CommonCrypto); azzeramento comune in `wipe.rs`. Finestra proprietaria: il numero di finestra di AppKit, non un puntatore. Coordinate del desktop in punti su macOS; la stima resta solo come ripiego |
 | ✅ M1.3 | Test di igiene della memoria e degli allegati portati su macOS | M1.2 | M | Stessi controlli di Windows, nessun segreto residuo. Scansione delle regioni Mach senza la shared region di dyld (equivalente delle DLL); `memory_scan.rs` prova che lo scanner trova i segreti presenti. Verde in debug e release. `attachment_memory` misura l'impronta fisica |
-| M1.4 | `memcheck` su macOS con l'impronta fisica (la "Memoria" di Monitoraggio Attività); misure con 499 e 5.000 voci su Retina | M1.2, C3, A5 | M | Numeri ripetibili; tetti V1/V2 decisi da te e scritti nel piano. Già visto in M1.3: la memoria liberata resta nell'impronta e `malloc_zone_pressure_relief` non restituisce nulla. Con 100 MB di allegati, dopo il blocco l'impronta è 716 MB, 3 MB con `MallocLargeCache=0` |
+| ✅ M1.4 | `memcheck` su macOS con l'impronta fisica (la "Memoria" di Monitoraggio Attività); misure con 499 e 5.000 voci su Retina | M1.2, C3, A5 | M | Numeri ripetibili; tetti V1/V2 decisi da te e scritti nel piano. Misure e proposta nella tabella qui sotto |
+
+**Misure di M1.4** (2026-12-18, `memcheck` di release su macOS 27.3, MacBook Pro M2 Max, Retina a scala 2, finestra di 960×620 punti, database `testdata/*-aes.kdbx` sbloccati a mano e misurati con `attach`; MB = MiB):
+
+| Caso | Allocatore di sistema | Allocatore nuovo | Allocatore nuovo e `MallocLargeCache=0` |
+|---|---|---|---|
+| Senza database, a riposo (2 avvii) | 58,0 | 49,1–49,2 | 38,2–38,4 |
+| 499 voci aperte | 72,8 | — | 42,7 |
+| 5.000 voci aperte | 72,2 | — | 46,4 |
+| 5.000 voci, gruppo di 167 voci scorso | — | — | 47,0 |
+| 499 / 5.000 voci, finestra nel Dock | 73,1 / 72,5 | — | 42,4 / 46,4 (solo la variabile) |
+
+- Dove va la memoria (`footprint`, senza database): circa 9,3 MB l'immagine della finestra disegnata da Slint, 9,3 MB la sua copia in CoreAnimation, 7 MB di heap viva, il resto librerie e dati del sistema. Le due immagini crescono col quadrato della scala e con la finestra.
+- Senza i due rimedi di A5 si aggiungono i blocchi liberati: a ogni fotogramma softbuffer consegna la sua immagine al sistema e ne alloca una nuova da 9,3 MB, e CoreGraphics ne libera un'altra.
+- "Nel Dock" non è la tray: la finestra resta, l'interfaccia non viene rilasciata. V2 si misura dopo M2.2.
+- Scorrimento e riduzione a icona sono fatti a mano: `memcheck` su macOS non manda input senza il permesso di Accessibilità.
+- Avvio 233–384 ms (Windows 58–126 ms); eseguibile 16,8 MB.
+- **Proposta, da confermare: V1 macOS 55 MB** aperta con 5.000 voci nella finestra di partenza (misurati 47,0); **V2 macOS da fissare dopo la misura di M2.2**.
 
 ### M2 — Servizi di sistema
 
@@ -185,7 +202,7 @@ Controlli sul Mac (macOS 27.3, Rust 1.100.1): `cargo test --workspace --exclude 
 
 | ID | Step | Dipende | Dove | Accettazione |
 |---|---|---|---|---|
-| M4.1 | Script che crea `Aegis.app`: `Info.plist`, versione da `Cargo.toml`, icona dallo scudo | M1.2, Q20 | M | Si avvia dal Finder |
+| M4.1 | Script che crea `Aegis.app`: `Info.plist` (con `LSEnvironment` `MallocLargeCache=0`, A5), versione da `Cargo.toml`, icona dallo scudo | M1.2, Q20, A5 | M | Si avvia dal Finder; la variabile arriva al processo |
 | M4.2 | Firma gratuita con certificato proprio e Hardened Runtime; stessa identità per sviluppo, DMG locale e release. Nel pacchetto va anche la licenza MIT del font delle icone | M4.1, Q5 | M | `codesign --verify` pulito; permessi conservati tra due build |
 | M4.3 | Script che prepara il DMG sul Mac: firmato, non notarizzato | M4.2, Q5 | M | Scaricato dal browser si apre dopo "Apri comunque", una volta sola |
 | M4.4 | Workflow `build-macos.yml`, avviato a mano come quello Windows: stessi script, stessa chiave presa dai segreti | M4.3, Q17 | GH, M | Il DMG di GitHub, installato sopra quello locale, conserva i permessi |

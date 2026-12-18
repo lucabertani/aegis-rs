@@ -48,7 +48,7 @@ pub struct Cli {
 
 /// Usage text.
 pub const HELP: &str = "\
-memcheck - measure memory and startup time of a GUI executable (Windows only)
+memcheck - measure memory and startup time of a GUI executable (Windows, macOS)
 
 USAGE:
   memcheck run <exe> [OPTIONS] [-- <args>...]
@@ -72,6 +72,10 @@ is private_ws (private working set, Task Manager's Memory column). MB = MiB.
 Attach mode never closes or terminates the process; with --no-scroll and
 --no-minimize it is strictly read-only (sample a is taken immediately).
 Only PostMessageW is used: no focus or input stealing.
+macOS: private_ws is the physical footprint (Activity Monitor's Memory column),
+ws the resident size, commit the footprint again. No scroll or minimize phase
+(no input without the Accessibility permission): do them by hand and attach.
+A launched program is closed with SIGTERM.
 Exit codes: 0 ok, 1 threshold exceeded, 2 error.
 ";
 

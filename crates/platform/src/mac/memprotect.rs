@@ -19,8 +19,10 @@
 //! - On every failure the buffer is overwritten with zeros, as the trait asks.
 //! - [`MemoryProtector::release_unused`]: `malloc_zone_pressure_relief` on every zone. On macOS
 //!   27.3 it gives back nothing of the cache of large blocks, where the blocks freed stay counted
-//!   in the footprint: measured 0 bytes back after freeing 230 MB, and 230 MB still counted. Only
-//!   `MallocLargeCache=0` in the environment at start lets them go (PLAN-MACOS, M1.4).
+//!   in the footprint: measured 0 bytes back after freeing 230 MB, and 230 MB still counted. The
+//!   large blocks of the program skip that cache ([`MacAllocator`](super::MacAllocator)); those of
+//!   the system's libraries leave it only with `MallocLargeCache=0` in the environment at start,
+//!   which the `Info.plist` of `Aegis.app` sets (PLAN-MACOS, A5).
 
 use std::ffi::c_void;
 use std::ptr::NonNull;

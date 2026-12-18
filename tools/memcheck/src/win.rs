@@ -21,6 +21,12 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows::core::PWSTR;
 
+/// A window: its handle.
+pub type Window = HWND;
+
+/// Whether the scroll and minimize phases can be driven on this system.
+pub const CAN_DRIVE: bool = true;
+
 const SC_MINIMIZE: usize = 0xF020;
 const STILL_ACTIVE: u32 = 259;
 
