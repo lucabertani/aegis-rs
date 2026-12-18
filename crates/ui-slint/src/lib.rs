@@ -467,4 +467,15 @@ mod tests {
         // Button, IconButton, check box, radio, the choice box, the editor and unlock drop-downs
         assert_eq!(pairs, 7);
     }
+
+    #[test]
+    fn quick_popup_focuses_search_box_when_unlocked() {
+        let quick = include_str!("../ui/quick.slint");
+        let popup = component(quick, "QuickPopup");
+        assert!(popup.contains("forward-focus: search;"));
+        assert!(popup.contains("public function focus-search()"));
+        assert!(popup.contains("root.focus-search();"));
+        assert!(popup.contains("if !root.locked"));
+        assert!(popup.contains("search.focus();"));
+    }
 }

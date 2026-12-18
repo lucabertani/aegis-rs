@@ -214,14 +214,56 @@ fn fill_texts(ui: &QuickPopup, state: &Snapshot, quick: &QuickSearch) {
     ui.set_locked(quick.locked);
 }
 
-/// Shows the window and gives it the keyboard. The popup is on top of everything and is a fresh
-/// window, so this is only needed when something else took the foreground.
-pub(super) fn raise_popup<C: ComponentHandle>(ui: &C) {
+/// How many times we poll for the native winit window (which Slint creates on the next turn of the
+/// event loop after `show()`), at 10 ms intervals after an immediate first retry.
+const MAX_NATIVE_ATTEMPTS: u32 = 100;
+
+/// Delay before the next attempt to touch the native window, or `None` once the budget is spent.
+fn native_retry_delay(attempt: u32) -> Option<std::time::Duration> {
+    if attempt >= MAX_NATIVE_ATTEMPTS {
+        return None;
+    }
+    Some(if attempt == 0 {
+        std::time::Duration::ZERO
+    } else {
+        std::time::Duration::from_millis(10)
+    })
+}
+
+/// Shows the window and gives it the keyboard.
+///
+/// Slint's winit backend creates the native window lazily (on the event loop turn after `show()`),
+/// so when a `Raise` arrives right after building a fresh popup, `with_winit_window` is still
+/// `None`. Like [`finish_native_window`], this retries until the native window exists and is
+/// visible, then calls `focus_window()` so Windows moves keyboard focus out of the previously
+/// active application even when a foreground lock is held.
+pub(super) fn raise_popup<C: ComponentHandle + 'static>(ui: &C) {
     let _ = ui.show();
-    ui.window().with_winit_window(|window| {
-        window.set_minimized(false);
-        window.focus_window();
-    });
+    try_raise_popup(ui.as_weak(), 0);
+}
+
+fn try_raise_popup<C: ComponentHandle + 'static>(weak: slint::Weak<C>, attempt: u32) {
+    let Some(ui) = weak.upgrade() else {
+        return;
+    };
+    let done = ui
+        .window()
+        .with_winit_window(|window| {
+            // `focus_window()` ignores a window that is not visible yet.
+            if window.is_visible() == Some(false) {
+                return false;
+            }
+            window.set_minimized(false);
+            window.focus_window();
+            true
+        })
+        .unwrap_or(false);
+    drop(ui);
+    if !done && let Some(delay) = native_retry_delay(attempt) {
+        slint::Timer::single_shot(delay, move || {
+            try_raise_popup(weak, attempt + 1);
+        });
+    }
 }
 
 /// What needs the native window, which winit creates a moment after `show()`: out of the
@@ -351,6 +393,7 @@ fn connect(
     let first_frame = Cell::new(probe.is_some());
     let alive = Rc::clone(alive);
     let inner = Rc::clone(inner);
+    let ui_weak = ui.as_weak();
     ui.window()
         .on_winit_window_event(move |_, event| match event {
             WindowEvent::ModifiersChanged(state) => {
@@ -395,6 +438,9 @@ fn connect(
             // did not let take the focus stays, so that it can be seen and closed with a click)
             WindowEvent::Focused(true) => {
                 had_focus.set(true);
+                if let Some(ui) = ui_weak.upgrade() {
+                    ui.invoke_focus_search();
+                }
                 EventResult::Propagate
             }
             WindowEvent::Focused(false) => {
@@ -418,4 +464,23 @@ fn connect(
             }
             _ => EventResult::Propagate,
         });
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use super::*;
+
+    #[test]
+    fn native_retry_delay_retries_immediately_once_then_every_10ms_until_budget() {
+        assert_eq!(native_retry_delay(0), Some(Duration::ZERO));
+        assert_eq!(native_retry_delay(1), Some(Duration::from_millis(10)));
+        assert_eq!(
+            native_retry_delay(MAX_NATIVE_ATTEMPTS - 1),
+            Some(Duration::from_millis(10))
+        );
+        assert_eq!(native_retry_delay(MAX_NATIVE_ATTEMPTS), None);
+        assert_eq!(native_retry_delay(MAX_NATIVE_ATTEMPTS + 10), None);
+    }
 }

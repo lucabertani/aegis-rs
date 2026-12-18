@@ -109,6 +109,15 @@ export component QuickPopup inherits ThemedWindow {
     height: 408px;
     forward-focus: search;
 
+    init => {
+        root.focus-search();
+    }
+    public function focus-search() {
+        if !root.locked {
+            search.focus();
+        }
+    }
+
     changed selected => {
         if root.selected >= 0 {
             root.ensure-visible(root.selected);
