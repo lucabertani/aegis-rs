@@ -7,11 +7,13 @@
 //! - The target is a **program**, not one of its windows: macOS tells which window has the keyboard
 //!   only to programs with a wider permission than the one needed here.
 //! - macOS lets a program send keys only if the user allowed it, in System Settings > Privacy &
-//!   Security > System & App Protection Override (Q15 of `PLAN-MACOS.md`). It is checked before the
-//!   first character, and without it nothing is typed. macOS is not asked to show its own request
-//!   (`CGRequestPostEventAccess`): it does not put Aegis in that list, where the user has to add it
-//!   with the + button. The app explains it, and [`MacAutoType::open_permission_settings`] opens
-//!   the page.
+//!   Security > System & App Protection Override (Q15 of `PLAN-MACOS.md`), for every program or
+//!   only for some. It is checked for the target before the first character, and without it nothing
+//!   is typed. `CGPreflightPostEventAccess` would not do: it keeps its first answer for as long as
+//!   the process lives, so a permission given while Aegis is open was seen only after a restart.
+//! - macOS is not asked to show its own request (`CGRequestPostEventAccess`): it does not put Aegis
+//!   in that list, where the user has to add it with the + button. The app explains it, and
+//!   [`MacAutoType::open_permission_settings`] opens the page.
 //! - The text is a secret: it is never logged nor put in an error, and the buffer built from it is
 //!   overwritten. The copy macOS makes inside an event is out of reach.
 
@@ -21,7 +23,7 @@ use std::time::Duration;
 
 use objc2::rc::autoreleasepool;
 use objc2_app_kit::{NSRunningApplication, NSWorkspace};
-use objc2_foundation::{NSString, NSURL};
+use objc2_foundation::{NSDictionary, NSString, NSURL};
 
 use super::hotkey::ForegroundMemory;
 use crate::typing::{Key, System, type_into};
@@ -42,13 +44,22 @@ const MODIFIERS: u64 = 0x2_0000 | 0x4_0000 | 0x8_0000 | 0x10_0000;
 
 #[link(name = "CoreGraphics", kind = "framework")]
 unsafe extern "C" {
-    fn CGPreflightPostEventAccess() -> bool;
     fn CGEventSourceCreate(state: i32) -> *mut c_void;
     fn CGEventSourceFlagsState(state: i32) -> u64;
     fn CGEventCreateKeyboardEvent(source: *mut c_void, key: u16, down: bool) -> *mut c_void;
     fn CGEventKeyboardSetUnicodeString(event: *mut c_void, length: c_ulong, text: *const u16);
     fn CGEventSetFlags(event: *mut c_void, flags: u64);
     fn CGEventPost(tap: u32, event: *mut c_void);
+}
+
+#[link(name = "ApplicationServices", kind = "framework")]
+unsafe extern "C" {
+    /// The programs the question is about: the identifier of one, or the constant below for all.
+    /// Since macOS 27.3, which is the oldest Aegis runs on.
+    static kAXTrustedCheckOptionTargetBundleIdentifier: &'static NSString;
+    static kAXTrustedCheckTargetAllApplications: &'static NSString;
+
+    fn AXIsProcessTrustedWithOptions(options: *const NSDictionary<NSString, NSString>) -> u8;
 }
 
 #[link(name = "CoreFoundation", kind = "framework")]
@@ -150,6 +161,23 @@ fn is_running(target: isize) -> bool {
     })
 }
 
+/// Whether the user allows Aegis to act on the program with this identifier, or on every program
+/// when there is none. Asked anew every time: the permission can change while Aegis is open. It
+/// shows nothing to the user.
+fn allowed_for(bundle: Option<&NSString>) -> bool {
+    // SAFETY: two constants of the framework, strings that live as long as the process.
+    let (key, every) = unsafe {
+        (
+            kAXTrustedCheckOptionTargetBundleIdentifier,
+            kAXTrustedCheckTargetAllApplications,
+        )
+    };
+    let options = NSDictionary::from_slices(&[key], &[bundle.unwrap_or(every)]);
+    // SAFETY: an `NSDictionary` is a `CFDictionary`; it holds the types the function documents and
+    // lives until it returns. The answer is a `Boolean`, one byte.
+    unsafe { AXIsProcessTrustedWithOptions(&*options) != 0 }
+}
+
 struct RealSystem;
 
 impl System for RealSystem {
@@ -172,14 +200,17 @@ impl System for RealSystem {
         })
     }
 
-    fn check_allowed(&mut self, _: isize) -> Result<(), PlatformError> {
-        // SAFETY: no arguments; it only answers.
-        if unsafe { CGPreflightPostEventAccess() } {
-            return Ok(());
-        }
-        Err(PlatformError::permission_needed(
-            "macOS does not allow Aegis to type into other programs",
-        ))
+    fn check_allowed(&mut self, target: isize) -> Result<(), PlatformError> {
+        let allowed = autoreleasepool(|_| {
+            let bundle = i32::try_from(target)
+                .ok()
+                .and_then(NSRunningApplication::runningApplicationWithProcessIdentifier)
+                .and_then(|program| program.bundleIdentifier());
+            allowed_for(bundle.as_deref())
+        });
+        allowed.then_some(()).ok_or_else(|| {
+            PlatformError::permission_needed("macOS does not allow Aegis to type into this program")
+        })
     }
 
     fn send(&mut self, keys: &[Key]) -> Result<(), PlatformError> {
@@ -263,6 +294,14 @@ mod tests {
         let error =
             type_into(&mut RealSystem, Some(isize::from(i16::MAX) * 1000), "x").unwrap_err();
         assert_eq!(error.kind, PlatformErrorKind::NoTarget);
+    }
+
+    #[test]
+    fn the_permission_is_asked_for_one_program_or_for_all() {
+        // what the answer is depends on the Mac; being allowed everywhere covers each program
+        let everywhere = allowed_for(None);
+        let one = allowed_for(Some(&NSString::from_str("com.apple.TextEdit")));
+        assert!(one || !everywhere);
     }
 
     #[test]

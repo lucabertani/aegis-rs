@@ -99,6 +99,7 @@ pub(super) fn sync(ui: &WindowUi, inner: &Inner, state: &Snapshot, dirty: Dirty)
         let (themes, languages) = choice_names(&state.catalog);
         ss.set_themes(strings(&themes));
         ss.set_languages(strings(&languages));
+        ss.set_minimize_choice(settings::minimize_choice(System::CURRENT));
     }
     match state.settings.as_deref() {
         Some(window) => {

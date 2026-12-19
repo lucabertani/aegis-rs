@@ -80,6 +80,8 @@ export global SettingsState {
     in-out property <bool> start-minimized: false;
     in-out property <bool> close-minimizes: false;
     in-out property <bool> minimize-to-tray: false;
+    // false on macOS, where a minimized window always leaves the Dock: there is nothing to choose
+    in property <bool> minimize-choice: true;
     in-out property <bool> save-automatically: false;
     in-out property <bool> key-custody: false;
     in-out property <bool> hello-unlock: false;
@@ -285,7 +287,7 @@ export component SettingsScreen inherits Rectangle {
                             }
                         }
                     }
-                    Switch {
+                    if SettingsState.minimize-choice: Switch {
                         text: SettingsState.t.minimize-to-tray;
                         checked <=> SettingsState.minimize-to-tray;
                         toggled(on) => {

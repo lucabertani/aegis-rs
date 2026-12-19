@@ -126,11 +126,12 @@ pub fn warn_if_temporary_copy(exe: &std::path::Path, relay: &EventRelay) {
 }
 
 /// The user asked something of the whole program from outside its windows (macOS: the Dock, the
-/// Finder, `⌘Q`): the same events as the second launch and the tray's "quit".
+/// Finder, `⌘Q`, the yellow button): the same events as the second launch and the tray's "quit".
 pub fn application_event(request: ApplicationRequest) -> Event {
     match request {
         ApplicationRequest::ShowWindow => Event::ShowMainWindow,
         ApplicationRequest::Quit => Event::QuitRequested,
+        ApplicationRequest::Minimize => Event::HideToTray,
     }
 }
 
@@ -271,6 +272,11 @@ mod tests {
         assert!(matches!(
             application_event(ApplicationRequest::Quit),
             Event::QuitRequested
+        ));
+        // whatever the settings: on macOS a minimized window is never in the Dock (M2.13)
+        assert!(matches!(
+            application_event(ApplicationRequest::Minimize),
+            Event::HideToTray
         ));
     }
 

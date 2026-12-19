@@ -32,9 +32,38 @@ pub(crate) fn physical_modifiers(
     }
 }
 
+/// Whether the key minimizes the window: `⌘M` on macOS, where the menu made by Slint does not have
+/// it. `bare` is the character written on the key, `held` the physical keys. On Windows it is the
+/// system that minimizes.
+pub(crate) fn minimizes(system: System, bare: Option<char>, held: Modifiers) -> bool {
+    let command = Modifiers {
+        logo: true,
+        ..Modifiers::default()
+    };
+    system == System::MacOs && held == command && bare.is_some_and(|key| matches!(key, 'm' | 'M'))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_command_m_minimizes_and_only_on_macos() {
+        let command = Modifiers {
+            logo: true,
+            ..Modifiers::default()
+        };
+        assert!(minimizes(System::MacOs, Some('m'), command));
+        assert!(!minimizes(System::Windows, Some('m'), command));
+        assert!(!minimizes(System::MacOs, Some('n'), command));
+        assert!(!minimizes(System::MacOs, None, command));
+        assert!(!minimizes(System::MacOs, Some('m'), Modifiers::default()));
+        let with_option = Modifiers {
+            alt: true,
+            ..command
+        };
+        assert!(!minimizes(System::MacOs, Some('m'), with_option));
+    }
 
     #[test]
     fn each_flag_of_slint_is_one_physical_key() {

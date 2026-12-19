@@ -73,7 +73,7 @@ impl Drop for PopupWindow {
     fn drop(&mut self) {
         self.alive.set(false);
         self.keyboard.give_back(&self.ui);
-        let _ = self.ui.hide();
+        super::put_away(&self.ui);
     }
 }
 
@@ -534,7 +534,54 @@ fn connect(
 mod tests {
     use std::time::Duration;
 
+    use slint::platform::software_renderer::{MinimalSoftwareWindow, RepaintBufferType};
+    use slint::platform::{Key, Platform, WindowAdapter, WindowEvent as SlintEvent};
+
     use super::*;
+
+    /// Windows in memory, one for each component: nothing is shown and no key is really pressed.
+    struct InMemory;
+
+    impl Platform for InMemory {
+        fn create_window_adapter(&self) -> Result<Rc<dyn WindowAdapter>, slint::PlatformError> {
+            Ok(MinimalSoftwareWindow::new(RepaintBufferType::ReusedBuffer))
+        }
+    }
+
+    fn opened_popup() -> QuickPopup {
+        let ui = QuickPopup::new().expect("popup");
+        ui.show().expect("shown");
+        ui.window()
+            .dispatch_event(SlintEvent::WindowActiveChanged(true));
+        ui.invoke_focus_search();
+        ui
+    }
+
+    fn press(ui: &QuickPopup, text: impl Into<slint::SharedString>) {
+        ui.window()
+            .dispatch_event(SlintEvent::KeyPressed { text: text.into() });
+    }
+
+    /// Found on macOS on 2026-12-19: after the first `⌘1` the search box of every later popup
+    /// ignored the text, and `⌘2` typed the password of the first entry of the whole list.
+    #[test]
+    fn a_popup_closed_with_the_modifier_held_leaves_the_next_one_able_to_take_text() {
+        // each test has a thread, and Slint has one platform for each thread
+        slint::platform::set_platform(Box::new(InMemory)).expect("first in this thread");
+        let first = opened_popup();
+        press(&first, "a");
+        assert_eq!(first.get_query(), "a");
+        // Slint's Control is the main modifier: Command on macOS. It goes up after the popup has
+        // closed, in another program, so its release is never seen.
+        press(&first, Key::Control);
+        super::super::put_away(&first);
+        drop(first);
+
+        let second = opened_popup();
+        press(&second, "p");
+        press(&second, "r");
+        assert_eq!(second.get_query(), "pr");
+    }
 
     #[test]
     fn native_retry_delay_retries_immediately_once_then_every_10ms_until_budget() {

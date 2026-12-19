@@ -28,7 +28,7 @@ pub(crate) struct PasskeyWindow {
 impl Drop for PasskeyWindow {
     fn drop(&mut self) {
         self.keyboard.give_back(&self.ui);
-        let _ = self.ui.hide();
+        super::put_away(&self.ui);
     }
 }
 

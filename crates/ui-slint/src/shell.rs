@@ -17,9 +17,9 @@ use std::time::{Duration, Instant};
 
 use aegis_ui_api::{
     Action, ActionSink, AppAction, AttachmentId, Catalog, CustomIconId, EditorTarget, EntryEditor,
-    EntryId, FieldId, Frontend, IconTable, MainAction, RowView, Snapshot, Surface, System, TextKey,
-    TotpOwner, UiUpdate, UnlockScreen, UpdateSink, UrlId, VersionId, WindowGeometry,
-    WindowPosition,
+    EntryId, FieldId, Frontend, IconTable, MainAction, Modifiers, RowView, Snapshot, Surface,
+    System, TextKey, TotpOwner, UiUpdate, UnlockScreen, UpdateSink, UrlId, VersionId,
+    WindowGeometry, WindowPosition,
 };
 use slint::winit_030::winit::dpi::{LogicalPosition, LogicalSize, PhysicalPosition, Position};
 use slint::winit_030::winit::event::WindowEvent;
@@ -35,6 +35,7 @@ use crate::WindowIcon;
 use crate::dbsettings;
 use crate::editor::{self, EditBox, Event as EditorEvent, RowState};
 use crate::icons;
+use crate::keys::minimizes;
 use crate::model::{Core, Dirty, Outcome, View};
 use crate::nav::{self, Command, Effect, NameFor};
 use crate::placement::{self, Area, Placement, Seen};
@@ -784,7 +785,7 @@ impl SlintFrontend {
         self.shared.window.store(0, Ordering::Release);
         if let Some(window) = self.window.take() {
             window.size.flush();
-            let _ = window.ui.hide();
+            put_away(&window.ui);
         }
         self.release_images_if_idle();
     }
@@ -2909,6 +2910,18 @@ fn show_in(ui: &WindowUi, view: &View) {
     ui.set_window_title(view.title.as_str().into());
 }
 
+/// Hides a window that is about to be dropped, and first tells Slint that it is no longer active.
+///
+/// Slint keeps which modifiers are held in one place for all the windows, and forgets them when a
+/// window stops being active. A window dropped at once never gets that far: the `⌘` of the `⌘1`
+/// that closed the popup would stay held for good, and every later text box would take what is
+/// typed for a shortcut and ignore it.
+fn put_away<C: ComponentHandle>(ui: &C) {
+    ui.window()
+        .dispatch_event(slint::platform::WindowEvent::WindowActiveChanged(false));
+    let _ = ui.hide();
+}
+
 fn raise(ui: &WindowUi) {
     let _ = ui.show();
     ui.window().with_winit_window(|window| {
@@ -3074,11 +3087,28 @@ fn watch_window_events(ui: &WindowUi, inner: &Rc<Inner>, size: &Rc<SizeWatch>) {
     let inner = Rc::clone(inner);
     let watch = Rc::clone(size);
     let signals = RefCell::new(Signals::default());
+    let modifiers = Cell::new(Modifiers::default());
     let weak = ui.as_weak();
     ui.window().on_winit_window_event(move |window, event| {
+        if let WindowEvent::ModifiersChanged(held) = event {
+            // physical keys on every system (see `keys.rs`)
+            let held = held.state();
+            modifiers.set(Modifiers {
+                ctrl: held.control_key(),
+                alt: held.alt_key(),
+                shift: held.shift_key(),
+                logo: held.super_key(),
+            });
+        }
         // before Slint hands the same key to the markup
         if let WindowEvent::KeyboardInput { event: key, .. } = event {
-            inner.bare_key.set(bare_key(key));
+            let bare = bare_key(key);
+            inner.bare_key.set(bare);
+            if key.state.is_pressed() && minimizes(System::CURRENT, bare, modifiers.get()) {
+                // the same path as the yellow button
+                window.with_winit_window(|window| window.set_minimized(true));
+                return EventResult::PreventDefault;
+            }
         }
         let action = match event {
             WindowEvent::Resized(size) => {

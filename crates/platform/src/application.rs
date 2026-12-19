@@ -1,5 +1,6 @@
 //! What the user asks of the whole program from outside its windows. On macOS that is the Dock,
-//! the Finder and the menu of the application (`⌘Q`): `os::ApplicationEvents` listens to them.
+//! the Finder, the menu of the application (`⌘Q`) and the yellow button: `os::ApplicationEvents`
+//! listens to them.
 //! On Windows the tray and a second launch do the same jobs, so there is nothing to listen to
 //! ([`NoApplicationEvents`]).
 
@@ -14,6 +15,10 @@ pub enum ApplicationRequest {
     /// or of the Dock. The system is told no, and the app quits by itself, after asking about
     /// unsaved changes. Not sent when the session ends (log out, restart, shut down).
     Quit,
+    /// Put the main window away: the yellow button, `⌘M`, a double click on the title bar. It does
+    /// not go in the Dock: Aegis leaves it, and only its icon in the menu bar is left (M2.13 of
+    /// `PLAN-MACOS.md`).
+    Minimize,
 }
 
 /// Receives each [`ApplicationRequest`]. Called on the main thread, inside the event loop of the

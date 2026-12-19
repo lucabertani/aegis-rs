@@ -107,6 +107,15 @@ pub(crate) fn language_index(language: Language) -> i32 {
         .unwrap_or(0)
 }
 
+/// Whether the settings offer "minimize to the tray". Not on macOS: there a minimized window is
+/// never in the Dock, only in the menu bar (M2.13 of `PLAN-MACOS.md`).
+pub(crate) fn minimize_choice(system: System) -> bool {
+    match system {
+        System::Windows => true,
+        System::MacOs => false,
+    }
+}
+
 /// The window of the state, as the markup draws it.
 pub(crate) fn settings_view(window: &SettingsWindow) -> SettingsView {
     let values = &window.values;
@@ -556,6 +565,12 @@ mod tests {
         ));
         assert!(number_changed(0, -1).is_none());
         assert!(number_changed(2, 5).is_none());
+    }
+
+    #[test]
+    fn minimizing_to_the_tray_is_a_choice_only_on_windows() {
+        assert!(minimize_choice(System::Windows));
+        assert!(!minimize_choice(System::MacOs));
     }
 
     #[test]

@@ -6,15 +6,19 @@
 //! nothing. Once the event loop runs, the two answers are added to the class of that delegate
 //! with the Objective-C runtime; if a later winit has its own, it keeps them (`class_addMethod`
 //! adds nothing over a method that is there).
+//!
+//! A window being minimized is told to nobody in time: it goes in the Dock, and winit says only
+//! that it is not in sight. So `-[NSWindow miniaturize:]`, where the yellow button, `⌘M` and the
+//! double click on the title bar all arrive, asks the app first (M2.13).
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
 
 use objc2::ffi::{NSUInteger, class_addMethod};
 use objc2::rc::Retained;
 use objc2::runtime::{AnyClass, AnyObject, Bool, Imp, Sel};
-use objc2::{MainThreadMarker, msg_send, sel};
-use objc2_app_kit::{NSApplication, NSApplicationTerminateReply};
+use objc2::{ClassType, MainThreadMarker, msg_send, sel};
+use objc2_app_kit::{NSApplication, NSApplicationTerminateReply, NSWindow};
 use objc2_foundation::{NSAppleEventDescriptor, NSAppleEventManager};
 
 use super::mainthread::on_main_thread;
@@ -27,7 +31,7 @@ fn handler() -> MutexGuard<'static, Option<ApplicationHandler>> {
     HANDLER.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// The requests of the Dock, the Finder and `⌘Q`, for as long as it lives. One at a time: a second
+/// The requests of the Dock, the Finder, `⌘Q` and the yellow button, for as long as it lives. One at a time: a second
 /// one takes the requests from the first.
 #[derive(Debug)]
 pub struct MacApplicationEvents(());
@@ -43,7 +47,8 @@ impl MacApplicationEvents {
 }
 
 impl Drop for MacApplicationEvents {
-    /// From here the requests are not taken: `⌘Q` quits as AppKit does by itself.
+    /// From here the requests are not taken: `⌘Q` quits and the yellow button minimizes as AppKit
+    /// does by itself.
     fn drop(&mut self) {
         *handler() = None;
     }
@@ -85,6 +90,30 @@ fn install(main_thread: MainThreadMarker) {
     }
     // AppKit may note at `setDelegate:` which answers the delegate has: it is given again
     app.setDelegate(Some(&delegate));
+    install_miniaturize();
+}
+
+/// What `-[NSWindow miniaturize:]` did before [`install_miniaturize`].
+static MINIATURIZE_OF_APPKIT: OnceLock<Imp> = OnceLock::new();
+
+/// Puts [`miniaturize`] in the place of the method of `NSWindow`, once for the process. It is done
+/// on `NSWindow` because the class winit makes for its windows exists only from the first window,
+/// and Aegis may start without one.
+fn install_miniaturize() {
+    let Some(method) = NSWindow::class().instance_method(sel!(miniaturize:)) else {
+        return;
+    };
+    MINIATURIZE_OF_APPKIT.get_or_init(|| {
+        let ours: extern "C" fn(*mut AnyObject, Sel, *mut AnyObject) = miniaturize;
+        // SAFETY: the function has the arguments and the result of `miniaturize:`, and the runtime
+        // calls it only as that method.
+        unsafe {
+            method.set_implementation(std::mem::transmute::<
+                extern "C" fn(*mut AnyObject, Sel, *mut AnyObject),
+                Imp,
+            >(ours))
+        }
+    });
 }
 
 /// Adds `imp` as `selector` to `class`, unless the class has it already.
@@ -141,6 +170,23 @@ extern "C" fn should_reopen(
 ) -> Bool {
     ask(ApplicationRequest::ShowWindow);
     Bool::YES
+}
+
+/// `-[NSWindow miniaturize:]`. The app puts the window away by itself, out of the Dock; when nobody
+/// listens AppKit does what it always did. Only the main window can be minimized.
+extern "C" fn miniaturize(window: *mut AnyObject, selector: Sel, sender: *mut AnyObject) {
+    if ask(ApplicationRequest::Minimize) {
+        return;
+    }
+    if let Some(appkit) = MINIATURIZE_OF_APPKIT.get() {
+        // SAFETY: it is the method of AppKit this function took the place of, called with what
+        // AppKit gave for it.
+        unsafe {
+            std::mem::transmute::<Imp, extern "C" fn(*mut AnyObject, Sel, *mut AnyObject)>(*appkit)(
+                window, selector, sender,
+            );
+        }
+    }
 }
 
 /// A four-character code of the Apple Events.
@@ -214,7 +260,11 @@ mod tests {
             Bool::YES
         );
         assert_eq!(receiver.try_recv(), Ok(ApplicationRequest::ShowWindow));
+        miniaturize(nothing, sel!(miniaturize:), nothing);
+        assert_eq!(receiver.try_recv(), Ok(ApplicationRequest::Minimize));
         drop(events);
+        // with nobody listening it is AppKit's own, which is not replaced in this test
+        miniaturize(nothing, sel!(miniaturize:), nothing);
         assert_eq!(
             should_terminate(nothing, sel!(applicationShouldTerminate:), nothing),
             NSApplicationTerminateReply::TerminateNow.0
