@@ -3,16 +3,18 @@
 // temporary add-on with the BiDi command `webExtension.install` (nothing is installed in a real profile).
 // Nothing here touches the Windows registry.
 
-import { spawn, spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { inflateSync } from "node:zlib";
 
-import { browserVersion, sleep } from "./lib.mjs";
+import { browserVersion, isMac, killTree, OWN_GROUP, sleep } from "./lib.mjs";
 
-const FIREFOX = ["C:\\Program Files\\Mozilla Firefox\\firefox.exe", "C:\\Program Files (x86)\\Mozilla Firefox\\firefox.exe"];
+const FIREFOX = isMac
+  ? ["/Applications/Firefox.app/Contents/MacOS/firefox"]
+  : ["C:\\Program Files\\Mozilla Firefox\\firefox.exe", "C:\\Program Files (x86)\\Mozilla Firefox\\firefox.exe"];
 
 export function findFirefox() {
   return FIREFOX.find((p) => existsSync(p)) ?? null;
@@ -89,7 +91,7 @@ export async function launchFirefox({ headless = true, width = 1000, height = 70
   const profile = await mkdtemp(join(tmpdir(), "aegis-firefox-"));
   await writeFile(join(profile, "user.js"), Object.entries(PREFS).map(([k, v]) => `user_pref(${JSON.stringify(k)}, ${JSON.stringify(v)});`).join("\n") + "\n");
   const args = ["--no-remote", "--new-instance", "--profile", profile, "--remote-debugging-port", "0", `--width=${width}`, `--height=${height}`, ...(headless ? ["--headless"] : []), "about:blank"];
-  const child = spawn(exe, args, { stdio: ["ignore", "ignore", "pipe"] });
+  const child = spawn(exe, args, { stdio: ["ignore", "ignore", "pipe"], ...OWN_GROUP });
   const url = await new Promise((res, rej) => {
     let buf = "";
     const t = setTimeout(() => rej(new Error("firefox did not open the BiDi port")), 30000);
@@ -112,7 +114,7 @@ export async function launchFirefox({ headless = true, width = 1000, height = 70
     try {
       bidi.close();
     } catch {}
-    spawnSync("taskkill", ["/PID", String(child.pid), "/T", "/F"], { stdio: "ignore" });
+    killTree(child);
     for (let i = 0; i < 20; i++) {
       try {
         await rm(profile, { recursive: true, force: true });

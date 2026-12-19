@@ -9,7 +9,6 @@
 //! entry saved from the browser went to). Reads a COPY of the file (the app may have it open):
 //! never a real database.
 
-#[cfg(windows)]
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     use aegis_core::passkey::base64url_encode;
     use aegis_core::vault::{Credentials, VaultFile};
@@ -51,9 +50,4 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         );
     }
     Ok(())
-}
-
-#[cfg(not(windows))]
-fn main() {
-    eprintln!("this example needs Windows");
 }

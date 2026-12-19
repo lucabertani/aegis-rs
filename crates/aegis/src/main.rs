@@ -141,7 +141,8 @@ fn run() -> Result<u8, Failure> {
 
     let ui = ui::Ui::new().map_err(Failure::gui)?;
     let owner = ui.owner_window();
-    let platform = services::build(&relay, settings_dir, &owner).map_err(Failure::service)?;
+    let platform = services::build(&relay, settings_dir, explicit_data_dir.as_deref(), &owner)
+        .map_err(Failure::service)?;
     // kept until the end: dropping it stops the notifications
     let session = services::session_events(&relay);
     // kept until the end too: from then on `⌘Q` quits as the system does by itself
@@ -149,13 +150,17 @@ fn run() -> Result<u8, Failure> {
     // the GUI falls back on older icon fonts: the user is told that some icons may be missing
     relay::warn_if_icon_font_missing(os::icon_font_installed(), &relay);
 
-    let runner = Runner::start_with_browser(AppConfig::default(), platform, ui.updates(), browser);
+    let updates = ui.updates();
+    // TEST ONLY (feature off by default): the end-to-end check sees which dialog is open
+    #[cfg(feature = "e2e-answer")]
+    let (updates, dialogs) = e2e_answer::watch(updates);
+    let runner = Runner::start_with_browser(AppConfig::default(), platform, updates, browser);
     let events = runner.events();
     relay.connect(move |event| events.send(event));
     let actions = runner.actions();
-    // TEST ONLY (feature off by default): the end-to-end check answers the passkey window
+    // TEST ONLY (feature off by default): the end-to-end check answers the windows of the app
     #[cfg(feature = "e2e-answer")]
-    e2e_answer::start(actions.clone());
+    e2e_answer::start(actions.clone(), dialogs);
 
     // When the app quits its thread ends: it drops the services (the tray icon is removed, the
     // hotkey and session threads are joined) and only then does the GUI loop end.

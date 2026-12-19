@@ -2,7 +2,8 @@
 //! the user what it did.
 //!
 //! Removed: the native messaging registrations of Firefox, Chrome and Edge, the manifests (and
-//! their folder when it is empty) and the entry that starts the program with the system. Never
+//! their folder when it is empty), the entry that starts the program with the system and, on macOS,
+//! the key of the custody in the Keychain (the custody file is useless from then on). Never
 //! removed: the databases, and the data folder (`%APPDATA%\Aegis` on Windows,
 //! `~/Library/Application Support/Aegis` on macOS: settings and key custody file);
 //! the message says where it is, so that the user can delete it by hand.
@@ -29,12 +30,16 @@ pub struct Report {
     pub browsers: Vec<(NativeHostBrowser, BrowserOutcome)>,
     /// Whether the entry that starts the program with the system is gone.
     pub autostart: Result<(), PlatformError>,
+    /// Whether the key of the custody is out of the Keychain; `None` where there is no such key
+    /// (Windows) and in a trial run with `--native-host-root`, which keeps away from the Keychain.
+    pub custody_key: Option<Result<(), PlatformError>>,
 }
 
 impl Report {
     /// Whether everything that was asked is done.
     pub fn is_complete(&self) -> bool {
         self.autostart.is_ok()
+            && !matches!(self.custody_key, Some(Err(_)))
             && !self
                 .browsers
                 .iter()
@@ -44,12 +49,14 @@ impl Report {
 
 /// Removes the registrations in `registry`, the manifests of `setup` and the autostart entry.
 /// A step that fails does not stop the others. Nothing outside the manifests and the entries is
-/// touched: the manifest folder goes only when nothing else is in it.
+/// touched: the manifest folder goes only when nothing else is in it. `forget_key` takes the key of
+/// the custody away, when there is one to take away.
 pub fn remove(
     setup: &NativeHostSetup,
     data_dir: &Path,
     registry: &mut dyn NativeHostRegistry,
     autostart: &mut dyn Autostart,
+    forget_key: Option<&dyn Fn() -> Result<(), PlatformError>>,
 ) -> Report {
     let report = setup.unregister(registry);
     // fails, and is meant to, when the folder holds something else
@@ -59,6 +66,7 @@ pub fn remove(
         exe: setup.host_exe.clone(),
         browsers: report.browsers,
         autostart: autostart.disable(),
+        custody_key: forget_key.map(|forget| forget()),
     }
 }
 
@@ -102,7 +110,19 @@ pub fn message(report: &Report, language: Language, system: System) -> (String, 
         (System::MacOs, true) => "Apri al login",
         (System::MacOs, false) => "Open at login",
     };
-    text.push_str(&format!("- {start}: {autostart}\n\n"));
+    text.push_str(&format!("- {start}: {autostart}\n"));
+    match (&report.custody_key, it) {
+        (None, _) => {}
+        (Some(Ok(())), true) => text.push_str("- Chiave nel Portachiavi: rimossa\n"),
+        (Some(Ok(())), false) => text.push_str("- Key in the Keychain: removed\n"),
+        (Some(Err(error)), true) => {
+            text.push_str(&format!("- Chiave nel Portachiavi: non rimossa: {error}\n"));
+        }
+        (Some(Err(error)), false) => {
+            text.push_str(&format!("- Key in the Keychain: not removed: {error}\n"));
+        }
+    }
+    text.push('\n');
     let (data, exe) = (report.data_dir.display(), report.exe.display());
     if it {
         text.push_str(&format!(
@@ -145,7 +165,11 @@ pub fn run(options: &crate::args::Options, data_dir: &Path) -> u8 {
         Some(root) => os::Autostart::under_root(root, exe),
         None => os::Autostart::for_program(exe),
     };
-    let report = remove(&setup, data_dir, &mut registry, &mut autostart);
+    // with `--data-dir` the key is the one of that folder: the user's own stays
+    let forget = || os::forget_custody_key(options.data_dir.as_deref());
+    let forget_key = (cfg!(target_os = "macos") && root.is_none())
+        .then_some(&forget as &dyn Fn() -> Result<(), PlatformError>);
+    let report = remove(&setup, data_dir, &mut registry, &mut autostart, forget_key);
     let (title, text) = message(&report, language, System::CURRENT);
     eprintln!("{title}\n{text}");
     if !options.quiet {
@@ -215,7 +239,7 @@ mod tests {
         let (data_dir, setup, mut registry) = registered("all");
         let mut autostart = FakeAutostart::default();
         autostart.enable().unwrap();
-        let report = remove(&setup, &data_dir, &mut registry, &mut autostart);
+        let report = remove(&setup, &data_dir, &mut registry, &mut autostart, None);
         assert!(report.is_complete(), "{report:?}");
         assert!(registry.is_empty());
         assert!(!*autostart.enabled.lock().unwrap());
@@ -237,8 +261,8 @@ mod tests {
     fn a_second_removal_has_nothing_to_do_and_is_not_an_error() {
         let (data_dir, setup, mut registry) = registered("twice");
         let mut autostart = FakeAutostart::default();
-        remove(&setup, &data_dir, &mut registry, &mut autostart);
-        let again = remove(&setup, &data_dir, &mut registry, &mut autostart);
+        remove(&setup, &data_dir, &mut registry, &mut autostart, None);
+        let again = remove(&setup, &data_dir, &mut registry, &mut autostart, None);
         assert!(again.is_complete());
         for (_, outcome) in &again.browsers {
             assert_eq!(outcome, &BrowserOutcome::Unchanged);
@@ -256,6 +280,7 @@ mod tests {
             &data_dir,
             &mut registry,
             &mut FakeAutostart::default(),
+            None,
         );
         assert!(report.is_complete());
         assert!(registry.is_empty());
@@ -270,7 +295,7 @@ mod tests {
             fail: true,
             ..FakeAutostart::default()
         };
-        let report = remove(&setup, &data_dir, &mut registry, &mut autostart);
+        let report = remove(&setup, &data_dir, &mut registry, &mut autostart, None);
         assert!(!report.is_complete());
         assert!(registry.is_empty(), "the browsers were done anyway");
         let (title, text) = message(&report, Language::English, System::Windows);
@@ -290,6 +315,7 @@ mod tests {
             &data_dir,
             &mut registry,
             &mut FakeAutostart::default(),
+            None,
         );
         for (language, title, removed, kept) in [
             (
@@ -326,6 +352,7 @@ mod tests {
             exe: PathBuf::from("aegis"),
             browsers: Vec::new(),
             autostart: Ok(()),
+            custody_key: None,
         };
         for (system, language, start) in [
             (
@@ -349,5 +376,28 @@ mod tests {
             assert!(text.contains(start), "{text}");
             assert_eq!(text.contains("Windows"), system == System::Windows);
         }
+    }
+    #[test]
+    fn the_key_in_the_keychain_is_taken_away_and_said_only_when_there_is_one() {
+        let (data_dir, setup, mut registry) = registered("key");
+        let mut autostart = FakeAutostart::default();
+        let mut text_of = |forget: Option<&dyn Fn() -> Result<(), PlatformError>>| {
+            let report = remove(&setup, &data_dir, &mut registry, &mut autostart, forget);
+            let (_, text) = message(&report, Language::English, System::MacOs);
+            (report.is_complete(), text)
+        };
+        let (complete, text) = text_of(None);
+        assert!(complete && !text.contains("Keychain"), "{text}");
+        let (complete, text) = text_of(Some(&|| Ok(())));
+        assert!(
+            complete && text.contains("Key in the Keychain: removed"),
+            "{text}"
+        );
+        let (complete, text) = text_of(Some(&|| Err(PlatformError::failed("refused"))));
+        assert!(
+            !complete && text.contains("not removed") && text.contains("refused"),
+            "{text}"
+        );
+        let _ = std::fs::remove_dir_all(&data_dir);
     }
 }

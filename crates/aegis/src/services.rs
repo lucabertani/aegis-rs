@@ -3,7 +3,7 @@
 //! Each service gets a handler that hands its event to the [`EventRelay`] and returns: the work
 //! is the app's, on its own thread.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use aegis_app::runner::PlatformServices;
 use aegis_app::{StdFiles, StdSettingsStore};
@@ -26,7 +26,8 @@ impl OwnedDialogs for os::FilePicker {
 /// Builds every service the app needs. The tray and the autostart are required: without them
 /// the program cannot be restored from the tray or aligned with the system, so their failure is
 /// an error. The global shortcut is not (D68/215): without it the program runs and the app is
-/// told it is unavailable.
+/// told it is unavailable. `explicit_data_dir` is the folder of `--data-dir`, when given: on macOS
+/// such an Aegis has a custody key of its own.
 ///
 /// # Errors
 ///
@@ -34,6 +35,7 @@ impl OwnedDialogs for os::FilePicker {
 pub fn build(
     relay: &EventRelay,
     settings_dir: PathBuf,
+    explicit_data_dir: Option<&Path>,
     owner: &OwnerWindow,
 ) -> Result<PlatformServices, PlatformError> {
     let tray_relay = relay.clone();
@@ -73,7 +75,7 @@ pub fn build(
         tray: Box::new(tray),
         autostart: Box::new(autostart),
         hotkey,
-        protector: Box::new(os::KeyProtector::new()),
+        protector: Box::new(os::key_protector(explicit_data_dir)),
         verifier: Box::new(OwnedVerifier::new(verifier, owner.clone())),
         memory: Box::new(os::MemoryProtector::new()),
     })

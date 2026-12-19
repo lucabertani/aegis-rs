@@ -24,9 +24,10 @@ pub use crate::mac::{
     ForegroundMemory, InstanceClaim, MacAllocator as Allocator,
     MacApplicationEvents as ApplicationEvents, MacBrowserLink as BrowserLink,
     MacClipboard as Clipboard, MacFilePicker as FilePicker, MacHotkey as GlobalHotkey,
-    MacLocalTimeZone as LocalTimeZone, MacMemoryProtector as MemoryProtector,
-    MacSessionEvents as SessionEvents, MacSystemLocale as SystemLocale, MacTray as Tray,
-    MacUrlOpener as UrlOpener, MacUserVerifier as UserVerifier, SingleInstance, show_error_box,
+    MacKeyProtector as KeyProtector, MacLocalTimeZone as LocalTimeZone,
+    MacMemoryProtector as MemoryProtector, MacSessionEvents as SessionEvents,
+    MacSystemLocale as SystemLocale, MacTray as Tray, MacUrlOpener as UrlOpener,
+    MacUserVerifier as UserVerifier, SingleInstance, forget_custody_key, show_error_box,
     show_info_box,
 };
 
@@ -39,13 +40,33 @@ pub use std::alloc::System as Allocator;
 #[cfg(not(target_os = "macos"))]
 pub use crate::application::NoApplicationEvents as ApplicationEvents;
 
+/// The key custody's protection for the Aegis started with the data folder `folder` (`None`: the
+/// default one). Only macOS keeps a key per folder; DPAPI uses the one of the user.
+#[cfg(target_os = "macos")]
+pub fn key_protector(folder: Option<&std::path::Path>) -> KeyProtector {
+    KeyProtector::for_folder(folder)
+}
+
+/// The key custody's protection: the same whatever the data folder.
+#[cfg(not(target_os = "macos"))]
+pub fn key_protector(_folder: Option<&std::path::Path>) -> KeyProtector {
+    KeyProtector::new()
+}
+
+/// The key of the custody in the Keychain: elsewhere the system keeps no item of Aegis, so there is
+/// nothing to take away.
+#[cfg(not(target_os = "macos"))]
+pub fn forget_custody_key(_folder: Option<&std::path::Path>) -> Result<(), crate::PlatformError> {
+    Ok(())
+}
+
 #[cfg(not(windows))]
 pub use crate::portable::{
-    AutoType, Autostart, KeyProtector, NativeHostRegistry, SettingsDirectory, icon_font_installed,
+    AutoType, Autostart, NativeHostRegistry, SettingsDirectory, icon_font_installed,
 };
 #[cfg(not(any(windows, target_os = "macos")))]
 pub use crate::portable::{
     BrowserLink, Clipboard, FilePicker, ForegroundMemory, GlobalHotkey, InstanceClaim,
-    LocalTimeZone, MemoryProtector, SessionEvents, SingleInstance, SystemLocale, Tray, UrlOpener,
-    UserVerifier, show_error_box, show_info_box,
+    KeyProtector, LocalTimeZone, MemoryProtector, SessionEvents, SingleInstance, SystemLocale,
+    Tray, UrlOpener, UserVerifier, show_error_box, show_info_box,
 };

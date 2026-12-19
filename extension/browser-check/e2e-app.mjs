@@ -28,30 +28,44 @@
 // "E2E Chosen"; point 13 saves a login and creates a passkey into a group chosen in the bar / in the window ("group N" in
 // the answer file) and checks in the FILE which group each entry went to.
 //
-// Nothing here touches %APPDATA%\Aegis, a real database, the registry or a real profile.
+// On macOS (M3.4 of PLAN-MACOS.md) the same, with these differences:
+//   - the bridge has HOME = the temporary folder, where it finds the socket as it finds the user's one under the real
+//     home. The browser keeps the real HOME (without its Keychain macOS stops the browser with a dialog), so the
+//     manifest of the native host, which is the one the normal build writes (--register-native-host with a root of its
+//     own), names a script of two lines that sets HOME and becomes the program. It is put into the throw-away profile;
+//   - nothing can be prepared with the app's key, which is in the Keychain and only the app may read: the app is
+//     unlocked once ("unlock" in the answer file) and the browser is approved in the app's own dialog, which must show
+//     the code the extension shows ("approve <code>"): point 0. After a restart the app starts unlocked by itself.
+//     The item of the Keychain is one of its own (the data folder is in its name), taken away at the end.
+//
+// Nothing here touches %APPDATA%\Aegis, ~/Library/Application Support/Aegis, a real database, the registry or a real
+// profile.
 
 import { spawn, spawnSync } from "node:child_process";
+import { createHmac } from "node:crypto";
 import { copyFileSync, appendFileSync, mkdtempSync, readFileSync, renameSync, rmSync, existsSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
-import { extensionRoot, findBrowser, launch, serve, sleep } from "./lib.mjs";
+import { extensionRoot, findBrowser, isMac, killTree, launch, OWN_GROUP, serve, sleep } from "./lib.mjs";
 import { ensureExtension, EXT_ID, Page } from "./page.mjs";
 
 const repo = resolve(extensionRoot, "..");
 const target = join(repo, "target", "release");
-const APP = join(target, "aegis.exe"); // the normal build: never used as the app under test
+const EXE = isMac ? "" : ".exe";
+const APP = join(target, "aegis" + EXE); // the normal build: never used as the app under test
 // the app under test: the same program with the cargo feature `e2e-answer`, in a folder of its own
 const E2E_TARGET = join(repo, "target", "e2e-answer");
-const APP_E2E = join(E2E_TARGET, "release", "aegis.exe");
-const COUNT = join(target, "examples", "passkey_count.exe");
+const APP_E2E = join(E2E_TARGET, "release", "aegis" + EXE);
+const COUNT = join(target, "examples", "passkey_count" + EXE);
 const ANSWER_MARKER = "AEGIS_E2E_" + "ANSWER_FILE";
-const SEED = join(target, "examples", "custody_seed.exe");
-const CLIENT = join(target, "examples", "browser_client.exe");
+const SEED = join(target, "examples", "custody_seed" + EXE);
+const CLIENT = join(target, "examples", "browser_client" + EXE);
 const DB = join(repo, "testdata", "small-argon2id.kdbx");
 const DB_PASSWORD = "spike-test-pw-1"; // public, see testdata/README.md
 const LOGIN_USER = "e2e-user";
 const LOGIN_PASSWORD = "E2e-Login-Pass-42";
+const LOGIN_TOTP = "JBSWY3DPEHPK3PXP"; // the example secret of the authenticator apps
 
 const log = (...a) => console.log(...a);
 
@@ -87,6 +101,7 @@ class App {
     this.child = spawn(APP_E2E, ["--data-dir", this.dir, "--browser-pipe", this.pipeName], {
       stdio: "ignore",
       windowsHide: true,
+      ...OWN_GROUP,
       env: { ...process.env, AEGIS_E2E_ANSWER_FILE: join(this.dir, "..", "answer.txt") },
     });
     this.child.on("exit", () => (this.child = null));
@@ -95,7 +110,7 @@ class App {
     return this.child !== null && this.child.exitCode === null;
   }
   async stop() {
-    if (this.child?.pid) spawnSync("taskkill", ["/PID", String(this.child.pid), "/T", "/F"], { stdio: "ignore" });
+    killTree(this.child);
     for (let i = 0; i < 30 && this.running; i++) await sleep(100);
     this.child = null;
   }
@@ -107,7 +122,7 @@ function run(exe, args) {
   return r.stdout;
 }
 
-/** Writes the answer of the confirmation window (lines: confirm, cancel, select N) in one go, runs `fn`, removes it. */
+/** Writes the answer of the app's window (lines: confirm, cancel, select N, unlock, approve) in one go, runs `fn`, removes it. */
 async function answering(prep, text, fn) {
   const file = join(prep.root, "answer.txt");
   const tmp = file + ".tmp";
@@ -142,16 +157,42 @@ function dbLoginGroup(prep, user) {
 
 /** A folder with a copy of the database, its key custody, an approved browser and a start in the tray. */
 function prepare(port) {
-  const root = mkdtempSync(join(tmpdir(), "aegis-e2e-"));
+  // macOS: short, the path of a socket has at most 103 bytes
+  const root = mkdtempSync(join(tmpdir(), isMac ? "ae-" : "aegis-e2e-"));
   const db = join(root, "db.kdbx");
   const data = join(root, "data");
   const pairingFile = join(root, "pairing.txt");
   copyFileSync(DB, db);
-  run(SEED, [data, db, DB_PASSWORD, "--add-login", "http://localhost:" + port + "/", LOGIN_USER, LOGIN_PASSWORD, "--browser-groups"]);
-  run(CLIENT, ["seed", data, pairingFile]);
+  run(SEED, [data, db, DB_PASSWORD, "--add-login", "http://localhost:" + port + "/", LOGIN_USER, LOGIN_PASSWORD, "--totp", LOGIN_TOTP, "--browser-groups"]);
   appendFileSync(join(data, "settings.conf"), "start_minimized = true\n");
+  if (isMac) return { root, db, data, pairing: null };
+  run(CLIENT, ["seed", data, pairingFile]);
   const [id, key] = readFileSync(pairingFile, "utf8").trim().split(" ");
   return { root, db, data, pairing: { id, key } };
+}
+
+/** macOS: the manifest of the native host for this browser, as the normal build writes it but for the HOME of the bridge. */
+function nativeHostManifest(prep, name) {
+  const browsers = join(prep.root, "browsers");
+  run(APP, ["--register-native-host", "--data-dir", prep.data, "--native-host-root", browsers]);
+  const file = join(browsers, name === "edge" ? "Microsoft Edge" : "Google/Chrome", "NativeMessagingHosts", "com.aegis.nm.json");
+  const manifest = JSON.parse(readFileSync(file, "utf8"));
+  if (manifest.path !== APP) throw new Error("the manifest names " + manifest.path);
+  const bridge = join(prep.root, "bridge.sh");
+  const quoted = (s) => "'" + s.replace(/'/g, "'\\''") + "'";
+  writeFileSync(bridge, "#!/bin/sh\nHOME=" + quoted(prep.root) + " exec " + quoted(APP) + ' "$@"\n', { mode: 0o755 });
+  writeFileSync(file, JSON.stringify({ ...manifest, path: bridge }));
+  return file;
+}
+
+/** The six digits of `secret` (base32) at `seconds` (RFC 6238, the defaults every site uses). */
+function totpAt(secret, seconds) {
+  const bits = [...secret].map((c) => "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567".indexOf(c).toString(2).padStart(5, "0")).join("");
+  const key = Buffer.from(bits.match(/.{8}/g).map((b) => parseInt(b, 2)));
+  const counter = Buffer.alloc(8);
+  counter.writeBigUInt64BE(BigInt(Math.floor(seconds / 30)));
+  const mac = createHmac("sha1", key).update(counter).digest();
+  return String((mac.readUInt32BE(mac[19] & 15) & 0x7fffffff) % 1e6).padStart(6, "0");
 }
 
 // ---- browser helpers ------------------------------------------------------------------------------------------
@@ -227,6 +268,49 @@ async function fillFromAegis(b, origin, { user = LOGIN_USER } = {}) {
   }
 }
 
+/** Opens the popup of the toolbar button. The real one: the background refuses the same page when it is in a tab. */
+async function openPopup(b) {
+  const targets = async () => (await b.cdp.send("Target.getTargets")).targetInfos;
+  const sw = (await targets()).find((t) => t.type === "service_worker" && t.url === "chrome-extension://" + EXT_ID + "/background.js");
+  if (!sw) throw new Error("no service worker");
+  const { sessionId } = await b.cdp.send("Target.attachToTarget", { targetId: sw.targetId, flatten: true });
+  const r = await b.cdp.send("Runtime.evaluate", { expression: "chrome.action.openPopup().then(() => '', (e) => e.message)", awaitPromise: true, returnByValue: true }, sessionId);
+  await b.cdp.send("Target.detachFromTarget", { sessionId }).catch(() => {});
+  if (r.result.value !== "") throw new Error("the popup does not open: " + JSON.stringify(r.result));
+  const popup = await until(async () => (await targets()).find((t) => t.url === "chrome-extension://" + EXT_ID + "/popup.html"));
+  if (!popup) throw new Error("the popup is not there");
+  const attached = await b.cdp.send("Target.attachToTarget", { targetId: popup.targetId, flatten: true });
+  return new Page(b.cdp, attached.sessionId, popup.targetId);
+}
+
+/** What the extension's popup shows: the kind of state, and the code of an association. */
+const popupState = (p) =>
+  p.page("(() => { const box = document.querySelector('[data-state]'); return { kind: box?.dataset.state ?? '', code: box?.querySelector('.code')?.textContent ?? '', text: box?.innerText ?? '' }; })()");
+
+/** macOS: unlocks the app and associates the browser the way the user does, with the code shown on the two sides. */
+async function unlockAndAssociate(b, prep) {
+  const p = await openPopup(b);
+  try {
+    const now = async (kinds, ms) => {
+      let state = null;
+      await until(async () => kinds.includes((state = await popupState(p)).kind), ms);
+      return state;
+    };
+    const asked = await now(["pairing"], 8000);
+    point("0a", "the popup of the extension shows the code of the association", /^\d{4} \d{4}$/.test(asked.code), JSON.stringify(asked));
+    const wrong = asked.code.replace(/\d/g, (d) => String((Number(d) + 1) % 10));
+    await answering(prep, "approve " + wrong, () => sleep(2500));
+    const still = await popupState(p);
+    point("0b", "the app's dialog does not show another code", still.kind === "pairing", JSON.stringify(still));
+    const done = await answering(prep, "approve " + asked.code, () => now(["locked", "unsupported", "empty", "logins"], 10000));
+    point("0c", "approved in the app's dialog, which shows the same code: the browser is associated", ["locked", "unsupported", "empty", "logins"].includes(done.kind), JSON.stringify(done));
+    const open = await answering(prep, "unlock " + DB_PASSWORD, () => now(["unsupported", "empty", "logins"], 15000));
+    point(0, "the app is unlocked and the popup says so by itself", ["unsupported", "empty", "logins"].includes(open.kind), JSON.stringify(open));
+  } finally {
+    await p.close();
+  }
+}
+
 // ---- passkeys -------------------------------------------------------------------------------------------------
 
 const HELPERS = [
@@ -293,18 +377,18 @@ async function scenario(name) {
   }
   const srv = await serve();
   const user = "e2e" + process.pid + name[0];
-  const pipeName = "aegis-nm-" + user;
   const prep = prepare(srv.port);
+  const pipeName = isMac ? join(prep.root, "Library", "Application Support", "Aegis", "nm.sock") : "aegis-nm-" + user;
   const app = new App(prep.data, pipeName);
   const dir = join(extensionRoot, "dist", name);
-  const b = await launch(name, dir, { headless: !process.env.AEGIS_CHECK_HEADFUL, extra: ["--enable-unsafe-extension-debugging"], env: { USERNAME: user } });
+  const b = await launch(name, dir, { headless: !process.env.AEGIS_CHECK_HEADFUL, extra: ["--enable-unsafe-extension-debugging"], ...(isMac ? { nativeHost: nativeHostManifest(prep, name) } : { env: { USERNAME: user } }) });
   log("\n=== " + name + " " + b.version + " (pipe " + pipeName + ")");
   const origin = srv.origin;
   let created = null;
   try {
     const id = await ensureExtension(b, dir);
     if (id !== EXT_ID) throw new Error("the extension has id " + id);
-    await seedPairing(b, prep.pairing);
+    if (prep.pairing) await seedPairing(b, prep.pairing);
 
     // 6. The app is started AFTER the browser: the browser (and its service worker) is up with the app off.
     await guarded(6, "app started after the browser", async () => {
@@ -315,6 +399,7 @@ async function scenario(name) {
       app.start();
       await sleep(2500);
       point("6b", "the app is running (started with the browser already open, no window)", app.running);
+      if (isMac) await unlockAndAssociate(b, prep);
       const r = await fillFromAegis(b, origin);
       point(6, "app started after the browser: the next request is served (fills the login)", r.ok, JSON.stringify(r));
     });
@@ -323,6 +408,25 @@ async function scenario(name) {
     await guarded(1, "fill", async () => {
       const r = await fillFromAegis(b, origin);
       point(1, "fill a login on classic-form.html (entry that matches)", r.ok, JSON.stringify(r));
+    });
+
+    // 14. The one-time code of the entry (D104): asked of the app, written into the field.
+    await guarded(14, "totp", async () => {
+      const p = await Page.open(b.cdp, origin + "/otp-code6.html");
+      const read = () => p.page("document.getElementById('c').value");
+      const ov = await overlayWhere(p, (h) => h.icons.length > 0);
+      if (ov) await p.mouse(ov.icons[0].x, ov.icons[0].y);
+      // one entry with a code: it is written at once; otherwise it is chosen in the menu
+      let value = await until(read, 3000);
+      if (!value) {
+        const menu = await overlayWhere(p, (h) => h.menu !== null && h.items.length > 0, 2000);
+        const item = menu?.items.find((i) => i.text.includes(LOGIN_USER));
+        if (item) await p.mouse(item.x, item.y);
+        value = await until(read, 4000);
+      }
+      await p.close();
+      const now = Date.now() / 1000;
+      point(14, "one-time code: the code of the entry is written into the field", [now - 30, now].some((at) => totpAt(LOGIN_TOTP, at) === value), JSON.stringify({ icon: Boolean(ov), value }));
     });
 
     // 2. Save a new login.
@@ -466,8 +570,16 @@ async function scenario(name) {
       const from = options.indexOf("E2E Default");
       const to = options.indexOf("E2E Chosen");
       await a.p.send("DOM.focus", { backendNodeId: a.bar.select.backendNodeId });
-      for (let i = from; i < to; i++) await a.p.key("ArrowDown", { code: "ArrowDown", vk: 40 });
-      for (let i = from; i > to; i--) await a.p.key("ArrowUp", { code: "ArrowUp", vk: 38 });
+      if (isMac) {
+        // on macOS the arrows open the menu of a closed list, as in every program: its start is typed instead
+        for (const c of "E2E C") {
+          await a.p.send("Input.dispatchKeyEvent", { type: "keyDown", key: c, text: c });
+          await a.p.send("Input.dispatchKeyEvent", { type: "keyUp", key: c });
+        }
+      } else {
+        for (let i = from; i < to; i++) await a.p.key("ArrowDown", { code: "ArrowDown", vk: 40 });
+        for (let i = from; i > to; i--) await a.p.key("ArrowUp", { code: "ArrowUp", vk: 38 });
+      }
       await saveWith(a.p, a.bar);
       // b) the list left as it is: the database's default
       const defaultUser = "default-" + process.pid + "@e2e.test";
@@ -540,6 +652,7 @@ async function scenario(name) {
     await b.stop();
     await app.stop();
     await srv.close();
+    if (isMac) spawnSync("security", ["delete-generic-password", "-s", "io.github.lucabertani.aegis", "-a", "key custody: " + prep.data], { stdio: "ignore" });
     try {
       rmSync(prep.root, { recursive: true, force: true });
     } catch {}
@@ -616,7 +729,7 @@ for (const f of [APP, APP_E2E, SEED, CLIENT, COUNT, join(extensionRoot, "dist", 
 {
   browserName = "build";
   const has = (file) => readFileSync(file).includes(ANSWER_MARKER);
-  point("B", "the normal build (target/release/aegis.exe) has no e2e-answer code; the app under test (target/e2e-answer) has", !has(APP) && has(APP_E2E), "normal: " + has(APP) + ", under test: " + has(APP_E2E));
+  point("B", "the normal build (target/release/aegis) has no e2e-answer code; the app under test (target/e2e-answer) has", !has(APP) && has(APP_E2E), "normal: " + has(APP) + ", under test: " + has(APP_E2E));
 }
 const wanted = process.argv.slice(2).length ? process.argv.slice(2) : ["chrome", "edge"];
 for (const name of wanted) {

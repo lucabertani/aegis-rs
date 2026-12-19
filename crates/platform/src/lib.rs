@@ -489,9 +489,11 @@ impl fmt::Debug for SecretBytes {
 /// another account or another computer, and [`unprotect`](Self::unprotect) gives the secret back
 /// only to a program running as the same user. It is **not** protection against such a program:
 /// anything that runs in the user's account can ask the system to unprotect the blob (accepted
-/// limit, D74/234).
+/// limit, D74/234). On macOS the system also checks which program asks.
 ///
-/// Neither call ever shows anything to the user.
+/// Neither call shows anything to the user on Windows. On macOS the system may ask, after an update,
+/// whether the new program may use the key (Q18 of `PLAN-MACOS.md`): the call then waits for the
+/// answer.
 pub trait KeyProtector: Send {
     /// Encrypts `secret` for the current user. The result holds no readable copy of it.
     ///

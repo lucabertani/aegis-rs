@@ -28,37 +28,12 @@ use std::ffi::c_void;
 use std::ptr::NonNull;
 use std::sync::{Mutex, PoisonError};
 
+use super::crypto::{BLOCK, KEY_LEN, Operation, Padding, aes256_cbc};
 use crate::wipe::{Wiped, wipe};
 use crate::{MEMORY_PROTECTION_BLOCK, MemoryProtector, PlatformError};
 
-/// `kCCEncrypt` and `kCCDecrypt`.
-const ENCRYPT: u32 = 0;
-const DECRYPT: u32 = 1;
-/// `kCCAlgorithmAES`.
-const AES: u32 = 0;
-/// No option: CBC, without padding.
-const CBC_NO_PADDING: u32 = 0;
-/// `kCCSuccess`.
-const SUCCESS: i32 = 0;
-/// `kCCKeySizeAES256`.
-const KEY_LEN: usize = 32;
-
-// in libSystem, which every program on macOS is linked to; not declared by the `libc` crate
+// not declared by the `libc` crate
 unsafe extern "C" {
-    /// `CommonCrypto/CommonCryptor.h`
-    fn CCCrypt(
-        op: u32,
-        alg: u32,
-        options: u32,
-        key: *const c_void,
-        key_length: usize,
-        iv: *const c_void,
-        data_in: *const c_void,
-        data_in_length: usize,
-        data_out: *mut c_void,
-        data_out_available: usize,
-        data_out_moved: *mut usize,
-    ) -> i32;
     /// `malloc/malloc.h`; a null zone means every zone, a zero goal as much as possible
     fn malloc_zone_pressure_relief(zone: *mut c_void, goal: usize) -> usize;
 }
@@ -77,7 +52,7 @@ unsafe impl Send for ProcessKey {}
 static PROCESS_KEY: Mutex<Option<ProcessKey>> = Mutex::new(None);
 
 impl ProcessKey {
-    const LEN: usize = KEY_LEN + MEMORY_PROTECTION_BLOCK;
+    const LEN: usize = KEY_LEN + BLOCK;
 
     fn new() -> Result<Self, PlatformError> {
         fn last_error(what: &str) -> PlatformError {
@@ -106,7 +81,7 @@ impl ProcessKey {
         unsafe {
             let refused = if libc::mlock(page, Self::LEN) != 0 {
                 Some(last_error("mlock"))
-            } else if libc::CCRandomGenerateBytes(page, Self::LEN) != SUCCESS {
+            } else if libc::CCRandomGenerateBytes(page, Self::LEN) != 0 {
                 Some(PlatformError::failed("CCRandomGenerateBytes failed"))
             } else {
                 None
@@ -122,31 +97,26 @@ impl ProcessKey {
     }
 
     /// Encrypts or decrypts `input` into `output`, of the same length (whole blocks).
-    fn crypt(&self, operation: u32, input: &[u8], output: &mut [u8]) -> Result<(), PlatformError> {
-        let mut written = 0_usize;
-        // SAFETY: the key and the vector are the `LEN` bytes filled in by `new`; `input` and
-        // `output` are two live slices that do not overlap, each with its own length; `written` is
-        // a valid counter.
-        let status = unsafe {
-            CCCrypt(
-                operation,
-                AES,
-                CBC_NO_PADDING,
-                self.page.as_ptr().cast(),
-                KEY_LEN,
-                self.page.as_ptr().add(KEY_LEN).cast(),
-                input.as_ptr().cast(),
-                input.len(),
-                output.as_mut_ptr().cast(),
-                output.len(),
-                &raw mut written,
+    fn crypt(
+        &self,
+        operation: Operation,
+        input: &[u8],
+        output: &mut [u8],
+    ) -> Result<(), PlatformError> {
+        // SAFETY: the key and the vector are the `LEN` bytes filled in by `new`, one after the
+        // other, never written again and never freed; an array of bytes has no alignment.
+        let (key, iv) = unsafe {
+            (
+                self.page.cast::<[u8; KEY_LEN]>().as_ref(),
+                self.page.add(KEY_LEN).cast::<[u8; BLOCK]>().as_ref(),
             )
         };
-        if status == SUCCESS && written == input.len() {
+        let written = aes256_cbc(operation, Padding::None, key, iv, input, output)?;
+        if written == input.len() {
             Ok(())
         } else {
             Err(PlatformError::failed(format!(
-                "CCCrypt failed: {status}, {written} bytes of {}",
+                "CCCrypt wrote {written} bytes of {}",
                 input.len()
             )))
         }
@@ -166,7 +136,7 @@ impl MacMemoryProtector {
         Self::default()
     }
 
-    fn in_place(operation: u32, buffer: &mut [u8]) -> Result<(), PlatformError> {
+    fn in_place(operation: Operation, buffer: &mut [u8]) -> Result<(), PlatformError> {
         let result = Self::crypted(operation, buffer);
         if result.is_err() {
             wipe(buffer);
@@ -174,7 +144,7 @@ impl MacMemoryProtector {
         result
     }
 
-    fn crypted(operation: u32, buffer: &mut [u8]) -> Result<(), PlatformError> {
+    fn crypted(operation: Operation, buffer: &mut [u8]) -> Result<(), PlatformError> {
         let len = buffer.len();
         if len == 0 || !len.is_multiple_of(MEMORY_PROTECTION_BLOCK) {
             return Err(PlatformError::failed(format!(
@@ -198,11 +168,11 @@ impl MacMemoryProtector {
 
 impl MemoryProtector for MacMemoryProtector {
     fn protect(&mut self, buffer: &mut [u8]) -> Result<(), PlatformError> {
-        Self::in_place(ENCRYPT, buffer)
+        Self::in_place(Operation::Encrypt, buffer)
     }
 
     fn unprotect(&mut self, buffer: &mut [u8]) -> Result<(), PlatformError> {
-        Self::in_place(DECRYPT, buffer)
+        Self::in_place(Operation::Decrypt, buffer)
     }
 
     fn release_unused(&mut self) {
@@ -274,8 +244,10 @@ mod tests {
         let two = ProcessKey::new().unwrap();
         let zeros = [0_u8; 16];
         let mut outputs = [[0_u8; 16]; 2];
-        one.crypt(ENCRYPT, &zeros, &mut outputs[0]).unwrap();
-        two.crypt(ENCRYPT, &zeros, &mut outputs[1]).unwrap();
+        one.crypt(Operation::Encrypt, &zeros, &mut outputs[0])
+            .unwrap();
+        two.crypt(Operation::Encrypt, &zeros, &mut outputs[1])
+            .unwrap();
         assert_ne!(outputs[0], outputs[1]);
     }
 
@@ -298,13 +270,13 @@ mod tests {
         unsafe { std::ptr::copy_nonoverlapping(known.as_ptr(), key.page.as_ptr(), known.len()) };
         let plain = bytes("6bc1bee22e409f96e93d7e117393172aae2d8a571e03ac9c9eb76fac45af8e51");
         let mut output = [0_u8; 32];
-        key.crypt(ENCRYPT, &plain, &mut output).unwrap();
+        key.crypt(Operation::Encrypt, &plain, &mut output).unwrap();
         assert_eq!(
             output.as_slice(),
             bytes("f58c4c04d6e5f1ba779eabfb5f7bfbd69cfc4e967edb808d679f777bc6702c7d")
         );
         let mut back = [0_u8; 32];
-        key.crypt(DECRYPT, &output, &mut back).unwrap();
+        key.crypt(Operation::Decrypt, &output, &mut back).unwrap();
         assert_eq!(back.as_slice(), plain);
     }
 

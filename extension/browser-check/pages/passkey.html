@@ -14,9 +14,9 @@
   const b64url = (buf) => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
   /** A summary of a credential (or of the error) that survives the trip back to the check. */
   window.describe = (cred) => {
-    const own = Object.getOwnPropertyNames(cred);
     const out = {
-      ours: own.length > 0,
+      // the shim's object has the browser's members (no own property gives it away), one prototype further down
+      ours: Object.getPrototypeOf(cred) !== PublicKeyCredential.prototype,
       isPKC: cred instanceof PublicKeyCredential,
       type: cred.type,
       id: cred.id,
