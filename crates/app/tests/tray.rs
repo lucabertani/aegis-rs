@@ -528,7 +528,7 @@ fn the_failure_notice_is_in_italian_without_the_english_detail() {
         notice.text,
         per_system(
             "L'impostazione \u{ab}Avvia con Windows\u{bb} non \u{e8} stata modificata.",
-            "L'impostazione \u{ab}Apri al login\u{bb} non \u{e8} stata modificata."
+            "L'impostazione \u{ab}Apri al login\u{bb} non \u{e8} stata modificata. Se l'hai disattivata in Impostazioni di Sistema > Generali > Elementi login ed estensioni, riattivala l\u{ec}."
         )
     );
 }

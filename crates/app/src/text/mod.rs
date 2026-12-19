@@ -1105,7 +1105,7 @@ mod tests {
             (
                 Msg::AutostartFailed("detail".to_owned()),
                 "The \"Open at login\" setting could not be changed: detail",
-                "L'impostazione \u{ab}Apri al login\u{bb} non \u{e8} stata modificata.",
+                "L'impostazione \u{ab}Apri al login\u{bb} non \u{e8} stata modificata. Se l'hai disattivata in Impostazioni di Sistema > Generali > Elementi login ed estensioni, riattivala l\u{ec}.",
             ),
         ];
         for (msg, english, italian) in messages {

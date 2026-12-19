@@ -580,7 +580,7 @@ pub(super) fn msg(system: System, msg: &Msg) -> String {
         TrayTooltipUnlocked => "Aegis — sbloccato".into(),
         // The technical detail stays in English everywhere, so it is not appended here.
         AutostartFailed(_) if mac => {
-            "L'impostazione «Apri al login» non è stata modificata.".into()
+            "L'impostazione «Apri al login» non è stata modificata. Se l'hai disattivata in Impostazioni di Sistema > Generali > Elementi login ed estensioni, riattivala lì.".into()
         }
         AutostartFailed(_) => {
             "L'impostazione «Avvia con Windows» non è stata modificata.".into()
