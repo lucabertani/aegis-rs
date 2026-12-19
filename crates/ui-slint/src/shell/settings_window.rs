@@ -49,6 +49,8 @@ fn settings_labels(catalog: &Catalog) -> SettingsLabels {
         browser_col_version: label(catalog, TextKey::SettingsBrowserColVersion),
         browser_col_added: label(catalog, TextKey::SettingsBrowserColAdded),
         browser_remove: label(catalog, TextKey::SettingsBrowserRemove),
+        safari_extension: label(catalog, TextKey::SettingsSafariExtension),
+        safari_open: label(catalog, TextKey::SettingsSafariOpen),
         about: label(catalog, TextKey::AppAbout),
         close: label(catalog, TextKey::Close),
         cancel: label(catalog, TextKey::Cancel),
@@ -143,6 +145,7 @@ pub(super) fn sync(ui: &WindowUi, inner: &Inner, state: &Snapshot, dirty: Dirty)
                 })
                 .collect();
             ss.set_approved_browsers(ModelRc::new(VecModel::from(browsers)));
+            ss.set_safari(SharedString::from(view.safari.as_str()));
             // (the window is drawn when it is open, after the values are in)
             ss.set_open(true);
         }
@@ -276,5 +279,9 @@ pub(super) fn connect(ui: &WindowUi, inner: &Rc<Inner>) {
         ss.on_remove_browser(move |id| {
             send(&inner, Some(settings::remove_browser(id.to_string())));
         });
+    }
+    {
+        let inner = Rc::clone(inner);
+        ss.on_open_safari_settings(move || send(&inner, Some(settings::open_safari_settings())));
     }
 }

@@ -247,6 +247,8 @@ text_keys! {
     SettingsBrowserColVersion = "settings.browser_col_version",
     SettingsBrowserColAdded = "settings.browser_col_added",
     SettingsBrowserRemove = "settings.browser_remove",
+    SettingsSafariExtension = "settings.safari_extension",
+    SettingsSafariOpen = "settings.safari_open",
     SettingsRecording = "settings.recording",
     SettingsShortcutKeyHint = "settings.shortcut_key_hint",
     SettingsKeyCustodyHint = "settings.key_custody_hint",

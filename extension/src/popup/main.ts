@@ -6,6 +6,7 @@ import { PopupView } from "./view.ts";
 const view = new PopupView(document, {
   bridge: { send: (request) => chrome.runtime.sendMessage(request) },
   language: chrome.i18n.getUILanguage(),
+  safari: __AEGIS_BROWSER__ === "safari",
   close: () => window.close(),
 });
 

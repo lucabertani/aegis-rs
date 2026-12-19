@@ -11,7 +11,9 @@
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use aegis_app::Event;
-use aegis_platform::{ApplicationRequest, Picked, SessionNotification, TrayAction, Verification};
+use aegis_platform::{
+    ApplicationRequest, Picked, SafariExtensionEvent, SessionNotification, TrayAction, Verification,
+};
 
 /// Where connected events go.
 type Target = Box<dyn Fn(Event) + Send>;
@@ -148,6 +150,11 @@ pub fn picked_event(picked: Picked) -> Event {
 /// Windows Hello answered.
 pub fn verification_event(verification: Verification) -> Event {
     Event::SystemVerification(verification)
+}
+
+/// Safari said something about its extension.
+pub fn safari_event(event: SafariExtensionEvent) -> Event {
+    Event::SafariExtension(event)
 }
 
 #[cfg(test)]

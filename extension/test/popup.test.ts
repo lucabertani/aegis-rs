@@ -87,6 +87,18 @@ test("a page that is not http(s), or whose URL the browser does not reveal: no l
   void page;
 });
 
+test("Safari: a page it does not reveal may be a website not allowed yet, and the popup says where to allow it", async () => {
+  const b = paired();
+  await b.open("classic-form.html");
+  b.tabs.get(1)!.granted = false;
+  const popup = await b.openPopup({ safari: true });
+  assert.equal(popup.state, "unsupported");
+  assert.match(popup.text, /cannot see this page.*Safari > Settings > Extensions > Aegis/);
+  assert.match((await b.openPopup({ safari: true, language: "it" })).text, /Safari > Impostazioni > Estensioni > Aegis/);
+  b.tabs.get(1)!.granted = true;
+  assert.equal((await b.openPopup({ safari: true })).state, "logins", "allowed: as in every browser");
+});
+
 test("no logins for the site", async () => {
   const b = paired();
   b.state.logins = [];

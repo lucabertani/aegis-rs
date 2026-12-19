@@ -13,7 +13,7 @@ use aegis_ui_api::{
 };
 use common::{
     FakeAutoType, FakeAutostart, FakeClipboard, FakeClock, FakeFiles, FakeHotkey, FakeKeyProtector,
-    FakeLocale, FakeMemoryProtector, FakePicker, FakeSettingsStore, FakeTray, FakeUrls,
+    FakeLocale, FakeMemoryProtector, FakePicker, FakeSafari, FakeSettingsStore, FakeTray, FakeUrls,
     FakeVerifier, PASSWORD, TestDir, standard_db,
 };
 use std::sync::Arc;
@@ -36,6 +36,7 @@ fn platform(clock: FakeClock) -> PlatformServices {
         protector: Box::new(FakeKeyProtector::default()),
         verifier: Box::new(FakeVerifier::default()),
         memory: Box::new(FakeMemoryProtector::default()),
+        safari: Box::new(FakeSafari::default()),
     }
 }
 

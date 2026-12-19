@@ -9,6 +9,7 @@ pagina ──(content script)──▶ background dell'estensione ──native m
 ```
 
 - Nessuna porta di rete (§2.2). Il browser avvia `nm-host` (dallo step 8.0, D115, non è più un eseguibile a parte: è `aegis.exe` stesso, che riconosce l'avvio da parte di un browser dai suoi argomenti ed esegue il ponte della crate `nm-host` prima di ogni altra cosa, senza GUI, istanza unica né registro; vedi §5.3); `nm-host` apre la pipe dell'app e **inoltra i frame byte per byte, senza decifrarli né interpretarli**: non conosce chiavi. Se l'app non è in esecuzione risponde lui, vedi §5.3.
+- **Safari** (solo macOS, `PLAN-MACOS.md` M5) non ha flussi: ogni messaggio dell'estensione è una richiesta con una sola risposta, a un componente dentro `Aegis.app` che Safari avvia in una sandbox. Il componente (`aegis-safari`, crate `nm-host`, modulo `exchange`) tiene le connessioni e passa **gli stessi frame** sullo stesso socket, senza leggerli: per l'app e per il resto di questo documento Safari è un browser come gli altri. L'estensione (`extension/src/safari.ts`) manda i frame uno alla volta, tiene sempre aperta una richiesta che aspetta il prossimo, e sta sotto il limite di Safari (150 messaggi ogni 5 secondi).
 - Il dialogo con l'app lo fa **solo il background script** dell'estensione. Le pagine e i content script non parlano mai col protocollo: chiedono al background, che decide.
 - L'URL della pagina inviato all'app è quello che il browser comunica al background (`tab.url` / `sender.url` del frame), mai un valore fornito dalla pagina.
 

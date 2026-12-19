@@ -16,6 +16,8 @@ export interface PopupOptions {
   bridge: PopupBridge;
   /** The browser's UI language. */
   language?: string;
+  /** Safari: a page the extension cannot see may be a website the user has not allowed yet. */
+  safari?: boolean;
   /** Closes the popup after a successful fill. */
   close?: () => void;
 }
@@ -154,7 +156,12 @@ export class PopupView {
         box.append(this.#p(this.#strings.lockedTitle, "title"), this.#p(this.#strings.lockedBody), unlock);
       });
     }
-    if (snapshot.site === null) return this.#draw("unsupported", (box) => box.append(this.#p(s.unsupportedPage)));
+    if (snapshot.site === null) {
+      return this.#draw("unsupported", (box) => {
+        if (this.#options.safari) box.append(this.#p(s.safariPageTitle, "title"), this.#p(s.safariPageBody));
+        else box.append(this.#p(s.unsupportedPage));
+      });
+    }
     const { site, logins } = snapshot;
     if (logins.length === 0) return this.#draw("empty", (box) => box.append(this.#p(s.loginsFor(site), "title"), this.#p(s.noLogins)));
     this.#draw("logins", (box) => {

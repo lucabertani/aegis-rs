@@ -5,7 +5,9 @@
 //! about the system, autostart and the global shortcut, are first handed to the platform here;
 //! the other effects plug in through [`App::take_changed_settings`].
 
-use aegis_platform::{Hotkey, HotkeyKey, HotkeyModifiers, PlatformError, PlatformErrorKind};
+use aegis_platform::{
+    Hotkey, HotkeyKey, HotkeyModifiers, PlatformError, PlatformErrorKind, SafariExtensionEvent,
+};
 use aegis_ui_api::{
     Appearance, ApprovedBrowser, Key, KeyChord, NoticeKind, SettingChange, SettingsAction,
     SettingsWindow, StateUpdate, Surface,
@@ -22,6 +24,8 @@ pub(crate) struct SettingsUi {
     pub capturing_shortcut: bool,
     /// Why the last change was refused.
     pub error: Option<Msg>,
+    /// What to say of the extension for Safari; `None` when this Aegis has none.
+    pub safari: Option<Msg>,
 }
 
 impl SettingsUi {
@@ -39,6 +43,7 @@ impl SettingsUi {
             global_shortcut_text: texts.chord(&settings.values.global_shortcut),
             capturing_shortcut: self.capturing_shortcut,
             approved_browsers,
+            safari_extension: self.safari.as_ref().map(|msg| texts.msg(msg)),
             error: self.error.as_ref().map(|msg| texts.msg(msg)),
         }
     }
@@ -98,6 +103,37 @@ fn refusal_msg(refusal: SettingRefusal) -> Msg {
 }
 
 impl App {
+    /// Opens the settings window; Safari is asked about its extension for as long as it is open.
+    pub(crate) fn open_settings_window(&mut self) {
+        let safari = self.services.safari.is_included();
+        self.settings_ui = Some(SettingsUi {
+            safari: safari.then_some(Msg::SafariChecking),
+            ..SettingsUi::default()
+        });
+        self.services.safari.watch(safari);
+        self.push_settings();
+    }
+
+    /// What Safari said of its extension. Nobody waits for it when the window is closed.
+    pub(crate) fn on_safari_extension(&mut self, event: SafariExtensionEvent) {
+        let Some(shown) = self.settings_ui.as_mut().and_then(|ui| ui.safari.as_mut()) else {
+            return;
+        };
+        let state = match event {
+            SafariExtensionEvent::On => Msg::SafariOn,
+            SafariExtensionEvent::Off => Msg::SafariOff,
+            SafariExtensionEvent::Unknown => Msg::SafariUnknown,
+            SafariExtensionEvent::SettingsNotOpened => {
+                self.notify(NoticeKind::Error, Msg::SafariSettingsNotOpened);
+                return;
+            }
+        };
+        if *shown != state {
+            *shown = state;
+            self.push_settings();
+        }
+    }
+
     pub(crate) fn push_settings(&mut self) {
         let browsers = self.approved_browsers_view();
         let view = self
@@ -116,6 +152,12 @@ impl App {
             SettingsAction::CancelShortcutCapture => ui.capturing_shortcut = false,
             SettingsAction::RemoveBrowser(id) => {
                 self.ask_remove_browser(&id);
+                return;
+            }
+            SettingsAction::OpenSafariSettings => {
+                if self.services.safari.open_settings().is_err() {
+                    self.notify(NoticeKind::Error, Msg::SafariSettingsNotOpened);
+                }
                 return;
             }
             SettingsAction::Set(change) => {

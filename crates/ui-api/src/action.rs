@@ -411,6 +411,8 @@ pub enum SettingsAction {
     CancelShortcutCapture,
     /// Remove an approved browser by its pairing identifier (the app asks for confirmation first).
     RemoveBrowser(String),
+    /// Open Safari's settings, where the user turns its extension on.
+    OpenSafariSettings,
 }
 
 /// One application setting changed.

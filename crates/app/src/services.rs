@@ -12,7 +12,7 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use aegis_platform::{
     AutoType, Autostart, Clipboard, FilePicker, GlobalHotkey, KeyProtector, MemoryProtector,
-    SystemLocale, Tray, UrlOpener, UserVerifier,
+    SafariExtension, SystemLocale, Tray, UrlOpener, UserVerifier,
 };
 use zeroize::Zeroizing;
 
@@ -356,6 +356,9 @@ pub struct Services {
     pub verifier: Box<dyn UserVerifier>,
     /// The in-memory protection of the key kept for Windows Hello while locked (D76/246).
     pub memory: Box<dyn MemoryProtector>,
+    /// The extension for Safari inside the application; what Safari says comes back as
+    /// [`Event::SafariExtension`](crate::Event::SafariExtension).
+    pub safari: Box<dyn SafariExtension>,
     /// Background work.
     pub spawner: Box<dyn Spawner>,
 }

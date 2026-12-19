@@ -54,6 +54,8 @@ export struct SettingsLabels {
     browser-col-version: string,
     browser-col-added: string,
     browser-remove: string,
+    safari-extension: string,
+    safari-open: string,
     about: string,
     close: string,
     cancel: string,
@@ -106,6 +108,8 @@ export global SettingsState {
     in property <string> error;
     // approved browsers, ordered by date added
     in property <[BrowserRow]> approved-browsers;
+    // the state of the extension for Safari; empty: this Aegis has none
+    in property <string> safari;
     // changes when the keyboard must go back to the first box (the window opened)
     in property <int> refocus: 0;
     // changes when the keyboard must go back to the "About" button (the About screen closed)
@@ -129,6 +133,7 @@ export global SettingsState {
     callback open-about();
     callback about-close();
     callback remove-browser(string);
+    callback open-safari-settings();
 }
 
 // A line of the window: the label on the left, what it sets on the right.
@@ -579,6 +584,23 @@ export component SettingsScreen inherits Rectangle {
                                 }
                             }
                         }
+                    }
+                    if SettingsState.safari != "": SettingRow {
+                        label: SettingsState.t.safari-extension;
+                        Button {
+                            text: SettingsState.t.safari-open;
+                            clicked => {
+                                SettingsState.open-safari-settings();
+                            }
+                            changed has-focus => {
+                                if self.has-focus {
+                                    root.reveal(self.absolute-position.y, self.height);
+                                }
+                            }
+                        }
+                    }
+                    if SettingsState.safari != "": Hint {
+                        text: SettingsState.safari;
                     }
 
                     Rectangle {

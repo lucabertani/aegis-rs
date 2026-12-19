@@ -24,8 +24,8 @@ use aegis_core::vault::{
 use aegis_platform::{
     AutoType, Autostart, Clipboard, FilePicker, GlobalHotkey, Hotkey, KeyProtector,
     MEMORY_PROTECTION_BLOCK, MemoryProtector, PickRequest, PickTexts, PickToken, Picked,
-    PlatformError, PlatformErrorKind, SecretBytes, SystemLocale, Tray, TrayView, UrlOpener,
-    UserVerifier, Verification, VerificationOutcome, VerifierAvailability, VerifyToken,
+    PlatformError, PlatformErrorKind, SafariExtension, SecretBytes, SystemLocale, Tray, TrayView,
+    UrlOpener, UserVerifier, Verification, VerificationOutcome, VerifierAvailability, VerifyToken,
 };
 use aegis_ui_api::{Action, EntryId, EntryRow, Snapshot, Surface, System, UiUpdate, UpdateSink};
 use aegis_ui_null::NullUi;
@@ -832,6 +832,58 @@ impl Default for VerifierState {
     }
 }
 
+#[derive(Debug, Default)]
+struct SafariState {
+    included: bool,
+    watching: bool,
+    opened: usize,
+    refuse: bool,
+}
+
+/// Stands in for Safari: no extension by default. What it says is an
+/// [`Event::SafariExtension`] sent by the test.
+#[derive(Debug, Clone, Default)]
+pub struct FakeSafari(Arc<Mutex<SafariState>>);
+
+impl FakeSafari {
+    pub fn set_included(&self, included: bool) {
+        lock(&self.0).included = included;
+    }
+
+    pub fn set_refusing(&self, refuse: bool) {
+        lock(&self.0).refuse = refuse;
+    }
+
+    /// Whether the app wants to know of the changes.
+    pub fn watching(&self) -> bool {
+        lock(&self.0).watching
+    }
+
+    /// How many times the app opened Safari's settings.
+    pub fn settings_opened(&self) -> usize {
+        lock(&self.0).opened
+    }
+}
+
+impl SafariExtension for FakeSafari {
+    fn is_included(&self) -> bool {
+        lock(&self.0).included
+    }
+
+    fn watch(&mut self, on: bool) {
+        lock(&self.0).watching = on;
+    }
+
+    fn open_settings(&mut self) -> Result<(), PlatformError> {
+        let mut state = lock(&self.0);
+        if state.refuse {
+            return Err(PlatformError::unavailable("technical detail"));
+        }
+        state.opened += 1;
+        Ok(())
+    }
+}
+
 /// Stands in for Windows Hello: never shows anything. The availability is what the test says
 /// (not configured by default); a request is recorded, refused while another is pending (as the
 /// real one), and answered when the test says so, through the same path the executable uses for
@@ -1036,6 +1088,7 @@ pub struct Harness {
     pub hotkey: FakeHotkey,
     pub protector: FakeKeyProtector,
     pub verifier: FakeVerifier,
+    pub safari: FakeSafari,
     pub memory: FakeMemoryProtector,
     pub spawner: ManualSpawner,
     pub dir: TestDir,
@@ -1190,6 +1243,7 @@ impl Harness {
         let spawner = ManualSpawner::default();
         let tray = FakeTray::default();
         let verifier = FakeVerifier::default();
+        let safari = FakeSafari::default();
         let memory = FakeMemoryProtector::default();
         autotype.watch(ui.clone());
         let services = Services {
@@ -1206,6 +1260,7 @@ impl Harness {
             hotkey: Box::new(hotkey.clone()),
             protector: Box::new(protector.clone()),
             verifier: Box::new(verifier.clone()),
+            safari: Box::new(safari.clone()),
             memory: Box::new(memory.clone()),
             spawner: Box::new(spawner.clone()),
         };
@@ -1230,6 +1285,7 @@ impl Harness {
             hotkey,
             protector,
             verifier,
+            safari,
             memory,
             spawner,
             dir: TestDir::new(),

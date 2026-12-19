@@ -464,6 +464,16 @@ pub enum Msg {
     /// macOS is running a temporary copy of the program (M3.3 of `PLAN-MACOS.md`): the browsers
     /// cannot be told where it is. A warning shown at start, on macOS only.
     TemporaryCopy,
+    /// The extension for Safari, in the settings: Safari was asked and has not answered yet.
+    SafariChecking,
+    /// It is on.
+    SafariOn,
+    /// It is off, and how to turn it on.
+    SafariOff,
+    /// Safari does not know it yet.
+    SafariUnknown,
+    /// Safari's settings did not open: where to go by hand.
+    SafariSettingsNotOpened,
     /// Title of the remove-passkey question.
     PasskeyRemoveTitle,
     /// Remove the passkey of an entry (site, user name; the user name may be empty).
@@ -1430,7 +1440,7 @@ mod tests {
     }
 
     /// Number of variants of [`Msg`]; [`position`] numbers them from 0.
-    const VARIANTS: usize = 179;
+    const VARIANTS: usize = 184;
 
     /// The number of each variant. No wildcard: a new variant does not compile until it is
     /// numbered here, and [`every_message_has_a_sample`] then checks that it has a sample.
@@ -1616,6 +1626,11 @@ mod tests {
             TypePermissionTitle => 176,
             TypePermissionText => 177,
             ButtonOpenSystemSettings => 178,
+            SafariChecking => 179,
+            SafariOn => 180,
+            SafariOff => 181,
+            SafariUnknown => 182,
+            SafariSettingsNotOpened => 183,
         }
     }
 
@@ -1776,6 +1791,11 @@ mod tests {
             Msg::SessionEventsUnavailable,
             Msg::IconFontMissing,
             Msg::TemporaryCopy,
+            Msg::SafariChecking,
+            Msg::SafariOn,
+            Msg::SafariOff,
+            Msg::SafariUnknown,
+            Msg::SafariSettingsNotOpened,
             Msg::PasskeyRemoveTitle,
             Msg::PasskeyRemoveText(text(), text()),
             Msg::ButtonRemovePasskey,

@@ -12,8 +12,8 @@ use aegis_platform::{GlobalHotkey, PlatformError, os};
 use crate::clock::LocalClock;
 use crate::owner::{OwnedDialogs, OwnedPicker, OwnedVerifier, OwnerWindow};
 use crate::relay::{
-    EventRelay, application_event, keep_or_warn, picked_event, session_event, shortcut_event,
-    tray_event, verification_event,
+    EventRelay, application_event, keep_or_warn, picked_event, safari_event, session_event,
+    shortcut_event, tray_event, verification_event,
 };
 use crate::stubs::UnavailableHotkey;
 
@@ -63,6 +63,11 @@ pub fn build(
         verifier_relay.send(verification_event(answer));
     }));
 
+    let safari_relay = relay.clone();
+    let safari = os::SafariExtension::new(Box::new(move |event| {
+        safari_relay.send(safari_event(event));
+    }));
+
     Ok(PlatformServices {
         clock: Box::new(LocalClock::new(os::LocalTimeZone)),
         clipboard: Box::new(os::Clipboard::new()),
@@ -78,6 +83,7 @@ pub fn build(
         protector: Box::new(os::key_protector(explicit_data_dir)),
         verifier: Box::new(OwnedVerifier::new(verifier, owner.clone())),
         memory: Box::new(os::MemoryProtector::new()),
+        safari: Box::new(safari),
     })
 }
 

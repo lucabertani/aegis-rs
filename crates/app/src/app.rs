@@ -537,6 +537,7 @@ impl App {
                 }
             }
             Event::Browser(event) => self.on_browser_event(event),
+            Event::SafariExtension(event) => self.on_safari_extension(event),
             Event::JobDone(done) => self.on_job_done(done),
         }
         self.sync_tray();
@@ -646,8 +647,7 @@ impl App {
             AppAction::Save => self.explicit_save(),
             AppAction::OpenSettings => {
                 if self.settings_ui.is_none() {
-                    self.settings_ui = Some(crate::settings_ui::SettingsUi::default());
-                    self.push_settings();
+                    self.open_settings_window();
                 }
             }
             AppAction::OpenDatabaseSettings => self.open_db_settings(),
@@ -682,6 +682,7 @@ impl App {
             Surface::PasskeyPrompt => self.on_passkey_action(aegis_ui_api::PasskeyAction::Cancel),
             Surface::Settings => {
                 self.settings_ui = None;
+                self.services.safari.watch(false);
                 self.push_global(StateUpdate::Settings(None));
             }
             Surface::DatabaseSettings => self.close_db_settings(),

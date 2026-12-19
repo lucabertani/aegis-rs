@@ -77,6 +77,8 @@ pub(crate) struct SettingsView {
     pub shortcut_text: String,
     pub capturing: bool,
     pub approved_browsers: Vec<ApprovedBrowser>,
+    /// The state of the extension for Safari; empty: there is none.
+    pub safari: String,
     /// Why the last change was refused; empty: nothing to say.
     pub error: String,
 }
@@ -136,6 +138,7 @@ pub(crate) fn settings_view(window: &SettingsWindow) -> SettingsView {
         shortcut_text: window.global_shortcut_text.clone(),
         capturing: window.capturing_shortcut,
         approved_browsers: window.approved_browsers.clone(),
+        safari: window.safari_extension.clone().unwrap_or_default(),
         error: window.error.clone().unwrap_or_default(),
     }
 }
@@ -194,6 +197,11 @@ pub(crate) fn open() -> Action {
 /// The About button of the settings window.
 pub(crate) fn open_about() -> Action {
     Action::App(AppAction::OpenAbout)
+}
+
+/// The button that opens Safari's settings.
+pub(crate) fn open_safari_settings() -> Action {
+    Action::Settings(SettingsAction::OpenSafariSettings)
 }
 
 /// The Remove button on an approved browser row.
@@ -632,6 +640,7 @@ mod tests {
                 version: "136.0".to_owned(),
                 added_at: "2026-12-16 09:00".to_owned(),
             }],
+            safari_extension: Some("on".to_owned()),
             error: Some("no".to_owned()),
         };
         let view = settings_view(&window);
@@ -648,12 +657,14 @@ mod tests {
         assert!(view.capturing);
         assert_eq!(view.approved_browsers.len(), 1);
         assert_eq!(view.approved_browsers[0].name, "Firefox");
-        assert_eq!(view.error, "no");
+        assert_eq!((view.safari.as_str(), view.error.as_str()), ("on", "no"));
         let calm = SettingsWindow {
+            safari_extension: None,
             error: None,
             ..window
         };
-        assert_eq!(settings_view(&calm).error, "");
+        let calm = settings_view(&calm);
+        assert_eq!((calm.safari.as_str(), calm.error.as_str()), ("", ""));
     }
 
     #[test]

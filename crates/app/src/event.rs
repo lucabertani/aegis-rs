@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use aegis_core::vault::{self as core, VaultFile};
-use aegis_platform::{Picked, TrayAction, Verification};
+use aegis_platform::{Picked, SafariExtensionEvent, TrayAction, Verification};
 use aegis_ui_api::SecretText;
 
 /// Something that happened outside the GUI, handed to [`App::handle_event`](crate::App).
@@ -78,6 +78,9 @@ pub enum Event {
     /// client left. The app answers the extension on its own thread, whether the window is
     /// shown or in the tray.
     Browser(aegis_platform::browser::BrowserLinkEvent),
+    /// Safari said something about its extension ([`SafariExtension`](aegis_platform::SafariExtension)
+    /// handler): shown in the settings window, when it is open.
+    SafariExtension(SafariExtensionEvent),
     /// A background job finished.
     JobDone(JobDone),
 }

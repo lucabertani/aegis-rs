@@ -18,6 +18,9 @@ export interface PopupStrings {
   loginsFor: (host: string) => string;
   noLogins: string;
   unsupportedPage: string;
+  /** Safari shows a page to the extension only after the user allows the website (M5.6 of PLAN-MACOS.md). */
+  safariPageTitle: string;
+  safariPageBody: string;
   noFields: string;
   /** The chosen login has no TOTP, and the page asks for a code (step 6.7). */
   noTotp: string;
@@ -53,6 +56,8 @@ const EN: PopupStrings = {
   loginsFor: (host) => `Logins for ${host}`,
   noLogins: "No logins for this site.",
   unsupportedPage: "Aegis does not fill this kind of page.",
+  safariPageTitle: "Aegis cannot see this page",
+  safariPageBody: "If it is a website, allow it in Safari > Settings > Extensions > Aegis, then reload the page. You can allow one website or all of them.",
   noFields: "No login fields found on this page.",
   noTotp: "This login has no verification code.",
   lockedAgain: "The database was locked meanwhile. Unlock it in the app.",
@@ -84,6 +89,8 @@ const IT: PopupStrings = {
   loginsFor: (host) => `Accessi per ${host}`,
   noLogins: "Nessun accesso per questo sito.",
   unsupportedPage: "Aegis non compila questo tipo di pagina.",
+  safariPageTitle: "Aegis non può vedere questa pagina",
+  safariPageBody: "Se è un sito, consentilo in Safari > Impostazioni > Estensioni > Aegis, poi ricarica la pagina. Puoi consentire un sito solo o tutti.",
   noFields: "Nessun campo di accesso in questa pagina.",
   noTotp: "Questo accesso non ha un codice di verifica.",
   lockedAgain: "Nel frattempo il database è stato bloccato. Sbloccalo nell'app.",

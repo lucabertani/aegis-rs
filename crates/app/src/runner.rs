@@ -25,7 +25,7 @@ use std::thread::{self, JoinHandle};
 use aegis_platform::browser::BrowserLink;
 use aegis_platform::{
     AutoType, Autostart, Clipboard, FilePicker, GlobalHotkey, KeyProtector, MemoryProtector,
-    SystemLocale, Tray, UrlOpener, UserVerifier,
+    SafariExtension, SystemLocale, Tray, UrlOpener, UserVerifier,
 };
 use aegis_ui_api::{Action, ActionSink, UpdateSink};
 
@@ -87,6 +87,9 @@ pub struct PlatformServices {
     pub verifier: Box<dyn UserVerifier>,
     /// The in-memory protection of the key kept for Windows Hello.
     pub memory: Box<dyn MemoryProtector>,
+    /// The extension for Safari; its handler must send [`Event::SafariExtension`] through
+    /// [`Runner::events`].
+    pub safari: Box<dyn SafariExtension>,
 }
 
 /// The browser link of a running app (step 5.2): the transport, whose events must reach the app as
@@ -179,6 +182,7 @@ impl Runner {
                 protector: platform.protector,
                 verifier: platform.verifier,
                 memory: platform.memory,
+                safari: platform.safari,
                 spawner: Box::new(spawner),
             };
             let mut app = App::new(config, services, ui);

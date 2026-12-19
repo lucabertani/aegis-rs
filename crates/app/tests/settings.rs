@@ -4,6 +4,7 @@
 mod common;
 
 use aegis_app::{Event, Settings};
+use aegis_platform::SafariExtensionEvent;
 use aegis_ui_api::{
     Action, AppAction, Key, KeyChord, Language, MainAction, Modifiers, RevealTarget, SettingChange,
     SettingsAction, Surface, Theme, TotpOwner,
@@ -242,4 +243,74 @@ fn user_activity_is_recorded_and_time_alone_locks_nothing_without_a_database() {
     // no database is open: there is nothing to lock (the lock itself: tests/inactivity.rs)
     h.advance(100_000);
     assert_eq!(h.app(|a| a.state()), aegis_app::State::NoDatabase);
+}
+
+#[test]
+fn without_the_extension_for_safari_the_window_says_nothing_of_it() {
+    let h = Harness::new();
+    h.start();
+    open_settings(&h);
+    assert_eq!(window(&h).safari_extension, None);
+    assert!(!h.safari.watching());
+    h.event(Event::SafariExtension(SafariExtensionEvent::On));
+    assert_eq!(window(&h).safari_extension, None);
+}
+
+#[test]
+fn the_state_of_the_extension_for_safari_follows_what_safari_says_while_the_window_is_open() {
+    let h = Harness::new();
+    h.safari.set_included(true);
+    h.start();
+    // nobody waits for it yet
+    h.event(Event::SafariExtension(SafariExtensionEvent::Off));
+    assert!(!h.safari.watching());
+    let shown = |h: &Harness| window(h).safari_extension.expect("the extension");
+
+    open_settings(&h);
+    assert!(h.safari.watching());
+    assert_eq!(shown(&h), "Asking Safari\u{2026}");
+    for (event, start) in [
+        (
+            SafariExtensionEvent::Unknown,
+            "Safari does not know it yet.",
+        ),
+        (SafariExtensionEvent::Off, "Off."),
+        (SafariExtensionEvent::On, "On."),
+    ] {
+        h.event(Event::SafariExtension(event));
+        assert!(shown(&h).starts_with(start), "{event:?}");
+    }
+    set(&h, SettingChange::Language(Language::Italian));
+    assert!(shown(&h).starts_with("Attiva."), "said in the new language");
+
+    h.send(Action::App(AppAction::CloseRequested(Surface::Settings)));
+    assert!(!h.safari.watching());
+    // asked again, not remembered: the user may have turned it off meanwhile
+    open_settings(&h);
+    assert_eq!(shown(&h), "Chiedo a Safari\u{2026}");
+}
+
+#[test]
+fn the_button_opens_the_settings_of_safari_or_says_where_they_are() {
+    let h = Harness::new();
+    h.safari.set_included(true);
+    h.start();
+    open_settings(&h);
+    let open = || h.send(Action::Settings(SettingsAction::OpenSafariSettings));
+    open();
+    assert_eq!(h.safari.settings_opened(), 1);
+    assert!(h.snapshot().notice.is_none());
+    // Safari refuses later, or cannot be asked at all
+    h.event(Event::SafariExtension(
+        SafariExtensionEvent::SettingsNotOpened,
+    ));
+    let notice = h.snapshot().notice.expect("a notice").text;
+    assert!(
+        notice.contains("Safari > Settings > Extensions"),
+        "{notice}"
+    );
+    h.safari.set_refusing(true);
+    open();
+    assert_eq!(h.safari.settings_opened(), 1);
+    assert_eq!(h.snapshot().notice.expect("a notice").text, notice);
 }

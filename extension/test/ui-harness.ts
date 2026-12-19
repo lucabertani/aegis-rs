@@ -274,10 +274,11 @@ export class Browser {
   }
 
   /** Opens the popup page against the real popup service, and waits for its first state. */
-  async openPopup(options: { language?: string } = {}): Promise<PopupPage> {
+  async openPopup(options: { language?: string; safari?: boolean } = {}): Promise<PopupPage> {
     const dom = new JSDOM("<!doctype html><html><head></head><body></body></html>", { url: POPUP_URL });
     const closed = { count: 0 };
     const view = new PopupView(dom.window.document, {
+      ...(options.safari === undefined ? {} : { safari: options.safari }),
       language: options.language ?? "en",
       close: () => void closed.count++,
       bridge: { send: (request: PopupRequest) => this.popup.handle(request, { id: EXTENSION_ID, url: POPUP_URL }) },

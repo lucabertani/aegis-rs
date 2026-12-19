@@ -142,6 +142,7 @@ impl Demo {
             global_shortcut_text: self.chord_text(&self.values.global_shortcut),
             capturing_shortcut: self.capturing,
             approved_browsers: Vec::new(),
+            safari_extension: None,
             error: self.error.clone(),
         }
     }

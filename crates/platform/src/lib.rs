@@ -635,6 +635,67 @@ pub trait UserVerifier: Send {
     ) -> Result<(), PlatformError>;
 }
 
+/// What Safari says of the extension inside the application, as plain data.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SafariExtensionEvent {
+    /// The user has it on.
+    On,
+    /// Safari knows it, and the user has it off.
+    Off,
+    /// Safari does not know it (yet), or does not answer.
+    Unknown,
+    /// [`SafariExtension::open_settings`] opened nothing.
+    SettingsNotOpened,
+}
+
+/// Receives what Safari says. Called from any thread, so it must only hand the event over (to the
+/// app's mailbox) and return.
+pub type SafariExtensionHandler = Box<dyn Fn(SafariExtensionEvent) + Send + Sync>;
+
+/// The extension for Safari that may be inside the application (macOS, M5 of `PLAN-MACOS.md`).
+/// Only the user turns it on, in Safari's settings. Nothing here blocks: the answers come back
+/// through the [`SafariExtensionHandler`].
+pub trait SafariExtension: Send {
+    /// Whether this copy of Aegis has the extension in it. The public one does not.
+    fn is_included(&self) -> bool;
+
+    /// While `on`, asks Safari for the state: at once, and each time the user comes back to Aegis,
+    /// as after turning it on.
+    fn watch(&mut self, on: bool);
+
+    /// Opens Safari's settings on the page of the extension.
+    ///
+    /// # Errors
+    ///
+    /// [`PlatformError`] when there is no extension; a failure of Safari is
+    /// [`SafariExtensionEvent::SettingsNotOpened`].
+    fn open_settings(&mut self) -> Result<(), PlatformError>;
+}
+
+/// The extension on a system without Safari.
+#[derive(Debug)]
+pub struct NoSafariExtension(());
+
+impl NoSafariExtension {
+    /// Takes `handler` and never calls it.
+    pub fn new(handler: SafariExtensionHandler) -> Self {
+        drop(handler);
+        Self(())
+    }
+}
+
+impl SafariExtension for NoSafariExtension {
+    fn is_included(&self) -> bool {
+        false
+    }
+
+    fn watch(&mut self, _on: bool) {}
+
+    fn open_settings(&mut self) -> Result<(), PlatformError> {
+        Err(PlatformError::unavailable("no extension for Safari"))
+    }
+}
+
 /// Block size of [`MemoryProtector`]: the length of every buffer it works on is a multiple of it
 /// (the size the Windows API requires, `CRYPTPROTECTMEMORY_BLOCK_SIZE`).
 pub const MEMORY_PROTECTION_BLOCK: usize = 16;

@@ -207,6 +207,8 @@ pub(super) fn label(system: System, key: TextKey) -> &'static str {
         SettingsBrowserColVersion => "Versione",
         SettingsBrowserColAdded => "Data di aggiunta",
         SettingsBrowserRemove => "Rimuovi",
+        SettingsSafariExtension => "Estensione per Safari",
+        SettingsSafariOpen => "Apri le impostazioni di Safari",
         SettingsRecording => "Premi la nuova scorciatoia…",
         SettingsShortcutKeyHint if mac => {
             "Usa una lettera, una cifra o un tasto con nome come Spazio, una freccia o F1, insieme a ⌘, ⌃ o ⌥."
@@ -656,6 +658,11 @@ pub(super) fn msg(system: System, msg: &Msg) -> String {
         }
         IconFontMissing => "Il carattere delle icone \"Segoe Fluent Icons\" non è installato su questo computer: alcune icone possono mancare o comparire come testo. Tutto funziona comunque.".into(),
         TemporaryCopy => "macOS sta eseguendo una copia temporanea di Aegis, che i browser non possono trovare. Esci da Aegis, spostalo nella cartella Applicazioni e aprilo da lì.".into(),
+        SafariChecking => "Chiedo a Safari…".into(),
+        SafariOn => "Attiva. Safari vuole anche che tu consenta i siti, uno per uno o tutti insieme: si fa nelle sue impostazioni, oppure cliccando l'icona di Aegis in Safari.".into(),
+        SafariOff => "Spenta. Metti la spunta su Aegis nell'elenco delle estensioni, nelle impostazioni di Safari, poi torna qui.".into(),
+        SafariUnknown => "Safari non la conosce ancora. Apri Safari una volta, poi torna qui.".into(),
+        SafariSettingsNotOpened => "Le impostazioni di Safari non si sono aperte. In Safari scegli Safari > Impostazioni > Estensioni.".into(),
         PasskeyRemoveTitle => "Rimuovi la passkey".into(),
         PasskeyRemoveText(site, user) => {
             let who = if user.is_empty() {

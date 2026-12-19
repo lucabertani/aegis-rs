@@ -60,7 +60,8 @@ trial instance: it never writes the manifests, and keeps its settings in that fo
 ## The extension
 
 See [`extension-local-install.md`](extension-local-install.md). The first click on the extension asks the app to approve the
-browser. Safari is not supported: use the quick search.
+browser. The extension for Safari is not in this version, because Safari takes it only with a certificate that works on one
+Mac: see [`safari-local-install.md`](safari-local-install.md) to build it for yourself, or use the quick search.
 
 ## Removal
 

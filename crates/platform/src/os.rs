@@ -25,10 +25,10 @@ pub use crate::mac::{
     MacApplicationEvents as ApplicationEvents, MacAutoType as AutoType, MacAutostart as Autostart,
     MacBrowserLink as BrowserLink, MacClipboard as Clipboard, MacFilePicker as FilePicker,
     MacHotkey as GlobalHotkey, MacKeyProtector as KeyProtector, MacLocalTimeZone as LocalTimeZone,
-    MacMemoryProtector as MemoryProtector, MacSessionEvents as SessionEvents,
-    MacSystemLocale as SystemLocale, MacTray as Tray, MacUrlOpener as UrlOpener,
-    MacUserVerifier as UserVerifier, SingleInstance, forget_custody_key, show_error_box,
-    show_info_box,
+    MacMemoryProtector as MemoryProtector, MacSafariExtension as SafariExtension,
+    MacSessionEvents as SessionEvents, MacSystemLocale as SystemLocale, MacTray as Tray,
+    MacUrlOpener as UrlOpener, MacUserVerifier as UserVerifier, SingleInstance, forget_custody_key,
+    show_error_box, show_info_box,
 };
 
 /// The allocator of the program: the system's as it is (on Windows the segment heap, chosen by
@@ -39,6 +39,10 @@ pub use std::alloc::System as Allocator;
 /// The requests of the Dock, the Finder and `⌘Q`: none on a system without them.
 #[cfg(not(target_os = "macos"))]
 pub use crate::application::NoApplicationEvents as ApplicationEvents;
+
+/// The extension for Safari: none on a system without Safari.
+#[cfg(not(target_os = "macos"))]
+pub use crate::NoSafariExtension as SafariExtension;
 
 /// The key custody's protection for the Aegis started with the data folder `folder` (`None`: the
 /// default one). Only macOS keeps a key per folder; DPAPI uses the one of the user.

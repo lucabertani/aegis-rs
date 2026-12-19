@@ -32,6 +32,10 @@ pub struct SettingsWindow {
     pub capturing_shortcut: bool,
     /// Approved browsers, ordered by date added.
     pub approved_browsers: Vec<ApprovedBrowser>,
+    /// The state of the extension for Safari, translated, shown with a button that sends
+    /// [`SettingsAction::OpenSafariSettings`](crate::SettingsAction::OpenSafariSettings). `None`
+    /// when this Aegis has no such extension: nothing is shown.
+    pub safari_extension: Option<String>,
     /// Why the last change was refused (e.g. a shortcut taken by another program), translated.
     pub error: Option<String>,
 }
