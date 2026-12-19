@@ -85,13 +85,13 @@ const PREFS = {
 };
 
 /** Starts Firefox with a temporary profile and opens a BiDi session. Returns `{bidi, version, stop}`. */
-export async function launchFirefox({ headless = true, width = 1000, height = 700 } = {}) {
+export async function launchFirefox({ headless = true, width = 1000, height = 700, env = {} } = {}) {
   const exe = findFirefox();
   if (!exe) throw new Error("firefox is not installed");
   const profile = await mkdtemp(join(tmpdir(), "aegis-firefox-"));
   await writeFile(join(profile, "user.js"), Object.entries(PREFS).map(([k, v]) => `user_pref(${JSON.stringify(k)}, ${JSON.stringify(v)});`).join("\n") + "\n");
   const args = ["--no-remote", "--new-instance", "--profile", profile, "--remote-debugging-port", "0", `--width=${width}`, `--height=${height}`, ...(headless ? ["--headless"] : []), "about:blank"];
-  const child = spawn(exe, args, { stdio: ["ignore", "ignore", "pipe"], ...OWN_GROUP });
+  const child = spawn(exe, args, { stdio: ["ignore", "ignore", "pipe"], env: { ...process.env, ...env }, ...OWN_GROUP });
   const url = await new Promise((res, rej) => {
     let buf = "";
     const t = setTimeout(() => rej(new Error("firefox did not open the BiDi port")), 30000);

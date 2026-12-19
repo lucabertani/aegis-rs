@@ -36,6 +36,9 @@
 //   - nothing can be prepared with the app's key, which is in the Keychain and only the app may read: the app is
 //     unlocked once ("unlock" in the answer file) and the browser is approved in the app's own dialog, which must show
 //     the code the extension shows ("approve <code>"): point 0. After a restart the app starts unlocked by itself.
+//   - Firefox too (`firefox`, not among the defaults), with CFFIXED_USER_HOME = the temporary folder: there it looks for
+//     the manifests of the user. Its popup cannot be read from here, so the dialog of the app is only asked to name
+//     Firefox, and point 13 (the list of groups in the bar) is not run;
 //     The item of the Keychain is one of its own (the data folder is in its name), taken away at the end.
 //
 // Nothing here touches %APPDATA%\Aegis, ~/Library/Application Support/Aegis, a real database, the registry or a real
@@ -48,6 +51,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
 import { extensionRoot, findBrowser, isMac, killTree, launch, OWN_GROUP, serve, sleep } from "./lib.mjs";
+import { findFirefox, FxPage, installExtension, launchFirefox } from "./bidi.mjs";
 import { ensureExtension, EXT_ID, Page } from "./page.mjs";
 
 const repo = resolve(extensionRoot, "..");
@@ -73,7 +77,13 @@ const log = (...a) => console.log(...a);
 
 const table = []; // {browser, point, name, ok, detail}
 let browserName = "";
+/** Whether the Mac's screen is locked now: the app locks with it, and every point after that fails. */
+function screenLocked() {
+  return isMac && /"IOConsoleLocked" = Yes/.test(spawnSync("ioreg", ["-n", "Root", "-d1"], { encoding: "utf8" }).stdout ?? "");
+}
+
 function point(n, name, ok, detail = "") {
+  if (!ok && screenLocked()) detail = "THE SCREEN IS LOCKED, and the app with it: run this again with the Mac in use. " + detail;
   table.push({ browser: browserName, point: n, name, ok: Boolean(ok), detail: String(detail) });
   log("  " + (ok ? "ok  " : "FAIL") + " [" + n + "] " + name + (detail && !ok ? " :: " + detail : ""));
 }
@@ -175,7 +185,11 @@ function prepare(port) {
 function nativeHostManifest(prep, name) {
   const browsers = join(prep.root, "browsers");
   run(APP, ["--register-native-host", "--data-dir", prep.data, "--native-host-root", browsers]);
-  const file = join(browsers, name === "edge" ? "Microsoft Edge" : "Google/Chrome", "NativeMessagingHosts", "com.aegis.nm.json");
+  return throughBridge(prep, join(browsers, name === "edge" ? "Microsoft Edge" : "Google/Chrome", "NativeMessagingHosts", "com.aegis.nm.json"));
+}
+
+/** Makes the manifest `file` start the program through a script that sets HOME; gives back `file`. */
+function throughBridge(prep, file) {
   const manifest = JSON.parse(readFileSync(file, "utf8"));
   if (manifest.path !== APP) throw new Error("the manifest names " + manifest.path);
   const bridge = join(prep.root, "bridge.sh");
@@ -193,6 +207,14 @@ function totpAt(secret, seconds) {
   counter.writeBigUInt64BE(BigInt(Math.floor(seconds / 30)));
   const mac = createHmac("sha1", key).update(counter).digest();
   return String((mac.readUInt32BE(mac[19] & 15) & 0x7fffffff) % 1e6).padStart(6, "0");
+}
+
+/** Starts Firefox (macOS) with the manifest of the native host in a home of its own, and loads the extension. */
+async function launchFirefoxWithHost(prep) {
+  const support = join(prep.root, "Library", "Application Support");
+  run(APP, ["--register-native-host", "--data-dir", prep.data, "--native-host-root", support]);
+  throughBridge(prep, join(support, "Mozilla", "NativeMessagingHosts", "com.aegis.nm.json"));
+  return launchFirefox({ headless: !process.env.AEGIS_CHECK_HEADFUL, env: { CFFIXED_USER_HOME: prep.root } });
 }
 
 // ---- browser helpers ------------------------------------------------------------------------------------------
@@ -233,8 +255,15 @@ async function seedPairing(b, pairing) {
   if (r.exceptionDetails || r.result.value !== true) throw new Error("could not write the pairing: " + JSON.stringify(r));
 }
 
+/** A tab on `url`, over CDP or (Firefox) BiDi: the two have the same methods where this check uses them. */
+const openPage = (b, url) => (b.bidi ? FxPage.open(b.bidi, url) : Page.open(b.cdp, url));
+
 async function typeInto(p, selector, text) {
   await p.page("document.querySelector(" + JSON.stringify(selector) + ").focus()");
+  if (p instanceof FxPage) {
+    for (const c of text) await p.keys(c);
+    return;
+  }
   await p.send("Input.insertText", { text });
 }
 
@@ -251,7 +280,7 @@ async function openMenu(p, wantItems = true) {
 
 /** Fills the classic login form from Aegis. Returns what the form holds, or why nothing was filled. */
 async function fillFromAegis(b, origin, { user = LOGIN_USER } = {}) {
-  const p = await Page.open(b.cdp, origin + "/classic-form.html");
+  const p = await openPage(b, origin + "/classic-form.html");
   try {
     const menu = await openMenu(p);
     if (!menu || menu.items.length === 0) return { ok: false, why: "no login offered: " + (menu?.menu?.text ?? "no menu") };
@@ -289,6 +318,16 @@ const popupState = (p) =>
 
 /** macOS: unlocks the app and associates the browser the way the user does, with the code shown on the two sides. */
 async function unlockAndAssociate(b, prep) {
+  if (b.bidi) {
+    // the menu of a page asks for the association; what it says afterwards tells that it was given
+    const p = await openPage(b, prep.origin + "/classic-form.html");
+    const before = await openMenu(p, false);
+    await answering(prep, "approve Firefox\nunlock " + DB_PASSWORD, () => sleep(6000));
+    await p.close();
+    const r = await fillFromAegis(b, prep.origin);
+    point(0, "approved in the app's dialog, which names Firefox, and unlocked: the login of the site is offered", r.ok, JSON.stringify({ before: before?.menu?.text, r }));
+    return;
+  }
   const p = await openPopup(b);
   try {
     const now = async (kinds, ms) => {
@@ -332,7 +371,7 @@ function createPasskey(p, options = "createOptions()") {
       "  const c = await navigator.credentials.create(" + options + ");",
       "  const ad = new Uint8Array(c.response.getAuthenticatorData());",
       "  return { ok: true, ours: describe(c).ours, up: !!(ad[32] & 1), uv: !!(ad[32] & 4), at: !!(ad[32] & 64), id: c.id, publicKey: b64(c.response.getPublicKey()), alg: c.response.getPublicKeyAlgorithm() };",
-      "} catch (e) { return { ok: false, name: e && e.name, message: String(e && e.message) }; }",
+      "} catch (e) { return { ok: false, name: e && e.name, message: String(e && e.message), replies: window.__replies, focus: document.hasFocus(), visible: document.visibilityState }; }",
       "})()",
     ].join("\n"),
   );
@@ -359,19 +398,20 @@ function usePasskey(p, publicKey) {
       "  }",
       "  const want = b64(challenge).replace(/\\+/g, '-').replace(/\\//g, '_').replace(/=+$/, '');",
       "  return { ok: true, ours: describe(c).ours, uv: !!(ad[32] & 4), up: !!(ad[32] & 1), valid, type: client.type, origin: client.origin, challengeMatches: client.challenge === want, id: c.id, userHandle: c.response.userHandle ? b64(c.response.userHandle).replace(/\\+/g, '-').replace(/\\//g, '_').replace(/=+$/, '') : null };",
-      "} catch (e) { return { ok: false, name: e && e.name, message: String(e && e.message) }; }",
+      "} catch (e) { return { ok: false, name: e && e.name, message: String(e && e.message), replies: window.__replies, focus: document.hasFocus(), visible: document.visibilityState }; }",
       "})()",
     ].join("\n"),
   );
 }
 
-const passkeyPage = (b, origin) => Page.open(b.cdp, origin + "/check/passkey.html");
+const passkeyPage = (b, origin) => openPage(b, origin + "/check/passkey.html");
 
 // ---- the scenarios --------------------------------------------------------------------------------------------
 
 async function scenario(name) {
   browserName = name;
-  if (!findBrowser(name)) {
+  const firefox = name === "firefox" && isMac;
+  if (!(firefox ? findFirefox() : findBrowser(name))) {
     log("\n=== " + name + ": not installed, skipped");
     return;
   }
@@ -381,18 +421,19 @@ async function scenario(name) {
   const pipeName = isMac ? join(prep.root, "Library", "Application Support", "Aegis", "nm.sock") : "aegis-nm-" + user;
   const app = new App(prep.data, pipeName);
   const dir = join(extensionRoot, "dist", name);
-  const b = await launch(name, dir, { headless: !process.env.AEGIS_CHECK_HEADFUL, extra: ["--enable-unsafe-extension-debugging"], ...(isMac ? { nativeHost: nativeHostManifest(prep, name) } : { env: { USERNAME: user } }) });
+  prep.origin = srv.origin;
+  const b = firefox ? await launchFirefoxWithHost(prep) : await launch(name, dir, { headless: !process.env.AEGIS_CHECK_HEADFUL, extra: ["--enable-unsafe-extension-debugging"], ...(isMac ? { nativeHost: nativeHostManifest(prep, name) } : { env: { USERNAME: user } }) });
   log("\n=== " + name + " " + b.version + " (pipe " + pipeName + ")");
   const origin = srv.origin;
   let created = null;
   try {
-    const id = await ensureExtension(b, dir);
-    if (id !== EXT_ID) throw new Error("the extension has id " + id);
+    const id = firefox ? await installExtension(b.bidi, dir) : await ensureExtension(b, dir);
+    if (id !== (firefox ? "aegis@aegis.local" : EXT_ID)) throw new Error("the extension has id " + id);
     if (prep.pairing) await seedPairing(b, prep.pairing);
 
     // 6. The app is started AFTER the browser: the browser (and its service worker) is up with the app off.
     await guarded(6, "app started after the browser", async () => {
-      const p = await Page.open(b.cdp, origin + "/classic-form.html");
+      const p = await openPage(b, origin + "/classic-form.html");
       const off = await openMenu(p, false);
       point("6a", "app off: the menu opens and says it cannot reach Aegis", off?.menu && /aegis|app/i.test(off.menu.text), off?.menu?.text ?? "no menu");
       await p.close();
@@ -412,7 +453,7 @@ async function scenario(name) {
 
     // 14. The one-time code of the entry (D104): asked of the app, written into the field.
     await guarded(14, "totp", async () => {
-      const p = await Page.open(b.cdp, origin + "/otp-code6.html");
+      const p = await openPage(b, origin + "/otp-code6.html");
       const read = () => p.page("document.getElementById('c').value");
       const ov = await overlayWhere(p, (h) => h.icons.length > 0);
       if (ov) await p.mouse(ov.icons[0].x, ov.icons[0].y);
@@ -432,7 +473,7 @@ async function scenario(name) {
     // 2. Save a new login.
     await guarded(2, "save", async () => {
       const newUser = "saved-" + process.pid + "@e2e.test";
-      const p = await Page.open(b.cdp, origin + "/classic-form.html");
+      const p = await openPage(b, origin + "/classic-form.html");
       await typeInto(p, "#u", newUser);
       await typeInto(p, "#p", "E2e-New-Pass-1234");
       const btn = await centre(p, "button[type=submit]");
@@ -448,7 +489,7 @@ async function scenario(name) {
       const gone = await until(async () => !(await p.overlay()).some((h) => h.bar), 5000);
       await p.close();
       // The proof that the app has it: the menu of a new page offers it.
-      const p2 = await Page.open(b.cdp, origin + "/classic-form.html");
+      const p2 = await openPage(b, origin + "/classic-form.html");
       const menu = await openMenu(p2);
       await p2.close();
       const listed = menu?.items.some((i) => i.text.includes(newUser));
@@ -507,7 +548,7 @@ async function scenario(name) {
       await app.stop();
       point("5a", "the app is closed", !app.running);
       // With the app off the extension must not lose its pairing or break.
-      const p0 = await Page.open(b.cdp, origin + "/classic-form.html");
+      const p0 = await openPage(b, origin + "/classic-form.html");
       const off = await openMenu(p0, false);
       await p0.close();
       point("5b", "app closed: the menu says so", off?.menu && /aegis|app/i.test(off.menu.text), off?.menu?.text ?? "no menu");
@@ -543,9 +584,9 @@ async function scenario(name) {
     });
 
     // 13. Step 6.20: the group of a new login (bar) and of a new passkey (window).
-    await guarded(13, "groups", async () => {
+    if (!firefox) await guarded(13, "groups", async () => {
       const submit = async (newUser) => {
-        const p = await Page.open(b.cdp, origin + "/classic-form.html");
+        const p = await openPage(b, origin + "/classic-form.html");
         await typeInto(p, "#u", newUser);
         await typeInto(p, "#p", "E2e-Group-Pass-1234");
         const btn = await centre(p, "button[type=submit]");
@@ -653,8 +694,10 @@ async function scenario(name) {
     await app.stop();
     await srv.close();
     if (isMac) spawnSync("security", ["delete-generic-password", "-s", "io.github.lucabertani.aegis", "-a", "key custody: " + prep.data], { stdio: "ignore" });
+    // macOS forbids deleting a folder with the name of the user's own, which Firefox makes in its home
+    if (firefox) spawnSync("chmod", ["-N", join(prep.root, "Downloads")], { stdio: "ignore" });
     try {
-      rmSync(prep.root, { recursive: true, force: true });
+      rmSync(prep.root, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
     } catch {}
   }
 }
@@ -672,7 +715,7 @@ async function bodyText(p) {
 
 async function webauthnIo(b, prep) {
   const name = "e2e" + Math.random().toString(16).slice(2, 10);
-  const p = await Page.open(b.cdp, "about:blank");
+  const p = await openPage(b, "about:blank");
   try {
     await p.goto("https://webauthn.io/", 3000);
     await typeInto(p, "#input-email", name);
