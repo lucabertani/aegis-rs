@@ -241,7 +241,7 @@ Resta fuori dal DMG pubblico. Si comincia da M5.1: se fallisce, gli altri passi 
 
 | ID | Step | Dipende | Dove | Accettazione |
 |---|---|---|---|---|
-| M5.1 | **Prototipo usa e getta**: certificato gratuito, componente Rust senza progetto Xcode, estensione ancora attiva dopo il riavvio di Safari, canale del §6 | M3.1, M4.3, Q14, Q13 | M | Trasporto scelto con i numeri; se una parte fallisce, Safari si abbandona |
+| 🔶 M5.1 | **Prototipo usa e getta**: certificato gratuito, componente Rust senza progetto Xcode, estensione ancora attiva dopo il riavvio di Safari, canale del §6 | M3.1, M4.3, Q14, Q13 | M | Trasporto scelto con i numeri; se una parte fallisce, Safari si abbandona. Certificato, componente e trasporto riusciti il 2026-12-19: numeri e regole nel §6, "Misurato". **Manca:** Safari chiuso e riaperto, e il Mac riavviato, con l'estensione ancora attiva |
 | M5.2 | Quarto bersaglio `safari` nella build dell'estensione: manifest, tipi, nome e versione del browser | M5.1 | W | Build e test Node verdi; Chrome, Edge e Firefox invariati |
 | M5.3 | Porta Safari: una `NativePort` sopra i messaggi di Safari | M5.1, M5.2 | W | Test con un Safari finto: ordine, eventi, riconnessione |
 | M5.4 | Componente nativo: inoltra i frame senza interpretarli, non conserva chiavi | M5.1, C1 | M | Limite di 1 MiB rispettato; richieste contemporanee in ordine |
@@ -298,6 +298,17 @@ pagina ─ content script ─ background ──sendNativeMessage──► Aegis.
   - **invio dall'app** con `SFSafariApplication.dispatchMessage`: più immediato, ma la consegna è meno certa.
 - Cifratura e associazione restano tra estensione e app. Il componente nativo vede in chiaro solo la chiave durante la prima associazione, come già accade oggi nel ponte.
 - L'utente deve attivare l'estensione nelle impostazioni di Safari e consentire i siti. Ogni profilo di Safari può richiedere la propria associazione.
+
+**Misurato in M5.1** (2026-12-19, Safari 27.3 su macOS 27.3; il prototipo è in `target/safari-probe`, fuori da git):
+
+- **Certificato gratuito e niente Xcode: funziona.** L'estensione firmata "Apple Development" si attiva con un clic, senza "Consenti estensioni non firmate" e senza profilo di provisioning. Resta attiva dopo ogni nuova build e riparte da sola.
+- **Come si fa il componente in Rust:** eseguibile senza `main`, con `_NSExtensionMain` come punto d'ingresso; la classe che risponde va registrata prima (`__mod_init_func`), perché macOS la cerca per nome. I blocchi di risposta passati a Safari devono dichiarare i loro tipi (`RcBlock::with_encoding`), altrimenti il programma cade. Il gruppo comincia con l'identificativo del team.
+- **Velocità:** 1 ms a messaggio, andata e ritorno fino all'app. 50 insieme: ognuno riceve la sua risposta. 1 MiB circa 20 ms per verso; passano anche 4 MiB.
+- **Limite: 150 messaggi ogni 5 secondi.** Oltre, Safari rifiuta (`SFErrorDomain 3`) finché i più vecchi non hanno 5 secondi. La porta Safari (M5.3) deve contarli e metterli in fila.
+- **Trasporto scelto: la richiesta in attesa.** Un evento arriva in 0,2 ms di mediana (massimo 14), contro i 74 (massimo 89) dell'invio dall'app; 60 su 60 e in ordine con tutti e due.
+- **Safari spegne lo script dopo 120 secondi** se sulla porta di `connectNative` non passa nulla, anche con richieste aperte. L'invio dall'app non lo risveglia: 8 avvisi su 8 persi, e Safari non segnala errori.
+- **Le richieste di uno script spento restano aperte nel componente:** un evento dato a quelle si perde. Serve una conferma, o la lettura dello stato a ogni avvio dello script.
+- **`port.postMessage` non va usato per i dati:** 400 messaggi insieme, 142 risposte e fuori ordine.
 
 | API usata dall'estensione | Da Safari |
 |---|---|
