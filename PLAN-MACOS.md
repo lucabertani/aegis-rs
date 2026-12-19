@@ -241,7 +241,7 @@ Resta fuori dal DMG pubblico. Si comincia da M5.1: se fallisce, gli altri passi 
 
 | ID | Step | Dipende | Dove | Accettazione |
 |---|---|---|---|---|
-| 🔶 M5.1 | **Prototipo usa e getta**: certificato gratuito, componente Rust senza progetto Xcode, estensione ancora attiva dopo il riavvio di Safari, canale del §6 | M3.1, M4.3, Q14, Q13 | M | Trasporto scelto con i numeri; se una parte fallisce, Safari si abbandona. Certificato, componente e trasporto riusciti il 2026-12-19: numeri e regole nel §6, "Misurato". **Manca:** Safari chiuso e riaperto, e il Mac riavviato, con l'estensione ancora attiva |
+| ✅ M5.1 | **Prototipo usa e getta**: certificato gratuito, componente Rust senza progetto Xcode, estensione ancora attiva dopo il riavvio di Safari, canale del §6 | M3.1, M4.3, Q14, Q13 | M | Trasporto scelto con i numeri; se una parte fallisce, Safari si abbandona. **Riuscito il 2026-12-19, si va avanti:** certificato, componente e trasporto a posto; chiuso e riaperto Safari, l'estensione è ripartita da sola in un secondo. Numeri e regole nel §6, "Misurato". Resta da guardare, alla prima occasione, un riavvio completo del Mac |
 | M5.2 | Quarto bersaglio `safari` nella build dell'estensione: manifest, tipi, nome e versione del browser | M5.1 | W | Build e test Node verdi; Chrome, Edge e Firefox invariati |
 | M5.3 | Porta Safari: una `NativePort` sopra i messaggi di Safari | M5.1, M5.2 | W | Test con un Safari finto: ordine, eventi, riconnessione |
 | M5.4 | Componente nativo: inoltra i frame senza interpretarli, non conserva chiavi | M5.1, C1 | M | Limite di 1 MiB rispettato; richieste contemporanee in ordine |
