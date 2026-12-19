@@ -140,6 +140,8 @@ export class Browser {
   app: FakeApp;
   readonly pushes: { target: Target; push: Push }[] = [];
   readonly pushListeners = new Map<string, (push: Push) => void>();
+  /** Safari, in some tabs: a push does not reach the page and its promise resolves with `undefined` all the same. */
+  losesPushes = false;
   readonly gateway: Gateway;
   readonly tabs = new Map<number, FakeTab>();
   activeTabId = 1;
@@ -200,6 +202,7 @@ export class Browser {
       connect: () => this.#connect(),
       push: (target, push) => {
         this.pushes.push({ target, push });
+        if (this.losesPushes) return Promise.resolve(undefined);
         this.pushListeners.get(`${target.tabId}:${target.frameId}`)?.(push);
       },
     });

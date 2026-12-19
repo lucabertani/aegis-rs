@@ -4,7 +4,7 @@
 //   - the page changed in place (a single-page app: the password fields went away after the click, no
 //     page load): `watch()` looks for that for a few seconds, then draws;
 //   - a new page loaded in the tab: the background pushes `aegis.show-proposal` (only when it holds a
-//     proposal), then the bar is drawn here.
+//     proposal), then the bar is drawn here. In Safari the page also asks by itself (`askWhenLoaded`).
 // In both cases only when the page has no password field to fill any more: a login page that comes back
 // (wrong password) or a form that stays means the credentials were not accepted, and nothing is proposed.
 //
@@ -53,6 +53,7 @@ export class ProposalController {
   #isUpdate = false;
   /** Bumped by every `show`: an answer for an older one is dropped. */
   #token = 0;
+  #onPageShow: (() => void) | null = null;
 
   constructor(options: ProposalControllerOptions) {
     this.#options = options;
@@ -76,6 +77,8 @@ export class ProposalController {
 
   stop(): void {
     this.#stopWatching();
+    if (this.#onPageShow) this.#options.doc.defaultView?.removeEventListener("pageshow", this.#onPageShow);
+    this.#onPageShow = null;
     this.#token++;
     this.#bar.destroy();
   }
@@ -83,6 +86,21 @@ export class ProposalController {
   /** A message from the background: a page loaded in this tab and a proposal waits for it. */
   onPush(message: unknown): void {
     if (parsePush(message)?.kind === "aegis.show-proposal") void this.#show();
+  }
+
+  /**
+   * Safari: in some tabs `tabs.sendMessage` never reaches the page, and its promise resolves with `undefined`
+   * as if it had (measured on 27.3: 23 messages lost of 23 in one tab, none of 39 in another). What the page
+   * asks is always answered, so there the page asks once it has loaded (or comes back from the page cache)
+   * instead of waiting for the push, which may be there before the page's port (page-link.ts). Where the push
+   * arrives too, the same bar is drawn again.
+   */
+  askWhenLoaded(): void {
+    const { doc } = this.#options;
+    if (this.#onPageShow || !doc.defaultView) return;
+    this.#onPageShow = () => void this.#show();
+    doc.defaultView.addEventListener("pageshow", this.#onPageShow);
+    if (doc.readyState === "complete") void this.#show();
   }
 
   /**

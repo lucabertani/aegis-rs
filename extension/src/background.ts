@@ -5,6 +5,7 @@
 import { onCommand } from "./commands.ts";
 import { Gateway } from "./gateway.ts";
 import { ApprovalTimeout, Connection, HOST_NAME, appStateAfter, retryingConnect, type AppState, type NativePort } from "./native.ts";
+import { PagePorts, type PagePort } from "./page-link.ts";
 import { indexedDbStore, pairingStorage } from "./pairing-store.ts";
 import { keyStoreNever, NEVER_RECORD } from "./never.ts";
 import { Passkeys } from "./passkeys.ts";
@@ -124,6 +125,13 @@ const appLink = retryingConnect(connection);
 /** The sites the user said "never" to (step 8.2): the same IndexedDB as the pairing key, never the content scripts' reach. */
 const never = keyStoreNever(indexedDbStore(indexedDB, NEVER_RECORD));
 
+/** Safari loses `tabs.sendMessage` in some tabs: there the pages open a port, used whenever it is there (page-link.ts). */
+const pages = __AEGIS_BROWSER__ === "safari" ? new PagePorts(chrome.runtime.id) : null;
+if (pages) chrome.runtime.onConnect.addListener((port) => pages.accept(port as unknown as PagePort));
+
+const tellFrame = (tabId: number, frameId: number, message: unknown): Promise<unknown> =>
+  pages?.send(tabId, frameId, message) ?? chrome.tabs.sendMessage(tabId, message, { frameId });
+
 const gateway = new Gateway({
   never,
   connect: appLink,
@@ -132,7 +140,7 @@ const gateway = new Gateway({
   remembered: sessionRemembered(chrome.storage.session),
   // "Aegis is not running" after a login: once per browser session (D102/536).
   unavailableOnce: sessionOnce(chrome.storage.session, "unavailableShown"),
-  push: (target, push) => chrome.tabs.sendMessage(target.tabId, push, { frameId: target.frameId }),
+  push: (target, push) => tellFrame(target.tabId, target.frameId, push),
 });
 chrome.tabs.onRemoved.addListener((tabId) => gateway.forgetTab(tabId));
 
@@ -159,13 +167,13 @@ const popup = new PopupService({
   pairing,
   never,
   activeTab,
-  tellTab: (tabId, command) => chrome.tabs.sendMessage(tabId, command, { frameId: 0 }),
+  tellTab: (tabId, command) => tellFrame(tabId, 0, command),
 });
 
 chrome.commands.onCommand.addListener((command, tab) => {
   void onCommand(command, tab, {
     activeTabId: async () => (await activeTab())?.id,
-    tellFrames: (tabId, message) => chrome.tabs.sendMessage(tabId, message),
+    tellFrames: (tabId, message) => pages?.sendAll(tabId, message) ?? chrome.tabs.sendMessage(tabId, message),
   });
 });
 

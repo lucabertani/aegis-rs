@@ -56,6 +56,59 @@ test("a new username on a login form: the bar proposes to save, after the naviga
   await until(() => next.bar === null, "the bar closes by itself");
 });
 
+test("Safari: the pushes get lost and the page asks by itself, so the bar is drawn all the same", async () => {
+  const b = new Browser();
+  b.losesPushes = true;
+  await submitLogin(b, "carol@new.test", "pw-carol");
+  const deaf = await navigate(b);
+  await until(() => b.pushes.length > 0, "the push that gets lost");
+  await sleep(30);
+  assert.equal(deaf.bar, null, "without asking there is no bar: the defect seen in Safari");
+  assert.equal(b.pushes.length, 1, "the lost push looks delivered: nobody tries again");
+
+  deaf.proposals.askWhenLoaded();
+  await until(() => deaf.bar !== null, "the bar");
+  assert.match(deaf.barText, /carol@new\.test on example\.test/);
+  deaf.click(deaf.barButton(/^Save$/));
+  await until(() => b.state.stored.length === 1, "saved");
+  assert.deepEqual(b.state.stored[0], { type: "save_login", url: URL_A, username: "carol@new.test", password: "pw-carol" });
+});
+
+test("Safari: a page that is still loading asks at `pageshow`, not before, and no more once stopped", async () => {
+  const b = new Browser();
+  b.losesPushes = true;
+  await submitLogin(b, "carol@new.test", "pw-carol");
+  const next = await b.open("welcome.html");
+  const asked = () => next.sent.filter((m) => m.kind === "aegis.pending").length;
+  const view = next.doc.defaultView!;
+  Object.defineProperty(next.doc, "readyState", { configurable: true, value: "interactive" });
+  next.proposals.askWhenLoaded();
+  next.proposals.askWhenLoaded();
+  await sleep(20);
+  assert.equal(asked(), 0, "the page is still loading");
+  view.dispatchEvent(new view.Event("pageshow"));
+  await until(() => next.bar !== null, "the bar");
+  assert.equal(asked(), 1, "asked once, however many times it was set up");
+  next.proposals.stop();
+  view.dispatchEvent(new view.Event("pageshow"));
+  await sleep(20);
+  assert.equal(asked(), 1);
+});
+
+test("Safari: a page that asks draws nothing without a proposal, or when the login page comes back", async () => {
+  const b = new Browser();
+  b.losesPushes = true;
+  const quiet = await b.open("welcome.html");
+  quiet.proposals.askWhenLoaded();
+  await sleep(30);
+  assert.equal(quiet.bar, null);
+  await submitLogin(b, "carol@new.test", "wrong");
+  const again = await b.open("classic-form.html");
+  again.proposals.askWhenLoaded();
+  await sleep(30);
+  assert.equal(again.bar, null, "the password field is back: the credentials were not accepted");
+});
+
 test("a known username with another password: the bar proposes to update that entry", async () => {
   const b = new Browser();
   await submitLogin(b, "alice@work.test", "a-new-one");
