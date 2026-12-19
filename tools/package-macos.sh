@@ -5,19 +5,25 @@
 # Q20; version from [workspace.package] of Cargo.toml; MallocLargeCache=0 in LSEnvironment, A5;
 # LSUIElement, so that the icon in the Dock comes only with the window, Q6),
 # the icon drawn from the shield (crates/platform/src/icon.rs) and the license of the icon font.
-# Signed ad hoc with the Hardened Runtime: the signature of our own certificate comes with M4.2.
+# Signed with the Hardened Runtime and our own certificate, "Aegis Code Signing" (M4.2): macOS knows
+# the program by its identifier and that certificate, so a new version keeps the permissions and the
+# item of the Keychain of the one before. A signature without a certificate is of one build only.
 #
 # Run it from anywhere:  tools/package-macos.sh
 #   --skip-build   use the target/release/aegis already there
+#   --ad-hoc       sign without the certificate (a trial on a Mac that does not have it)
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$root"
 
+identity="Aegis Code Signing"
 skip_build=0
+ad_hoc=0
 for arg in "$@"; do
     case "$arg" in
         --skip-build) skip_build=1 ;;
+        --ad-hoc) ad_hoc=1 ;;
         *) echo "unknown argument: $arg" >&2; exit 2 ;;
     esac
 done
@@ -25,6 +31,13 @@ done
 version="$(sed -n '/^\[workspace\.package\]/,/^\[/s/^version *= *"\(.*\)"/\1/p' Cargo.toml)"
 if [ -z "$version" ]; then
     echo "the version is not in the [workspace.package] table of Cargo.toml" >&2
+    exit 1
+fi
+
+# asked before the build, which takes minutes
+if [ "$ad_hoc" -eq 0 ] && ! security find-identity -v -p codesigning | grep -qF "\"$identity\""; then
+    echo "the certificate \"$identity\" is not in the Keychain, or is not trusted for code signing" >&2
+    echo "(--ad-hoc signs without it)" >&2
     exit 1
 fi
 
@@ -106,9 +119,24 @@ if [ "$(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist
     exit 1
 fi
 
-codesign --force --sign - --options runtime "$app"
+if [ "$ad_hoc" -eq 1 ]; then
+    codesign --force --sign - --options runtime "$app"
+    signed="ad hoc"
+else
+    # no timestamp: the server of Apple gives one only to Apple's own certificates
+    codesign --force --sign "$identity" --options runtime --timestamp=none "$app"
+    signed="with \"$identity\""
+fi
 codesign --verify --strict --deep "$app"
+
+# what macOS will know the program by: with the certificate it must not name this build (cdhash)
+requirement="$(codesign --display --requirements - "$app" 2>/dev/null | sed -n 's/^.*designated => //p')"
+if [ "$ad_hoc" -eq 0 ] && [[ "$requirement" != *"certificate leaf"* ]]; then
+    echo "the signature is tied to this build and not to the certificate: $requirement" >&2
+    exit 1
+fi
 
 size="$(du -sk "$app" | cut -f1)"
 echo "Bundle:  $root/$app"
-echo "Version: $version, $((size / 1024)) MB, signed ad hoc"
+echo "Version: $version, $((size / 1024)) MB, signed $signed"
+echo "Known as: $requirement"
