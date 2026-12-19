@@ -108,8 +108,9 @@ fn complete(context: &NSExtensionContext, answer: &str) {
 /// them. To be called from `main`, once; it does not come back.
 pub fn serve_safari(answer: impl Fn(&str) -> String + Send + Sync + 'static) -> ! {
     let _ = ANSWER.set(Arc::new(answer));
-    // a class of ours is made when it is first used, and Foundation looks for it by its name
-    debug_assert_eq!(
+    // a class of ours is made when it is first used, and Foundation looks for it by its name: this
+    // use makes it, so it must not be in a `debug_assert`, which the release does not run
+    assert_eq!(
         RequestHandler::class().name().to_bytes(),
         CLASS_NAME.as_bytes()
     );
