@@ -35,7 +35,9 @@ if [ -z "$version" ]; then
 fi
 
 # asked before the build, which takes minutes
-if [ "$ad_hoc" -eq 0 ] && ! security find-identity -v -p codesigning | grep -qF "\"$identity\""; then
+# (the list is kept aside and not piped into `grep -q`, which leaves early and can make it fail)
+identities="$(security find-identity -v -p codesigning)"
+if [ "$ad_hoc" -eq 0 ] && ! grep -qF "\"$identity\"" <<<"$identities"; then
     echo "the certificate \"$identity\" is not in the Keychain, or is not trusted for code signing" >&2
     echo "(--ad-hoc signs without it)" >&2
     exit 1
