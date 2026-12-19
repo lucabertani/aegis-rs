@@ -4,7 +4,7 @@ Analisi del 2026-12-18 sulla versione 0.2.5 (`8320906`). Dettaglia la Fase 9 di 
 
 Risposte alle scelte ricevute il 2026-12-18 e riportate qui.
 
-**Stato al 2026-12-19: M0 completato su Windows; sul Mac completati M1, M4.1, M2.1–M2.4, M2.7 e M2.12; scritti e da provare con l'utente M2.5, M2.9 e M2.10 (A10). In corso M3. M4.2 aspetta il via libera per il certificato (A6), e con lui M2.6, M2.8 e M2.11.** Segni nelle tabelle: ✅ fatto e provato, 🔶 scritto, prova vera da fare.
+**Stato al 2026-12-19: M0 completato su Windows; sul Mac completati M1, M4.1, M2.1–M2.4, M2.7 e M2.12; M3.1–M3.3; scritti e da provare con l'utente M2.5, M2.9 e M2.10 (A10). M3.4 aspetta A11. M4.2 aspetta il via libera per il certificato (A6), e con lui M2.6, M2.8 e M2.11.** Segni nelle tabelle: ✅ fatto e provato, 🔶 scritto, prova vera da fare.
 
 **Regola fissa:** sul PC Windows non si installa nulla per macOS: nessun target Rust Apple, SDK, linker o cross-compilatore. Il codice per macOS si compila sul MacBook Pro M2 Max e, per la release, su un runner macOS di GitHub.
 
@@ -15,17 +15,17 @@ Risposte alle scelte ricevute il 2026-12-18 e riportate qui.
 1. `xcode-select --install` (Command Line Tools, Q16) e Rust da rustup; su Windows si è usato 1.100.1.
 2. `git clone` del repository, poi `git switch macos`.
 3. `cargo test --workspace --locked`. Da M1.4 anche `memcheck` compila su macOS.
-4. Seguire M1.1 e M1.2, poi l'ordine indicato in fondo al §4.
+4. Seguire l'ordine indicato in fondo al §4.
 
-**Ripresa (fermato il 2026-12-18)**
+**Ripresa (aggiornato il 2026-12-19)**
 
-- Branch `macos` locale con i commit non pushati da `bd6df86` in poi (M1.1–M1.4, M4.1, M2.1, M2.2 e questo aggiornamento del piano). `git status` pulito. Ultima verifica: `cargo test --workspace --locked` 1732 passati, 0 falliti, 8 ignorati; clippy del workspace senza avvisi; rustfmt pulito tranne `vendor/keepass`, come in `HEAD`.
-- **Prima di tutto, le risposte attese:** A6 (certificato di M4.2), A7 (target Rust Windows sul Mac), A8 (tetti V1/V2 per macOS). Senza A6 si possono fare M2.3, M2.4, M2.5, M2.7, M2.9, M2.10, M2.12 e M3.1–M3.4.
-- **Prossimo step: M2.3** (scorciatoia globale con `RegisterEventHotKey`, memoria dell'app in primo piano).
-- **Non ancora compilato per Windows** dopo il M0: i pezzi di codice di Windows toccati sono piccoli (`ApplicationEvents` vuoto in `platform/src/application.rs` e `os.rs`, `Event::QuitRequested` nell'app, `services.rs`/`main.rs`/`relay.rs` dell'eseguibile). Si controllano con A7 o sul PC Windows, che resta comunque obbligatorio prima dell'unione a `master`.
+- Branch `macos` locale con i commit non pushati da `bd6df86` in poi. Ultima verifica su `5d0130b`: `cargo test --workspace --locked` 1813 passati, 0 falliti, 8 ignorati; clippy del workspace senza avvisi; rustfmt pulito tranne `vendor/keepass`, come in `HEAD`.
+- **Tutto ciò che resta aspetta l'utente:** A6 (certificato: sblocca M4.2 e poi M2.6, M2.8, M2.11, M4.3–M4.5, M5.1), A11 (pacchetti npm e Chrome: sblocca M3.4), A10 (prove di M2.5, M2.9, M2.10), A7 (target Rust Windows), A8 e A9.
+- **Non ancora compilato per Windows**, da controllare con A7 o sul PC Windows, che resta comunque obbligatorio prima dell'unione a `master`: le regole comuni tolte da `win/filepicker.rs` e `win/urlopen.rs` (ora in `filedialog.rs` e `webaddress.rs`), i test `browser_pipe.rs`, `nm-host/tests/pipe.rs` e `aegis/tests/bridge.rs` riordinati per i due sistemi, `ApplicationEvents` vuoto, `Event::QuitRequested`, `services.rs`/`main.rs`/`relay.rs`.
+- **Cambia anche su Windows:** gli avvisi trovati all'avvio (scorciatoia occupata, font) si vedono ora anche nella schermata di sblocco.
 - **Come si prova l'app sul Mac**, senza toccare la vera `~/Library/Application Support/Aegis`:
   - un bundle di prova `AegisDev.app` (nella cartella temporanea della sessione, si rifà in un minuto): `Contents/MacOS/aegis` è `target/debug/aegis` o `target/release/aegis`, l'`Info.plist` ha `CFBundleIdentifier` `io.github.lucabertani.aegis.dev`, `CFBundleExecutable` `aegis`, `LSUIElement` true; firma con `codesign --force --sign - AegisDev.app` dopo ogni copia del binario. L'identificativo `.dev` è quello concesso al controllo dell'app da parte di Claude;
-  - avvio con `open -g -n AegisDev.app --args --data-dir <cartella di prova>`, più `--env MallocLargeCache=0` per misurare come il pacchetto vero;
+  - avvio con `open -g -n AegisDev.app --args --data-dir <cartella di prova>`, più `--env MallocLargeCache=0` per misurare come il pacchetto vero; per l'istanza unica e il canale dei browser, che con `--data-dir` sono spenti, `open -n --env HOME=<cartella di prova> AegisDev.app` (percorso corto: il socket ha al massimo 103 byte);
   - database solo copie di `testdata/` (password in `testdata/README.md`) o creati apposta nella cartella di prova; mai il `Passwords.kdbx` reale;
   - i processi lanciati dalla shell di Claude non hanno Accessibilità né registrazione dello schermo: clic e tasti passano dal controllo dell'app, l'icona della barra dei menu si vede solo col controllo a schermo intero;
   - KeePassXC (`/Applications/KeePassXC.app/Contents/MacOS/keepassxc-cli`) per rileggere i file salvati;
@@ -62,6 +62,7 @@ Risposte alle scelte ricevute il 2026-12-18 e riportate qui.
 | A8 | Tetti di memoria per macOS proposti: **V1 55 MB** aperta con 5.000 voci (misurati 47,0), **V2 30 MB** nella barra dei menu con 5.000 voci (misurati 23,7). Confermare o cambiare | M1.4, M6.1 |
 | A9 | All'uscita dalla sessione, al riavvio e allo spegnimento Aegis lascia chiudere senza chiedere, come su Windows (le modifiche non salvate in quel momento si perdono, M2.1). Va bene, o su macOS si vuole il salvataggio automatico prima di chiudere (si può fare in M2.10)? | M2.10 |
 | A10 | **Prove che servono dall'utente:** Touch ID (dito, annulla, password), blocco schermo (`⌃⌘Q`), stop e cambio utente con il database aperto; permesso di sovrascrivere gli Appunti per provare copia e pulizia | M2.5, M2.9, M2.10 |
+| A11 | **Via libera richiesto per M3.4:** `npm ci` in `extension` (80 pacchetti bloccati dal `package-lock.json`, da registry.npmjs.org) per costruire l'estensione sul Mac; Chrome non è installato: installarlo, o provare solo Edge e Firefox. Le prove userebbero profili temporanei dei browser, non quelli dell'utente | M3.4 |
 | A5 | La cache dei blocchi grandi di macOS tiene nell'impronta la memoria liberata (M1.4). **Fatte tutte e due, il 2026-12-18 col tuo "procedi con tutto"** (si possono togliere): un allocatore che dà i blocchi di Rust da 256 KiB in su a `mmap`/`munmap` (vale sempre) e `MallocLargeCache=0` nell'`Info.plist` (M4.1: vale per le librerie di sistema, se Aegis parte dal Finder, dal Dock o al login) | M1.4, M4.1 |
 
 ## 1. Situazione di partenza
