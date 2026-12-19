@@ -306,7 +306,7 @@ pagina ─ content script ─ background ──sendNativeMessage──► Aegis.
 - **Velocità:** 1 ms a messaggio, andata e ritorno fino all'app. 50 insieme: ognuno riceve la sua risposta. 1 MiB circa 20 ms per verso; passano anche 4 MiB.
 - **Limite: 150 messaggi ogni 5 secondi.** Oltre, Safari rifiuta (`SFErrorDomain 3`) finché i più vecchi non hanno 5 secondi. La porta Safari (M5.3) deve contarli e metterli in fila.
 - **Trasporto scelto: la richiesta in attesa.** Un evento arriva in 0,2 ms di mediana (massimo 14), contro i 74 (massimo 89) dell'invio dall'app; 60 su 60 e in ordine con tutti e due.
-- **Safari spegne lo script dopo 120 secondi** se sulla porta di `connectNative` non passa nulla, anche con richieste aperte. L'invio dall'app non lo risveglia: 8 avvisi su 8 persi, e Safari non segnala errori.
+- **Safari spegne lo script dopo 120 secondi** se sulla porta di `connectNative` non passa nulla, anche con richieste aperte. L'invio dall'app non lo risveglia: 8 avvisi su 8 persi, e Safari non segnala errori. **Rimedio provato:** un messaggio da niente sulla porta ogni 45 secondi lo tiene acceso, e una richiesta aperta 660 secondi ha avuto la sua risposta (la conferma di una passkey può durarne 600).
 - **Le richieste di uno script spento restano aperte nel componente:** un evento dato a quelle si perde. Serve una conferma, o la lettura dello stato a ogni avvio dello script.
 - **`port.postMessage` non va usato per i dati:** 400 messaggi insieme, 142 risposte e fuori ordine.
 
