@@ -169,11 +169,12 @@ impl App {
 
     /// At the start: registers the shortcut of the settings. A failure (typically: another
     /// program took the combination while Aegis was closed) is an error notice, the setting stays
-    /// as it is and the app works without the shortcut (provisional, question 215).
+    /// as it is and the app works without the shortcut (provisional, question 215). The notice
+    /// waits for the first window, also after a start in the tray, and stays until the user acts.
     pub(crate) fn register_shortcut_at_start(&mut self) {
         let hotkey = hotkey_from_chord(&self.settings.values.global_shortcut);
         if let Err(error) = self.services.hotkey.register(hotkey) {
-            self.set_notice(NoticeKind::Error, shortcut_error_msg(error));
+            self.set_sticky_notice(NoticeKind::Error, shortcut_error_msg(error));
         }
     }
 

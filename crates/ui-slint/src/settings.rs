@@ -267,6 +267,16 @@ fn named_key(c: char) -> Option<(Key, bool)> {
         .map(|n| (Key::F(n), false))
 }
 
+/// The text of a key for [`capture_key`]: the character written on the key when it is known
+/// (`bare`), otherwise what Slint says of it. Only a printable character is ever replaced: the
+/// named keys and the modifiers alone have a code of Slint.
+pub(crate) fn recorded_text(text: &str, bare: Option<char>) -> String {
+    match bare {
+        Some(c) if !c.is_control() => c.to_string(),
+        _ => text.to_owned(),
+    }
+}
+
 /// A key pressed while a shortcut is being recorded: the text of Slint's key event and its modifier
 /// flags as Slint gives them on `system`. The chord holds the physical keys
 /// ([`physical_modifiers`]): what is recorded is what is registered.
@@ -352,6 +362,30 @@ mod tests {
 
     fn text(key: SlintKey) -> String {
         char::from(key).to_string()
+    }
+
+    #[test]
+    fn on_macos_option_with_a_letter_records_the_letter_on_the_key() {
+        let record = |text: &str, bare: Option<char>| {
+            super::capture_key(
+                System::MacOs,
+                &recorded_text(text, bare),
+                false,
+                false,
+                true,
+                false,
+            )
+        };
+        // ⌥K is the character ˚, and alone it would be refused
+        assert_eq!(record("\u{2da}", None), Capture::Rejected);
+        assert_eq!(
+            record("\u{2da}", Some('k')),
+            chord(false, false, true, Key::Char('k'))
+        );
+        // a key with a name has no character on it
+        assert_eq!(record(" ", None), chord(false, false, true, Key::Space));
+        // nor does a key outside the letters and the digits become one
+        assert_eq!(record("\u{2264}", Some(',')), Capture::Rejected);
     }
 
     #[test]

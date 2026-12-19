@@ -3,9 +3,14 @@
 //! window occupies; the services run on the app's thread. They hand their work to the main queue
 //! of libdispatch, which that event loop serves, and go on: nothing waits for the main thread, so
 //! nothing can wait for it while it waits for them.
+//!
+//! The exception is a question whose answer the app needs at once ([`ask_main_thread`]: was the
+//! shortcut taken?). It waits for a limited time, and work nobody waits for any more is not done.
 
 use std::ffi::c_void;
 use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::sync::{Arc, Mutex, PoisonError, mpsc};
+use std::time::Duration;
 
 use objc2::MainThreadMarker;
 
@@ -26,10 +31,8 @@ type Work = Box<dyn FnOnce() + Send>;
 /// A panic in `work` is stopped there (its message is printed): it cannot cross into libdispatch,
 /// and the program goes on.
 pub(crate) fn on_main_thread(work: impl FnOnce(MainThreadMarker) + Send + 'static) {
-    // the main queue exists for the whole life of the process
-    let main = (&raw const _dispatch_main_q).cast::<c_void>();
     submit(
-        main,
+        main_queue(),
         Box::new(move || {
             // the main queue runs only on the main thread
             if let Some(main_thread) = MainThreadMarker::new() {
@@ -37,6 +40,51 @@ pub(crate) fn on_main_thread(work: impl FnOnce(MainThreadMarker) + Send + 'stati
             }
         }),
     );
+}
+
+/// Runs `work` on the main thread and gives back its answer: at once when called there, otherwise
+/// waiting for its turn for at most `limit`. `None` when the main thread did not come to it in
+/// time: the work is then not done later either.
+pub(crate) fn ask_main_thread<T: Send + 'static>(
+    limit: Duration,
+    work: impl FnOnce(MainThreadMarker) -> T + Send + 'static,
+) -> Option<T> {
+    if let Some(main_thread) = MainThreadMarker::new() {
+        return Some(work(main_thread));
+    }
+    // the main queue runs only on the main thread
+    ask(main_queue(), limit, || MainThreadMarker::new().map(work)).flatten()
+}
+
+/// Runs `work` on `queue` and waits for its answer for at most `limit`.
+fn ask<T: Send + 'static>(
+    queue: Queue,
+    limit: Duration,
+    work: impl FnOnce() -> T + Send + 'static,
+) -> Option<T> {
+    let given_up = Arc::new(Mutex::new(false));
+    let seen = Arc::clone(&given_up);
+    let (sender, answer) = mpsc::channel();
+    submit(
+        queue,
+        Box::new(move || {
+            // held while the work runs: who gives up in the middle of it waits for its end, so
+            // the work is either answered or not done
+            let given_up = seen.lock().unwrap_or_else(PoisonError::into_inner);
+            if !*given_up {
+                let _ = sender.send(work());
+            }
+        }),
+    );
+    answer.recv_timeout(limit).ok().or_else(|| {
+        *given_up.lock().unwrap_or_else(PoisonError::into_inner) = true;
+        answer.try_recv().ok()
+    })
+}
+
+/// The main queue, which exists for the whole life of the process.
+fn main_queue() -> Queue {
+    (&raw const _dispatch_main_q).cast::<c_void>()
 }
 
 /// Puts `work` on `queue`.
@@ -105,6 +153,49 @@ mod tests {
         submit(queue.0, Box::new(|| panic!("stopped in the work")));
         submit(queue.0, Box::new(move || sender.send(()).unwrap()));
         assert!(receiver.recv_timeout(Duration::from_secs(5)).is_ok());
+    }
+
+    #[test]
+    fn a_question_gets_the_answer_of_its_work() {
+        let queue = Serial::new();
+        assert_eq!(ask(queue.0, Duration::from_secs(5), || 7), Some(7));
+        assert_eq!(
+            ask(queue.0, Duration::from_secs(5), || -> i32 {
+                panic!("stopped in the question")
+            }),
+            None,
+            "work that panics has no answer"
+        );
+    }
+
+    #[test]
+    fn a_question_nobody_waits_for_any_more_is_not_done() {
+        let queue = Serial::new();
+        let (release, held) = mpsc::channel::<()>();
+        submit(queue.0, Box::new(move || held.recv().unwrap()));
+        let (sender, done) = mpsc::channel();
+        assert_eq!(
+            ask(queue.0, Duration::from_millis(20), move || {
+                sender.send(()).unwrap();
+            }),
+            None
+        );
+        release.send(()).unwrap();
+        // the queue came to it and let it go: its sender is gone without a word
+        assert!(done.recv_timeout(Duration::from_secs(5)).is_err());
+    }
+
+    #[test]
+    fn who_gives_up_in_the_middle_of_the_work_still_gets_its_answer() {
+        let queue = Serial::new();
+        let (started, begun) = mpsc::channel::<()>();
+        let slow = move || {
+            started.send(()).unwrap();
+            std::thread::sleep(Duration::from_millis(150));
+            7
+        };
+        assert_eq!(ask(queue.0, Duration::from_millis(50), slow), Some(7));
+        assert!(begun.try_recv().is_ok());
     }
 
     #[test]

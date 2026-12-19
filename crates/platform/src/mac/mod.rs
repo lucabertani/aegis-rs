@@ -6,6 +6,7 @@
 
 mod alloc;
 mod application;
+mod hotkey;
 mod mainthread;
 mod memprotect;
 mod sysinfo;
@@ -14,6 +15,7 @@ mod tray;
 
 pub use alloc::MacAllocator;
 pub use application::MacApplicationEvents;
+pub use hotkey::{ForegroundMemory, MacHotkey};
 pub use memprotect::MacMemoryProtector;
 pub use sysinfo::MacSystemLocale;
 pub use timezone::MacLocalTimeZone;

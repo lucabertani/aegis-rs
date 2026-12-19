@@ -10,6 +10,15 @@ use aegis_ui_api::{
 };
 use common::{FakeLocale, FakeSettingsStore, Harness, per_system, standard_db};
 
+const IN_USE_EN: &str = per_system(
+    "The global shortcut is already in use by another program.",
+    "The global shortcut is already in use by macOS or by another program.",
+);
+const IN_USE_IT: &str = per_system(
+    "La scorciatoia globale è già in uso da un altro programma.",
+    "La scorciatoia globale è già in uso da macOS o da un altro programma.",
+);
+
 fn chord(ctrl: bool, alt: bool, shift: bool, logo: bool, key: Key) -> KeyChord {
     KeyChord {
         modifiers: Modifiers {
@@ -91,10 +100,7 @@ fn a_registration_failure_at_the_start_is_an_error_notice_and_the_setting_stays(
     h.start();
     let notice = h.snapshot().notice.expect("a notice");
     assert_eq!(notice.kind, NoticeKind::Error);
-    assert_eq!(
-        notice.text,
-        "The global shortcut is already in use by another program."
-    );
+    assert_eq!(notice.text, IN_USE_EN);
     assert!(!notice.text.contains("SECRET-PROGRAM"));
     assert_eq!(h.hotkey.registered(), None);
     assert_eq!(
@@ -104,6 +110,23 @@ fn a_registration_failure_at_the_start_is_an_error_notice_and_the_setting_stays(
     assert_eq!(h.settings.saves(), 0, "nothing is written");
     // the app works without it: the event still opens the popup
     assert_eq!(h.app(|a| a.state()), State::NoDatabase);
+}
+
+#[test]
+fn a_registration_failure_at_the_start_stays_until_the_user_acts() {
+    let h = Harness::with_failing_hotkey(PlatformErrorKind::AlreadyInUse);
+    // nothing on screen yet, as in a start in the tray: the notice waits
+    h.advance(3600);
+    h.start();
+    let text = |h: &Harness| h.ui.notice().map(|notice| notice.text);
+    assert_eq!(text(&h).as_deref(), Some(IN_USE_EN));
+    h.advance(3600);
+    assert_eq!(text(&h).as_deref(), Some(IN_USE_EN));
+    // a lock nobody asked for does not hide it, what the user does next removes it
+    h.event(Event::ScreenLocked);
+    assert_eq!(text(&h).as_deref(), Some(IN_USE_EN));
+    open_settings(&h);
+    assert_eq!(text(&h), None);
 }
 
 #[test]
@@ -127,10 +150,7 @@ fn the_start_failure_is_in_italian_without_the_english_detail() {
     );
     let h = Harness::with_failing_hotkey_and_locale(PlatformErrorKind::AlreadyInUse, "it");
     h.start();
-    assert_eq!(
-        h.snapshot().notice.expect("a notice").text,
-        "La scorciatoia globale è già in uso da un altro programma."
-    );
+    assert_eq!(h.snapshot().notice.expect("a notice").text, IN_USE_IT);
 }
 
 // ---- changing it ------------------------------------------------------------------------------
@@ -252,10 +272,7 @@ fn a_shortcut_taken_by_another_program_changes_nothing_and_says_so() {
     );
     assert_eq!(h.hotkey.calls().len(), 2, "the platform was asked");
     let w = window(&h);
-    assert_eq!(
-        w.error.as_deref(),
-        Some("The global shortcut is already in use by another program.")
-    );
+    assert_eq!(w.error.as_deref(), Some(IN_USE_EN));
     assert!(
         w.capturing_shortcut,
         "the recording stays on, as for a refused shortcut"
@@ -315,10 +332,7 @@ fn the_errors_are_in_italian_when_the_language_is_italian() {
         &h,
         SettingChange::GlobalShortcut(chord(true, true, false, false, Key::Char('p'))),
     );
-    assert_eq!(
-        window(&h).error.as_deref(),
-        Some("La scorciatoia globale è già in uso da un altro programma.")
-    );
+    assert_eq!(window(&h).error.as_deref(), Some(IN_USE_IT));
     h.hotkey.set_failing(Some(PlatformErrorKind::Failed));
     set(
         &h,

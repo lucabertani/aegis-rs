@@ -367,6 +367,21 @@ export component MainWindow inherits ThemedWindow {
             root.field-focus(field, focused);
         }
     }
+    // what the app has to say before a database is open (the global shortcut is taken, ...)
+    if !root.main-face && root.notice-text != "": VerticalLayout {
+        x: 0px;
+        y: 0px;
+        width: root.width;
+        height: root.height;
+        padding: Skin.space-l;
+        alignment: end;
+        NoticeBar {
+            tone: root.notice-tone == 3 ? Tone.error
+                : root.notice-tone == 2 ? Tone.warning
+                : root.notice-tone == 1 ? Tone.success : Tone.info;
+            text: root.notice-text;
+        }
+    }
 
     // The keys no pane takes arrive here (shortcuts of the whole window). This scope is not a
     // stop of the Tab key and does not take the focus by a click: it only listens.

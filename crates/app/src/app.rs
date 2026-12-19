@@ -878,7 +878,7 @@ impl App {
     }
 
     /// Stores a sticky notice without sending anything.
-    fn set_sticky_notice(&mut self, kind: NoticeKind, msg: Msg) {
+    pub(crate) fn set_sticky_notice(&mut self, kind: NoticeKind, msg: Msg) {
         self.set_notice(kind, msg);
         self.notice_expires_at = None;
         self.notice_sticky = true;
@@ -895,19 +895,21 @@ impl App {
         }
     }
 
-    /// A lock or an unlock removes the notice on screen, except the warning that Windows does
-    /// not deliver the lock-screen notices: that one is about the program, not about the
-    /// database, and an unlock at the start (key custody) must not hide it before it was read.
-    /// The user's next action after a window showed it removes it all the same.
+    /// A lock or an unlock removes the notice on screen, except what was found at the start (the
+    /// system does not deliver the lock-screen notices, the global shortcut is taken): that is
+    /// about the program, not about the database, and an unlock at the start (key custody) must
+    /// not hide it before it was read. The user's next action after a window showed it removes it
+    /// all the same.
     pub(crate) fn clear_notice_on_state_change(&mut self) {
-        let is_program_warning = matches!(
+        let is_about_the_program = matches!(
             self.notice,
             Some((
                 NoticeKind::Warning,
                 Msg::SessionEventsUnavailable | Msg::IconFontMissing
             ))
-        );
-        if !is_program_warning {
+        ) || (self.notice_sticky
+            && matches!(self.notice, Some((NoticeKind::Error, _))));
+        if !is_about_the_program {
             self.clear_notice();
         }
     }

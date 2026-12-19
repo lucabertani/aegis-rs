@@ -66,12 +66,62 @@ pub(crate) struct PopupWindow {
     token: Cell<i32>,
     /// False once the window is going away: its last focus loss is not the user's.
     alive: Rc<Cell<bool>>,
+    keyboard: BorrowedKeyboard,
 }
 
 impl Drop for PopupWindow {
     fn drop(&mut self) {
         self.alive.set(false);
+        self.keyboard.give_back(&self.ui);
         let _ = self.ui.hide();
+    }
+}
+
+/// The keyboard a window of Aegis takes from the program in use, to be given back when the window
+/// closes. Windows does it by itself; macOS does not (see `appkit.rs`).
+pub(super) struct BorrowedKeyboard {
+    #[cfg(target_os = "macos")]
+    from: Option<super::appkit::PreviousApp>,
+    /// Held as long as the window, which must be seen over the program in use.
+    #[cfg(target_os = "macos")]
+    _off_the_dock: Option<super::appkit::OffTheDock>,
+}
+
+impl BorrowedKeyboard {
+    /// Remembers who has the keyboard: to be called before the window is made, and to be dropped
+    /// after it is hidden.
+    #[cfg(target_os = "macos")]
+    pub(super) fn remember() -> Self {
+        let from = super::appkit::PreviousApp::in_front();
+        let off_the_dock = from
+            .as_ref()
+            .and_then(|_| super::appkit::OffTheDock::if_needed());
+        Self {
+            from,
+            _off_the_dock: off_the_dock,
+        }
+    }
+
+    /// Nothing to remember.
+    #[cfg(not(target_os = "macos"))]
+    pub(super) fn remember() -> Self {
+        Self {}
+    }
+
+    /// Gives the keyboard back, if the window still has it: when the user went elsewhere in the
+    /// meantime (which closes the popup) it stays there. To be called before the window is hidden.
+    pub(super) fn give_back<C: ComponentHandle>(&self, ui: &C) {
+        #[cfg(target_os = "macos")]
+        if let Some(previous) = &self.from
+            && ui
+                .window()
+                .with_winit_window(|window| window.has_focus())
+                .unwrap_or(false)
+        {
+            previous.give_keyboard_back();
+        }
+        #[cfg(not(target_os = "macos"))]
+        let _ = ui;
     }
 }
 
@@ -107,6 +157,7 @@ impl SlintFrontend {
 
     fn build_popup(&mut self) {
         let built_at = Instant::now();
+        let keyboard = BorrowedKeyboard::remember();
         let Ok(ui) = QuickPopup::new() else {
             // nothing to draw into; the next update tries again
             return;
@@ -132,6 +183,7 @@ impl SlintFrontend {
             query: RefCell::new(String::new()),
             token: Cell::new(0),
             alive,
+            keyboard,
         });
         self.fill_popup(true, false);
         let Some(popup) = &self.popup else {
@@ -266,7 +318,8 @@ fn try_raise_popup<C: ComponentHandle + 'static>(weak: slint::Weak<C>, attempt: 
 }
 
 /// What needs the native window, which winit creates a moment after `show()`: out of the
-/// taskbar, centred on its monitor in the upper part. Tries again every 10 ms for a second.
+/// taskbar, on every Space of macOS, centred on its monitor in the upper part. Tries again every
+/// 10 ms for a second.
 pub(super) fn finish_native_window<C: ComponentHandle + 'static>(
     weak: slint::Weak<C>,
     attempt: u32,
@@ -281,6 +334,17 @@ pub(super) fn finish_native_window<C: ComponentHandle + 'static>(
             {
                 use slint::winit_030::winit::platform::windows::WindowExtWindows;
                 window.set_skip_taskbar(true);
+            }
+            #[cfg(target_os = "macos")]
+            {
+                use slint::winit_030::winit::raw_window_handle::{
+                    HasWindowHandle, RawWindowHandle,
+                };
+                if let Ok(handle) = window.window_handle()
+                    && let RawWindowHandle::AppKit(handle) = handle.as_raw()
+                {
+                    super::appkit::appear_on_every_space(handle.ns_view);
+                }
             }
             if let Some(monitor) = window.current_monitor() {
                 let area = monitor.size();

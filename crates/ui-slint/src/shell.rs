@@ -231,6 +231,9 @@ struct Inner {
     settings_typing: Cell<Option<crate::settings::NumberBox>>,
     /// The last key tried while recording the shortcut was refused (D68/216).
     key_rejected: Cell<bool>,
+    /// The character on the key pressed last, where what Slint says of it is another one
+    /// ([`bare_key`]): read by the recording of the global shortcut.
+    bare_key: Cell<Option<char>>,
     /// The entry the right-click context menu was opened for, and the items shown in it.
     entry_menu_target: Cell<Option<EntryId>>,
     entry_menu_items: RefCell<Vec<views::EntryMenuItemView>>,
@@ -596,6 +599,7 @@ impl SlintFrontend {
                 images: Rc::new(RefCell::new(Images::default())),
                 settings_typing: Cell::new(None),
                 key_rejected: Cell::new(false),
+                bare_key: Cell::new(None),
                 entry_menu_target: Cell::new(None),
                 entry_menu_items: RefCell::new(Vec::new()),
             }),
@@ -739,7 +743,7 @@ impl SlintFrontend {
                 CloseRequestResponse::KeepWindowShown
             });
         }
-        watch_window_events(&state.ui, &self.inner.actions, &size);
+        watch_window_events(&state.ui, &self.inner, &size);
         if state.ui.show().is_err() {
             return icons_changed;
         }
@@ -1287,6 +1291,16 @@ fn sync_parts(window: &WindowState, inner: &Inner, core: &Core, dirty: Dirty, fr
     if dirty.settings || dirty.labels {
         settings_window::sync(ui, inner, state, dirty);
     }
+    // both faces have the notice bar: what went wrong at the start is said before an unlock
+    if dirty.notice {
+        match state.notice.as_ref() {
+            Some(notice) => {
+                ui.set_notice_tone(tone_code(views::notice_tone(notice.kind)));
+                ui.set_notice_text(notice.text.as_str().into());
+            }
+            None => ui.set_notice_text(SharedString::new()),
+        }
+    }
     // a face that comes or goes: no box of the old one has the keyboard any more, nothing typed in
     // a password box stays behind, and the new one takes the keyboard
     let face = unlock::face_of(state);
@@ -1435,15 +1449,6 @@ fn sync_parts(window: &WindowState, inner: &Inner, core: &Core, dirty: Dirty, fr
     }
     if dirty.detail || dirty.commands || dirty.labels {
         refresh_entry_menu_if_open(ui, inner, state, main);
-    }
-    if dirty.notice {
-        match state.notice.as_ref() {
-            Some(notice) => {
-                ui.set_notice_tone(tone_code(views::notice_tone(notice.kind)));
-                ui.set_notice_text(notice.text.as_str().into());
-            }
-            None => ui.set_notice_text(SharedString::new()),
-        }
     }
     if dirty.editor || dirty.labels || dirty.icons {
         sync_editor(window, inner, core, state, dirty);
@@ -3065,12 +3070,16 @@ fn force_full_repaint(ui: &slint::Weak<WindowUi>) {
 /// Watches the native events the markup does not expose: the window being minimised, the user
 /// being active, and the window coming back to the front. What each means for the app is decided
 /// in `signals.rs`.
-fn watch_window_events(ui: &WindowUi, actions: &Arc<dyn ActionSink>, size: &Rc<SizeWatch>) {
-    let actions = Arc::clone(actions);
+fn watch_window_events(ui: &WindowUi, inner: &Rc<Inner>, size: &Rc<SizeWatch>) {
+    let inner = Rc::clone(inner);
     let watch = Rc::clone(size);
     let signals = RefCell::new(Signals::default());
     let weak = ui.as_weak();
     ui.window().on_winit_window_event(move |window, event| {
+        // before Slint hands the same key to the markup
+        if let WindowEvent::KeyboardInput { event: key, .. } = event {
+            inner.bare_key.set(bare_key(key));
+        }
         let action = match event {
             WindowEvent::Resized(size) => {
                 watch.changed(window);
@@ -3097,10 +3106,33 @@ fn watch_window_events(ui: &WindowUi, actions: &Arc<dyn ActionSink>, size: &Rc<S
             _ => None,
         };
         if let Some(action) = action {
-            actions.send(action);
+            inner.actions.send(action);
         }
         EventResult::Propagate
     });
+}
+
+/// The character written on the key, when the modifiers held may have made another of it: on macOS
+/// `⌥K` is the character `˚`, and with `⌥` alone that is all Slint says of the key.
+#[cfg(target_os = "macos")]
+fn bare_key(key: &slint::winit_030::winit::event::KeyEvent) -> Option<char> {
+    use slint::winit_030::winit::keyboard::Key;
+    use slint::winit_030::winit::platform::modifier_supplement::KeyEventExtModifierSupplement;
+
+    let Key::Character(text) = key.key_without_modifiers() else {
+        return None;
+    };
+    let mut characters = text.chars();
+    match (characters.next(), characters.next()) {
+        (Some(c), None) => Some(c),
+        _ => None,
+    }
+}
+
+/// On Windows what Slint says of the key is enough.
+#[cfg(not(target_os = "macos"))]
+fn bare_key(_key: &slint::winit_030::winit::event::KeyEvent) -> Option<char> {
+    None
 }
 
 #[cfg(test)]

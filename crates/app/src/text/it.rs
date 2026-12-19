@@ -585,6 +585,9 @@ pub(super) fn msg(system: System, msg: &Msg) -> String {
         AutostartFailed(_) => {
             "L'impostazione «Avvia con Windows» non è stata modificata.".into()
         }
+        ShortcutInUse if mac => {
+            "La scorciatoia globale è già in uso da macOS o da un altro programma.".into()
+        }
         ShortcutInUse => "La scorciatoia globale è già in uso da un altro programma.".into(),
         ShortcutFailed(_) => "La scorciatoia globale non è stata registrata.".into(),
         TypeNoTarget => {

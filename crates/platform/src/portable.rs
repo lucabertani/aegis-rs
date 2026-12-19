@@ -29,9 +29,10 @@ pub struct ForegroundMemory(());
 pub struct AutoType;
 
 impl AutoType {
-    /// The typer; `target` is the window to type into.
-    pub fn new(target: ForegroundMemory) -> Self {
-        let ForegroundMemory(()) = target;
+    /// The typer; `target` is the memory of the window to type into, whatever the system keeps in
+    /// it (on macOS the shortcut is here before the typing is).
+    pub fn new<Memory>(target: Memory) -> Self {
+        drop(target);
         Self
     }
 }

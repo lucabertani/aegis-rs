@@ -29,10 +29,13 @@ objc2-app-kit = { version = "0.3.2", default-features = false, features = [
     "NSMenu",
     "NSMenuItem",
     "NSResponder",
+    "NSRunningApplication",
     "NSStatusBar",
     "NSStatusBarButton",
     "NSStatusItem",
     "NSView",
+    "NSWorkspace",
+    "libc",
     "objc2-core-foundation",
 ] }
 objc2-foundation = { version = "0.3.2", default-features = false, features = [
@@ -40,9 +43,12 @@ objc2-foundation = { version = "0.3.2", default-features = false, features = [
     "NSAppleEventDescriptor",
     "NSAppleEventManager",
     "NSArray",
+    "NSData",
+    "NSDictionary",
     "NSGeometry",
     "NSLocale",
     "NSString",
+    "NSValue",
 ] }
 
 # The Windows implementations (tray, autostart, ...) use only the `windows` crate (D66), with the
@@ -75,5 +81,19 @@ windows = { version = "0.62", features = [
     "Win32_UI_WindowsAndMessaging",
 ] }
 
+# Only `tests/hotkey_macos.rs`, which serves the main thread.
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+objc2-foundation = { version = "0.3.2", default-features = false, features = [
+    "NSDate",
+    "NSObjCRuntime",
+    "NSRunLoop",
+] }
+
 [lints]
 workspace = true
+
+# The main thread serves the system while the tests run on another one: the harness of `cargo test`
+# keeps the main thread for itself.
+[[test]]
+name = "hotkey_macos"
+harness = false

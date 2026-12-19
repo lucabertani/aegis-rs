@@ -522,6 +522,9 @@ pub(super) fn msg(system: System, msg: &Msg) -> String {
         AutostartFailed(why) => {
             format!("The \"Start with Windows\" setting could not be changed: {why}")
         }
+        ShortcutInUse if mac => {
+            "The global shortcut is already in use by macOS or by another program.".into()
+        }
         ShortcutInUse => "The global shortcut is already in use by another program.".into(),
         ShortcutFailed(why) => format!("The global shortcut could not be registered: {why}"),
         TypeNoTarget => {

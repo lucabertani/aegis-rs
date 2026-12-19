@@ -238,6 +238,7 @@ pub(super) fn connect(ui: &WindowUi, inner: &Rc<Inner>) {
         let inner = Rc::clone(inner);
         let weak = ui.as_weak();
         ss.on_shortcut_key(move |text, control, shift, alt, meta| {
+            let text = settings::recorded_text(&text, inner.bare_key.take());
             match settings::capture_key(System::CURRENT, &text, control, shift, alt, meta) {
                 Capture::Ignore => {}
                 Capture::Cancel => send(&inner, Some(settings::cancel_capture())),

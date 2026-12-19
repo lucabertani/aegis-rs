@@ -13,7 +13,7 @@ use aegis_ui_api::{Action, PasskeyAction, TextKey};
 use slint::{CloseRequestResponse, ComponentHandle, Model, ModelRc, SharedString, VecModel};
 
 use super::generated::{PasskeyPromptWindow, Skin};
-use super::popup::{finish_native_window, raise_popup};
+use super::popup::{BorrowedKeyboard, finish_native_window, raise_popup};
 use super::{SlintFrontend, label};
 use crate::passkey::PromptChange;
 
@@ -22,10 +22,12 @@ pub(crate) struct PasskeyWindow {
     ui: PasskeyPromptWindow,
     accounts: Rc<VecModel<SharedString>>,
     groups: Rc<VecModel<SharedString>>,
+    keyboard: BorrowedKeyboard,
 }
 
 impl Drop for PasskeyWindow {
     fn drop(&mut self) {
+        self.keyboard.give_back(&self.ui);
         let _ = self.ui.hide();
     }
 }
@@ -72,6 +74,7 @@ impl SlintFrontend {
     }
 
     fn build_passkey(&mut self) -> bool {
+        let keyboard = BorrowedKeyboard::remember();
         let Ok(ui) = PasskeyPromptWindow::new() else {
             // nothing to draw into; the next update tries again
             return false;
@@ -117,6 +120,7 @@ impl SlintFrontend {
             ui,
             accounts,
             groups,
+            keyboard,
         });
         true
     }
