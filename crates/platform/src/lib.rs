@@ -44,9 +44,11 @@ pub enum PlatformErrorKind {
     /// Auto-type: Ctrl, Shift, Alt or Win stayed held for too long. Nothing was typed.
     KeysHeld,
     /// Auto-type: the target window belongs to a process of higher integrity (started as
-    /// administrator) or one that cannot be inspected; the system would drop the keys. On macOS:
-    /// the user has not allowed Aegis to type into other programs.
+    /// administrator) or one that cannot be inspected; the system would drop the keys.
     TargetElevated,
+    /// Auto-type: the user has not allowed Aegis to type into other programs (macOS asks for it).
+    /// Nothing was typed; [`AutoType::open_permission_settings`] leads to where it is allowed.
+    PermissionNeeded,
 }
 
 impl PlatformError {
@@ -78,6 +80,14 @@ impl PlatformError {
     pub fn keys_held(detail: impl Into<String>) -> Self {
         Self {
             kind: PlatformErrorKind::KeysHeld,
+            detail: detail.into(),
+        }
+    }
+
+    /// An error of kind [`PlatformErrorKind::PermissionNeeded`].
+    pub fn permission_needed(detail: impl Into<String>) -> Self {
+        Self {
+            kind: PlatformErrorKind::PermissionNeeded,
             detail: detail.into(),
         }
     }
@@ -139,6 +149,18 @@ pub trait AutoType: Send {
     ///
     /// [`PlatformError`] when there is nowhere to type or the keystrokes cannot be sent.
     fn type_text(&mut self, text: &str) -> Result<(), PlatformError>;
+
+    /// Opens the page of the system's settings where the user allows Aegis to type, after an
+    /// error of kind [`PlatformErrorKind::PermissionNeeded`].
+    ///
+    /// # Errors
+    ///
+    /// [`PlatformError`] when the page cannot be opened, or the system has no such permission.
+    fn open_permission_settings(&mut self) -> Result<(), PlatformError> {
+        Err(PlatformError::unavailable(
+            "this system asks for no permission to type",
+        ))
+    }
 }
 
 /// Opens an address in the default browser. The app only hands it `http` and `https` addresses.

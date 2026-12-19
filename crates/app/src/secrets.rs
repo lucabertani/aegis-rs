@@ -5,13 +5,15 @@
 //! target is revealed and when to mask it again (30 s, D58/144).
 
 use aegis_core::vault::{self as core, Timestamp};
+use aegis_platform::PlatformErrorKind;
 use aegis_ui_api::{
-    Credential, Delivery, EntryId, NoticeKind, RevealTarget, SecretText, TotpCode, TotpOwner,
-    Transient,
+    ChoiceRole, Credential, Delivery, DialogKind, EntryId, NoticeKind, RevealTarget, SecretText,
+    TextKey, TotpCode, TotpOwner, Transient,
 };
 
 use crate::App;
 use crate::convert::core_entry_id;
+use crate::dialogs::{Label, Pending};
 use crate::errors::platform_msg;
 use crate::settings::REVEAL_TIMEOUT_SECONDS;
 use crate::text::{Msg, What};
@@ -304,9 +306,53 @@ impl App {
                 }
                 match self.services.autotype.type_text(value.as_str()) {
                     Ok(()) => self.notify(NoticeKind::Success, Msg::Typed(what)),
+                    Err(error) if error.kind == PlatformErrorKind::PermissionNeeded => {
+                        self.ask_typing_permission();
+                    }
                     Err(error) => self.notify(NoticeKind::Error, platform_msg(&error)),
                 }
             }
+        }
+    }
+
+    /// The user has to allow Aegis to type, in the system's settings: a dialog that stays, with a
+    /// button that opens them, and not a notice that goes away. There is one at most, however many
+    /// times the user tries.
+    fn ask_typing_permission(&mut self) {
+        let asked = self
+            .dialogs
+            .iter()
+            .any(|dialog| dialog.title == Msg::TypePermissionTitle);
+        if !asked {
+            self.open_dialog(
+                DialogKind::Info,
+                Msg::TypePermissionTitle,
+                Msg::TypePermissionText,
+                None,
+                vec![
+                    (
+                        Label::Msg(Msg::ButtonOpenSystemSettings),
+                        ChoiceRole::Primary,
+                        Pending::OpenTypingSettings,
+                    ),
+                    (
+                        Label::Key(TextKey::Cancel),
+                        ChoiceRole::Cancel,
+                        Pending::Nothing,
+                    ),
+                ],
+                Some(0),
+                Some(1),
+            );
+        }
+        // the window may be open behind the program the text was for
+        self.show_main();
+    }
+
+    /// The button of that dialog. If the page does not open, a notice says where to go by hand.
+    pub(crate) fn open_typing_settings(&mut self) {
+        if self.services.autotype.open_permission_settings().is_err() {
+            self.notify(NoticeKind::Error, Msg::TypeTargetElevated);
         }
     }
 

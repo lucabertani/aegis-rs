@@ -84,7 +84,8 @@ pub(crate) fn shortcut_error_msg(error: PlatformError) -> Msg {
         | PlatformErrorKind::Failed
         | PlatformErrorKind::NoTarget
         | PlatformErrorKind::KeysHeld
-        | PlatformErrorKind::TargetElevated => Msg::ShortcutFailed(error.detail),
+        | PlatformErrorKind::TargetElevated
+        | PlatformErrorKind::PermissionNeeded => Msg::ShortcutFailed(error.detail),
     }
 }
 

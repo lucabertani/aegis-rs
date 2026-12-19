@@ -235,6 +235,9 @@ struct AutoTypeState {
     ui: Option<NullUi>,
     /// The kind of error `type_text` gives (nothing is recorded as typed); `None` lets it work.
     fail: Option<PlatformErrorKind>,
+    /// How many times the page of the permission was asked for, and whether it does not open.
+    settings_asked: usize,
+    settings_fail: bool,
 }
 
 #[derive(Clone, Default)]
@@ -251,6 +254,16 @@ impl FakeAutoType {
 
     fn watch(&self, ui: NullUi) {
         lock(&self.0).ui = Some(ui);
+    }
+
+    /// How many times the app opened the page of the system's settings with the permission.
+    pub fn settings_asked(&self) -> usize {
+        lock(&self.0).settings_asked
+    }
+
+    /// Makes that page not open.
+    pub fn set_settings_failing(&self, failing: bool) {
+        lock(&self.0).settings_fail = failing;
     }
 
     /// Makes `type_text` fail with `kind` (`None`: work again).
@@ -272,6 +285,15 @@ impl AutoType for FakeAutoType {
         }
         state.typed.push(text.to_owned());
         state.popup_was_open.push(open);
+        Ok(())
+    }
+
+    fn open_permission_settings(&mut self) -> Result<(), PlatformError> {
+        let mut state = lock(&self.0);
+        state.settings_asked += 1;
+        if state.settings_fail {
+            return Err(PlatformError::failed("technical detail"));
+        }
         Ok(())
     }
 }
@@ -404,7 +426,8 @@ impl GlobalHotkey for FakeHotkey {
             Some(
                 kind @ (PlatformErrorKind::NoTarget
                 | PlatformErrorKind::KeysHeld
-                | PlatformErrorKind::TargetElevated),
+                | PlatformErrorKind::TargetElevated
+                | PlatformErrorKind::PermissionNeeded),
             ) => Err(PlatformError {
                 kind,
                 detail: "not a shortcut error".to_owned(),

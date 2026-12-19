@@ -1319,6 +1319,7 @@ impl App {
                 approve,
             } => self.browser_approval(connection, approve),
             Pending::RemoveBrowser(id) => self.remove_browser_confirmed(id),
+            Pending::OpenTypingSettings => self.open_typing_settings(),
         }
     }
 

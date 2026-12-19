@@ -407,8 +407,13 @@ pub enum Msg {
     /// Auto-type cancelled: a modifier key was still held.
     TypeKeysHeld,
     /// Auto-type: the system does not let Aegis type into the target window (on Windows, it runs as
-    /// administrator).
+    /// administrator; on macOS, the user has not allowed it, and this says where by hand).
     TypeTargetElevated,
+    /// Auto-type: title and text of the dialog shown when the user has not allowed Aegis to type
+    /// into other programs (macOS), and its button, which opens the system's settings there.
+    TypePermissionTitle,
+    TypePermissionText,
+    ButtonOpenSystemSettings,
     /// Key custody: refused change of the master key or encryption settings of a database
     /// opened from the kept key (D75/240).
     CustodyNeedsMasterPassword,
@@ -1425,7 +1430,7 @@ mod tests {
     }
 
     /// Number of variants of [`Msg`]; [`position`] numbers them from 0.
-    const VARIANTS: usize = 176;
+    const VARIANTS: usize = 179;
 
     /// The number of each variant. No wildcard: a new variant does not compile until it is
     /// numbered here, and [`every_message_has_a_sample`] then checks that it has a sample.
@@ -1608,6 +1613,9 @@ mod tests {
             MoveEntryText(_) => 173,
             NoGroupToMoveTo => 174,
             TemporaryCopy => 175,
+            TypePermissionTitle => 176,
+            TypePermissionText => 177,
+            ButtonOpenSystemSettings => 178,
         }
     }
 
@@ -1744,6 +1752,9 @@ mod tests {
             Msg::TypeNoTarget,
             Msg::TypeKeysHeld,
             Msg::TypeTargetElevated,
+            Msg::TypePermissionTitle,
+            Msg::TypePermissionText,
+            Msg::ButtonOpenSystemSettings,
             Msg::CustodyNeedsMasterPassword,
             Msg::CustodyKeyFileWarning,
             Msg::CustodyReloadNeedsPassword,

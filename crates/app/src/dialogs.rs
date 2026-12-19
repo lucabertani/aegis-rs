@@ -73,6 +73,8 @@ pub(crate) enum Pending {
         /// Approved (true) or refused.
         approve: bool,
     },
+    /// Open the system's settings where Aegis is allowed to type into other programs.
+    OpenTypingSettings,
     /// Remove an approved browser from the authorized list.
     RemoveBrowser(aegis_ipc::crypto::PairingId),
 }

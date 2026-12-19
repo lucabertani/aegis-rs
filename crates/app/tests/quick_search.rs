@@ -240,6 +240,28 @@ fn copy_and_type_commands_act_on_the_selected_result_and_close_the_popup() {
     assert_eq!(h.clipboard.copies().len(), copies);
 }
 
+/// From the tray the popup is all there is: the main window comes back, to show the dialog.
+#[test]
+fn typing_from_the_tray_without_the_permission_brings_the_window_back_with_the_dialog() {
+    let mut settings = Settings::default();
+    settings.values.minimize_to_tray = true;
+    let h = open_standard(settings);
+    h.send(Action::App(AppAction::MinimizeRequested));
+    assert!(!h.is_open(Surface::Main));
+    h.autotype
+        .set_failing(Some(aegis_platform::PlatformErrorKind::PermissionNeeded));
+    shortcut(&h, None);
+    h.send(quick(QuickSearchAction::Query("bank".into())));
+    h.send(quick(QuickSearchAction::Run(QuickCommand {
+        credential: Credential::Username,
+        delivery: Delivery::Type,
+    })));
+    assert!(!h.is_open(Surface::QuickSearch));
+    assert!(h.is_open(Surface::Main));
+    assert!(h.ui.top_dialog().is_some());
+    assert!(h.autotype.typed().is_empty());
+}
+
 #[test]
 fn close_and_the_close_button_dismiss_the_popup() {
     let h = open_standard(Settings::default());

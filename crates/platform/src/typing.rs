@@ -58,9 +58,9 @@ pub(crate) trait System {
     fn target_exists(&mut self, target: isize) -> bool;
     /// The target in the foreground (0 when none).
     fn foreground(&mut self) -> isize;
-    /// `Ok` when keys sent to `target` will be delivered; the dedicated error
-    /// ([`PlatformErrorKind::TargetElevated`](crate::PlatformErrorKind::TargetElevated)) when the
-    /// system would drop them.
+    /// `Ok` when keys sent to `target` will be delivered; a dedicated error when the system would
+    /// drop them ([`TargetElevated`](crate::PlatformErrorKind::TargetElevated) or
+    /// [`PermissionNeeded`](crate::PlatformErrorKind::PermissionNeeded)).
     fn check_allowed(&mut self, target: isize) -> Result<(), PlatformError>;
     /// Sends the events of one character, all together.
     fn send(&mut self, keys: &[Key]) -> Result<(), PlatformError>;

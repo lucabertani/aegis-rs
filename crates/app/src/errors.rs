@@ -116,7 +116,9 @@ pub(crate) fn platform_msg(error: &PlatformError) -> Msg {
     match error.kind {
         PlatformErrorKind::NoTarget => Msg::TypeNoTarget,
         PlatformErrorKind::KeysHeld => Msg::TypeKeysHeld,
-        PlatformErrorKind::TargetElevated => Msg::TypeTargetElevated,
+        PlatformErrorKind::TargetElevated | PlatformErrorKind::PermissionNeeded => {
+            Msg::TypeTargetElevated
+        }
         PlatformErrorKind::Unavailable
         | PlatformErrorKind::Failed
         | PlatformErrorKind::AlreadyInUse => Msg::DeliverFailed(error.detail.clone()),

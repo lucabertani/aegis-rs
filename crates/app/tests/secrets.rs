@@ -322,6 +322,74 @@ fn the_auto_type_failure_messages_are_in_italian() {
     }
 }
 
+/// Auto-type without the permission of the system, which the user gives in its settings: a dialog
+/// that stays, not a notice that goes away after a few seconds.
+#[test]
+fn without_the_permission_to_type_a_dialog_stays_and_its_button_opens_the_settings() {
+    let h = open_standard();
+    h.autotype
+        .set_failing(Some(PlatformErrorKind::PermissionNeeded));
+    deliver(&h, "Bank", Credential::Password, Delivery::Type);
+    assert!(h.autotype.typed().is_empty());
+    assert!(h.snapshot().notice.is_none());
+    h.advance(3600 / 6);
+    let dialog = h.ui.top_dialog().expect("the dialog is still there");
+    assert_eq!(dialog.title, "Aegis needs your permission to type");
+    assert!(
+        dialog.message.contains("press + under the list"),
+        "{}",
+        dialog.message
+    );
+    assert_eq!(dialog.choices[0].label, "Open System Settings");
+    assert_eq!(dialog.default_choice, Some(dialog.choices[0].id));
+    assert_eq!(dialog.cancel_choice, Some(dialog.choices[1].id));
+    assert!(!h.sent_log().contains("bank-secret"));
+    assert!(!h.sent_log().contains("technical detail"));
+
+    // trying again does not pile up a second one
+    deliver(&h, "Bank", Credential::Username, Delivery::Type);
+    assert_eq!(h.ui.top_dialog().map(|d| d.id), Some(dialog.id));
+    assert_eq!(h.autotype.settings_asked(), 0, "only the button opens them");
+    h.send(Action::Dialog {
+        dialog: dialog.id,
+        choice: dialog.choices[0].id,
+    });
+    assert_eq!(h.autotype.settings_asked(), 1);
+    assert!(h.ui.top_dialog().is_none());
+
+    // allowed: it types, and says so as always
+    h.autotype.set_failing(None);
+    deliver(&h, "Bank", Credential::Username, Delivery::Type);
+    assert_eq!(h.autotype.typed(), ["alice"]);
+    assert!(h.ui.top_dialog().is_none());
+}
+
+#[test]
+fn the_dialog_of_the_permission_can_be_left_and_says_where_to_go_if_the_settings_do_not_open() {
+    let h = open_standard();
+    h.autotype
+        .set_failing(Some(PlatformErrorKind::PermissionNeeded));
+    deliver(&h, "Bank", Credential::Password, Delivery::Type);
+    let dialog = h.ui.top_dialog().expect("the dialog");
+    h.send(Action::Dialog {
+        dialog: dialog.id,
+        choice: dialog.choices[1].id,
+    });
+    assert!(h.ui.top_dialog().is_none());
+    assert_eq!(h.autotype.settings_asked(), 0);
+
+    h.autotype.set_settings_failing(true);
+    deliver(&h, "Bank", Credential::Password, Delivery::Type);
+    let dialog = h.ui.top_dialog().expect("the dialog again");
+    h.send(Action::Dialog {
+        dialog: dialog.id,
+        choice: dialog.choices[0].id,
+    });
+    let notice = h.snapshot().notice.expect("a notice");
+    assert_eq!(notice.kind, NoticeKind::Error);
+    assert!(!notice.text.contains("technical detail"));
+}
+
 #[test]
 fn a_generic_auto_type_failure_keeps_the_technical_detail_in_english() {
     let h = open_standard();

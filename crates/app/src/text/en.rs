@@ -537,6 +537,9 @@ pub(super) fn msg(system: System, msg: &Msg) -> String {
         TypeKeysHeld => {
             "Typing cancelled: release the Ctrl, Shift, Alt and Win keys and try again.".into()
         }
+        TypePermissionTitle => "Aegis needs your permission to type".into(),
+        TypePermissionText => "macOS lets Aegis type into other programs only if you allow it. Open System Settings, press + under the list and choose Aegis: you can limit it to the apps you want. Then type again.".into(),
+        ButtonOpenSystemSettings => "Open System Settings".into(),
         TypeTargetElevated if mac => {
             "macOS does not let Aegis type into this window. Allow it in System Settings > Privacy & Security > System & App Protection Override, then try again.".into()
         }

@@ -8,7 +8,10 @@
 //!   only to programs with a wider permission than the one needed here.
 //! - macOS lets a program send keys only if the user allowed it, in System Settings > Privacy &
 //!   Security > System & App Protection Override (Q15 of `PLAN-MACOS.md`). It is checked before the
-//!   first character; the first time macOS is asked to show its request, and nothing is typed.
+//!   first character, and without it nothing is typed. macOS is not asked to show its own request
+//!   (`CGRequestPostEventAccess`): it does not put Aegis in that list, where the user has to add it
+//!   with the + button. The app explains it, and [`MacAutoType::open_permission_settings`] opens
+//!   the page.
 //! - The text is a secret: it is never logged nor put in an error, and the buffer built from it is
 //!   overwritten. The copy macOS makes inside an event is out of reach.
 
@@ -18,6 +21,7 @@ use std::time::Duration;
 
 use objc2::rc::autoreleasepool;
 use objc2_app_kit::{NSRunningApplication, NSWorkspace};
+use objc2_foundation::{NSString, NSURL};
 
 use super::hotkey::ForegroundMemory;
 use crate::typing::{Key, System, type_into};
@@ -39,7 +43,6 @@ const MODIFIERS: u64 = 0x2_0000 | 0x4_0000 | 0x8_0000 | 0x10_0000;
 #[link(name = "CoreGraphics", kind = "framework")]
 unsafe extern "C" {
     fn CGPreflightPostEventAccess() -> bool;
-    fn CGRequestPostEventAccess() -> bool;
     fn CGEventSourceCreate(state: i32) -> *mut c_void;
     fn CGEventSourceFlagsState(state: i32) -> u64;
     fn CGEventCreateKeyboardEvent(source: *mut c_void, key: u16, down: bool) -> *mut c_void;
@@ -76,6 +79,11 @@ impl Drop for Owned {
     }
 }
 
+/// The page of System Settings with the permission to type. Measured on macOS 27.3: the page still
+/// answers to the name it had before, Accessibility.
+const PERMISSION_PAGE: &str =
+    "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Privacy_Accessibility";
+
 // ---- the service -----------------------------------------------------------------------------
 
 /// Types into the program remembered by the global shortcut. See the [module
@@ -98,6 +106,16 @@ impl AutoType for MacAutoType {
     fn type_text(&mut self, text: &str) -> Result<(), PlatformError> {
         let target = self.target.get().and_then(|pid| isize::try_from(pid).ok());
         type_into(&mut RealSystem, target, text)
+    }
+
+    fn open_permission_settings(&mut self) -> Result<(), PlatformError> {
+        autoreleasepool(|_| {
+            let opened = NSURL::URLWithString(&NSString::from_str(PERMISSION_PAGE))
+                .is_some_and(|page| NSWorkspace::sharedWorkspace().openURL(&page));
+            opened
+                .then_some(())
+                .ok_or_else(|| PlatformError::failed("macOS did not open System Settings"))
+        })
     }
 }
 
@@ -159,10 +177,7 @@ impl System for RealSystem {
         if unsafe { CGPreflightPostEventAccess() } {
             return Ok(());
         }
-        // SAFETY: no arguments; macOS shows its own request, if it has not yet, and does not wait
-        // for the user.
-        let _ = unsafe { CGRequestPostEventAccess() };
-        Err(PlatformError::target_elevated(
+        Err(PlatformError::permission_needed(
             "macOS does not allow Aegis to type into other programs",
         ))
     }
@@ -248,6 +263,16 @@ mod tests {
         let error =
             type_into(&mut RealSystem, Some(isize::from(i16::MAX) * 1000), "x").unwrap_err();
         assert_eq!(error.kind, PlatformErrorKind::NoTarget);
+    }
+
+    #[test]
+    fn the_page_of_the_permission_is_an_address_of_system_settings() {
+        // only read, never opened
+        let page = NSURL::URLWithString(&NSString::from_str(PERMISSION_PAGE)).unwrap();
+        assert_eq!(
+            page.scheme().unwrap().to_string(),
+            "x-apple.systempreferences"
+        );
     }
 
     #[test]
