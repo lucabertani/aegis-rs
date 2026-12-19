@@ -22,7 +22,7 @@ pub use crate::win::{
 #[cfg(target_os = "macos")]
 pub use crate::mac::{
     ForegroundMemory, InstanceClaim, MacAllocator as Allocator,
-    MacApplicationEvents as ApplicationEvents, MacAutostart as Autostart,
+    MacApplicationEvents as ApplicationEvents, MacAutoType as AutoType, MacAutostart as Autostart,
     MacBrowserLink as BrowserLink, MacClipboard as Clipboard, MacFilePicker as FilePicker,
     MacHotkey as GlobalHotkey, MacKeyProtector as KeyProtector, MacLocalTimeZone as LocalTimeZone,
     MacMemoryProtector as MemoryProtector, MacSessionEvents as SessionEvents,
@@ -60,11 +60,11 @@ pub fn forget_custody_key(_folder: Option<&std::path::Path>) -> Result<(), crate
     Ok(())
 }
 
-#[cfg(not(windows))]
-pub use crate::portable::{AutoType, NativeHostRegistry, SettingsDirectory, icon_font_installed};
 #[cfg(not(any(windows, target_os = "macos")))]
 pub use crate::portable::{
-    Autostart, BrowserLink, Clipboard, FilePicker, ForegroundMemory, GlobalHotkey, InstanceClaim,
-    KeyProtector, LocalTimeZone, MemoryProtector, SessionEvents, SingleInstance, SystemLocale,
-    Tray, UrlOpener, UserVerifier, show_error_box, show_info_box,
+    AutoType, Autostart, BrowserLink, Clipboard, FilePicker, ForegroundMemory, GlobalHotkey,
+    InstanceClaim, KeyProtector, LocalTimeZone, MemoryProtector, SessionEvents, SingleInstance,
+    SystemLocale, Tray, UrlOpener, UserVerifier, show_error_box, show_info_box,
 };
+#[cfg(not(windows))]
+pub use crate::portable::{NativeHostRegistry, SettingsDirectory, icon_font_installed};

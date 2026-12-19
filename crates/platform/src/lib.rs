@@ -44,7 +44,8 @@ pub enum PlatformErrorKind {
     /// Auto-type: Ctrl, Shift, Alt or Win stayed held for too long. Nothing was typed.
     KeysHeld,
     /// Auto-type: the target window belongs to a process of higher integrity (started as
-    /// administrator) or one that cannot be inspected; the system would drop the keys.
+    /// administrator) or one that cannot be inspected; the system would drop the keys. On macOS:
+    /// the user has not allowed Aegis to type into other programs.
     TargetElevated,
 }
 
@@ -683,6 +684,8 @@ mod mac;
     )
 )]
 mod portable;
+#[cfg(any(windows, target_os = "macos"))]
+mod typing;
 #[cfg(any(windows, target_os = "macos"))]
 mod webaddress;
 #[cfg(windows)]

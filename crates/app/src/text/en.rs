@@ -537,7 +537,9 @@ pub(super) fn msg(system: System, msg: &Msg) -> String {
         TypeKeysHeld => {
             "Typing cancelled: release the Ctrl, Shift, Alt and Win keys and try again.".into()
         }
-        TypeTargetElevated if mac => "macOS does not let Aegis type into this window.".into(),
+        TypeTargetElevated if mac => {
+            "macOS does not let Aegis type into this window. Allow it in System Settings > Privacy & Security > System & App Protection Override, then try again.".into()
+        }
         TypeTargetElevated => "Cannot type into a window that was started as administrator.".into(),
         CustodyNeedsMasterPassword => {
             "To change the master password, the key file or the encryption settings, lock the database and unlock it with the master password."

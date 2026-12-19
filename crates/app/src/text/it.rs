@@ -601,7 +601,7 @@ pub(super) fn msg(system: System, msg: &Msg) -> String {
             "Digitazione annullata: rilascia i tasti Ctrl, Shift, Alt e Win e riprova.".into()
         }
         TypeTargetElevated if mac => {
-            "macOS non consente ad Aegis di digitare in questa finestra.".into()
+            "macOS non consente ad Aegis di digitare in questa finestra. Consentilo in Impostazioni di Sistema > Privacy e sicurezza > Ignora protezioni di sistema e app, poi riprova.".into()
         }
         TypeTargetElevated => {
             "Non è possibile digitare in una finestra avviata come amministratore.".into()

@@ -7,6 +7,7 @@
 mod alloc;
 mod application;
 mod autostart;
+mod autotype;
 mod browserlink;
 mod clipboard;
 mod crypto;
@@ -27,6 +28,7 @@ mod urlopen;
 pub use alloc::MacAllocator;
 pub use application::MacApplicationEvents;
 pub use autostart::MacAutostart;
+pub use autotype::MacAutoType;
 pub use browserlink::MacBrowserLink;
 pub use clipboard::MacClipboard;
 pub use filepicker::MacFilePicker;

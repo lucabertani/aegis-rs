@@ -1089,8 +1089,8 @@ mod tests {
             ),
             (
                 Msg::TypeTargetElevated,
-                "macOS does not let Aegis type into this window.",
-                "macOS non consente ad Aegis di digitare in questa finestra.",
+                "macOS does not let Aegis type into this window. Allow it in System Settings > Privacy & Security > System & App Protection Override, then try again.",
+                "macOS non consente ad Aegis di digitare in questa finestra. Consentilo in Impostazioni di Sistema > Privacy e sicurezza > Ignora protezioni di sistema e app, poi riprova.",
             ),
             (
                 Msg::ShortcutNeedsModifier,
