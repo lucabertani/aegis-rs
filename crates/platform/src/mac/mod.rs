@@ -6,6 +6,7 @@
 
 mod alloc;
 mod application;
+mod browserlink;
 mod clipboard;
 mod filepicker;
 mod hotkey;
@@ -22,6 +23,7 @@ mod urlopen;
 
 pub use alloc::MacAllocator;
 pub use application::MacApplicationEvents;
+pub use browserlink::MacBrowserLink;
 pub use clipboard::MacClipboard;
 pub use filepicker::MacFilePicker;
 pub use hotkey::{ForegroundMemory, MacHotkey};

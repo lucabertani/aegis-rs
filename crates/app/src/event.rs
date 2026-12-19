@@ -52,6 +52,10 @@ pub enum Event {
     /// warning. Sent at most once; the warning waits for the main window if none is on screen,
     /// and gives way to the lock-screen warning if both are owed (that one is about security).
     IconFontMissing,
+    /// macOS is running a temporary copy of the program, which the browsers cannot find
+    /// (M3.3 of `PLAN-MACOS.md`): the app asks the user to move it to Applications. Shown like
+    /// [`IconFontMissing`](Self::IconFontMissing), which gives way to it.
+    TemporaryCopy,
     /// The user did something with the tray icon (D67): the platform layer reports it as
     /// plain data. Open and left click show the main window, lock and quit follow the same
     /// paths as the buttons of the window.

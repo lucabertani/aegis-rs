@@ -584,6 +584,7 @@ pub(super) fn msg(system: System, msg: &Msg) -> String {
                 .into()
         }
         IconFontMissing => "The icon font \"Segoe Fluent Icons\" is not installed on this computer: some icons may be missing or shown as text. Everything still works.".into(),
+        TemporaryCopy => "macOS is running a temporary copy of Aegis, which the browsers cannot find. Quit Aegis, move it to the Applications folder and open it from there.".into(),
         PasskeyRemoveTitle => "Remove the passkey".into(),
         PasskeyRemoveText(site, user) => {
             let who = if user.is_empty() {

@@ -117,6 +117,14 @@ pub fn warn_if_icon_font_missing(installed: bool, relay: &EventRelay) {
     }
 }
 
+/// Tells the app, once, that `exe` is a temporary copy made by macOS, which the browsers cannot be
+/// sent to; says nothing when it is not.
+pub fn warn_if_temporary_copy(exe: &std::path::Path, relay: &EventRelay) {
+    if aegis_platform::nativehost::is_temporary_copy(exe) {
+        relay.send(Event::TemporaryCopy);
+    }
+}
+
 /// The user asked something of the whole program from outside its windows (macOS: the Dock, the
 /// Finder, `⌘Q`): the same events as the second launch and the tray's "quit".
 pub fn application_event(request: ApplicationRequest) -> Event {
@@ -214,6 +222,21 @@ mod tests {
         warn_if_icon_font_missing(false, &relay);
         relay.connect(target);
         assert!(matches!(rx.try_recv(), Ok(Event::IconFontMissing)));
+        assert!(rx.try_recv().is_err());
+    }
+
+    #[test]
+    fn a_temporary_copy_tells_the_app_once_and_an_installed_one_tells_nothing() {
+        let relay = EventRelay::new();
+        let (target, rx) = collector();
+        for exe in [
+            "/Applications/Aegis.app/Contents/MacOS/aegis",
+            "/private/var/folders/ab/cd/T/AppTranslocation/0A1B/d/Aegis.app/Contents/MacOS/aegis",
+        ] {
+            warn_if_temporary_copy(std::path::Path::new(exe), &relay);
+        }
+        relay.connect(target);
+        assert!(matches!(rx.try_recv(), Ok(Event::TemporaryCopy)));
         assert!(rx.try_recv().is_err());
     }
 

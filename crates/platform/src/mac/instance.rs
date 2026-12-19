@@ -93,6 +93,8 @@ impl SingleInstance {
             .mode(0o700)
             .create(folder)
             .map_err(failed)?;
+        // one made by an earlier version, or copied from another Mac
+        let _ = std::fs::set_permissions(folder, Permissions::from_mode(0o700));
         let name = name.replace('/', "_");
         let socket = folder.join(format!("{name}.sock"));
         let lock = OpenOptions::new()
@@ -327,6 +329,8 @@ mod tests {
     #[test]
     fn only_the_user_can_reach_the_files() {
         let folder = Folder::new();
+        std::fs::create_dir(&folder.0).expect("folder");
+        std::fs::set_permissions(&folder.0, Permissions::from_mode(0o755)).expect("open to all");
         let _first = folder.first(Box::new(|| {}));
         let mode = |path: &Path| {
             let metadata = std::fs::metadata(path).expect("there");

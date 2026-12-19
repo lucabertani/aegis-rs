@@ -127,6 +127,9 @@ fn run() -> Result<u8, Failure> {
     // a trial instance with its own `--data-dir`
     if aligns_native_host {
         nativehost::align_silently(settings_dir.clone());
+        if let Ok(exe) = std::env::current_exe() {
+            relay::warn_if_temporary_copy(&exe, &relay);
+        }
     }
     // the pipe of the browser extension; without it the program still runs
     let browser = browser::start(

@@ -532,6 +532,32 @@ fn the_lock_screen_warning_is_not_pushed_out_by_the_icon_font_warning() {
 }
 
 #[test]
+fn the_warning_about_a_temporary_copy_comes_after_security_and_before_the_icon_font() {
+    use aegis_app::Event::{IconFontMissing, SessionEventsUnavailable, TemporaryCopy};
+    let shown = |events: Vec<aegis_app::Event>| {
+        let mut settings = Settings::default();
+        settings.values.start_minimized = true;
+        let h = Harness::with_settings(settings);
+        h.ui.ready();
+        for event in events {
+            h.event(event);
+        }
+        h.event(aegis_app::Event::ShowMainWindow);
+        h.ui.notice().expect("a warning").text
+    };
+    let temporary = shown(vec![TemporaryCopy]);
+    assert!(temporary.contains("Applications"), "{temporary}");
+    assert_eq!(shown(vec![TemporaryCopy, IconFontMissing]), temporary);
+    assert_eq!(shown(vec![IconFontMissing, TemporaryCopy]), temporary);
+    for events in [
+        vec![SessionEventsUnavailable, TemporaryCopy],
+        vec![TemporaryCopy, SessionEventsUnavailable],
+    ] {
+        assert_eq!(shown(events), SESSION_WARNING_EN);
+    }
+}
+
+#[test]
 fn another_notice_replaces_the_icon_font_warning() {
     let h = open_standard();
     h.event(aegis_app::Event::IconFontMissing);

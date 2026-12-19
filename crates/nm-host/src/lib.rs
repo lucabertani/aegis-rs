@@ -1,4 +1,5 @@
-//! Native-messaging bridge: browser stdio <-> the app's named pipe.
+//! Native-messaging bridge: browser stdio <-> the app's channel (a named pipe on Windows, a Unix
+//! socket on macOS; "the pipe" below is either).
 //!
 //! A library since step 8.0 (D115): `aegis.exe` calls [`run_on_stdio`] when a browser starts it
 //! for native messaging (see `crates/aegis/src/bridge.rs`), before anything else of the program
@@ -23,6 +24,9 @@ use aegis_ipc::frame::{self, FrameError};
 use aegis_ipc::wire::Envelope;
 
 #[cfg(windows)]
+pub mod pipe;
+#[cfg(unix)]
+#[path = "socket.rs"]
 pub mod pipe;
 
 /// Why the bridge ended.
@@ -163,17 +167,9 @@ where
 }
 
 /// Runs the bridge on the standard streams of the process, against the pipe at `pipe_path`
-/// (what a browser started: its stdin and stdout are the native-messaging channel). Windows only;
-/// elsewhere the app has no pipe and the browser gets `app_unavailable`.
+/// (what a browser started: its stdin and stdout are the native-messaging channel).
 pub fn run_on_stdio(pipe_path: &str) -> Outcome {
-    #[cfg(windows)]
-    let connect = || pipe::connect(pipe_path);
-    #[cfg(not(windows))]
-    let connect = || -> io::Result<(io::Empty, io::Sink)> {
-        let _ = pipe_path;
-        Err(io::Error::new(io::ErrorKind::Unsupported, "Windows only"))
-    };
-    run(connect, io::stdin(), io::stdout())
+    run(|| pipe::connect(pipe_path), io::stdin(), io::stdout())
 }
 
 #[cfg(test)]

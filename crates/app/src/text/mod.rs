@@ -456,6 +456,9 @@ pub enum Msg {
     /// The icon font ("Segoe Fluent Icons" on Windows) is missing: some icons may be too (D81/272).
     /// A warning shown at start.
     IconFontMissing,
+    /// macOS is running a temporary copy of the program (M3.3 of `PLAN-MACOS.md`): the browsers
+    /// cannot be told where it is. A warning shown at start, on macOS only.
+    TemporaryCopy,
     /// Title of the remove-passkey question.
     PasskeyRemoveTitle,
     /// Remove the passkey of an entry (site, user name; the user name may be empty).
@@ -1080,6 +1083,11 @@ mod tests {
                 "sbloccare il database",
             ),
             (
+                Msg::TemporaryCopy,
+                "macOS is running a temporary copy of Aegis, which the browsers cannot find. Quit Aegis, move it to the Applications folder and open it from there.",
+                "macOS sta eseguendo una copia temporanea di Aegis, che i browser non possono trovare. Esci da Aegis, spostalo nella cartella Applicazioni e aprilo da l\u{ec}.",
+            ),
+            (
                 Msg::TypeTargetElevated,
                 "macOS does not let Aegis type into this window.",
                 "macOS non consente ad Aegis di digitare in questa finestra.",
@@ -1417,7 +1425,7 @@ mod tests {
     }
 
     /// Number of variants of [`Msg`]; [`position`] numbers them from 0.
-    const VARIANTS: usize = 175;
+    const VARIANTS: usize = 176;
 
     /// The number of each variant. No wildcard: a new variant does not compile until it is
     /// numbered here, and [`every_message_has_a_sample`] then checks that it has a sample.
@@ -1599,6 +1607,7 @@ mod tests {
             MoveEntryTitle => 172,
             MoveEntryText(_) => 173,
             NoGroupToMoveTo => 174,
+            TemporaryCopy => 175,
         }
     }
 
@@ -1755,6 +1764,7 @@ mod tests {
             Msg::FilterAllFiles,
             Msg::SessionEventsUnavailable,
             Msg::IconFontMissing,
+            Msg::TemporaryCopy,
             Msg::PasskeyRemoveTitle,
             Msg::PasskeyRemoveText(text(), text()),
             Msg::ButtonRemovePasskey,

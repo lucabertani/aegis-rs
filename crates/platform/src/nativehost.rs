@@ -382,8 +382,8 @@ impl NativeHostSetup {
     ///
     /// # Errors
     ///
-    /// [`PlatformError`] when the host program is not an existing file with an absolute path:
-    /// nothing is written then.
+    /// [`PlatformError`] when the host program is not an existing file with an absolute path, or
+    /// is a [temporary copy](is_temporary_copy): nothing is written then.
     pub fn register(
         &self,
         registry: &mut dyn NativeHostRegistry,
@@ -400,6 +400,11 @@ impl NativeHostSetup {
                 "the native messaging host {} is not there",
                 self.host_exe.display()
             )));
+        }
+        if is_temporary_copy(&self.host_exe) {
+            return Err(PlatformError::unavailable(
+                "macOS is running a temporary copy of the program: move it to Applications",
+            ));
         }
         let mut browsers = Vec::new();
         for browser in NativeHostBrowser::ALL {
@@ -516,6 +521,14 @@ pub fn plain_program_path(path: &Path) -> PathBuf {
     path.to_path_buf()
 }
 
+/// Whether `exe` is a copy that macOS made to run it once (*app translocation*): what it does to a
+/// program just downloaded, until the user moves it in the Finder. The copy is in a folder with a
+/// random name and goes away with the program, so a browser must not be sent there.
+pub fn is_temporary_copy(exe: &Path) -> bool {
+    exe.components()
+        .any(|part| part.as_os_str() == "AppTranslocation")
+}
+
 /// Writes `text` to a temporary file next to `path` and renames it over `path`, creating the
 /// folder when needed: a browser never reads half a manifest.
 fn write_atomically(path: &Path, text: &str) -> Result<(), PlatformError> {
@@ -590,6 +603,22 @@ mod tests {
             firefox_extension_ids: vec!["aegis@aegis.local".into()],
             chrome_extension_ids: chrome.iter().map(|s| (*s).to_owned()).collect(),
         }
+    }
+
+    #[test]
+    fn a_temporary_copy_made_by_macos_is_not_registered() {
+        let folder = Folder::new("translocated");
+        let mut setup = setup(&folder, &["abc"]);
+        let place = setup.host_exe.with_file_name("AppTranslocation");
+        let place = place.join("0A1B").join("d");
+        fs::create_dir_all(&place).expect("a folder");
+        let copy = place.join("aegis");
+        fs::copy(&setup.host_exe, &copy).expect("a copy");
+        setup.host_exe = copy;
+        let mut registry = FakeNativeHostRegistry::new();
+        assert!(setup.register(&mut registry).is_err());
+        assert!(registry.is_empty());
+        assert!(!setup.manifest_path(NativeHostBrowser::Firefox).exists());
     }
 
     #[test]

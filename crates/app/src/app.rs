@@ -505,17 +505,9 @@ impl App {
             Event::ShowMainWindow => self.show_main(),
             Event::HideToTray => self.go_tray(),
             Event::QuitRequested => self.request_leave(Leaving::Quit),
-            Event::SessionEventsUnavailable => {
-                self.owed_warning = Some(Msg::SessionEventsUnavailable);
-                self.raise_owed_warning();
-            }
-            Event::IconFontMissing => {
-                // the lock-screen warning is about security: it is not pushed out by this one
-                if self.owed_warning != Some(Msg::SessionEventsUnavailable) {
-                    self.owed_warning = Some(Msg::IconFontMissing);
-                }
-                self.raise_owed_warning();
-            }
+            Event::SessionEventsUnavailable => self.owe_warning(Msg::SessionEventsUnavailable),
+            Event::TemporaryCopy => self.owe_warning(Msg::TemporaryCopy),
+            Event::IconFontMissing => self.owe_warning(Msg::IconFontMissing),
             Event::ScreenLocked | Event::Suspending | Event::InactivityTimeout => {
                 self.lock_automatically();
             }
@@ -884,6 +876,24 @@ impl App {
         self.notice_sticky = true;
     }
 
+    /// Something found at the start is wrong. Only one such warning waits for the main window: the
+    /// one about security, then the one the user can do something about.
+    fn owe_warning(&mut self, msg: Msg) {
+        let weight = |msg: &Msg| match msg {
+            Msg::SessionEventsUnavailable => 2,
+            Msg::TemporaryCopy => 1,
+            _ => 0,
+        };
+        if self
+            .owed_warning
+            .as_ref()
+            .is_none_or(|owed| weight(owed) <= weight(&msg))
+        {
+            self.owed_warning = Some(msg);
+        }
+        self.raise_owed_warning();
+    }
+
     /// Raises the warning the user is owed if the main surfaces are on screen now; otherwise it
     /// keeps waiting ([`present`](Self::present) raises it when they come).
     fn raise_owed_warning(&mut self) {
@@ -905,7 +915,7 @@ impl App {
             self.notice,
             Some((
                 NoticeKind::Warning,
-                Msg::SessionEventsUnavailable | Msg::IconFontMissing
+                Msg::SessionEventsUnavailable | Msg::TemporaryCopy | Msg::IconFontMissing
             ))
         ) || (self.notice_sticky
             && matches!(self.notice, Some((NoticeKind::Error, _))));
