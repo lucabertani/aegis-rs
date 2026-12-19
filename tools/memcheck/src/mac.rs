@@ -107,7 +107,11 @@ pub fn mem(pid: u32) -> Result<Mem, String> {
         private_ws: usage.ri_phys_footprint,
         ws: usage.ri_resident_size,
         commit: usage.ri_phys_footprint,
-        peak_ws: usage.ri_lifetime_max_phys_footprint,
+        // macOS reads the two one after the other: in a process that is growing the peak can come
+        // out a little lower than the footprint of now, which is a peak too
+        peak_ws: usage
+            .ri_lifetime_max_phys_footprint
+            .max(usage.ri_phys_footprint),
     })
 }
 
