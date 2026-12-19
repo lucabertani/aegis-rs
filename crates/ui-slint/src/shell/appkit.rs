@@ -102,7 +102,11 @@ pub(super) fn show_in_dock(window_open: bool) {
         && window_open
         && !was_open
     {
-        app.activate();
+        // `activate` would not do: macOS refuses it when the program in front does not agree, as
+        // when the window is asked for by a second launch of Aegis (M2.12). winit does the same
+        // for a window that is already open.
+        #[expect(deprecated, reason = "macOS has no other way to come forward unasked")]
+        app.activateIgnoringOtherApps(true);
     }
 }
 

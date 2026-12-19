@@ -21,11 +21,12 @@ pub use crate::win::{
 
 #[cfg(target_os = "macos")]
 pub use crate::mac::{
-    ForegroundMemory, MacAllocator as Allocator, MacApplicationEvents as ApplicationEvents,
-    MacClipboard as Clipboard, MacFilePicker as FilePicker, MacHotkey as GlobalHotkey,
-    MacLocalTimeZone as LocalTimeZone, MacMemoryProtector as MemoryProtector,
-    MacSessionEvents as SessionEvents, MacSystemLocale as SystemLocale, MacTray as Tray,
-    MacUrlOpener as UrlOpener, show_error_box, show_info_box,
+    ForegroundMemory, InstanceClaim, MacAllocator as Allocator,
+    MacApplicationEvents as ApplicationEvents, MacClipboard as Clipboard,
+    MacFilePicker as FilePicker, MacHotkey as GlobalHotkey, MacLocalTimeZone as LocalTimeZone,
+    MacMemoryProtector as MemoryProtector, MacSessionEvents as SessionEvents,
+    MacSystemLocale as SystemLocale, MacTray as Tray, MacUrlOpener as UrlOpener,
+    MacUserVerifier as UserVerifier, SingleInstance, show_error_box, show_info_box,
 };
 
 /// The allocator of the program: the system's as it is (on Windows the segment heap, chosen by
@@ -39,11 +40,12 @@ pub use crate::application::NoApplicationEvents as ApplicationEvents;
 
 #[cfg(not(windows))]
 pub use crate::portable::{
-    AutoType, Autostart, BrowserLink, InstanceClaim, KeyProtector, NativeHostRegistry,
-    SettingsDirectory, SingleInstance, UserVerifier, icon_font_installed,
+    AutoType, Autostart, BrowserLink, KeyProtector, NativeHostRegistry, SettingsDirectory,
+    icon_font_installed,
 };
 #[cfg(not(any(windows, target_os = "macos")))]
 pub use crate::portable::{
-    Clipboard, FilePicker, ForegroundMemory, GlobalHotkey, LocalTimeZone, MemoryProtector,
-    SessionEvents, SystemLocale, Tray, UrlOpener, show_error_box, show_info_box,
+    Clipboard, FilePicker, ForegroundMemory, GlobalHotkey, InstanceClaim, LocalTimeZone,
+    MemoryProtector, SessionEvents, SingleInstance, SystemLocale, Tray, UrlOpener, UserVerifier,
+    show_error_box, show_info_box,
 };
