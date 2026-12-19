@@ -696,6 +696,10 @@ pub mod os;
 
 #[cfg(target_os = "macos")]
 mod mac;
+
+#[cfg(target_os = "macos")]
+pub use mac::{home_folder, serve_safari};
+
 #[cfg(any(not(windows), test))]
 #[cfg_attr(
     any(windows, target_os = "macos"),

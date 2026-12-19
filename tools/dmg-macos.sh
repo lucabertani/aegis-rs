@@ -30,6 +30,12 @@ if [ ! -d "$app" ]; then
     exit 1
 fi
 
+# the Safari extension is for one Mac, and its signature names the person it belongs to (Q14)
+if [ -e "$app/Contents/PlugIns" ]; then
+    echo "$app has the Safari extension in it, which is not for others: run tools/package-macos.sh again without --safari" >&2
+    exit 1
+fi
+
 # an image of an old or damaged bundle is worse than none
 codesign --verify --strict --deep "$app"
 version="$(sed -n '/^\[workspace\.package\]/,/^\[/s/^version *= *"\(.*\)"/\1/p' Cargo.toml)"

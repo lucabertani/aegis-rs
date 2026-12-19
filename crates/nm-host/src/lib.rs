@@ -23,6 +23,8 @@ use aegis_ipc::ErrorCode;
 use aegis_ipc::frame::{self, FrameError};
 use aegis_ipc::wire::Envelope;
 
+#[cfg(unix)]
+pub mod exchange;
 #[cfg(windows)]
 pub mod pipe;
 #[cfg(unix)]

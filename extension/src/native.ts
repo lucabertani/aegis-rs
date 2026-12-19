@@ -33,7 +33,7 @@ export interface PairingStorage {
 export interface ConnectOptions {
   connect: () => NativePort;
   storage: PairingStorage;
-  /** `firefox`, `chrome` or `edge`: goes in `hello`. */
+  /** `firefox`, `chrome`, `edge` or `safari`: goes in `hello`. */
   browser: string;
   /** Browser version (e.g. `136.0`), optional: goes in `hello`. */
   browserVersion?: string;

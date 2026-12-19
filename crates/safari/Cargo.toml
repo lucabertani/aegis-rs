@@ -1,0 +1,17 @@
+# The native component of the Safari extension (M5.4 of PLAN-MACOS.md): the one program of Aegis that is not
+# `aegis` itself, because Safari starts only an app extension, in a sandbox. It is put in Aegis.app by
+# `tools/package-macos.sh --safari` and is never in the public disk image.
+[package]
+name = "aegis-safari"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+aegis-ipc = { path = "../ipc" }
+aegis-nm-host = { path = "../nm-host" }
+aegis-platform = { path = "../platform" }

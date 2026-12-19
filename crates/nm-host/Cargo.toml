@@ -16,6 +16,10 @@ workspace = true
 [dependencies]
 aegis-ipc = { path = "../ipc" }
 
+# The frames wait for the extension of Safari (`exchange`): wiped when they are taken.
+[target.'cfg(unix)'.dependencies]
+zeroize = "=1.9.1"
+
 # The pipe client needs overlapped I/O (a synchronous handle would serialise the read and the
 # write of the two relay directions), which std does not offer: only the `windows` crate (D66).
 [target.'cfg(windows)'.dependencies]

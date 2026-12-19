@@ -11,7 +11,7 @@ const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const read = (name: string) => JSON.parse(readFileSync(join(root, "manifest", name), "utf8")) as Record<string, any>;
 const merged = (browser: string) => ({ ...read("base.json"), ...read(`${browser}.json`) });
 
-for (const browser of ["firefox", "chrome", "edge"]) {
+for (const browser of ["firefox", "chrome", "edge", "safari"]) {
   test(`manifest (${browser}): minimal permissions, nothing exposed to pages, default CSP`, () => {
     const m = merged(browser);
     assert.equal(m.manifest_version, 3);

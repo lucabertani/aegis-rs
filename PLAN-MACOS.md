@@ -150,7 +150,7 @@ Risposte alle scelte ricevute il 2026-12-18 e riportate qui.
 
 - **Eccezione a Q13.** Non ho trovato un modo documentato di creare il certificato di Q14 senza Xcode completo. Si installa solo quando si arriva a M5.1; creato il certificato, la firma si fa da riga di comando. Il certificato dura circa un anno, poi va rinnovato.
 - **Una sola chiave per i DMG.** Mac e GitHub firmano con lo stesso certificato proprio, altrimenti passando da un DMG all'altro macOS richiede di nuovo i permessi. Su GitHub la chiave sta nei segreti del repository.
-- **Due versioni, se la prova di Safari riesce.** Quella personale con Safari ha una firma diversa dal DMG pubblico. Come farle convivere si decide dopo M5.1, con i risultati in mano.
+- **Due versioni, la stessa firma (deciso dopo M5.1, 2026-12-19).** Aegis resta firmato "Aegis Code Signing" anche nella versione personale; solo il componente per Safari, dentro `Contents/PlugIns`, è firmato "Apple Development". Safari lo accetta (provato), e macOS riconosce Aegis come prima: permessi e Portachiavi restano. `tools/dmg-macos.sh` rifiuta un pacchetto con il componente, perché la sua firma contiene i dati personali di chi l'ha fatta.
 
 ## 4. Step
 
@@ -242,14 +242,14 @@ Resta fuori dal DMG pubblico. Si comincia da M5.1: se fallisce, gli altri passi 
 | ID | Step | Dipende | Dove | Accettazione |
 |---|---|---|---|---|
 | ✅ M5.1 | **Prototipo usa e getta**: certificato gratuito, componente Rust senza progetto Xcode, estensione ancora attiva dopo il riavvio di Safari, canale del §6 | M3.1, M4.3, Q14, Q13 | M | Trasporto scelto con i numeri; se una parte fallisce, Safari si abbandona. **Riuscito il 2026-12-19, si va avanti:** certificato, componente e trasporto a posto; chiuso e riaperto Safari, l'estensione è ripartita da sola in un secondo. Numeri e regole nel §6, "Misurato". Resta da guardare, alla prima occasione, un riavvio completo del Mac |
-| M5.2 | Quarto bersaglio `safari` nella build dell'estensione: manifest, tipi, nome e versione del browser | M5.1 | W | Build e test Node verdi; Chrome, Edge e Firefox invariati |
-| M5.3 | Porta Safari: una `NativePort` sopra i messaggi di Safari | M5.1, M5.2 | W | Test con un Safari finto: ordine, eventi, riconnessione |
-| M5.4 | Componente nativo: inoltra i frame senza interpretarli, non conserva chiavi | M5.1, C1 | M | Limite di 1 MiB rispettato; richieste contemporanee in ordine |
-| M5.5 | Secondo socket nell'App Group, accessibile dal componente in sandbox | M5.4, M4.2 | M | Safari e Chrome collegati insieme |
+| ✅ M5.2 | Quarto bersaglio `safari` nella build dell'estensione: manifest, tipi, nome e versione del browser | M5.1 | W | Build e test Node verdi; Chrome, Edge e Firefox invariati. Negli altri tre cambia solo la tabella dei nomi dei browser; il codice di Safari non ci entra |
+| ✅ M5.3 | Porta Safari: una `NativePort` sopra i messaggi di Safari | M5.1, M5.2 | W | Test con un Safari finto: ordine, eventi, riconnessione. `extension/src/safari.ts`: invii uno alla volta, una ricezione sempre aperta, al massimo 140 messaggi ogni 5,5 secondi, un segnale ogni 45 secondi solo mentre c'è un collegamento. 11 test |
+| 🔶 M5.4 | Componente nativo: inoltra i frame senza interpretarli, non conserva chiavi | M5.1, C1 | M | Limite di 1 MiB rispettato; richieste contemporanee in ordine. Le regole dello scambio sono in `crates/nm-host/src/exchange.rs` (10 test), la parte di macOS in `platform/src/mac/safari.rs`, il programma in `crates/safari`. Chiude da solo un collegamento che nessuno ascolta da 15 secondi, perché Safari spegne l'estensione senza avvisare. **Manca la prova vera con Aegis** |
+| ➖ M5.5 | ~~Secondo socket nell'App Group, accessibile dal componente in sandbox~~ **Non serve:** il componente usa il socket che Aegis apre già per gli altri browser. La sandbox gli apre solo quello, con una regola scritta nei suoi permessi (`temporary-exception.sbpl`); l'eccezione per i file da sola non basta | M5.4, M4.2 | M | Safari e Chrome collegati insieme (da provare) |
 | M5.6 | Nell'app: stato dell'estensione e pulsante che apre le impostazioni di Safari; nel popup: come consentire i siti | M5.5 | M | Percorso completo da utente nuovo |
 | M5.7 | Compatibilità delle pagine: overlay, barra "Salva", finestre modali, schermo intero, shadow root | M5.3, M5.5 | M | Pagine di `browser-check` senza regressioni di sicurezza |
 | M5.8 | Passkey, con ripiego su quelle di sistema | M5.7 | M | Creazione e uso su webauthn.io; rifiuto e ripiego |
-| M5.9 | Componente incluso nella build personale di `Aegis.app`; guida all'attivazione e al rinnovo del certificato | M5.6 | M | Attivo dopo il riavvio di Safari e dopo una nuova build, senza "Allow unsigned extensions" |
+| 🔶 M5.9 | Componente incluso nella build personale di `Aegis.app`; guida all'attivazione e al rinnovo del certificato | M5.6 | M | Attivo dopo il riavvio di Safari e dopo una nuova build, senza "Allow unsigned extensions". Fatto: `tools/package-macos.sh --safari`. Manca la guida; il certificato gratuito scade il 15 dicembre 2027 |
 
 ### M6 — Chiusura
 
@@ -288,13 +288,13 @@ Resta fuori dal DMG pubblico. Si comincia da M5.1: se fallisce, gli altri passi 
 ## 6. Come funziona Safari
 
 ```
-pagina ─ content script ─ background ──sendNativeMessage──► Aegis.appex (sandbox) ──socket nell'App Group──► aegis
+pagina ─ content script ─ background ──sendNativeMessage──► AegisSafari.appex (sandbox) ──nm.sock──► aegis
 ```
 
 - Safari ignora il nome dell'host e consegna i messaggi solo al componente nativo dentro l'app. Il manifest di native messaging non serve.
 - Ogni messaggio dal JavaScript ha una sola risposta. Aegis però invia anche eventi spontanei (db bloccato o sbloccato) e tiene aperte richieste lunghe: la conferma di una passkey può durare fino a 10 minuti.
 - Due trasporti da confrontare in M5.1:
-  - **richiesta in attesa**: il JavaScript chiede "novità?" e il componente risponde quando arriva un frame; usa solo il meccanismo documentato;
+  - **richiesta in attesa (scelta)**: il JavaScript chiede "novità?" e il componente risponde quando arriva un frame; usa solo il meccanismo documentato;
   - **invio dall'app** con `SFSafariApplication.dispatchMessage`: più immediato, ma la consegna è meno certa.
 - Cifratura e associazione restano tra estensione e app. Il componente nativo vede in chiaro solo la chiave durante la prima associazione, come già accade oggi nel ponte.
 - L'utente deve attivare l'estensione nelle impostazioni di Safari e consentire i siti. Ogni profilo di Safari può richiedere la propria associazione.
@@ -325,7 +325,7 @@ pagina ─ content script ─ background ──sendNativeMessage──► Aegis.
 3. **Memoria su Retina.** Il limite macOS sarà più alto di V1; il valore arriva da M1.4.
 4. **Focus del popup.** winit crea finestre normali, non pannelli "non attivanti": il ritorno all'app precedente va provato presto.
 5. **Resa del testo.** La correzione del contrasto (D144) è tarata guardando Windows: su macOS va riguardata.
-6. **Safari.** Le fonti non concordano sul fatto che un'estensione con certificato gratuito resti attiva dopo il riavvio. Restano incerti Safari 27 col certificato gratuito, il componente senza Xcode e la durata delle richieste verso il componente.
+6. **Safari.** I dubbi iniziali sono sciolti da M5.1 (§6, "Misurato"). Restano: il certificato gratuito va rifatto ogni anno; la regola della sandbox che apre il socket di Aegis non è fra quelle che Apple documenta, quindi un nuovo macOS potrebbe toglierla (allora si torna all'App Group di M5.5); la pagina deve essere consentita dall'utente in Safari.
 
 ## 8. Fuori da questo piano
 

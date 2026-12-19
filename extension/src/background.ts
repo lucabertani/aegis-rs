@@ -1,4 +1,4 @@
-// Background script (service worker in Chrome / Edge, event page in Firefox).
+// Background script (service worker in Chrome / Edge / Safari, event page in Firefox).
 // Opens the connection to the native host, answers a ping (step 6.1) and serves the content scripts'
 // requests for logins and credentials (step 6.3, see gateway.ts).
 
@@ -12,13 +12,17 @@ import { POPUP_CHANGED } from "./popup-protocol.ts";
 import { PopupService, fromExtensionPage, type PairingError, type PairingWatch } from "./popup-service.ts";
 import { sessionOnce } from "./once.ts";
 import { sessionRemembered } from "./remembered.ts";
+import { SafariPort, type SafariRuntime } from "./safari.ts";
 import { RemoteError } from "./wire.ts";
 
-const PAIRING_NAMES = { firefox: "Firefox", chrome: "Chrome", edge: "Edge" } as const;
+const PAIRING_NAMES = { firefox: "Firefox", chrome: "Chrome", edge: "Edge", safari: "Safari" } as const;
+
+/** How each browser writes its version there: Safari as `Version/27.3 Safari/605.1.15`. */
+const VERSION_TOKENS = { firefox: "Firefox", chrome: "Chrome", edge: "Edg", safari: "Version" } as const;
 
 /** Extracts the browser version from `navigator.userAgent` for `hello.browser_version`. */
-function detectBrowserVersion(browser: "firefox" | "chrome" | "edge", userAgent: string): string {
-  const token = browser === "edge" ? "Edg" : browser === "firefox" ? "Firefox" : "Chrome";
+function detectBrowserVersion(browser: keyof typeof VERSION_TOKENS, userAgent: string): string {
+  const token = VERSION_TOKENS[browser];
   const match = new RegExp(`\\b${token}/(\\d+(?:\\.\\d+)*)`).exec(userAgent);
   return match?.[1] ?? "";
 }
@@ -60,7 +64,10 @@ function connection(): Promise<Connection> {
   if (!current) {
     let hadPairingCode = false;
     const pending = Connection.open({
-      connect: () => chrome.runtime.connectNative(HOST_NAME) as unknown as NativePort,
+      connect: () =>
+        __AEGIS_BROWSER__ === "safari"
+          ? new SafariPort(chrome.runtime as unknown as SafariRuntime)
+          : (chrome.runtime.connectNative(HOST_NAME) as unknown as NativePort),
       storage: pairingStore,
       browser: __AEGIS_BROWSER__,
       browserVersion: detectBrowserVersion(__AEGIS_BROWSER__, globalThis.navigator?.userAgent ?? ""),

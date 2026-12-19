@@ -1,6 +1,7 @@
 // Builds extension/dist/<browser>/ (background.js, content.js, passkey-relay.js, passkey-page.js, popup.js, popup.html,
 // popup.css, icons/*.png, manifest.json) for each browser.
-// Usage: node build.mjs [firefox|chrome|edge ...]   (no argument: all three)
+// Usage: node build.mjs [firefox|chrome|edge|safari ...]   (no argument: all four)
+// Safari takes its folder from inside Aegis.app: tools/package-macos.sh --safari puts it there.
 
 import { build } from "esbuild";
 import { copyFile, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
@@ -8,7 +9,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = dirname(fileURLToPath(import.meta.url));
-const ALL = ["firefox", "chrome", "edge"];
+const ALL = ["firefox", "chrome", "edge", "safari"];
 const requested = process.argv.slice(2);
 const browsers = requested.length > 0 ? requested : ALL;
 for (const b of browsers) {
