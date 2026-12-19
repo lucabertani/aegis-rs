@@ -65,6 +65,12 @@ cat > "$app/Contents/Info.plist" <<PLIST
     <string>io.github.lucabertani.aegis</string>
     <key>CFBundleInfoDictionaryVersion</key>
     <string>6.0</string>
+    <!-- the buttons macOS puts in its own dialogs: in the language of the user if it is one of these -->
+    <key>CFBundleLocalizations</key>
+    <array>
+        <string>en</string>
+        <string>it</string>
+    </array>
     <key>CFBundleName</key>
     <string>Aegis</string>
     <key>CFBundlePackageType</key>

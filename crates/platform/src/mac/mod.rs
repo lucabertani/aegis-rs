@@ -6,17 +6,27 @@
 
 mod alloc;
 mod application;
+mod clipboard;
+mod filepicker;
 mod hotkey;
 mod mainthread;
 mod memprotect;
+mod msgbox;
+mod session;
 mod sysinfo;
 mod timezone;
 mod tray;
+mod urlopen;
 
 pub use alloc::MacAllocator;
 pub use application::MacApplicationEvents;
+pub use clipboard::MacClipboard;
+pub use filepicker::MacFilePicker;
 pub use hotkey::{ForegroundMemory, MacHotkey};
 pub use memprotect::MacMemoryProtector;
+pub use msgbox::{show_error_box, show_info_box};
+pub use session::MacSessionEvents;
 pub use sysinfo::MacSystemLocale;
 pub use timezone::MacLocalTimeZone;
 pub use tray::MacTray;
+pub use urlopen::MacUrlOpener;

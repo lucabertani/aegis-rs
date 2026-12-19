@@ -15,10 +15,13 @@ zeroize = "=1.9.1"
 # The macOS implementations use Apple's frameworks through the `objc2` crates and the C library
 # (C2 of PLAN-MACOS.md), at the versions Slint already brings. Only the features each service needs.
 [target.'cfg(target_os = "macos")'.dependencies]
+# the answer of a file dialog is a block
+block2 = "0.6.2"
 libc = "0.2.191"
 objc2 = { version = "0.6.5", default-features = false, features = ["std"] }
 objc2-app-kit = { version = "0.3.2", default-features = false, features = [
     "std",
+    "NSAlert",
     "NSApplication",
     "NSBitmapImageRep",
     "NSButton",
@@ -28,13 +31,20 @@ objc2-app-kit = { version = "0.3.2", default-features = false, features = [
     "NSImageRep",
     "NSMenu",
     "NSMenuItem",
+    "NSOpenPanel",
+    "NSPanel",
+    "NSPasteboard",
+    "NSPopUpButton",
     "NSResponder",
     "NSRunningApplication",
+    "NSSavePanel",
     "NSStatusBar",
     "NSStatusBarButton",
     "NSStatusItem",
     "NSView",
+    "NSWindow",
     "NSWorkspace",
+    "block2",
     "libc",
     "objc2-core-foundation",
 ] }
@@ -45,9 +55,12 @@ objc2-foundation = { version = "0.3.2", default-features = false, features = [
     "NSArray",
     "NSData",
     "NSDictionary",
+    "NSDistributedNotificationCenter",
     "NSGeometry",
     "NSLocale",
+    "NSNotification",
     "NSString",
+    "NSURL",
     "NSValue",
 ] }
 
@@ -81,7 +94,7 @@ windows = { version = "0.62", features = [
     "Win32_UI_WindowsAndMessaging",
 ] }
 
-# Only `tests/hotkey_macos.rs`, which serves the main thread.
+# Only the tests that serve the main thread (`hotkey_macos`, `session_macos`).
 [target.'cfg(target_os = "macos")'.dev-dependencies]
 objc2-foundation = { version = "0.3.2", default-features = false, features = [
     "NSDate",
@@ -96,4 +109,8 @@ workspace = true
 # keeps the main thread for itself.
 [[test]]
 name = "hotkey_macos"
+harness = false
+
+[[test]]
+name = "session_macos"
 harness = false

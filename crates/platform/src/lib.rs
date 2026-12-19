@@ -663,6 +663,8 @@ pub fn memory_protection_len(len: usize) -> usize {
 
 mod application;
 pub mod browser;
+#[cfg(any(windows, target_os = "macos"))]
+mod filedialog;
 pub mod icon;
 pub mod nativehost;
 pub mod os;
@@ -679,6 +681,8 @@ mod mac;
     )
 )]
 mod portable;
+#[cfg(any(windows, target_os = "macos"))]
+mod webaddress;
 #[cfg(windows)]
 mod win;
 mod wipe;
