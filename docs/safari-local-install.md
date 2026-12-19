@@ -32,6 +32,8 @@ refuse it anyway. `tools/dmg-macos.sh` does not make a disk image of it.
 4. Allow the websites: Safari shows a page to the extension only where you said so. Click the Aegis icon in Safari's toolbar on
    a website and choose for how long, or allow all the websites in **Settings > Extensions > Aegis**.
 5. The first time, Aegis asks to approve Safari. Check that the code is the same on both sides.
+6. Turn off Safari's own offers, which otherwise come before those of Aegis: **Safari > Settings > AutoFill**, untick **User
+   names and passwords**. The passwords already saved by Apple stay where they are, in the Passwords app.
 
 "Allow unsigned extensions" is not needed. The extension stays on when Safari is closed and opened again, and after a new build.
 
