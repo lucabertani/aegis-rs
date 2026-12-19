@@ -109,7 +109,7 @@ cat > "$app/Contents/Info.plist" <<PLIST
     <key>NSHighResolutionCapable</key>
     <true/>
     <key>NSHumanReadableCopyright</key>
-    <string>Aegis, MIT license</string>
+    <string>Aegis, Apache License 2.0</string>
 </dict>
 </plist>
 PLIST

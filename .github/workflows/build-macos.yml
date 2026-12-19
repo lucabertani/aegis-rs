@@ -1,0 +1,124 @@
+name: Build macOS
+
+# Started only by hand (Actions > Build macOS > Run workflow), never by a push or a PR, like
+# "Build Windows". The scripts are those used on the Mac (Q17 of PLAN-MACOS.md).
+#
+# Two secrets, without which the job stops before building:
+#   MACOS_CERTIFICATE_P12       the certificate "Aegis Code Signing" with its key, a .p12 in base64
+#   MACOS_CERTIFICATE_PASSWORD  the password of that .p12
+# It must be the same certificate as on the Mac: macOS knows Aegis by it, so that an update keeps
+# the permissions and the item of the Keychain (M4.2).
+on:
+  workflow_dispatch:
+    inputs:
+      release:
+        description: "Add the disk image to the GitHub release v<version> (version taken from Cargo.toml)"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  build-macos:
+    # The image with macOS 27 on Apple silicon (`macos-latest` was macOS 26 in December 2026). Its
+    # default Xcode is older than the SDK Aegis needs, so the right one is named.
+    runs-on: xcode-27
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.3.app/Contents/Developer
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      # Aegis uses two constants that the SDK has since 27.3 (crates/platform/src/mac/autotype.rs):
+      # with an older one the link fails after minutes, with a message that does not say why.
+      - name: Check the SDK
+        run: |
+          sdk="$(xcrun --sdk macosx --show-sdk-version)"
+          echo "macOS SDK $sdk, $(uname -m)"
+          if [ "$(printf '%s\n' 27.3 "$sdk" | sort -V | head -1)" != "27.3" ]; then
+            echo "::error::the macOS SDK is $sdk and Aegis needs 27.3 or later"
+            exit 1
+          fi
+
+      # The certificate goes in a keychain of this job alone, deleted at the end. It is self-signed,
+      # so it is also trusted here, for code signing only: the scripts take trusted ones.
+      - name: Import the signing certificate
+        env:
+          CERTIFICATE_P12: ${{ secrets.MACOS_CERTIFICATE_P12 }}
+          CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+        run: |
+          if [ -z "$CERTIFICATE_P12" ] || [ -z "$CERTIFICATE_PASSWORD" ]; then
+            echo "::error::the secrets MACOS_CERTIFICATE_P12 and MACOS_CERTIFICATE_PASSWORD are not set"
+            exit 1
+          fi
+          umask 077
+          keychain="$RUNNER_TEMP/aegis-signing.keychain-db"
+          keychain_password="$(openssl rand -hex 24)"
+          base64 --decode <<<"$CERTIFICATE_P12" > "$RUNNER_TEMP/certificate.p12"
+          security create-keychain -p "$keychain_password" "$keychain"
+          security set-keychain-settings -lut 21600 "$keychain"
+          security unlock-keychain -p "$keychain_password" "$keychain"
+          security import "$RUNNER_TEMP/certificate.p12" -P "$CERTIFICATE_PASSWORD" -k "$keychain" -T /usr/bin/codesign
+          rm -f "$RUNNER_TEMP/certificate.p12"
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$keychain_password" "$keychain" >/dev/null
+          security list-keychains -d user -s "$keychain" login.keychain-db
+          security find-certificate -c "Aegis Code Signing" -p "$keychain" > "$RUNNER_TEMP/certificate.pem"
+          sudo security add-trusted-cert -d -r trustRoot -p codeSign "$RUNNER_TEMP/certificate.pem"
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+
+      - name: Build and sign Aegis.app
+        run: tools/package-macos.sh
+
+      - name: Make the disk image
+        run: |
+          tools/dmg-macos.sh
+          cd dist && shasum -a 256 aegis-macos-arm64.dmg > aegis-macos-arm64.dmg.sha256
+
+      - name: Upload the disk image
+        uses: actions/upload-artifact@v4
+        with:
+          name: aegis-macos-arm64
+          path: |
+            dist/aegis-macos-arm64.dmg
+            dist/aegis-macos-arm64.dmg.sha256
+
+      - name: Delete the keychain
+        if: always()
+        run: security delete-keychain "$RUNNER_TEMP/aegis-signing.keychain-db" || true
+
+  # The disk image goes in the release "Build Windows" makes for the same version, next to its zip.
+  # The asset keeps a fixed name, so the README can link releases/latest/download/aegis-macos-arm64.dmg.
+  release:
+    needs: build-macos
+    if: inputs.release
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Read version
+        id: version
+        run: echo "version=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version *= *"\(.*\)"/\1/p' Cargo.toml)" >> "$GITHUB_OUTPUT"
+
+      - name: Download the disk image
+        uses: actions/download-artifact@v4
+        with:
+          name: aegis-macos-arm64
+          path: dist
+
+      - name: Add it to the GitHub release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ steps.version.outputs.version }}
+          name: "Aegis v${{ steps.version.outputs.version }}"
+          files: |
+            dist/aegis-macos-arm64.dmg
+            dist/aegis-macos-arm64.dmg.sha256
