@@ -25,9 +25,9 @@ import {
   type ToBackground,
   type TotpReply,
 } from "../bridge.ts";
-import type { OtpGroup } from "../detect/classify.ts";
+import type { LoginGroup, OtpGroup } from "../detect/classify.ts";
 import type { FieldDetector, FieldInfo } from "../detect/detector.ts";
-import { fillGroup, fillOtp, type FilledRegistry, type OtpResult } from "./fill.ts";
+import { fillGroup, fillOtp, type FilledRegistry, type GroupField, type OtpResult } from "./fill.ts";
 import { within } from "./layer.ts";
 import { Overlay, type MenuView } from "./overlay.ts";
 import { stringsFor } from "./strings.ts";
@@ -58,6 +58,11 @@ export const MIN_CODE_SECONDS = 3;
 const CODE_SLACK_MS = 500;
 
 const PART: Record<FieldInfo["step"], Part> = { single: "both", first: "username", second: "password" };
+
+/** The field of `group` that `field` is, for the rule of D150: a fill replaces that field and the ones after it. */
+function roleOf(group: LoginGroup, field: Element): GroupField {
+  return field === group.password ? "password" : "username";
+}
 
 /**
  * Whether the only login of the page may be filled on the first click (D99), or the menu must open
@@ -190,9 +195,11 @@ export class Controller {
     if (reply.state !== "ok") return { state: reply.state };
     const now = this.#options.detector.infoFor(field);
     if (!now) return { state: "no_fields" };
-    const result = fillGroup(now.group, reply, { registry: this.#options.filled });
+    // The popup's choice replaces the focused field and the ones after it, or the whole group when no field has the
+    // focus (D150).
+    const from = focusedLogin && usableActive ? roleOf(now.group, usableActive) : roleOf(now.group, field);
+    const result = fillGroup(now.group, reply, { registry: this.#options.filled, from });
     if (result.limit !== undefined) return { state: "too_long", limit: result.limit };
-    if (result.username === "kept" || result.password === "kept") return { state: "kept" };
     return { state: "ok" };
   }
 
@@ -205,15 +212,13 @@ export class Controller {
     if (reply.state !== "ok") return { state: reply.state };
     const now = anchor ? this.#options.detector.otpFor(anchor) : null;
     if (!now) return { state: "no_fields" };
-    return this.#codeReply(fillOtp(now, reply.code, { registry: this.#options.filled }));
+    return this.#codeReply(fillOtp(now, reply.code, { registry: this.#options.filled, overwrite: "always" }));
   }
 
   #codeReply(result: OtpResult): FillReply {
     switch (result.outcome) {
       case "too_long":
         return { state: "too_long", limit: result.limit ?? 0 };
-      case "kept":
-        return { state: "kept" };
       case "mismatch":
         return { state: "error" };
       case "none":
@@ -364,9 +369,9 @@ export class Controller {
     if (reply.state !== "ok") return this.#show(field, reply.state satisfies Problem);
     const group = this.#options.detector.otpFor(field);
     if (group) {
-      const result = fillOtp(group, reply.code, { registry: this.#options.filled });
+      // Chosen from the menu of the code field: an earlier code in it is replaced (D150).
+      const result = fillOtp(group, reply.code, { registry: this.#options.filled, overwrite: "always" });
       if (result.outcome === "too_long") return this.#show(field, "too_long", { kind: "too_long", limit: result.limit ?? 0 });
-      if (result.outcome === "kept") return this.#show(field, "kept");
       if (result.outcome === "mismatch") return this.#show(field, "error");
     }
     this.#overlay.closeMenu();
@@ -382,11 +387,11 @@ export class Controller {
     // The group may have changed while the app answered: use the field's current group.
     const now = this.#options.detector.infoFor(field);
     if (now) {
-      const result = fillGroup(now.group, reply, { registry: this.#options.filled });
+      // The field the menu belongs to and the ones after it take the entry's values, whatever they held (D150); a
+      // field before it keeps what the user put there.
+      const result = fillGroup(now.group, reply, { registry: this.#options.filled, from: roleOf(now.group, field) });
       // A value that does not fit the field is the one outcome the user must hear about.
       if (result.limit !== undefined) return this.#show(field, "too_long", { kind: "too_long", limit: result.limit });
-      // A field with a different value was left alone (D100/511): the menu stays open and says so.
-      if (result.username === "kept" || result.password === "kept") return this.#show(field, "kept");
     }
     this.#overlay.closeMenu();
     this.#afterClose();

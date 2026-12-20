@@ -43,6 +43,10 @@
 //! entry in the group it names when that group exists and is not in the recycle bin, otherwise in
 //! the default group (step 6.20, D137, the `browser_group` module). `update_password` never moves
 //! an entry.
+//!
+//! The "Save" and "Update" of the browser's bar also write the file (D149), when the database had no
+//! other change waiting: what the user did in Aegis is saved only by them. With other changes the
+//! entry waits with them, as before; with the automatic save on, everything is saved as always.
 
 use std::collections::HashMap;
 use std::io;
@@ -1154,6 +1158,7 @@ impl App {
         let url = stored_url(url);
         let host = host_of(&url);
         let title = title.filter(|t| !t.trim().is_empty()).unwrap_or(&host);
+        let others_waiting = self.has_unsaved_changes();
         let Some(db) = self.db.as_mut() else {
             return Response::Error(ErrorCode::Locked);
         };
@@ -1171,11 +1176,21 @@ impl App {
         match vault.create_entry(target, &fields) {
             Ok(id) => {
                 self.after_mutation();
+                self.save_for_the_bar(others_waiting);
                 Response::Saved {
                     entry: WireEntryId(*id.as_bytes()),
                 }
             }
             Err(_) => Response::Error(ErrorCode::Internal),
+        }
+    }
+
+    /// D149: the bar's choice is written to the file too, unless other changes were already waiting
+    /// for the user's own save. The save runs from the queue, with the usual checks (a file changed
+    /// elsewhere is not overwritten without asking) and the usual messages.
+    fn save_for_the_bar(&mut self, others_waiting: bool) {
+        if !others_waiting {
+            self.request_save(false);
         }
     }
 
@@ -1192,6 +1207,7 @@ impl App {
             Ok(id) => id,
             Err(code) => return Response::Error(code),
         };
+        let others_waiting = self.has_unsaved_changes();
         let Some(db) = self.db.as_mut() else {
             return Response::Error(ErrorCode::Locked);
         };
@@ -1202,6 +1218,7 @@ impl App {
             Ok(changed) => {
                 if changed {
                     self.after_mutation();
+                    self.save_for_the_bar(others_waiting);
                 }
                 Response::Saved { entry: *entry }
             }

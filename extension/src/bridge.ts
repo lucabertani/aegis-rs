@@ -298,8 +298,6 @@ export type FillReply =
   | { state: "no_fields" }
   /** The page asks for a code and the chosen login has no TOTP. */
   | { state: "no_totp" }
-  /** A field already held another value and was left as it is (D100/511). */
-  | { state: "kept" }
   | { state: "too_long"; limit: number }
   | { state: Problem };
 
@@ -309,7 +307,6 @@ export function parseFillReply(reply: unknown): FillReply {
     case "ok":
     case "no_fields":
     case "no_totp":
-    case "kept":
       return { state: reply.state };
     case "too_long":
       return typeof reply.limit === "number" ? { state: "too_long", limit: reply.limit } : { state: "error" };

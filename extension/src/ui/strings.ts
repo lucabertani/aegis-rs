@@ -19,8 +19,6 @@ export interface Strings {
   error: string;
   /** The field accepts fewer characters than the value has; nothing was filled. */
   tooLong: (limit: number) => string;
-  /** A field already held a different value and was left as it is (D100/511). */
-  alreadyFilled: string;
   /** Shown for a login without a username. */
   noUsername: string;
   /** Above a single login that was not filled at once (D108/610): the page's host, in Punycode. */
@@ -75,7 +73,6 @@ const EN: Strings = {
   blocked: "Aegis does not fill in this frame.",
   error: "Could not reach Aegis. Try again.",
   tooLong: (limit) => `This field accepts only ${limit} characters, so Aegis did not fill the form.`,
-  alreadyFilled: "Field already filled: Aegis left it as it is.",
   noUsername: "(no username)",
   fillOn: (host) => `Fill on ${host}?`,
   bar: {
@@ -120,7 +117,6 @@ const IT: Strings = {
   blocked: "Aegis non compila in questo riquadro.",
   error: "Impossibile contattare Aegis. Riprova.",
   tooLong: (limit) => `Questo campo accetta solo ${limit} caratteri: Aegis non ha compilato il modulo.`,
-  alreadyFilled: "Campo già compilato: Aegis l'ha lasciato com'è.",
   noUsername: "(senza nome utente)",
   fillOn: (host) => `Compilare su ${host}?`,
   bar: {

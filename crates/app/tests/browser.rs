@@ -17,7 +17,8 @@ use aegis_ipc::session::ClientSession;
 use aegis_platform::VerifierAvailability;
 use aegis_platform::browser::{BrowserLink, BrowserLinkEvent, ConnectionId};
 use aegis_ui_api::{
-    Action, AppAction, Lifecycle, PasskeyAction, PasskeyOperation, PasskeyPrompt, Surface,
+    Action, AppAction, Lifecycle, MainAction, PasskeyAction, PasskeyOperation, PasskeyPrompt,
+    Surface,
 };
 use common::{Harness, PASSWORD, standard_db};
 
@@ -496,6 +497,95 @@ fn saving_and_updating_a_login_changes_the_database_and_the_history() {
         }),
         Response::Error(ErrorCode::Malformed)
     );
+}
+
+/// The title and password of every entry in the file on disk.
+fn logins_in_file(path: &std::path::Path) -> Vec<(String, String)> {
+    let file = common::read_db(path);
+    file.vault()
+        .entries()
+        .filter(|e| !e.in_recycle_bin())
+        .map(|e| {
+            let password = e.password();
+            let password = password.as_ref().map_or("", |p| p.as_str()).to_owned();
+            (e.title().to_owned(), password)
+        })
+        .collect()
+}
+
+#[test]
+fn the_bars_save_and_update_write_the_file_unless_other_changes_wait() {
+    // D149: the bar's "Save" and "Update" also save the file, when nothing else was waiting
+    let (h, link, _) = app_with_browser();
+    let path = open_db(&h);
+    let (pid, key) = pair(&h, &link, 1);
+    let mut peer = Peer::open(&h, &link, 2, &pid, &key);
+    let attempts = h.app(|a| a.save_counts().0);
+
+    let Response::Saved { entry } = peer.ask(&Request::SaveLogin {
+        url: "https://news.example.org/sign-in".into(),
+        title: None,
+        username: "dora".into(),
+        password: Secret::new("n3w-pass".into()),
+        group: None,
+    }) else {
+        panic!("saved");
+    };
+    assert!(!h.app(|a| a.has_unsaved_changes()), "written at once");
+    assert_eq!(h.app(|a| a.save_counts()).0, attempts + 1);
+    let found = |title: &str| {
+        logins_in_file(&path)
+            .into_iter()
+            .find(|(t, _)| t == title)
+            .map(|(_, p)| p)
+    };
+    assert_eq!(found("news.example.org").as_deref(), Some("n3w-pass"));
+
+    assert_eq!(
+        peer.ask(&Request::UpdatePassword {
+            url: "https://news.example.org/".into(),
+            entry,
+            password: Secret::new("second".into()),
+        }),
+        Response::Saved { entry }
+    );
+    assert!(!h.app(|a| a.has_unsaved_changes()));
+    assert_eq!(found("news.example.org").as_deref(), Some("second"));
+    // the same password again changes nothing: no save
+    let before = h.app(|a| a.save_counts());
+    peer.ask(&Request::UpdatePassword {
+        url: "https://news.example.org/".into(),
+        entry,
+        password: Secret::new("second".into()),
+    });
+    assert_eq!(h.app(|a| a.save_counts()), before);
+
+    // a change made in Aegis and not saved: what comes from the bar waits with it
+    h.send_confirmed(Action::Main(MainAction::DeleteEntry(h.entry("Bank"))));
+    assert!(h.app(|a| a.has_unsaved_changes()));
+    let saves = h.app(|a| a.save_counts());
+    let Response::Saved { .. } = peer.ask(&Request::SaveLogin {
+        url: "https://shop.example.net/".into(),
+        title: None,
+        username: "eve".into(),
+        password: Secret::new("waits".into()),
+        group: None,
+    }) else {
+        panic!("saved in Aegis");
+    };
+    assert_eq!(
+        peer.ask(&Request::UpdatePassword {
+            url: "https://news.example.org/".into(),
+            entry,
+            password: Secret::new("third".into()),
+        }),
+        Response::Saved { entry }
+    );
+    assert_eq!(h.app(|a| a.save_counts()), saves, "nothing written");
+    assert!(h.app(|a| a.has_unsaved_changes()));
+    assert_eq!(found("shop.example.net"), None);
+    assert_eq!(found("news.example.org").as_deref(), Some("second"));
+    assert!(found("Bank").is_some(), "the deletion was not saved either");
 }
 
 #[test]

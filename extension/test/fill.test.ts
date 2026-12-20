@@ -5,7 +5,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { fillGroup } from "../src/ui/fill.ts";
+import { fillGroup, fillOtp } from "../src/ui/fill.ts";
 import { A, Browser, login, sleep, until, type Page } from "./ui-harness.ts";
 
 const USER = `user-of-${A[0]}`;
@@ -164,11 +164,34 @@ test("a field holding the same value, or only spaces, is written", async () => {
   assert.equal(p.field("#p").value, "pw-123456");
 });
 
-test("overwrite: always replaces what is there", async () => {
+test("from the username: both fields are replaced (D150)", async () => {
   const p = await plain();
   p.field("#u").value = "typed by hand";
-  assert.deepEqual(fillGroup(group(p), { username: "alice", password: "pw" }, { overwrite: "always" }), { username: "filled", password: "filled" });
+  p.field("#p").value = "an old one";
+  assert.deepEqual(fillGroup(group(p), { username: "alice", password: "pw" }, { from: "username" }), { username: "filled", password: "filled" });
   assert.equal(p.field("#u").value, "alice");
+  assert.equal(p.field("#p").value, "pw");
+});
+
+test("from the password: the password is replaced, a different username before it is kept (D150)", async () => {
+  const p = await plain();
+  p.field("#u").value = "typed by hand";
+  p.field("#p").value = "an old one";
+  assert.deepEqual(fillGroup(group(p), { username: "alice", password: "pw" }, { from: "password" }), { username: "kept", password: "filled" });
+  assert.equal(p.field("#u").value, "typed by hand");
+  assert.equal(p.field("#p").value, "pw");
+  // An empty username is still written: nothing is replaced there.
+  const q = await plain();
+  assert.deepEqual(fillGroup(group(q), { username: "alice", password: "pw" }, { from: "password" }), { username: "filled", password: "filled" });
+});
+
+test("overwrite: always replaces the boxes of a code", async () => {
+  const p = await new Browser().open("otp-code6.html");
+  const [code] = p.detector.otpGroups();
+  assert.ok(code);
+  code.fields[0]!.value = "999999";
+  assert.equal(fillOtp(code, "123456", { overwrite: "always" }).outcome, "filled");
+  assert.equal(code.fields[0]!.value, "123456");
 });
 
 test("readonly and disabled fields are never touched, and fire nothing", async () => {

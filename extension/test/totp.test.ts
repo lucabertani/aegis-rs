@@ -154,14 +154,12 @@ test("the focus returns to the field the user was in, as for the login fields (D
   assert.equal(p.doc.activeElement, p.field("#c"));
 });
 
-test("a field that already holds another value is left alone, and the menu says so", async () => {
+test("a code field that already holds another code takes the one chosen (D150)", async () => {
   const b = mixed();
   const p = await b.open("otp-code6.html");
   p.field("#c").value = "999999";
   p.click(p.iconOf(p.field("#c")));
-  await until(() => p.menu !== null, "menu");
-  assert.match(p.menuText, /already filled/i);
-  assert.equal(p.field("#c").value, "999999");
+  await until(() => p.menu === null && p.field("#c").value === CODE, "code replaced");
   // The same code again is not "another value".
   const same = await b.open("otp-code6.html");
   same.field("#c").value = CODE;

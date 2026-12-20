@@ -31,10 +31,15 @@
 // were. No `compositionstart` / `compositionend`: Vue skips `input` events only while a composition
 // it has seen start is open, and none is ever opened here, so there is nothing to close.
 //
-// Left alone, never written: `readonly` and `disabled` fields; a field the user already filled with
-// a different value (see `Overwrite`); and every field of the group when one of the values is longer
-// than the `maxlength` of its field (a script ignores `maxlength`, but the page's own validation
-// does not, and a cut password is worse than none).
+// Which fields are replaced (D150, revising D100/511): the user chose an entry from the menu of one field, so
+// that field and the ones after it (username, then password) take the values of the entry even when they
+// already hold something else; a field before it keeps a different value the user put there. Chosen from
+// the username: both; from the password: the password only (the username is written only when empty).
+//
+// Left alone, never written: `readonly` and `disabled` fields; a field before the one chosen from that
+// already holds a different value (see `FillOptions.from`); and every field of the group when one of the
+// values is longer than the `maxlength` of its field (a script ignores `maxlength`, but the page's own
+// validation does not, and a cut password is worse than none).
 //
 // The code of a second factor (step 6.7, `fillOtp`) goes through the same sequence, with the same rules, into
 // the one field or, when the page spreads it over one-digit boxes, one digit per box in order.
@@ -53,7 +58,7 @@ export interface Credentials {
 export type FieldOutcome =
   /** The value was written and the events fired. */
   | "filled"
-  /** Not touched: it holds a different, non-empty value and overwriting was not asked for. */
+  /** Not touched: it holds a different, non-empty value and it comes before the field the fill started from. */
   | "kept"
   /** Not touched: `readonly` or `disabled`. */
   | "readonly"
@@ -72,7 +77,17 @@ export interface FillResult {
 /** `never`: a field with a different non-empty value is left as it is. `always`: it is replaced. */
 export type Overwrite = "never" | "always";
 
+/** A field of a login group, in the order the fill goes through them. */
+export type GroupField = "username" | "password";
+const ORDER: readonly GroupField[] = ["username", "password"];
+
 export interface FillOptions {
+  /**
+   * The field the user chose the entry from (D150): it and the fields after it are replaced, the ones
+   * before it keep a different value. Omitted: nothing is replaced (for a code: see `overwrite`).
+   */
+  from?: GroupField;
+  /** For a code (`fillOtp`): whether boxes holding another code are replaced. Omitted: `never`. */
   overwrite?: Overwrite;
   /** Told which fields were written, so that a form sent unchanged is not offered back for saving (step 6.6). */
   registry?: FilledRegistry;
@@ -205,10 +220,11 @@ export function fillOtp(group: OtpGroup, code: string, options: FillOptions = {}
 
 /** Fills what is present in `credentials` into the fields of `group` that are still in the page. */
 export function fillGroup(group: LoginGroup, credentials: Credentials, options: FillOptions = {}): FillResult {
-  const overwrite = options.overwrite ?? "never";
+  const start = options.from === undefined ? ORDER.length : ORDER.indexOf(options.from);
+  const mode = (name: GroupField): Overwrite => (ORDER.indexOf(name) >= start ? "always" : "never");
   const verdicts = {
-    username: judge(group.username, credentials.username, overwrite),
-    password: judge(group.password, credentials.password, overwrite),
+    username: judge(group.username, credentials.username, mode("username")),
+    password: judge(group.password, credentials.password, mode("password")),
   };
   const result: FillResult = { username: "none", password: "none" };
   const limited = (["username", "password"] as const).find((name) => verdicts[name] === "too_long");

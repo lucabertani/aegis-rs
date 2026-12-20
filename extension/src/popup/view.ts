@@ -219,9 +219,6 @@ export class PopupView {
     switch (reply.state) {
       case "ok":
         return this.#options.close?.();
-      case "kept":
-        this.#note.textContent = this.#strings.alreadyFilled;
-        return;
       case "no_fields":
         this.#note.textContent = s.noFields;
         return;

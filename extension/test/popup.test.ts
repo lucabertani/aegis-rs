@@ -267,42 +267,55 @@ test("filling from the popup the first step of a two-step login keeps the choice
   assert.equal(second.field("#pw").value, `secret-of-${A[0]}`);
 });
 
-test("a field that already holds another value is left alone: the popup stays open and says so (D100/511)", async () => {
+test("the popup's choice replaces what the fields hold: the whole group, or from the field with the focus on (D150)", async () => {
   const b = paired();
   const page = await b.open("classic-form.html");
   page.field("#u").value = "typed by hand";
+  page.field("#p").value = "typed too";
   const popup = await b.openPopup();
   popup.logins[0]!.click();
-  await until(() => /already filled/.test(popup.text), "message");
-  assert.match(popup.text, /Field already filled/);
-  assert.equal(page.field("#u").value, "typed by hand");
-  assert.equal(page.field("#p").value, `secret-of-${A[0]}`, "the other field is filled");
-  assert.equal(popup.closed.count, 0);
-  assert.ok(popup.logins.length > 0, "the list is still there");
+  await until(() => popup.closed.count === 1, "popup closed");
+  assert.equal(page.field("#u").value, `user-of-${A[0]}`, "no field has the focus: the whole group");
+  assert.equal(page.field("#p").value, `secret-of-${A[0]}`);
 
-  const it = await b.openPopup({ language: "it-IT" });
-  it.logins[0]!.click();
-  await until(() => /Campo già compilato/.test(it.text), "Italian message");
+  // Another login over the first one, with the focus on the password: only the password changes.
+  page.field("#p").focus();
+  const again = await b.openPopup();
+  again.logins[1]!.click();
+  await until(() => page.field("#p").value === `secret-of-${B[0]}`, "password replaced");
+  assert.equal(page.field("#u").value, `user-of-${A[0]}`, "the field before it is left as it is");
+  assert.equal(again.closed.count, 1);
 });
 
-test("the menu of the field stays open and says so when a field was left as it is (D100/511)", async () => {
+test("the menu of a field replaces that field and the ones after it, never the ones before (D150)", async () => {
   const b = new Browser();
   const p = await b.open("classic-form.html");
-  p.field("#u").value = "typed by hand";
-  p.click(p.iconOf(p.field("#p")));
+  // From the username: a second choice replaces the first one, username and password.
+  p.click(p.iconOf(p.field("#u")));
   await until(() => p.items.length === 2, "menu");
   p.click(p.items[0]!);
-  await until(() => /already filled/.test(p.menuText), "menu message");
-  assert.ok(p.menu, "the menu is still open");
-  assert.match(p.menuText, /Field already filled: Aegis left it as it is\./);
+  await until(() => p.menu === null && p.field("#p").value === `secret-of-${A[0]}`, "first fill");
+  p.click(p.iconOf(p.field("#u")));
+  await until(() => p.items.length === 2, "menu again");
+  p.click(p.items[1]!);
+  await until(() => p.menu === null && p.field("#p").value === `secret-of-${B[0]}`, "second fill");
+  assert.equal(p.field("#u").value, `user-of-${B[0]}`);
+
+  // From the password: only the password; a username written by hand stays.
+  p.field("#u").value = "typed by hand";
+  p.click(p.iconOf(p.field("#p")));
+  await until(() => p.items.length === 2, "menu of the password");
+  p.click(p.items[0]!);
+  await until(() => p.menu === null && p.field("#p").value === `secret-of-${A[0]}`, "password replaced");
   assert.equal(p.field("#u").value, "typed by hand");
 
-  const it = await b.open("classic-form.html", { language: "it", tabId: 2 });
-  it.field("#u").value = "scritto a mano";
-  it.click(it.iconOf(it.field("#p")));
-  await until(() => it.items.length === 2, "menu it");
-  it.click(it.items[0]!);
-  await until(() => /Campo già compilato/.test(it.menuText), "Italian menu message");
+  // From the password with an empty username: the username is written too (nothing is replaced there).
+  const q = await b.open("classic-form.html", { tabId: 2 });
+  q.click(q.iconOf(q.field("#p")));
+  await until(() => q.items.length === 2, "menu of an empty form");
+  q.click(q.items[1]!);
+  await until(() => q.menu === null && q.field("#p").value === `secret-of-${B[0]}`, "filled");
+  assert.equal(q.field("#u").value, `user-of-${B[0]}`);
 });
 
 test("a page without login fields, or a page the popup may not serve: a message, nothing filled", async () => {
