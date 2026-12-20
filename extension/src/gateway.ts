@@ -8,6 +8,7 @@ import {
   type AnswerReply,
   type CaptureReply,
   type CredentialsReply,
+  type GenerateReply,
   type LoginsReply,
   type PageSite,
   type Problem,
@@ -133,7 +134,7 @@ export class Gateway {
    * Answers a message from a content script, or null when it is not for us. The URL used
    * for the app is `sender.url`: the browser's, never a field of the message.
    */
-  async handle(message: unknown, sender: Sender): Promise<LoginsReply | CredentialsReply | TotpReply | CaptureReply | ProposalReply | AnswerReply | null> {
+  async handle(message: unknown, sender: Sender): Promise<LoginsReply | CredentialsReply | TotpReply | GenerateReply | CaptureReply | ProposalReply | AnswerReply | null> {
     if (sender.id !== this.#options.extensionId) return null;
     const parsed = parseToBackground(message);
     if (!parsed) return null;
@@ -150,6 +151,8 @@ export class Gateway {
         return this.#credentials(parsed, where);
       case "aegis.totp":
         return this.#totp(parsed, where);
+      case "aegis.generate":
+        return this.#generate();
       case "aegis.capture":
         return this.#proposals.capture(where, parsed);
       case "aegis.capture-step":
@@ -238,6 +241,24 @@ export class Gateway {
       await this.#remembered.set(where.target.tabId, message.entry, now + (this.#options.rememberMs ?? REMEMBER_MS), now, siteOf(where.url).host).catch(() => undefined);
     }
     return out;
+  }
+
+  /**
+   * A password from the app's generator (D151), for the new password of a form in the top frame. It does not need
+   * the database, so a locked one still answers; an app older than the request answers `unknown_type`: `error`.
+   * Nothing is kept here.
+   */
+  async #generate(): Promise<GenerateReply> {
+    const link = await this.#connect();
+    if (typeof link === "string") return { state: link };
+    let response: Response;
+    try {
+      response = await link.request({ type: "generate_password" });
+    } catch {
+      return { state: "error" };
+    }
+    if (response.type !== "generated" || response.password === "") return { state: "error" };
+    return { state: "ok", password: response.password };
   }
 
   /** The code of an entry, for the field of a second factor. The URL is the sender's; nothing is kept here. */

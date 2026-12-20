@@ -9,9 +9,14 @@
 // The field for the code of a second factor (step 6.7) works the same way, with logins that have a TOTP:
 // the code is asked of the app (`aegis.totp`) only when the user has chosen, written into the field and
 // dropped; it is never stored.
+//
+// The new password of a registration or change form (D151) has an icon too, with one choice in its menu: a password
+// from the app's generator (`aegis.generate`), asked only when the user chose it and written into the new password
+// and its confirmation. It is not marked as filled by Aegis, so the bar proposes to save it after the form is sent.
 
 import {
   parseCredentialsReply,
+  parseGenerateReply,
   parseLoginsReply,
   parsePageCommand,
   parsePush,
@@ -25,16 +30,16 @@ import {
   type ToBackground,
   type TotpReply,
 } from "../bridge.ts";
-import type { LoginGroup, OtpGroup } from "../detect/classify.ts";
+import type { LoginGroup, OtpGroup, PasswordForm } from "../detect/classify.ts";
 import type { FieldDetector, FieldInfo } from "../detect/detector.ts";
-import { fillGroup, fillOtp, type FilledRegistry, type GroupField, type OtpResult } from "./fill.ts";
+import { fillGroup, fillNewPassword, fillOtp, type FilledRegistry, type GroupField, type OtpResult } from "./fill.ts";
 import { within } from "./layer.ts";
 import { Overlay, type MenuView } from "./overlay.ts";
 import { stringsFor } from "./strings.ts";
 
 export interface ControllerOptions {
   doc: Document;
-  detector: Pick<FieldDetector, "groups" | "infoFor" | "onChange" | "otpGroups" | "otpFor">;
+  detector: Pick<FieldDetector, "groups" | "forms" | "infoFor" | "onChange" | "otpGroups" | "otpFor">;
   bridge: Bridge;
   /** The browser's UI language (`chrome.i18n.getUILanguage()`). */
   language?: string;
@@ -59,6 +64,9 @@ const CODE_SLACK_MS = 500;
 
 const PART: Record<FieldInfo["step"], Part> = { single: "both", first: "username", second: "password" };
 
+/** The id of the generator's choice in the menu of a new password (D151): not a UUID, so never an entry's. */
+const GENERATE = "aegis:generate";
+
 /** The field of `group` that `field` is, for the rule of D150: a fill replaces that field and the ones after it. */
 function roleOf(group: LoginGroup, field: Element): GroupField {
   return field === group.password ? "password" : "username";
@@ -81,6 +89,11 @@ function menuOf(logins: readonly PageLogin[], site: PageSite): MenuView {
   return logins.length === 1 && only && !fillsAtOnce(only, site) ? { kind: "items", items, host: site.host } : { kind: "items", items };
 }
 
+/** The menu of a new-password field: the generator's choice only. */
+function generateMenu(strings: ReturnType<typeof stringsFor>): MenuView {
+  return { kind: "items", items: [{ id: GENERATE, title: strings.generate, username: strings.generateHint }] };
+}
+
 export class Controller {
   readonly #options: ControllerOptions;
   readonly #overlay: Overlay;
@@ -90,12 +103,14 @@ export class Controller {
   #field: Element | null = null;
   #view: MenuView["kind"] | null = null;
   #unsubscribe: (() => void) | null = null;
+  readonly #strings: ReturnType<typeof stringsFor>;
 
   constructor(options: ControllerOptions) {
     this.#options = options;
     this.#trusted = options.isTrusted ?? ((e) => e.isTrusted);
+    this.#strings = stringsFor(options.language);
     this.#overlay = new Overlay(options.doc, {
-      strings: stringsFor(options.language),
+      strings: this.#strings,
       isTrusted: options.isTrusted,
       handlers: {
         onIcon: (field) => this.#onIcon(field),
@@ -165,8 +180,13 @@ export class Controller {
   #focusedField(): Element | null {
     const active = this.#active();
     if (!active) return null;
-    if (this.#options.detector.infoFor(active)) return active;
+    if (this.#options.detector.infoFor(active) || this.#formOf(active)) return active;
     return this.#options.detector.otpFor(active)?.fields[0] ?? null;
+  }
+
+  /** The registration or change form whose new password (or its confirmation) `field` is (D151). */
+  #formOf(field: Element): PasswordForm | null {
+    return this.#options.detector.forms().find((f) => f.fresh === field || f.confirm === field) ?? null;
   }
 
   /** The popup chose `entry`: fill the group with the focus, or else the first group of the page (login fields first, then the code). */
@@ -258,7 +278,12 @@ export class Controller {
     }
     // The code field of a second factor: one icon, on its first box.
     for (const g of this.#options.detector.otpGroups()) if (g.fields[0]) fields.push(g.fields[0]);
-    this.#overlay.setFields(fields);
+    // The new password of a registration or change form, and its confirmation: the generator (D151).
+    for (const f of this.#options.detector.forms()) {
+      fields.push(f.fresh);
+      if (f.confirm) fields.push(f.confirm);
+    }
+    this.#overlay.setFields([...new Set(fields)]);
     if (!this.#overlay.isMenuOpen && this.#view !== null) this.#afterClose();
   }
 
@@ -268,7 +293,7 @@ export class Controller {
     const target = e.composedPath()[0];
     if (!target || (target as Node).nodeType !== 1) return;
     const { detector } = this.#options;
-    const field = detector.infoFor(target as Element) ? (target as Element) : (detector.otpFor(target as Element)?.fields[0] ?? null);
+    const field = detector.infoFor(target as Element) || this.#formOf(target as Element) ? (target as Element) : (detector.otpFor(target as Element)?.fields[0] ?? null);
     if (!field) return;
     e.preventDefault();
     e.stopPropagation();
@@ -321,7 +346,12 @@ export class Controller {
   async #activate(field: Element, fresh: boolean): Promise<void> {
     const info = this.#options.detector.infoFor(field);
     const isCode = info === null && this.#options.detector.otpFor(field) !== null;
-    if (!info && !isCode) return;
+    if (!info && !isCode) {
+      // A new password: the generator's choice, with nothing asked of the app until it is chosen (D151).
+      if (!this.#formOf(field)) return;
+      this.#token++;
+      return this.#show(field, "items", generateMenu(this.#strings));
+    }
     const token = ++this.#token;
     this.#field = field;
     const delay = this.#options.loadingDelayMs ?? 250;
@@ -358,8 +388,24 @@ export class Controller {
     const field = this.#field;
     if (!field) return;
     const token = ++this.#token;
-    if (this.#options.detector.otpFor(field)) await this.#fillCode(field, entry, token);
+    if (entry === GENERATE) await this.#generate(field, token);
+    else if (this.#options.detector.otpFor(field)) await this.#fillCode(field, entry, token);
     else await this.#fill(field, entry, token);
+  }
+
+  /** The generator's choice (D151): a new password from the app, into the new password and its confirmation. */
+  async #generate(field: Element, token: number): Promise<void> {
+    const reply = parseGenerateReply(await this.#send({ kind: "aegis.generate" }));
+    if (token !== this.#token || !field.isConnected) return;
+    if (reply.state !== "ok") return this.#show(field, reply.state satisfies Problem);
+    // The form may have changed while the app answered: use the field's current one.
+    const form = this.#formOf(field);
+    if (!form) return this.#show(field, "error");
+    const result = fillNewPassword(form, reply.password);
+    if (result.outcome === "too_long") return this.#show(field, "too_long", { kind: "too_long", limit: result.limit ?? 0 });
+    if (result.outcome !== "filled") return this.#show(field, "error");
+    this.#overlay.closeMenu();
+    this.#afterClose();
   }
 
   async #fillCode(field: Element, entry: string, token: number): Promise<void> {

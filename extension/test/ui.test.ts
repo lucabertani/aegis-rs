@@ -20,7 +20,9 @@ test("icons sit on the login fields and not on the distractors", async () => {
 
   const mixed = await b.open("distractors-passwords.html");
   const groups = mixed.detector.groups();
-  assert.equal(mixed.icons.length, groups.reduce((n, g) => n + (g.username ? 1 : 0) + (g.password ? 1 : 0), 0));
+  // The login fields, and the new passwords of registration and change forms (the generator, D151).
+  const fresh = mixed.detector.forms().reduce((n, f) => n + 1 + (f.confirm ? 1 : 0), 0);
+  assert.equal(mixed.icons.length, groups.reduce((n, g) => n + (g.username ? 1 : 0) + (g.password ? 1 : 0), 0) + fresh);
   assert.equal(classic.requests.length, 0, "nothing is asked of the app until the user acts");
 });
 

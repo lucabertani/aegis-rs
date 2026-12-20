@@ -499,6 +499,45 @@ fn saving_and_updating_a_login_changes_the_database_and_the_history() {
     );
 }
 
+#[test]
+fn a_generated_password_comes_from_the_editors_generator_even_with_the_database_locked() {
+    // D151: 20 characters of every class, a new one each time, nothing written anywhere
+    let (h, link, _) = app_with_browser();
+    let path = open_db(&h);
+    let (pid, key) = pair(&h, &link, 1);
+    let mut peer = Peer::open(&h, &link, 2, &pid, &key);
+    let before = std::fs::read(&path).unwrap();
+    let mut seen = Vec::new();
+    for locked in [false, true] {
+        if locked {
+            h.send(Action::App(AppAction::Lock));
+            assert_eq!(h.ui.lifecycle(), Some(Lifecycle::Locked));
+            assert_eq!(peer.events(), vec![WireEvent::Locked]);
+        }
+        let Response::Generated { password } = peer.ask(&Request::GeneratePassword) else {
+            panic!("a password");
+        };
+        let p = password.expose().to_owned();
+        assert_eq!(p.chars().count(), 20, "{p}");
+        assert!(p.chars().any(|c| c.is_ascii_lowercase()));
+        assert!(p.chars().any(|c| c.is_ascii_uppercase()));
+        assert!(p.chars().any(|c| c.is_ascii_digit()));
+        assert!(p.chars().any(|c| c.is_ascii_punctuation()));
+        assert!(!seen.contains(&p), "a new one each time");
+        seen.push(p);
+    }
+    assert_eq!(
+        h.ui.lifecycle(),
+        Some(Lifecycle::Locked),
+        "nothing was unlocked"
+    );
+    assert_eq!(
+        std::fs::read(&path).unwrap(),
+        before,
+        "the file is untouched"
+    );
+}
+
 /// The title and password of every entry in the file on disk.
 fn logins_in_file(path: &std::path::Path) -> Vec<(String, String)> {
     let file = common::read_db(path);

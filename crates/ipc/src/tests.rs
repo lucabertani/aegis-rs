@@ -877,6 +877,49 @@ fn groups_wire_form() {
 }
 
 #[test]
+fn generate_password_wire_form() {
+    // D151: a request with no field, an answer with the password
+    assert_eq!(
+        std::str::from_utf8(&Request::GeneratePassword.encode(4)).unwrap(),
+        r#"{"id":4,"type":"generate_password"}"#
+    );
+    let (id, r) = Request::decode(br#"{"id":4,"type":"generate_password"}"#).unwrap();
+    assert_eq!((id, r.unwrap()), (4, Request::GeneratePassword));
+    let resp = Response::Generated {
+        password: Secret::from("pw"),
+    };
+    assert_eq!(
+        std::str::from_utf8(&resp.encode(4)).unwrap(),
+        r#"{"id":4,"type":"generated","password":"pw"}"#
+    );
+    assert_eq!(
+        Inbound::decode(br#"{"id":4,"type":"generated","password":"pw"}"#).unwrap(),
+        Inbound::Response {
+            id: 4,
+            response: resp
+        }
+    );
+    // The answer needs its password, as a string of an acceptable size.
+    let long = format!(
+        r#"{{"id":4,"type":"generated","password":"{}"}}"#,
+        "x".repeat(MAX_FIELD_LEN + 1)
+    );
+    assert_eq!(
+        Inbound::decode(long.as_bytes()).unwrap_err().code(),
+        ErrorCode::TooLarge
+    );
+    for bad in [
+        &br#"{"id":4,"type":"generated"}"#[..],
+        br#"{"id":4,"type":"generated","password":7}"#,
+    ] {
+        assert_eq!(
+            Inbound::decode(bad).unwrap_err().code(),
+            ErrorCode::Malformed
+        );
+    }
+}
+
+#[test]
 fn check_password_wire_form() {
     let req = Request::CheckPassword {
         url: "https://a.example/".into(),

@@ -218,6 +218,9 @@ pub enum Request {
         /// The password typed in the page.
         password: Secret,
     },
+    /// `generate_password`: a new password from the app's generator, for a new account or a
+    /// password change in the page (D151). No URL: nothing of the database is read or written.
+    GeneratePassword,
     /// `passkey_create`: register a new passkey for the page (step 7.2; the app asks the user
     /// first, step 7.4).
     PasskeyCreate(Box<PasskeyCreate>),
@@ -273,6 +276,11 @@ pub enum Response {
         entry: EntryId,
         /// The password sent is the one saved in the entry.
         same: bool,
+    },
+    /// `generated`: the answer to `generate_password`.
+    Generated {
+        /// The new password.
+        password: Secret,
     },
     /// `passkey_created`: the registration's result.
     PasskeyCreated(Box<PasskeyCreated>),
@@ -384,6 +392,7 @@ impl Request {
             Self::SaveLogin { .. } => "save_login",
             Self::UpdatePassword { .. } => "update_password",
             Self::CheckPassword { .. } => "check_password",
+            Self::GeneratePassword => "generate_password",
             Self::PasskeyCreate(_) => "passkey_create",
             Self::PasskeyGet(_) => "passkey_get",
         }
@@ -397,7 +406,7 @@ impl Request {
         ];
         let mut add = |k: &str, v: Value| fields.push((k.to_owned(), v));
         match self {
-            Self::Status | Self::Unlock | Self::GetGroups => {}
+            Self::Status | Self::Unlock | Self::GetGroups | Self::GeneratePassword => {}
             Self::PasskeyCreate(req) => req.encode_into(&mut fields),
             Self::PasskeyGet(req) => req.encode_into(&mut fields),
             Self::GetLogins { url } => add("url", Value::str(url)),
@@ -504,6 +513,7 @@ impl Request {
                     password,
                 }
             }
+            "generate_password" => Self::GeneratePassword,
             "passkey_create" => Self::PasskeyCreate(Box::new(PasskeyCreate::decode(root)?)),
             "passkey_get" => Self::PasskeyGet(Box::new(PasskeyGet::decode(root)?)),
             _ => {
@@ -528,6 +538,7 @@ impl Response {
             Self::Saved { .. } => "saved",
             Self::Groups { .. } => "groups",
             Self::PasswordChecked { .. } => "password_checked",
+            Self::Generated { .. } => "generated",
             Self::PasskeyCreated(_) => "passkey_created",
             Self::PasskeyAsserted(_) => "passkey_asserted",
             Self::Error(_) => "error",
@@ -600,6 +611,7 @@ impl Response {
                 add("entry", Value::Str(entry.to_text()));
                 add("same", Value::Bool(*same));
             }
+            Self::Generated { password } => add("password", secret_value(password)),
             Self::PasskeyCreated(r) => r.encode_into(&mut fields),
             Self::PasskeyAsserted(r) => r.encode_into(&mut fields),
             Self::Error(code) => add("code", Value::str(code.as_str())),
@@ -715,6 +727,9 @@ impl Inbound {
                     .get("same")
                     .and_then(Value::as_bool)
                     .ok_or(Error::malformed("same"))?,
+            },
+            "generated" => Response::Generated {
+                password: secret(&mut root, "password")?,
             },
             "passkey_created" => {
                 Response::PasskeyCreated(Box::new(PasskeyCreated::decode(&mut root)?))

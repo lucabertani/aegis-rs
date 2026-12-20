@@ -1,6 +1,6 @@
 # Protocollo app ↔ estensione (`aegis-ipc`, versione 1)
 
-Stato: step 5.1, con i messaggi passkey dello step 7.2 (§5.2, conferma nella finestra dell'app, senza Windows Hello, dello step 7.8 e di D122/D124/D126), `check_password` dello step 5.7 (§5.4) e `get_groups` / `save_login.group` dello step 6.20 (§5.5). Implementazione di riferimento: `crates/ipc` (Rust). Il server named pipe (step 5.2), `nm-host` (step 5.3) e l'estensione TypeScript (D32) seguono questo documento. I nomi dei campi e dei tipi qui sotto sono quelli sul filo; i test `envelope_wire_form_is_stable` e `*_round_trip` li fissano.
+Stato: step 5.1, con i messaggi passkey dello step 7.2 (§5.2, conferma nella finestra dell'app, senza Windows Hello, dello step 7.8 e di D122/D124/D126), `check_password` dello step 5.7 (§5.4), `get_groups` / `save_login.group` dello step 6.20 (§5.5) e `generate_password` di D151 (§5.6). Implementazione di riferimento: `crates/ipc` (Rust). Il server named pipe (step 5.2), `nm-host` (step 5.3) e l'estensione TypeScript (D32) seguono questo documento. I nomi dei campi e dei tipi qui sotto sono quelli sul filo; i test `envelope_wire_form_is_stable` e `*_round_trip` li fissano.
 
 ## 1. Percorso dei messaggi
 
@@ -134,6 +134,7 @@ Richiesta: `{"id": n, "type": "...", ...}`, `n` da 1 crescente. Risposta: stesso
 | `get_groups` | — | `groups {groups: [{group, path}], default}` | Step 6.20 (D137): i gruppi in cui salvare una voce nuova e il gruppo predefinito del db. Vedi §5.5 |
 | `update_password` | `url`, `entry`, `password` | `saved {entry}` | D22; la vecchia password va nella cronologia della voce |
 | `check_password` | `url`, `entry`, `password` | `password_checked {entry, same}` | Step 5.7 (D102/531): `same` vero se `password` è quella salvata nella voce. Vedi §5.4 |
+| `generate_password` | — | `generated {password}` | D151: una password nuova dal generatore dell'app, per un account nuovo o un cambio di password nella pagina. Anche con db bloccato. Vedi §5.6 |
 | `passkey_create` | vedi §5.2 | `passkey_created` | Step 7.2: registra una passkey nuova |
 | `passkey_get` | vedi §5.2 | `passkey_asserted` | Step 7.2: firma un'asserzione con una passkey esistente |
 
@@ -144,7 +145,7 @@ Richiesta: `{"id": n, "type": "...", ...}`, `n` da 1 crescente. Risposta: stesso
 
 Limiti: `url` ≤ 8 KiB, non vuoto, senza caratteri di controllo; titolo, utente, password, codice ≤ 16 KiB.
 
-Errori di una richiesta ben formata (la sessione resta aperta): risposta `{"id":n,"type":"error","code":"…"}`. Con db bloccato ogni richiesta tranne `status` e `unlock` riceve `locked`. Un `type` di richiesta sconosciuto riceve `unknown_type`: un'estensione più nuova può provare una richiesta e ripiegare.
+Errori di una richiesta ben formata (la sessione resta aperta): risposta `{"id":n,"type":"error","code":"…"}`. Con db bloccato ogni richiesta tranne `status`, `unlock` e `generate_password` riceve `locked`. Un `type` di richiesta sconosciuto riceve `unknown_type`: un'estensione più nuova può provare una richiesta e ripiegare.
 
 ### 5.1 Codici di errore
 
@@ -287,6 +288,22 @@ Il gruppo predefinito si sceglie nelle impostazioni del database ("Gruppo per le
 - Nuova richiesta e campo facoltativo nella versione 1 (§6): un'app vecchia risponde `unknown_type` a `get_groups` e l'estensione non offre la scelta (manda `save_login` senza `group`).
 - Estensione: chiede `get_groups` quando decide di proporre "salva", tiene i gruppi con la proposta e nella barra mostra un elenco con il predefinito selezionato (solo con almeno due gruppi, e non su una pagina di un altro host, D108/612). Manda `group` solo se è uno di quelli ricevuti e diverso dal predefinito.
 - Passkey (§5.2): la finestra di conferma di una **creazione** offre lo stesso elenco, con il predefinito selezionato; Invio conferma con il gruppo mostrato, Esc annulla. L'uso di una passkey non cambia. Il protocollo non cambia: la scelta è nella finestra dell'app.
+
+### 5.6 `generate_password`: una password per un account nuovo (D151)
+
+Nei moduli di registrazione e di cambio password l'estensione mette l'icona di Aegis sulla nuova password e sulla sua conferma; il menu ha una sola voce, "Usa una password generata da Aegis". Solo quando l'utente la sceglie, la chiede all'app:
+
+```json
+{"id":7,"type":"generate_password"}
+{"id":7,"type":"generated","password":"Fresh-Pass-20-chars!"}
+```
+
+- La genera il generatore dell'editor delle voci (`aegis_core::pwgen`), con le sue opzioni di partenza: 20 caratteri, minuscole, maiuscole, cifre e simboli, almeno uno per classe. Una sola fonte di casualità e di regole per l'app e i browser.
+- Non legge e non scrive il database: risponde anche con db bloccato, senza URL e senza voce. L'app non tiene la password: la copia della risposta è azzerata dopo l'invio.
+- Solo per un browser associato e una sessione aperta, come le altre richieste; il background la chiede solo per il frame principale di una pagina `http(s)` (domanda 500).
+- L'estensione la scrive nella nuova password e nella conferma, tutte e due o nessuna (campo in sola lettura, `maxlength` troppo corto: nulla e un messaggio), sovrascrivendo quello che c'era (D150). **Non** la segna come "compilata da Aegis": dopo l'invio del modulo la barra propone di salvarla come una password scritta a mano (step 6.6), e con D149 il salvataggio scrive anche il file. Il background non la tiene: la consegna una volta al content script.
+- Nuova richiesta nella versione 1 (§6): un'app vecchia risponde `unknown_type`, e il menu dice che Aegis non si raggiunge.
+- Minaccia: chi ha la sessione può chiedere password casuali, che non dicono nulla del database. La pagina riceve la password solo dopo una scelta vera dell'utente (`isTrusted`) nel menu chiuso nello shadow root.
 
 ## 6. Versioni
 

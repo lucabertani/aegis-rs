@@ -19,6 +19,8 @@ export type Request =
   | { type: "update_password"; url: string; entry: string; password: string }
   /** Step 5.7 (D102/531): the app says whether `password` is the one saved in `entry`; the saved one never comes back. */
   | { type: "check_password"; url: string; entry: string; password: string }
+  /** D151: a new password from the app's generator (a new account, a password change); no URL, nothing of the database. */
+  | { type: "generate_password" }
   | PasskeyCreateRequest
   | PasskeyGetRequest;
 
@@ -103,6 +105,7 @@ export type Response =
   | { type: "totp"; code: string; expires_in: number }
   | { type: "saved"; entry: string }
   | { type: "password_checked"; entry: string; same: boolean }
+  | { type: "generated"; password: string }
   | PasskeyCreated
   | PasskeyAsserted
   | { type: "error"; code: ErrorCode };
@@ -218,6 +221,9 @@ export function decodeInbound(plaintext: Uint8Array): Inbound {
     }
     case "password_checked":
       response = { type, entry: entry(root, "entry"), same: bool(root, "same") };
+      break;
+    case "generated":
+      response = { type, password: str(root, "password") };
       break;
     case "passkey_created": {
       const algorithm = coseAlgorithm(root.algorithm);

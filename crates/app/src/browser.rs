@@ -32,7 +32,8 @@
 //!
 //! # Requests
 //!
-//! `status` and `unlock` answer whatever the state, the passkey requests have their own rules
+//! `status`, `unlock` and `generate_password` (D151: a password from the editor's generator, which
+//! needs no database) answer whatever the state, the passkey requests have their own rules
 //! (the `passkey` module: the user is asked in a window, D126); every other
 //! request gets `locked` while no database is unlocked. `get_credentials`, `get_totp`,
 //! `update_password` and `check_password` check again that the entry matches the page URL with
@@ -52,6 +53,7 @@ use std::collections::HashMap;
 use std::io;
 use std::path::PathBuf;
 
+use aegis_core::pwgen;
 use aegis_core::urlmatch::{Quality, SiteUrl};
 use aegis_core::vault::{self as core, EntryFields, Timestamp, TotpError};
 use aegis_ipc::ErrorCode;
@@ -412,6 +414,19 @@ fn host_of(url: &str) -> String {
         }
     });
     host.to_owned()
+}
+
+/// `generate_password` (D151): a password from the generator of the entry editor, with its
+/// starting options (20 characters, every class), so the browser and the editor propose the same
+/// kind of password. Nothing is kept: the extension fills it in the page, and the bar proposes to
+/// save it after the form is sent, like a password typed by hand.
+fn browser_generate() -> Response {
+    match pwgen::generate(&pwgen::Options::default()) {
+        Ok(password) => Response::Generated {
+            password: Secret::new(password.as_str().to_owned()),
+        },
+        Err(_) => Response::Error(ErrorCode::Internal),
+    }
 }
 
 /// The URL written in an entry saved from the browser (D108/613): `scheme://host[:port]/path`,
@@ -966,7 +981,10 @@ impl App {
     }
 
     fn browser_answer(&mut self, request: Request) -> Response {
-        let needs_database = !matches!(request, Request::Status | Request::Unlock);
+        let needs_database = !matches!(
+            request,
+            Request::Status | Request::Unlock | Request::GeneratePassword
+        );
         if needs_database {
             self.browser_wake();
         }
@@ -985,6 +1003,8 @@ impl App {
             Request::PasskeyCreate(_) | Request::PasskeyGet(_) => {
                 Response::Error(ErrorCode::UnknownType)
             }
+            // D151: the database is not needed, so a locked one does not stop it
+            Request::GeneratePassword => browser_generate(),
             _ if self.db.is_none() => Response::Error(ErrorCode::Locked),
             Request::GetLogins { url } => self.browser_logins(&url),
             Request::GetCredentials { url, entry } => self.browser_credentials(&url, &entry),

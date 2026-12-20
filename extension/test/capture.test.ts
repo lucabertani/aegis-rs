@@ -204,7 +204,7 @@ test("fields Aegis filled and the user left alone are not offered back; once edi
 test("registration with a confirmation: saved with the username; a confirmation that differs proposes nothing", async () => {
   const b = new Browser();
   const p = await b.open("register.html");
-  assert.equal(p.icons.length, 0, "a registration form is not a login: no icon");
+  assert.equal(p.icons.length, 2, "a registration form is not a login: only the generator's icons, on the new password and its confirmation (D151)");
   assert.equal(p.detector.forms().length, 1);
 
   p.type("#name", "newuser");
@@ -232,7 +232,7 @@ test("change password, three fields: one login is updated, several are offered, 
   const one = new Browser();
   one.state.logins = [login(A, "Example work", "alice@work.test")];
   let p = await one.open("change-password.html");
-  assert.equal(p.icons.length, 0);
+  assert.equal(p.icons.length, 2, "the generator's, on the new password and its repetition (D151)");
   p.type("#old", "whatever-old");
   p.type("#new", "brand-new");
   p.type("#again", "brand-new");

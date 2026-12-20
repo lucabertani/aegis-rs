@@ -129,6 +129,8 @@ fn generate() -> String {
             password: Secret::from("hunter2"),
             group: Some(group),
         },
+        // D151: a password from the app's generator.
+        Request::GeneratePassword,
     ];
     let mut client_frames = Vec::new();
     for request in &requests {
@@ -188,6 +190,9 @@ fn generate() -> String {
             default: group,
         },
         Response::Saved { entry },
+        Response::Generated {
+            password: Secret::from("Fresh-Pass-20-chars!"),
+        },
     ];
     let mut server_frames = Vec::new();
     for (i, response) in responses.iter().enumerate() {

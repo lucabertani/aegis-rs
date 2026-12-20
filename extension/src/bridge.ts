@@ -40,6 +40,11 @@ export type ToBackground =
    * moment of filling; the background hands it over once and keeps nothing.
    */
   | { kind: "aegis.totp"; entry: string }
+  /**
+   * A new password from the app's generator, for the new password of a registration or change form (D151). Asked
+   * only when the user chose it in the menu; the background hands it over once and keeps nothing.
+   */
+  | { kind: "aegis.generate" }
   /** The menu closed: no more pushes. */
   | { kind: "aegis.close" }
   /**
@@ -71,6 +76,9 @@ export type TotpReply = { state: "ok"; code: string; expiresIn: number } | { sta
 
 export type CredentialsReply = { state: "ok"; username?: string; password?: string } | { state: Problem };
 
+/** The answer to `aegis.generate` (D151). */
+export type GenerateReply = { state: "ok"; password: string } | { state: Problem };
+
 /** Background to content script, by `tabs.sendMessage` to the frames that have a menu open. */
 export type Push = { kind: "aegis.locked" } | { kind: "aegis.unlocked" } | { kind: "aegis.show-proposal" };
 
@@ -97,6 +105,8 @@ export function parseToBackground(message: unknown): ToBackground | null {
       return typeof message.entry === "string" && UUID.test(message.entry) ? { kind: "aegis.totp", entry: message.entry } : null;
     case "aegis.close":
       return { kind: "aegis.close" };
+    case "aegis.generate":
+      return { kind: "aegis.generate" };
     case "aegis.capture": {
       const { form, username, password } = message;
       if (form !== "login" && form !== "register" && form !== "change") return null;
@@ -157,6 +167,13 @@ export function parseTotpReply(reply: unknown): TotpReply {
   if (!isRecord(reply) || reply.state !== "ok") return { state: problem(isRecord(reply) ? reply.state : null) };
   if (typeof reply.code !== "string" || reply.code === "" || typeof reply.expiresIn !== "number" || !Number.isFinite(reply.expiresIn)) return { state: "error" };
   return { state: "ok", code: reply.code, expiresIn: reply.expiresIn };
+}
+
+/** Reads the background's answer to `aegis.generate`; a malformed one counts as `error`. */
+export function parseGenerateReply(reply: unknown): GenerateReply {
+  if (!isRecord(reply) || reply.state !== "ok") return { state: problem(isRecord(reply) ? reply.state : null) };
+  if (typeof reply.password !== "string" || reply.password === "" || reply.password.length > MAX_CAPTURED) return { state: "error" };
+  return { state: "ok", password: reply.password };
 }
 
 export function parseCredentialsReply(reply: unknown): CredentialsReply {

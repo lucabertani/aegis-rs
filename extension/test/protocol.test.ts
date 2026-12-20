@@ -89,6 +89,7 @@ test("requests are written in the Rust field order", () => {
     encodeRequest(3, { type: "check_password", url: "https://a.example/", entry: E, password: "p" }),
     `{"id":3,"type":"check_password","url":"https://a.example/","entry":"${E}","password":"p"}`,
   );
+  assert.equal(encodeRequest(4, { type: "generate_password" }), '{"id":4,"type":"generate_password"}');
 });
 
 test("inbound messages: responses, events, refusals", () => {
@@ -107,6 +108,10 @@ test("inbound messages: responses, events, refusals", () => {
   });
   assert.equal(code(() => decodeInbound(utf8(`{"id":3,"type":"password_checked","entry":"${E}"}`))), "malformed");
   assert.equal(code(() => decodeInbound(utf8(`{"id":3,"type":"password_checked","entry":"${E}","same":1}`))), "malformed");
+  // D151
+  assert.deepEqual(decodeInbound(utf8('{"id":4,"type":"generated","password":"Fresh-1"}')), { kind: "response", id: 4, response: { type: "generated", password: "Fresh-1" } });
+  assert.equal(code(() => decodeInbound(utf8('{"id":4,"type":"generated"}'))), "malformed");
+  assert.equal(code(() => decodeInbound(utf8('{"id":4,"type":"generated","password":7}'))), "malformed");
   assert.equal(code(() => decodeInbound(utf8("[1]"))), "malformed");
   assert.equal(code(() => decodeInbound(Uint8Array.of(0xff, 0xfe))), "malformed");
 });

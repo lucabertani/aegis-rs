@@ -47,7 +47,7 @@
 // Nothing here puts a node, a property or a listener in the page: only the value and the standard
 // events above, all dispatched from the field itself.
 
-import type { LoginGroup, OtpGroup } from "../detect/classify.ts";
+import type { LoginGroup, OtpGroup, PasswordForm } from "../detect/classify.ts";
 
 export interface Credentials {
   username?: string;
@@ -214,6 +214,35 @@ export function fillOtp(group: OtpGroup, code: string, options: FillOptions = {}
     setValue(v.field, v.value);
     options.registry?.mark(v.field);
   }
+  if (before && before !== doc.body && before.isConnected) (before as HTMLElement).focus?.();
+  return { outcome: "filled" };
+}
+
+/** What `fillNewPassword` did: the outcome of the new password and its confirmation together. */
+export interface NewPasswordResult {
+  outcome: "filled" | "readonly" | "too_long" | "none";
+  /** The `maxlength` that is too small for the password, when that is the reason. */
+  limit?: number;
+}
+
+/**
+ * Writes a password the app generated (D151) into the new password of `form` and into its confirmation, both or
+ * neither: a confirmation that differs would make the page refuse the form. They are replaced whatever they hold
+ * (the user chose it from their menu, D150). They are NOT marked in a `FilledRegistry`: unlike a saved login, this
+ * password is in no entry yet, and the proposal to save it after the form is sent is the point (step 6.6).
+ */
+export function fillNewPassword(form: PasswordForm, password: string): NewPasswordResult {
+  const fields = [form.fresh, form.confirm].filter((f): f is HTMLInputElement => f !== null);
+  const verdicts = fields.map((f) => judge(f, password, "always"));
+  const stop = (["too_long", "readonly", "none"] as const).find((o) => verdicts.includes(o));
+  if (stop) {
+    const result: NewPasswordResult = { outcome: stop };
+    if (stop === "too_long") result.limit = fields[verdicts.indexOf("too_long")]?.maxLength;
+    return result;
+  }
+  const doc = form.fresh.ownerDocument;
+  const before = deepActiveElement(doc);
+  for (const v of verdicts) if (typeof v !== "string") setValue(v.field, v.value);
   if (before && before !== doc.body && before.isConnected) (before as HTMLElement).focus?.();
   return { outcome: "filled" };
 }

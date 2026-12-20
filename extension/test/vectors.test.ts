@@ -105,6 +105,8 @@ test("open, requests and responses match Rust", async () => {
     // Step 6.20 (D137): the groups, and a save into one of them.
     { type: "get_groups" },
     { type: "save_login", url: URL_, username: "alice", password: "hunter2", group: GROUP },
+    // D151: a password from the app's generator.
+    { type: "generate_password" },
   ];
   assert.equal(requests.length, v.client_requests.length);
   for (const [i, request] of requests.entries()) {
@@ -145,6 +147,7 @@ test("open, requests and responses match Rust", async () => {
       default: GROUP,
     },
     { type: "saved", entry: ENTRY },
+    { type: "generated", password: "Fresh-Pass-20-chars!" },
   ];
   assert.equal(expected.length, v.server_responses.length);
   for (const [i, response] of expected.entries()) {

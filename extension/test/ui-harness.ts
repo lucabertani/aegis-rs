@@ -65,8 +65,17 @@ export class AppState {
   totpAsked: string[] = [];
   /** `save_login` and `update_password` the app accepted, in order. */
   stored: Request[] = [];
+  /** The passwords `generate_password` answered (D151), in order. Null: an app older than the request. */
+  generated: string[] | null = [];
   respond = (request: Request): Response => {
     if (request.type === "unlock") return { type: "unlock_shown" };
+    // D151: no database needed, so a locked one answers too
+    if (request.type === "generate_password") {
+      if (this.generated === null) return { type: "error", code: "unknown_type" };
+      const password = `Gen-${this.generated.length + 1}-x7#Qm2!pZ9vR4&kT`;
+      this.generated.push(password);
+      return { type: "generated", password };
+    }
     if (this.locked) return { type: "error", code: "locked" };
     switch (request.type) {
       case "save_login":
@@ -467,6 +476,7 @@ export class Page {
     const fields: Element[] = [];
     for (const g of this.detector.groups()) fields.push(...[g.username, g.password].filter((f): f is HTMLInputElement => f !== null));
     for (const g of this.detector.otpGroups()) fields.push(g.fields[0]!);
+    for (const f of this.detector.forms()) fields.push(...[f.fresh, f.confirm].filter((x): x is HTMLInputElement => x !== null));
     const icon = this.icons[fields.indexOf(field)];
     if (!icon) throw new Error("no icon for that field");
     return icon;
