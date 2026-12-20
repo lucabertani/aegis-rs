@@ -4,9 +4,15 @@
 //! Only Safari knows, and it tells the application the extension is in, through SafariServices.
 //! That framework is loaded at the first question, never at the start: an Aegis without the
 //! extension, or whose settings are never opened, does not have it in memory.
+//!
+//! At the start an Aegis in a folder "Applications" with the extension inside tells macOS where the
+//! extension is (`pluginkit -a`, in the background). macOS does not always find it alone: seen on
+//! 27.3 (M5.9), after moving Aegis to Applications neither opening it from there nor `lsregister -f`
+//! made Safari list the extension, and the user could not turn it on; `pluginkit -a` did at once.
 
 use std::ffi::CStr;
 use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
 use std::ptr::NonNull;
 use std::sync::Arc;
 use std::thread;
@@ -25,6 +31,9 @@ const IDENTIFIER: &str = "io.github.lucabertani.aegis.safari";
 
 /// Where it is, from the folder `Contents` of the application.
 const BUNDLE: &str = "PlugIns/AegisSafari.appex";
+
+/// The program of macOS that registers the extensions of an application (PlugInKit).
+const PLUGINKIT: &str = "/usr/bin/pluginkit";
 
 /// The types of the blocks below. They are called by another process of macOS through XPC, which
 /// reads them from the block and stops the program when they are missing.
@@ -129,12 +138,47 @@ pub struct MacSafariExtension {
 impl MacSafariExtension {
     /// The extension of the running application; what Safari says goes to `handler`.
     pub fn new(handler: SafariExtensionHandler) -> Self {
+        let exe = std::env::current_exe().ok();
+        if let Some(extension) = exe.as_deref().and_then(to_register) {
+            register(extension);
+        }
         Self {
-            included: std::env::current_exe().is_ok_and(|exe| bundle(&exe).is_some()),
+            included: exe.as_deref().is_some_and(|exe| bundle(exe).is_some()),
             handler: Arc::new(handler),
             activations: None,
         }
     }
+}
+
+/// The extension to make known to macOS when the program `exe` starts: the one inside an
+/// application that is in a folder "Applications" (`/Applications`, `~/Applications` or a folder
+/// in them), where the guide puts it. Never for a copy macOS made to run it once (*app
+/// translocation*), which goes away with the program, nor for a build elsewhere, such as the folder
+/// `dist` of the repository: two copies registered with the same identifier would take turns.
+fn to_register(exe: &Path) -> Option<PathBuf> {
+    if crate::nativehost::is_temporary_copy(exe) {
+        return None;
+    }
+    let extension = bundle(exe)?;
+    exe.ancestors()
+        .any(|folder| folder.file_name() == Some("Applications".as_ref()))
+        .then_some(extension)
+}
+
+/// `pluginkit -a <extension>`, on a thread of its own: the start of Aegis does not wait for it.
+/// Registering again an extension macOS already knows changes nothing, and the state the user chose
+/// in Safari stays. A failure is left alone: Safari then says it does not know the extension, and
+/// the settings of Aegis say so (`SafariExtensionEvent::Unknown`).
+fn register(extension: PathBuf) {
+    thread::spawn(move || {
+        let _ = Command::new(PLUGINKIT)
+            .arg("-a")
+            .arg(&extension)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+    });
 }
 
 /// The extension next to the executable `exe` (`Contents/MacOS/aegis`), if it is there.
@@ -228,6 +272,42 @@ mod tests {
             "not an application"
         );
         fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn the_extension_is_registered_only_from_a_folder_applications() {
+        let root = std::env::temp_dir().join(format!("aegis-safarireg-{}", std::process::id()));
+        let place = |folder: &str| {
+            let contents = root.join(folder).join("Aegis.app/Contents");
+            fs::create_dir_all(contents.join("MacOS")).unwrap();
+            fs::create_dir_all(contents.join(BUNDLE)).unwrap();
+            (contents.join("MacOS/aegis"), contents.join(BUNDLE))
+        };
+        let (exe, extension) = place("Applications");
+        assert_eq!(to_register(&exe), Some(extension));
+        let (exe, extension) = place("Users/someone/Applications/Tools");
+        assert_eq!(
+            to_register(&exe),
+            Some(extension),
+            "~/Applications and its folders"
+        );
+        let (exe, _) = place("dist");
+        assert_eq!(to_register(&exe), None, "a build in the repository");
+        let (exe, _) = place("AppTranslocation/0A1B/d/Applications");
+        assert_eq!(to_register(&exe), None, "a copy macOS made to run it once");
+        let contents = root.join("Applications/Plain.app/Contents");
+        fs::create_dir_all(contents.join("MacOS")).unwrap();
+        assert_eq!(
+            to_register(&contents.join("MacOS/aegis")),
+            None,
+            "an application without the extension"
+        );
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn the_program_that_registers_is_the_one_of_macos() {
+        assert!(Path::new(PLUGINKIT).is_file());
     }
 
     #[test]
