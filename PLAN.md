@@ -84,7 +84,7 @@ aegis/
 - Una crate `ui-*` dipende **solo** da `ui-api` e dal proprio framework. Non vede `core`, `platform`, `ipc`. Non contiene logica: disegna lo stato e inoltra le azioni.
 - Tray, shortcut globale, auto-type e appunti stanno in `platform`, non nella GUI: cambiare framework non li tocca.
 - La scelta della GUI è una feature di compilazione dell'eseguibile `aegis`. Sostituire la GUI = scrivere una nuova crate `ui-*`, nient'altro.
-- **Eccezioni accettate (D133/891):** codice Windows anche fuori da `platform`: l'eseguibile `aegis` (avvio, ponte), `nm-host` con la crate `windows` per la pipe, due blocchi `cfg(windows)` in `ui-slint` per API di winit; nel core solo `cfg(unix)` della libreria standard. Da rivedere con la Fase 9 (macOS).
+- **Eccezioni accettate (D133/891, `PLAN-MACOS.md` C2):** codice specifico OS anche fuori da `platform`: l'eseguibile `aegis` (avvio, ponte), `nm-host` (pipe Windows / socket Unix), `crates/safari` (componente Safari solo macOS), due blocchi `cfg(windows)` e `shell/appkit.rs` (`objc2-app-kit` senza `unsafe`) in `ui-slint`; nel core solo `cfg(unix)` della libreria standard.
 - **Verifica automatica:** (1) un test controlla il grafo delle dipendenze e fallisce se una `ui-*` importa altro; (2) tutta la logica applicativa è testata attraverso `ui-null`, quindi funziona per costruzione senza alcun framework.
 
 ### 2.2 Dialogo app ↔ estensione
@@ -99,12 +99,9 @@ Native Messaging standard dei browser. Il browser avvia `nm-host`, che inoltra i
 
 ## 3. Orchestrazione
 
-- **Orchestratore:** Fable 5.2 (sessione principale). Non scrive codice di feature: scompone, lancia i subagent, revisiona il diff, esegue i gate, aggiorna PLAN.md e i file in `docs/plan/`.
-- **Esecutori:** un subagent per step, col modello in tabella (assegnazione approvata, D31).
-  - `haiku` — boilerplate, scaffolding, configurazioni
-  - `sonnet` — default per implementazione e ricerca
-  - `opus` — step dove un errore compromette segreti o integrità del db
-- **Parallelo (D90, D91):** lo sviluppo va sempre in parallelo quando gli step non dipendono uno dall'altro, **al massimo 2 subagent alla volta** (D93, sostituisce i 4 di D92), ognuno in un worktree git, con un intervallo di numeri riservato alle sue domande. Solo le verifiche grafiche con input simulato (tastiera, primo piano) si fanno una alla volta, dall'orchestratore, dopo l'unione.
+- **Agente principale (Antigravity):** gestisce direttamente gli step o delega a subagent (`invoke_subagent`) quando conviene lavorare in parallelo o isolare compiti ampi, revisiona il diff, esegue i gate, aggiorna `PLAN.md`, `PLAN-MACOS.md` e i file in `docs/plan/`.
+- **Subagent (quando usati):** un subagent per step indipendente; i modelli nella colonna *Modello* delle tabelle storiche (`haiku` / `sonnet` / `opus`, D31) indicano la complessità/criticità dello step (da leggere ora come: `flash` per boilerplate/configurazioni, `inherit` per implementazione/ricerca, `pro`/`inherit` con massima cura per step critici su segreti o integrità del db).
+- **Parallelo (D90, D91):** quando gli step non dipendono uno dall'altro si possono lanciare in parallelo **al massimo 2 subagent alla volta** (D93), in workspace isolati (`branch`/`share`), con un intervallo di numeri riservato alle domande. Solo le verifiche grafiche con input simulato (tastiera, primo piano) si fanno una alla volta, dopo l'unione.
 - **Durata (D140):** un subagent non deve durare più di 30 minuti. Uno step che tocca più livelli (core, protocollo, GUI, estensione, e2e) si divide in step più piccoli. Nel subagent bastano controlli mirati (test delle crate toccate, build non release dove basta); build release, `cargo test --workspace`, e2e e memcheck li esegue l'orchestratore una volta, dopo l'unione.
 - **Regole per ogni step:**
   1. Il subagent riceve: obiettivo, file toccabili, criteri di accettazione, vincoli V1–V8, decisioni pertinenti.
@@ -215,13 +212,13 @@ Le Fasi 0–3 sono complete: tabelle ed esito della Fase 0 in [`docs/plan/steps-
 | 8.1 | Pacchetto Windows (forma da D29), registrazione native host e avvio automatico | sonnet | 8.0, D29 | Installazione su macchina pulita; la disinstallazione toglie la registrazione del native host (D96/462); D29 confermata da D115: un solo `.exe` portabile che si registra da solo; rimozione della registrazione da riga di comando (D96/462) | ✅ unito il 2026-12-03 (VERSIONINFO e icona scudo scritte da `build.rs` senza strumenti né crate; `aegis.exe --uninstall [--quiet]`; `tools/package-windows.ps1` → `dist/aegis-<versione>-windows-x64/` con zip e SHA-256; `docs/install-windows.md`; memcheck senza db 8,5 MB aperta, 3,1 MB in tray); domande 790–792; chiuso il 2026-12-04 senza la prova su macchina pulita, per scelta dell'utente (D132) |
 | 8.2 | Estensione: icona per la barra del browser disegnata da zero (D101/526); pacchetto per caricamento locale su Chrome/Edge; elenco "Mai per questo sito" con rimozione dal popup (D102/533); firma privata Firefox con l'account dell'utente (da configurare insieme), che riserva l'id `aegis@aegis.local` su AMO prima dell'uso quotidiano (D108/615) | haiku | 6.9 | — | ✅ unito il 2026-12-02 senza la firma Firefox (icona scudo con serratura, `npm run package` per Chrome/Edge, `docs/extension-local-install.md`, elenco "Mai per questo sito" nel popup; 304 test); domande 710–716; chiuso il 2026-12-04: firma privata Firefox (canale `unlisted`, D132) della 0.1.0 con l'account AMO dell'utente, id `aegis@aegis.local` riservato; `extension/dist/signed/aegis-0.1.0-firefox-signed.xpi` (SHA-256 `9556f93d…17d9`); popup vero coperto dai test jsdom (D113/716) |
 | 8.3 | Verifica finale V1–V8 con numeri nel Log | sonnet | tutto | — | ✅ (unito il 2026-12-04; `docs/verify-8.3.md`: V1 11,97 MB con 499 voci e 15,91 MB con 5.000; V2 1,2 MB in tray, 2,9 MB senza db; V3, V5, V7, V8 rispettati; V4 avvio 45–67 ms, ricerca ≤ 1,79 ms, popup della demo 40,5–55,9 ms alla prima apertura; V6 con eccezioni; domande 890–892) |
-### Fase 9 — macOS (rimandata)
+### Fase 9 — macOS (dettaglio in [`PLAN-MACOS.md`](PLAN-MACOS.md))
 
 | ID | Step | Modello | Dipende | Accettazione | Stato |
 |----|------|---------|---------|--------------|-------|
-| 9.1 | Build della stessa GUI su macOS + misure RAM; definizione del tetto macOS con l'utente | sonnet | 8.3 | Numeri reali | ⬜ |
-| 9.2 | `platform` macOS: menu bar, shortcut, avvio al login, Touch ID / Apple Watch, Keychain, auto-type, appunti | opus | 9.1 | — | ⬜ |
-| 9.3 | Native messaging e pacchetto macOS (firma, notarizzazione) | sonnet | 9.2 | — | ⬜ |
+| 9.1 | Build della stessa GUI su macOS + misure RAM; definizione del tetto macOS con l'utente (`M0`–`M1`) | sonnet | 8.3 | Numeri reali | ✅ (V1 macOS 55 MB, misurati 47,0; V2 macOS 30 MB, misurati 23,7 — A8) |
+| 9.2 | `platform` macOS: menu bar, shortcut, avvio al login, Touch ID / Apple Watch, Keychain, auto-type, appunti (`M2`) | opus | 9.1 | — | ✅ (tutti i servizi implementati e provati dall'utente, D152) |
+| 9.3 | Native messaging, Safari e pacchetto macOS (`M3`–`M6`) | sonnet | 9.2 | — | 🔄 (`M3`, `M4.1`–`M4.3`, `M5`, `M6.1`–`M6.2` completi su branch `macos`; restano `M4.4`–`M4.5` su GitHub e i test finali su Windows prima del merge su `master`) |
 
 ---
 
@@ -232,6 +229,6 @@ Le nuove domande vanno aggiunte qui, numerate da 720 in poi.
 | # | Domanda | Opzioni | Raccomandazione |
 |---|---------|---------|-----------------|
 
-In corso: nessuno step. 4.19–4.22 e 6.20 chiusi (gate su `6ea99ef`: 1762 test Rust, 350 dell'estensione). Fasi 4–8 complete. **Da riprendere**: Fase 9 (macOS), rimandata ancora (D134). Build Windows su GitHub Actions: `.github/workflows/build-windows.yml` (D134). Ambiente della prova nei browser: chiavi native messaging nel registro dell'utente che puntano a `scratchpad\br\bin\aegis.exe` (D120; si tolgono con `aegis.exe --uninstall`).
+In corso: chiusura branch `macos` (dettagli in [`PLAN-MACOS.md`](PLAN-MACOS.md)). Fasi 0–8 complete su `master`; Fase 9 completata sul Mac (`M0`–`M3`, `M4.1`–`M4.3`, `M5`, `M6`). **Prossimi passi:** esportazione backup certificato (A6) + segreti GitHub per `M4.4`–`M4.5` (workflow `build-macos.yml` e release), e verifica finale dei test Windows sul PC prima del merge `macos` → `master` (Q21).
 
 ---

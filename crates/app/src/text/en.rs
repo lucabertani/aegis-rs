@@ -354,7 +354,9 @@ pub(super) fn msg(system: System, msg: &Msg) -> String {
                 field_name(field)
             )
         }
-        SystemUnlockUnavailable if mac => "Unlocking with Touch ID is not available.".into(),
+        SystemUnlockUnavailable if mac => {
+            "Unlocking with Touch ID, Apple Watch or your Mac password is not available.".into()
+        }
         SystemUnlockUnavailable => "Unlocking with Windows is not available.".into(),
         BadGroupName => "The name is not valid.".into(),
         HistoryLimitOutOfRange => "The history limit is out of range.".into(),
@@ -568,11 +570,13 @@ pub(super) fn msg(system: System, msg: &Msg) -> String {
         HelloPrompt if mac => "unlock your database".into(),
         HelloPrompt => "Unlock the Aegis database".into(),
         HelloFailed if mac => {
-            "Touch ID did not confirm. Try again or enter the master password.".into()
+            "Touch ID, Apple Watch or your Mac password did not confirm. Try again or enter the master password."
+                .into()
         }
         HelloFailed => "Windows Hello did not confirm. Try again or enter the master password.".into(),
         HelloUnavailable if mac => {
-            "Touch ID is not available. Enter the master password.".into()
+            "Touch ID, Apple Watch or your Mac password is not available. Enter the master password."
+                .into()
         }
         HelloUnavailable => "Windows Hello is not available. Enter the master password.".into(),
         PickOpenDatabaseTitle => "Open database".into(),
@@ -595,7 +599,7 @@ pub(super) fn msg(system: System, msg: &Msg) -> String {
         SafariChecking => "Asking Safari…".into(),
         SafariOn => "On. Safari also wants you to allow the websites, one by one or all together: you do it in its settings, or by clicking the Aegis icon in Safari.".into(),
         SafariOff => "Off. Tick Aegis in the list of extensions of Safari's settings, then come back here.".into(),
-        SafariUnknown => "Safari does not know it yet. Open Safari once, then come back here.".into(),
+        SafariUnknown => "Safari does not know it yet. Make sure Aegis is in Applications, then come back here.".into(),
         SafariSettingsNotOpened => "Safari's settings did not open. In Safari choose Safari > Settings > Extensions.".into(),
         PasskeyRemoveTitle => "Remove the passkey".into(),
         PasskeyRemoveText(site, user) => {

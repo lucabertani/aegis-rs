@@ -42,7 +42,8 @@
 
 use aegis_ui_api::{
     Action, AppAction, ChoiceId, Column, ColumnWidths, Credential, Delivery, DialogId, EntryId,
-    EntryRow, GroupId, MainAction, MainWindow, Pane, RevealTarget, Snapshot, TotpOwner, TotpStatus,
+    EntryRow, GroupId, MainAction, MainWindow, Pane, RevealTarget, Snapshot, System, TotpOwner,
+    TotpStatus,
 };
 use slint::platform::Key as SlintKey;
 
@@ -61,6 +62,7 @@ pub(crate) enum Key {
     PageDown,
     Enter,
     Escape,
+    Backspace,
     Delete,
     Insert,
     F2,
@@ -123,6 +125,7 @@ pub(crate) fn parse_key(text: &str, ctrl: bool, shift: bool, alt: bool) -> Optio
         (SlintKey::PageDown, Key::PageDown),
         (SlintKey::Return, Key::Enter),
         (SlintKey::Escape, Key::Escape),
+        (SlintKey::Backspace, Key::Backspace),
         (SlintKey::Delete, Key::Delete),
         (SlintKey::Insert, Key::Insert),
         (SlintKey::F2, Key::F2),
@@ -201,6 +204,16 @@ pub(crate) fn on_key(
     input: KeyInput,
     page_rows: usize,
 ) -> Vec<Effect> {
+    on_key_for(System::CURRENT, state, pane, input, page_rows)
+}
+
+pub(crate) fn on_key_for(
+    system: System,
+    state: &Snapshot,
+    pane: Option<Pane>,
+    input: KeyInput,
+    page_rows: usize,
+) -> Vec<Effect> {
     let Some(main) = state.main.as_deref() else {
         return Vec::new();
     };
@@ -224,6 +237,14 @@ pub(crate) fn on_key(
             // `F6` is the same in every pane
             if key == Key::F6 && !ctrl {
                 return vec![Effect::Focus(cycle(pane, shift))];
+            }
+            // on macOS, Command+Backspace deletes the selected entry or group alongside Delete
+            if system == System::MacOs && key == Key::Backspace && ctrl && !shift {
+                return match pane {
+                    Pane::Entries => entries_key(main, Key::Delete, page_rows),
+                    Pane::Groups => groups_key(main, Key::Delete, page_rows),
+                    _ => Vec::new(),
+                };
             }
             // the keys of a pane use no modifier
             if ctrl || shift {

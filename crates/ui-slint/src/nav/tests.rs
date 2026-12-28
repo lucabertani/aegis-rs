@@ -357,6 +357,54 @@ fn delete_in_the_list_deletes_the_selected_entry() {
 }
 
 #[test]
+fn command_backspace_deletes_entry_and_group_on_macos_only() {
+    let state = state_with(3, Some(2), Some(1));
+    let cmd_bs = KeyInput {
+        key: Key::Backspace,
+        ctrl: true,
+        shift: false,
+        alt: false,
+    };
+    let parsed = parse_key(&slint_text(SlintKey::Backspace), true, false, false);
+    assert_eq!(parsed, Some(cmd_bs));
+    assert_eq!(
+        only_main(&on_key_for(
+            System::MacOs,
+            &state,
+            Some(Pane::Entries),
+            cmd_bs,
+            10
+        )),
+        MainAction::DeleteEntry(eid(2))
+    );
+    assert!(on_key_for(System::Windows, &state, Some(Pane::Entries), cmd_bs, 10).is_empty());
+    // bare Backspace does not delete
+    assert!(
+        on_key_for(
+            System::MacOs,
+            &state,
+            Some(Pane::Entries),
+            KeyInput::plain(Key::Backspace),
+            10
+        )
+        .is_empty()
+    );
+    // groups pane too
+    let with_sub = state_with(0, None, Some(2));
+    assert_eq!(
+        only_main(&on_key_for(
+            System::MacOs,
+            &with_sub,
+            Some(Pane::Groups),
+            cmd_bs,
+            10
+        )),
+        MainAction::DeleteGroup(gid(2))
+    );
+    assert!(on_key_for(System::Windows, &with_sub, Some(Pane::Groups), cmd_bs, 10).is_empty());
+}
+
+#[test]
 fn left_and_right_in_the_list_move_between_panes() {
     let state = state_with(3, Some(2), Some(1));
     assert!(matches!(

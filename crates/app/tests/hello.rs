@@ -22,15 +22,15 @@ use common::{
 const PROMPT: &str = per_system("Unlock the Aegis database", "unlock your database");
 const FAILED: &str = per_system(
     "Windows Hello did not confirm. Try again or enter the master password.",
-    "Touch ID did not confirm. Try again or enter the master password.",
+    "Touch ID, Apple Watch or your Mac password did not confirm. Try again or enter the master password.",
 );
 const UNAVAILABLE: &str = per_system(
     "Windows Hello is not available. Enter the master password.",
-    "Touch ID is not available. Enter the master password.",
+    "Touch ID, Apple Watch or your Mac password is not available. Enter the master password.",
 );
 const NOT_AVAILABLE: &str = per_system(
     "Unlocking with Windows is not available.",
-    "Unlocking with Touch ID is not available.",
+    "Unlocking with Touch ID, Apple Watch or your Mac password is not available.",
 );
 const CHANGED_ELSEWHERE: &str =
     "The database was changed by another program. Enter the master password to open it again.";

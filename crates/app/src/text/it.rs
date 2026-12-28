@@ -388,7 +388,9 @@ pub(super) fn msg(system: System, msg: &Msg) -> String {
             "Il testo «{}» contiene un carattere che un file KeePass non può contenere.",
             field_name(field)
         ),
-        SystemUnlockUnavailable if mac => "Lo sblocco con Touch ID non è disponibile.".into(),
+        SystemUnlockUnavailable if mac => {
+            "Lo sblocco con Touch ID, Apple Watch o la password del Mac non è disponibile.".into()
+        }
         SystemUnlockUnavailable => "Lo sblocco con Windows non è disponibile.".into(),
         BadGroupName => "Il nome non è valido.".into(),
         HistoryLimitOutOfRange => "Il limite della cronologia non è nei limiti.".into(),
@@ -634,11 +636,13 @@ pub(super) fn msg(system: System, msg: &Msg) -> String {
         HelloPrompt if mac => "sbloccare il database".into(),
         HelloPrompt => "Sblocca il database di Aegis".into(),
         HelloFailed if mac => {
-            "Touch ID non ha dato la conferma. Riprova o inserisci la master password.".into()
+            "Touch ID, Apple Watch o la password del Mac non hanno dato la conferma. Riprova o inserisci la master password."
+                .into()
         }
         HelloFailed => "Windows Hello non ha dato la conferma. Riprova o inserisci la master password.".into(),
         HelloUnavailable if mac => {
-            "Touch ID non è disponibile. Inserisci la master password.".into()
+            "Touch ID, Apple Watch o la password del Mac non sono disponibili. Inserisci la master password."
+                .into()
         }
         HelloUnavailable => "Windows Hello non è disponibile. Inserisci la master password.".into(),
         PickOpenDatabaseTitle => "Apri database".into(),
@@ -661,7 +665,7 @@ pub(super) fn msg(system: System, msg: &Msg) -> String {
         SafariChecking => "Chiedo a Safari…".into(),
         SafariOn => "Attiva. Safari vuole anche che tu consenta i siti, uno per uno o tutti insieme: si fa nelle sue impostazioni, oppure cliccando l'icona di Aegis in Safari.".into(),
         SafariOff => "Spenta. Metti la spunta su Aegis nell'elenco delle estensioni, nelle impostazioni di Safari, poi torna qui.".into(),
-        SafariUnknown => "Safari non la conosce ancora. Apri Safari una volta, poi torna qui.".into(),
+        SafariUnknown => "Safari non la conosce ancora. Assicurati che Aegis sia in Applicazioni, poi torna qui.".into(),
         SafariSettingsNotOpened => "Le impostazioni di Safari non si sono aperte. In Safari scegli Safari > Impostazioni > Estensioni.".into(),
         PasskeyRemoveTitle => "Rimuovi la passkey".into(),
         PasskeyRemoveText(site, user) => {

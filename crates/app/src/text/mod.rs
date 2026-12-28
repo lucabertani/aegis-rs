@@ -570,7 +570,7 @@ fn menu_chord(system: System, label: TextKey) -> Option<KeyChord> {
         TextKey::MainKeyCopyTotp => (Modifiers::main(system), Key::Char('t')),
         TextKey::MainKeyOpenUrl => (Modifiers::main(system), Key::Char('u')),
         TextKey::MainKeyEnter if mac => (Modifiers::default(), Key::Enter),
-        TextKey::MainKeyDelete if mac => (Modifiers::default(), Key::Delete),
+        TextKey::MainKeyDelete if mac => (Modifiers::main(system), Key::Backspace),
         _ => return None,
     };
     Some(KeyChord { modifiers, key })
@@ -964,7 +964,7 @@ mod tests {
                     "\u{2318}T",
                     "\u{2318}U",
                     "Enter",
-                    "\u{2326}",
+                    "\u{2318}\u{232B}",
                 ],
                 [
                     "\u{2318}B",
@@ -972,7 +972,7 @@ mod tests {
                     "\u{2318}T",
                     "\u{2318}U",
                     "Invio",
-                    "\u{2326}",
+                    "\u{2318}\u{232B}",
                 ],
             ),
         ];

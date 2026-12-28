@@ -25,7 +25,7 @@ refuse it anyway. `tools/dmg-macos.sh` does not make a disk image of it.
 
 ## Turn it on
 
-1. Open Aegis once from Applications, then open Safari.
+1. Open Aegis from Applications.
 2. In Aegis go to **Settings > Authorized browsers**: next to **Extension for Safari** is its state, and the button **Open
    Safari settings**.
 3. In Safari's settings, under **Extensions**, tick **Aegis**.
@@ -41,7 +41,7 @@ refuse it anyway. `tools/dmg-macos.sh` does not make a disk image of it.
 
 | What you see | What to do |
 |------|--------------------|
-| "Safari does not know it yet" in Aegis | Aegis must be in Applications and opened once from there; then open Safari again |
+| "Safari does not know it yet" in Aegis | Aegis must be in Applications and opened once from there |
 | "Could not reach Aegis" in the popup | open Aegis: the extension does not start it |
 | "Aegis cannot see this page" in the popup | allow the website (point 4), then reload the page |
 | The extension was there and is gone | look at the certificate, below |
