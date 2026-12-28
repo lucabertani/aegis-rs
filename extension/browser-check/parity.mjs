@@ -1,5 +1,6 @@
 // Same pages through the detector in jsdom (what `npm test` uses): how many icons the overlay should get
-// (one per login field and per first box of a code group), to compare with the real browser's count.
+// (one per login field, first box of a code group, and new-password / confirmation field of D151), to compare
+// with the real browser's count.
 // Needs Node's TypeScript support (>= 22.18): `node browser-check/parity.mjs`.
 
 import { readdir, readFile } from "node:fs/promises";
@@ -18,10 +19,17 @@ export async function jsdomCounts() {
     const d = new FieldDetector(dom.window.document);
     d.start();
     d.scanNow();
-    let n = 0;
-    for (const g of d.groups()) n += (g.username ? 1 : 0) + (g.password ? 1 : 0);
-    n += d.otpGroups().length;
-    out[f.replace(/\.html$/, "")] = n;
+    const fields = new Set();
+    for (const g of d.groups()) {
+      if (g.username) fields.add(g.username);
+      if (g.password) fields.add(g.password);
+    }
+    for (const g of d.otpGroups()) if (g.fields[0]) fields.add(g.fields[0]);
+    for (const form of d.forms()) {
+      fields.add(form.fresh);
+      if (form.confirm) fields.add(form.confirm);
+    }
+    out[f.replace(/\.html$/, "")] = fields.size;
     dom.window.close();
   }
   return out;
