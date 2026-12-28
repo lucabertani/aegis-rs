@@ -747,3 +747,24 @@ test("EXT-D08: Relay does nothing in an insecure context", async () => {
   assert.deepEqual(replies, [], "relay ignored events on insecure context");
   assert.equal(p.sent.length, 0);
 });
+
+test("GitHub @github/webauthn-json: assigning cred.toJSON and derived fields works in strict mode", async () => {
+  const w = await world();
+  const p = page(w);
+
+  const created = (await creds(p).create(createOptions())) as Record<string, unknown> & {
+    response: Record<string, unknown> & { getTransports: () => string[] };
+    getClientExtensionResults: () => Record<string, unknown>;
+  };
+  created.toJSON = () => ({ id: created.id, type: created.type });
+  created.clientExtensionResults = created.getClientExtensionResults();
+  created.response.transports = created.response.getTransports();
+  assert.equal((created.toJSON as () => { id: string })().id, created.id);
+
+  const asserted = (await creds(p).get(getOptions())) as Record<string, unknown> & {
+    getClientExtensionResults: () => Record<string, unknown>;
+  };
+  asserted.toJSON = () => ({ id: asserted.id, type: asserted.type });
+  asserted.clientExtensionResults = asserted.getClientExtensionResults();
+  assert.equal((asserted.toJSON as () => { id: string })().id, asserted.id);
+});

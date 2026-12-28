@@ -263,12 +263,13 @@ export function installPasskeyShim(win: ShimWindow): boolean {
     return apply(strReplaceAll, s, ["/", "_"]);
   };
   const copy = (ab: ArrayBuffer) => () => ab.slice(0);
-  // WebIDL attributes live as enumerable getters on the prototype chain (so `for...in` sees them while `Object.keys(cred)` stays `[]`).
+  // WebIDL attributes live as enumerable getters on the prototype chain (so `for...in` sees them while `Object.keys(cred)` stays `[]`),
+  // and WebIDL operations are writable so libraries like `@github/webauthn-json` (GitHub) can assign `cred.toJSON = ...`.
   const withProto = (base: object, props: Record<string, unknown>) => {
     const layer = newObject(base);
     for (const [key, value] of entries(props)) {
       if (typeof value === "function") {
-        defineProperty(layer, key, { value, enumerable: true, writable: false, configurable: true });
+        defineProperty(layer, key, { value, enumerable: true, writable: true, configurable: true });
       } else {
         defineProperty(layer, key, { get: () => value, enumerable: true, configurable: true });
       }

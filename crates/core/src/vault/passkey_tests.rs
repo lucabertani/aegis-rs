@@ -216,7 +216,7 @@ fn replacing_a_passkey_removes_the_old_fields_and_wins_over_legacy_ones() {
     assert_eq!(info.credential_id, "b2xk");
     assert_eq!(info.username, "old-user");
     assert_eq!(info.user_handle, None);
-    assert!(info.backup_eligible && info.backup_state);
+    assert!(!info.backup_eligible && !info.backup_state);
 
     let key = PasskeyKey::generate().unwrap();
     let id = [5u8; 16];
@@ -245,7 +245,7 @@ fn flags_are_read_as_keepassxc_reads_them() {
         (Some("false"), false),
         (Some("TRUE"), false),
         (Some(""), false),
-        (None, true),
+        (None, false),
     ];
     for (value, expected) in cases {
         let entry = v.create_entry(root, &EntryFields::new()).unwrap();

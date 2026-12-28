@@ -26,7 +26,9 @@
 //! `KPEX_PASSKEY`; the credential ID is `KPEX_PASSKEY_GENERATED_USER_ID` when that field exists
 //! (older KeePassXC versions), `KPEX_PASSKEY_CREDENTIAL_ID` otherwise; the user name is
 //! `KPXC_PASSKEY_USERNAME` when it exists, `KPEX_PASSKEY_USERNAME` otherwise; BE and BS are true
-//! when their field is `1` or `true`, and when the field is missing.
+//! when their field is `1` or `true`, and false when the field is missing (older KeePassXC
+//! versions registered passkeys with BE=0 and BS=0 and did not write these fields; strict relying
+//! parties like GitHub reject assertions where BE changes from registration).
 //!
 //! Writing a passkey on an entry that has one replaces it whole: every `KPEX_PASSKEY*` field
 //! and `KPXC_PASSKEY_USERNAME` are removed first (KeePassXC overwrites the seven fields above and
@@ -171,9 +173,10 @@ pub(super) fn has(entry: &kp::Entry) -> bool {
         .any(|name| name.starts_with(PASSKEY_FIELD_PREFIX))
 }
 
-/// A flag field: true when `1` or `true`, or when the field is missing.
+/// A flag field: true when `1` or `true`, false otherwise (including when missing, for passkeys
+/// registered by older KeePassXC versions with BE=0 and BS=0).
 fn flag(entry: &kp::Entry, name: &str) -> bool {
-    text(entry, name).is_none_or(|value| value == "1" || value == "true")
+    text(entry, name).is_some_and(|value| value == "1" || value == "true")
 }
 
 /// The passkey of an entry (or of a history version), by KeePassXC's rules.
